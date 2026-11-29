@@ -205,7 +205,7 @@ case "$SONDA" in
 esac
 
 # ── copia das tabelas que o BOOT altera (Estruturas: variantes do Nucleo e, uma vez, a altura do tecido sheer)
-COPIA="/tmp/fabrica-lote-de-producao-$(date +%F-%H%M).sql.gz"
+COPIA="/tmp/fabrica-lote-de-producao-$(date +%F-%H%M%S).sql.gz"   # com os segundos: reexecutar nao pisa a copia anterior
 if sudo -u postgres pg_dump fabrica_db -t pcp_produtos -t pcp_pedido_info -t pcp_config 2>/dev/null | gzip > "$COPIA"; then
   echo "== copia de pcp_produtos, pcp_pedido_info e pcp_config em $COPIA =="
 else
