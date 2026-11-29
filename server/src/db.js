@@ -5,6 +5,7 @@
  * Conexão configurada por ambiente (DATABASE_URL ou PG*).
  */
 import pg from 'pg';
+import { PRODUCAO_CFG_PADRAO } from './estrutura-peca.js';
 
 const { Pool } = pg;
 
@@ -662,4 +663,140 @@ export async function migrate() {
     )
   `);
   await q(`CREATE INDEX IF NOT EXISTS idx_ecommerce_fotos_reg ON ecommerce_fotos_arquivos (registro_id)`);
+
+  // ─── 29/11/2026 — A ESTRUTURA DO PCP NOS DOCUMENTOS DE PRODUÇÃO + PLANEJADO × CONSUMIDO ─────
+  // Pedido do cliente (29/11): cruzar os cortes com as fórmulas de desconto do PCP, separar o material
+  // pela lista do PCP dividindo PRODUÇÃO × INSTALAÇÃO, e o procedimento "planejado × efetivamente
+  // consumido" — tudo por cadastro.
+  //
+  // (a) `variantes_nucleo`: a que VARIANTES do plano de corte do Núcleo a Estrutura corresponde — é por
+  //     elas que a peça acha a sua Estrutura quando o PCP não escolheu uma no item. NULL = nunca
+  //     preenchida (o de-para abaixo entra UMA vez); '[]' = o PCP esvaziou de propósito (não volta).
+  await q(`ALTER TABLE pcp_produtos ADD COLUMN IF NOT EXISTS variantes_nucleo JSONB`);
+  for (const [chave, variante] of DE_PARA_VARIANTE) {
+    await q(
+      `UPDATE pcp_produtos SET variantes_nucleo = $2::jsonb, updated_at = now() WHERE chave = $1 AND variantes_nucleo IS NULL`,
+      [chave, JSON.stringify([variante])],
+    );
+  }
+  // (b) parâmetros da produção (fonte dos cortes, tolerâncias, palavras do material de instalação):
+  //     ON CONFLICT DO NOTHING preserva o que o PCP gravou na tela de Parâmetros
+  await q(
+    `INSERT INTO pcp_config (chave, valor) VALUES ('producao_cfg', $1) ON CONFLICT (chave) DO NOTHING`,
+    [JSON.stringify(PRODUCAO_CFG_PADRAO)],
+  );
+  // (c) ALTURA DO TECIDO SHEER nas Estruturas — decisão do cliente de 27/11/2026: *"é o dobro da altura
+  //     + a folga cadastrada por tubo"* (o Núcleo já corta assim desde a v14.101). As Estruturas do seed
+  //     traziam "altura + folga", a metade do tecido que a peça leva. Corrige UMA vez (marca em
+  //     pcp_config) e só a fórmula que ainda é a do seed — fórmula editada no PCP fica como está.
+  const { rows: marcaSheer } = await q(
+    `INSERT INTO pcp_config (chave, valor) VALUES ('migracao_sheer_altura_dobro', $1) ON CONFLICT (chave) DO NOTHING RETURNING chave`,
+    [new Date().toISOString()],
+  );
+  if (marcaSheer.length) {
+    const semEspaco = (f) => String(f || '').replace(/\s+/g, '').toLowerCase();
+    for (const [chave, antiga, nova] of SHEER_ALTURA_DOBRO) {
+      const { rows } = await q('SELECT id, cortes FROM pcp_produtos WHERE chave = $1', [chave]);
+      if (!rows[0] || !Array.isArray(rows[0].cortes)) continue;
+      let mudou = false;
+      const cortes = rows[0].cortes.map((c) => {
+        const ehAlturaDoTecido = /tecido/i.test(String(c.nome || '')) && String(c.dim || 'L').toUpperCase() === 'A';
+        if (ehAlturaDoTecido && semEspaco(c.formula) === semEspaco(antiga)) { mudou = true; return { ...c, formula: nova }; }
+        return c;
+      });
+      if (mudou) await q('UPDATE pcp_produtos SET cortes = $2::jsonb, updated_at = now() WHERE id = $1', [rows[0].id, JSON.stringify(cortes)]);
+    }
+  }
+  // a ORDEM DE PRIORIDADE das partes do pedido (a ordem de entrega): o corte segue por rodadas nessa ordem.
+  // NULL = a ordem natural dos nomes ("PARTE 1", "PARTE 2"…); a liberação não mexe nela.
+  await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS ordem_partes JSONB`);
+  // (d) PLANO EMITIDO — o retrato do plano de produção do pedido (cortes, rolos, barras, materiais) no
+  //     momento em que a ordem foi emitida. É contra ELE que se compara o que foi consumido; os documentos
+  //     de um pedido emitido imprimem o retrato (não recalculam), e reemitir cria outra versão.
+  await q(`
+    CREATE TABLE IF NOT EXISTS pcp_producao_emissoes (
+      id         BIGSERIAL PRIMARY KEY,
+      pedido     VARCHAR(64) NOT NULL,
+      versao     INTEGER NOT NULL,
+      plano      JSONB NOT NULL,
+      resumo     JSONB NOT NULL DEFAULT '{}'::jsonb,
+      origem     VARCHAR(20) NOT NULL DEFAULT 'emissao',
+      motivo     TEXT,
+      por        BIGINT,
+      por_nome   VARCHAR(160),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (pedido, versao)
+    )`);
+  // (e) MOTIVOS do desvio entre o planejado e o consumido (cadastro; o seed entra só com a tabela vazia)
+  await q(`
+    CREATE TABLE IF NOT EXISTS pcp_motivos_desvio (
+      id         BIGSERIAL PRIMARY KEY,
+      nome       VARCHAR(120) NOT NULL UNIQUE,
+      ordem      INTEGER NOT NULL DEFAULT 0,
+      ativo      BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`);
+  const { rows: temMotivo } = await q('SELECT 1 FROM pcp_motivos_desvio LIMIT 1');
+  if (!temMotivo.length) {
+    const motivos = [
+      'Erro de corte (medida errada)', 'Defeito no material (mancha, risco, amassado)', 'Rolo ou barra menor que o padrão',
+      'Medida da peça alterada depois do plano', 'Retrabalho (peça refeita)', 'Plano de corte não seguido',
+      'Sobra de outro pedido aproveitada', 'Material trocado por outro equivalente', 'Perda na montagem (quebra, extravio)', 'Outro (descrever na observação)',
+    ];
+    for (let i = 0; i < motivos.length; i += 1) {
+      await q('INSERT INTO pcp_motivos_desvio (nome, ordem) VALUES ($1, $2) ON CONFLICT (nome) DO NOTHING', [motivos[i], (i + 1) * 10]);
+    }
+  }
+  // (f) CONSUMO REAL — o apontamento, por material do plano emitido. `chave` identifica a linha planejada
+  //     (o rolo, o perfil, o componente da parte); um lançamento por linha (lançar de novo corrige).
+  await q(`
+    CREATE TABLE IF NOT EXISTS pcp_consumo_real (
+      id           BIGSERIAL PRIMARY KEY,
+      pedido       VARCHAR(64) NOT NULL,
+      etapa        VARCHAR(20) NOT NULL CHECK (etapa IN ('tecido','perfis','producao','instalacao')),
+      chave        VARCHAR(300) NOT NULL,
+      descricao    VARCHAR(300) NOT NULL DEFAULT '',
+      unidade      VARCHAR(12) NOT NULL DEFAULT '',
+      versao_plano INTEGER,
+      planejado    NUMERIC(14,3),
+      consumido    NUMERIC(14,3) NOT NULL,
+      sobra        NUMERIC(14,3),
+      motivo_id    BIGINT REFERENCES pcp_motivos_desvio(id) ON DELETE SET NULL,
+      obs          TEXT,
+      por          BIGINT,
+      por_nome     VARCHAR(160),
+      created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (pedido, etapa, chave)
+    )`);
+  await q(`CREATE INDEX IF NOT EXISTS idx_consumo_real_pedido ON pcp_consumo_real (pedido)`);
 }
+
+// Estrutura do PCP → variante do plano de corte do Núcleo (as 34 estruturas do cadastro oficial; 13
+// variantes do Núcleo não têm Estrutura no PCP — a peça delas segue só pelo Núcleo até alguém cadastrar).
+export const DE_PARA_VARIANTE = [
+  ['soft-lisa-sem-plus', 'soft_lisa_semplus'], ['soft-lisa-com-plus', 'soft_lisa_plus'], ['soft-lisa-bando-vision', 'soft_lisa_bando'],
+  ['soft-lisa-box-70', 'soft_lisa_box70'], ['soft-sheer-trilho-plus', 'soft_sheer_plus'], ['soft-sheer-bando-vision', 'soft_sheer_bando'],
+  ['premium-lisa-bando-vision', 'prem_lisa_bando_40'], ['premium-lisa-trilho-plus', 'prem_lisa_plus_40'],
+  ['premium-vision-bando-vision', 'prem_vis_bando_40'], ['premium-vision-trilho-plus', 'prem_vis_plus_40'],
+  ['premium-sheer-bando-vision', 'prem_sheer_bando_40'], ['premium-sheer-trilho-plus', 'prem_sheer_plus_40'],
+  ['premium-lisa-box-90', 'prem_box90_40'],
+  ['motor-lisa-trilho-plus-47', 'mot_lisa_plus_47'], ['motor-lisa-bando-vision-47', 'mot_lisa_bando_47'],
+  ['motor-sheer-trilho-plus-47', 'mot_sheer_plus_47'], ['motor-sheer-bando-vision-47', 'mot_sheer_bando_47'],
+  ['motor-box-90-47', 'mot_box90_47'],
+  ['intermed-plus-32-lisa', 'int_plus_32_lisa'], ['intermed-plus-32-sheer', 'int_plus_32_sheer'],
+  ['intermed-bv-32-lisa', 'int_bv_32_lisa'], ['intermed-bv-32-sheer', 'int_bv_32_sheer'], ['intermed-plus-40-lisa', 'int_plus_40_lisa'],
+  ['acoplada-bv-47-lisa', 'aco_bv_47_lisa'], ['acoplada-plus-47-lisa', 'aco_plus_47_lisa'],
+  ['romana-padrao', 'romana'], ['romana-teto', 'romana_teto'],
+  ['painel-3-vias', 'painel_3vias'], ['painel-4-vias', 'painel_4vias'],
+  ['ph-25mm', 'ph25'], ['ph-50mm-aluminio', 'ph50_aluminio'], ['ph-50mm-mad-sintetica', 'ph50_mad_sintetica'],
+  ['ph-50mm-mad-natural', 'ph50_mad_natural'], ['ph-50mm-pvc', 'ph50_pvc'],
+];
+// Estrutura sheer → [fórmula do seed, fórmula certa] da altura do tecido: 2 × altura + a folga do tubo
+// (32 mm = 15 cm · 40 e 47 mm = 20 cm — a tabela `enrolTubo` do Núcleo, a mesma do consumo).
+export const SHEER_ALTURA_DOBRO = [
+  ['soft-sheer-trilho-plus', 'A + 15', '2*A + 15'], ['soft-sheer-bando-vision', 'A + 15', '2*A + 15'],
+  ['intermed-plus-32-sheer', 'A + 15', '2*A + 15'], ['intermed-bv-32-sheer', 'A + 15', '2*A + 15'],
+  ['premium-sheer-bando-vision', 'A + 15', '2*A + 20'], ['premium-sheer-trilho-plus', 'A + 15', '2*A + 20'],
+  ['motor-sheer-trilho-plus-47', 'A + 20', '2*A + 20'], ['motor-sheer-bando-vision-47', 'A + 20', '2*A + 20'],
+];

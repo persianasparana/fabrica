@@ -7,17 +7,18 @@ import { HttpError } from './util.js';
 import { calcularPlanoNucleo } from './ordem-corte-nucleo.js';
 import { listaMateriaisDosPedidos } from './lista-materiais.js';
 import { planoCorteHabilitado } from './produtos-client.js';
-import { montarProducao, resumoDasPartes, parteDoItem, comodoDoItem } from './producao.js';
+import { montarProducao, planoComoAVenda, resumoDasPartes, parteDoItem, comodoDoItem } from './producao.js';
+import { producaoCfg } from './estrutura-peca.js';
 
 /** itens, peças (com as etapas por setor) e setores do pedido — só leitura */
 export async function filaDoPedido(pedido) {
   const { rows: itens } = await q(
-    `SELECT i.id, i.produto, i.colecao, i.cor_tecido, i.cor_perfil, i.acionamento, i.ambiente, i.grupo_pedido,
-            i.ambiente_origem, i.observacoes, i.atributos, i.qnt, i.cliente, i.prioridade,
+    `SELECT i.id, i.produto, i.produto_id, i.produto_sku, i.colecao, i.cor_tecido, i.cor_perfil, i.acionamento,
+            i.ambiente, i.grupo_pedido, i.ambiente_origem, i.observacoes, i.atributos, i.qnt, i.cliente, i.prioridade,
             to_char(i.data_cliente, 'YYYY-MM-DD') AS data_cliente
      FROM pcp_itens i WHERE i.pedido = $1 ORDER BY i.id`, [pedido]);
   const { rows: pecas } = await q(
-    `SELECT pp.id, pp.item_id, pp.numero, pp.cod_barras, pp.largura, pp.altura, pp.gaveta_id,
+    `SELECT pp.id, pp.item_id, pp.numero, pp.cod_barras, pp.largura, pp.altura, pp.medidas, pp.gaveta_id,
             to_char(pp.conclusao, 'YYYY-MM-DD') AS conclusao
      FROM pcp_pecas pp JOIN pcp_itens i ON i.id = pp.item_id
      WHERE i.pedido = $1 ORDER BY pp.item_id, pp.numero`, [pedido]);
@@ -32,12 +33,28 @@ export async function filaDoPedido(pedido) {
     porPeca.get(k).push({ setor_id: Number(e.setor_id), inicio: e.inicio, fim: e.fim });
   }
   for (const p of pecas) p.etapas = porPeca.get(Number(p.id)) || [];
-  const { rows: setores } = await q('SELECT id, nome, ordem FROM pcp_setores WHERE ativo = TRUE ORDER BY ordem, id');
+  const { rows: setores } = await q('SELECT id, nome, ordem, ordem_corte FROM pcp_setores WHERE ativo = TRUE ORDER BY ordem, id');
   return { itens, pecas, setores };
 }
 
+/** As Estruturas do Produto do PCP (todas — o item pode apontar para uma desativada) */
+export async function estruturasDoPcp() {
+  const { rows } = await q(
+    `SELECT id, chave, nome, familia, tubo, unidade, cortes, componentes, variantes_nucleo, produto_sku, ativo
+     FROM pcp_produtos ORDER BY id`);
+  return rows.map((r) => ({ ...r, id: Number(r.id) }));
+}
+
+/** Os parâmetros da produção (`pcp_config.producao_cfg`), saneados; sem a chave, o padrão do código. */
+export async function carregarProducaoCfg() {
+  const { rows } = await q(`SELECT valor FROM pcp_config WHERE chave = 'producao_cfg'`);
+  return producaoCfg(rows[0] ? rows[0].valor : null);
+}
+
 /** os documentos da produção por etapas — cada um é impresso (e registrado) em separado */
-export const DOCS_DE_PRODUCAO = ['partes', 'tecido', 'perfis', 'montagem', 'compra'];
+export const DOCS_DE_PRODUCAO = ['partes', 'separacao', 'tecido', 'perfis', 'montagem', 'entrega', 'consumo', 'compra'];
+/** os documentos que saem POR PARTE (a impressão de uma parte só fica registrada com a parte) */
+const DOCS_POR_PARTE = ['montagem', 'entrega', 'separacao'];
 const MODO = (doc) => `prod-${doc}`;
 
 /**
@@ -60,7 +77,7 @@ export async function impressoesDoPedido(pedido) {
     const doc = String(r.modo || '').startsWith('prod-') ? String(r.modo).slice(5) : 'plano_por_peca';
     if (!out[doc]) out[doc] = { vezes: 0, ultima: null, por: null };
     soma(out[doc], r);
-    if (doc === 'montagem') {
+    if (DOCS_POR_PARTE.includes(doc)) {
       const parte = r.detalhe || '';
       if (!out[doc].partes) out[doc].partes = {};
       if (!out[doc].partes[parte]) out[doc].partes[parte] = { vezes: 0, ultima: null, por: null };
@@ -77,7 +94,7 @@ export async function registrarImpressaoDoDocumento(pedido, doc, { parte = null,
   if (!DOCS_DE_PRODUCAO.includes(doc)) throw new HttpError(422, `Documento inválido — use um de: ${DOCS_DE_PRODUCAO.join(', ')}`);
   const { rows: existe } = await q('SELECT 1 FROM pcp_itens WHERE pedido = $1 LIMIT 1', [codigo]);
   if (!existe.length) throw new HttpError(404, 'Pedido não encontrado na fila do PCP');
-  const detalhe = doc === 'montagem' && String(parte || '').trim() ? String(parte).trim().slice(0, 160) : null;
+  const detalhe = DOCS_POR_PARTE.includes(doc) && String(parte || '').trim() ? String(parte).trim().slice(0, 160) : null;
   // reimpressão = o MESMO documento já saiu; na montagem de uma parte, conta a parte ou o pedido inteiro
   const { rows: antes } = await q(
     `SELECT COUNT(*)::int AS c FROM pcp_ordem_corte_log l
@@ -96,25 +113,34 @@ export async function registrarImpressaoDoDocumento(pedido, doc, { parte = null,
  * O plano de corte por peça e a lista de materiais vêm do Núcleo, em paralelo; cada um falha sozinho
  * (o documento que depende do que faltou diz que ficou de fora).
  */
-export async function producaoDoPedido(pedido) {
+/**
+ * `compativel`: calcula como os documentos saíam ATÉ 29/11/2026 — cortes pelas linhas do Núcleo e o pedido
+ * inteiro na ordem do plano (sem rodadas). É o que a emissão de implantação usa nos pedidos que já tinham
+ * documento impresso: o retrato fica igual ao papel que está na bancada.
+ */
+export async function producaoDoPedido(pedido, { compativel = false } = {}) {
   const codigo = String(pedido || '').trim();
   if (!codigo) throw new HttpError(422, 'Informe ?pedido=');
   const { itens, pecas, setores } = await filaDoPedido(codigo);
   if (!itens.length) throw new HttpError(404, 'Pedido não encontrado na fila do PCP');
   const { rows: info } = await q(
-    `SELECT cliente, vendedor, modalidade, observacoes, prazo_dias, to_char(aprovado_fin, 'YYYY-MM-DD') AS aprovado_fin, por_partes
+    `SELECT cliente, vendedor, modalidade, observacoes, prazo_dias, to_char(aprovado_fin, 'YYYY-MM-DD') AS aprovado_fin, por_partes, ordem_partes
      FROM pcp_pedido_info WHERE pedido = $1`, [codigo]);
-  const [plano, lista, impressoes] = await Promise.all([
-    planoCorteHabilitado()
-      ? calcularPlanoNucleo(codigo).catch(() => null)
-      : Promise.resolve(null),
-    listaMateriaisDosPedidos([codigo]).catch((e) => ({ habilitado: false, motivo: e.message, data: null, avisos: [] })),
-    impressoesDoPedido(codigo).catch(() => ({})),
+  const [estruturas, cfgGravada, impressoes] = await Promise.all([
+    estruturasDoPcp(), carregarProducaoCfg(), impressoesDoPedido(codigo).catch(() => ({})),
   ]);
+  const cfg = compativel ? { ...cfgGravada, fonte_cortes: 'nucleo', sequencia_de_corte: 'pedido' } : cfgGravada;
+  // 1º a lista de materiais (a peça como a venda cotou — é ela que diz a variante de corte); 2º o plano de
+  // corte por peça, pedido com essa variante. Cada um falha sozinho.
+  const lista = await listaMateriaisDosPedidos([codigo]).catch((e) => ({ habilitado: false, motivo: e.message, data: null, avisos: [] }));
+  const plano = planoCorteHabilitado()
+    ? await calcularPlanoNucleo(codigo, planoComoAVenda({ itens, pecas, lista, estruturas })).catch(() => null)
+    : null;
   const doc = montarProducao({
-    pedido: codigo, itens, pecas, plano, setores,
+    pedido: codigo, itens, pecas, plano, setores, estruturas, cfg,
     lista: lista && lista.data ? lista : (lista ? { ...lista, data: null } : null),
     porPartes: info[0] ? info[0].por_partes : null,
+    ordemPartes: info[0] ? info[0].ordem_partes : null,
   });
   return {
     ...doc,
@@ -122,7 +148,7 @@ export async function producaoDoPedido(pedido) {
     cliente: (info[0] && info[0].cliente) || (itens.find((i) => i.cliente) || {}).cliente || null,
     info: info[0] || null,
     data_cliente: itens.map((i) => i.data_cliente).filter(Boolean).sort()[0] || null,
-    setores: setores.map((s) => ({ id: Number(s.id), nome: s.nome })),
+    setores: setores.map((s) => ({ id: Number(s.id), nome: s.nome, ordem_corte: s.ordem_corte === true })),
     impressoes,
   };
 }
@@ -138,6 +164,24 @@ export async function definirPorPartes(pedido, valor) {
     `INSERT INTO pcp_pedido_info (pedido, por_partes, updated_at) VALUES ($1, $2, now())
      ON CONFLICT (pedido) DO UPDATE SET por_partes = EXCLUDED.por_partes, updated_at = now()`, [codigo, valor]);
   return { pedido: codigo, por_partes: valor };
+}
+
+/** A ORDEM DE PRIORIDADE das partes do pedido (a ordem de entrega): lista de nomes, ou null = a ordem natural. */
+export async function definirOrdemDasPartes(pedido, ordem) {
+  const codigo = String(pedido || '').trim();
+  if (!codigo) throw new HttpError(422, 'Informe o pedido');
+  let lista = null;
+  if (ordem != null) {
+    if (!Array.isArray(ordem)) throw new HttpError(422, 'ordem_partes deve ser a lista dos nomes das partes, na ordem de entrega (ou null)');
+    lista = [...new Set(ordem.map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 200);
+    if (!lista.length) lista = null;
+  }
+  const { rows: existe } = await q('SELECT 1 FROM pcp_itens WHERE pedido = $1 LIMIT 1', [codigo]);
+  if (!existe.length) throw new HttpError(404, 'Pedido não encontrado na fila do PCP');
+  await q(
+    `INSERT INTO pcp_pedido_info (pedido, ordem_partes, updated_at) VALUES ($1, $2::jsonb, now())
+     ON CONFLICT (pedido) DO UPDATE SET ordem_partes = EXCLUDED.ordem_partes, updated_at = now()`, [codigo, lista ? JSON.stringify(lista) : null]);
+  return { pedido: codigo, ordem_partes: lista };
 }
 
 /**

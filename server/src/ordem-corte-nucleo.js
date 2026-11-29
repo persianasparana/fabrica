@@ -57,8 +57,15 @@ export async function calcularPlanoNucleo(pedido, overrides = {}) {
     // v10/08 — dois kits do box: "somente box"/"sem guias"/"só box" no
     // acabamento = SOMENTE BOX → o Núcleo tira as linhas de guia do plano.
     if (p.box && /somente\s*box|sem\s*guia|s[oó]\s*box/.test(acab)) p.box_guias = false;
-    if (overrides && overrides[peca.id] != null && String(overrides[peca.id]).trim())
-      p.variante = String(overrides[peca.id]).trim();
+    // override por peça: o texto da variante (o operador trocou na tela do Plano de corte) ou, 29/11/2026,
+    // { variante, produto_sku, modo } — a peça COMO A VENDA COTOU (a lista de materiais resolveu assim: tubo
+    // equiparado, box que não coube…), para o plano por peça não resolver outra estrutura por conta própria
+    const ov = overrides ? overrides[peca.id] : null;
+    if (ov && typeof ov === 'object') {
+      if (String(ov.variante || '').trim()) p.variante = String(ov.variante).trim();
+      if (String(ov.produto_sku || '').trim()) p.produto_sku = String(ov.produto_sku).trim();
+      if (ov.modo === 'motor' || ov.modo === 'manual') p.modo = ov.modo;
+    } else if (ov != null && String(ov).trim()) p.variante = String(ov).trim();
     return p;
   });
   if (!payload.length) throw new HttpError(422, 'Pedido sem peças cadastradas');
