@@ -1,0 +1,309 @@
+#!/usr/bin/env bash
+# Deploy — LOTE DE PRODUÇÃO: cortes pela Estrutura do PCP conferidos com o Núcleo, separação de materiais
+#          (produção × instalação), corte em rodadas por parte, montagem liberada pelo corte, entrega por
+#          parte, plano EMITIDO e PLANEJADO × CONSUMIDO (29/11/2026).
+#
+# Pedido do cliente (29/11), com o pedido 2026/1348 (Neodent — 350 peças, instalado em 8 partes): "Revise tudo
+#   para que funcione corretamente antes de eu aplicar o deploy (...) Preciso contabilizar corretamente os
+#   consumos, cruze com as fórmulas de desconto de corte que tínhamos no PCP pois com isso iremos gerar as
+#   ordens de produção corretamente (...) o mais didático possível para a produção entender. Outra coisa é a
+#   lista de materiais descrita no PCP legado (...) é importante separar o que é da produção do que é da
+#   instalação, a separação de material da instalação só ocorre na instalação. Além do mais na produção preciso
+#   ter (...) o que foi planejado X o que foi efetivamente consumido. (...) não é só esse pedido que será
+#   produzido (...) portanto parametrizáveis." E, no mesmo dia: "em um lote de produção temos o plano de corte
+#   dos tecidos, e o plano de corte dos perfis, temos a lista de materiais para separar e descer para a
+#   produção, temos a ficha de montagem que deve seguir a lógica das partes dos pedidos, para que no final a
+#   logística saiba de quem é cada coisa. Tudo ordenado, sincronizado para que um processo não atropele o
+#   outro. Afinal a montagem só consegue depois que o tecido e os perfis de alumínio foram cortados. E a
+#   prioridade é finalizar cada parte para que a logística possa agendar as entregas."
+# Apurado: os documentos da produção por etapas (27/11) cortavam pelos padrões de corte do NÚCLEO; as fórmulas
+#   de desconto da Estrutura do Produto do PCP (34 estruturas) não entravam neles. Cruzadas no 1348: 350 peças,
+#   2.100 medidas — todas iguais. Fora dele: a altura do tecido SHEER das Estruturas era "altura + folga"
+#   (metade do tecido — o cliente decidiu em 27/11 "o dobro da altura + a folga"); o Box corta o Perfil Lateral
+#   1× no PCP e ×2 no Núcleo; 13 variantes do Núcleo não têm Estrutura; a Soft lisa SEM trilho plus saía pela
+#   variante "com Trilho Plus" (Núcleo v14.103). A lista de materiais da Estrutura não dizia o que é da
+#   instalação; o corte seguia o pedido inteiro (a 1ª parte só fechava quase no fim); não havia plano parado
+#   nem apontamento do consumido.
+# O que entra (tudo por CADASTRO e PARÂMETRO — vale para qualquer pedido):
+#   · LOTE DE PRODUÇÃO (producao.html), um documento por etapa e por impressão: Visão geral (sincronismo por
+#     parte) · S Separação de materiais · 1 Corte do tecido · 2 Corte dos perfis · 3 Montagem (por parte) ·
+#     4 Entrega e instalação (por parte) · Planejado × consumido · Lista de compra;
+#   · CORTES pela ESTRUTURA DO PRODUTO do PCP (as fórmulas de desconto do cadastro), cada medida CONFERIDA com o
+#     plano de corte do Núcleo — divergência aparece na Visão geral, nunca é resolvida em silêncio; a regra do
+#     desconto sai escrita no documento ("largura − 3,0 cm"). Parâmetro "fonte dos cortes" (PCP × Núcleo);
+#   · RODADAS DO CORTE por PARTE, na ordem de entrega (editável por pedido): os rolos e as barras que liberam a
+#     1ª parte, depois os da 2ª… A MONTAGEM de uma parte só é liberada quando o corte dela terminou (setores de
+#     corte). Sequência alternativa "o pedido inteiro, uma largura / um perfil por vez" (padrão da fábrica ou
+#     por pedido);
+#   · SEPARAÇÃO: o que DESCE para a produção (rolos, barras, componentes da caixa de cada parte) × o material
+#     de INSTALAÇÃO, que só é separado na entrega (destino por componente da Estrutura; palavras-chave como
+#     padrão);
+#   · PLANO EMITIDO (versão): a 1ª impressão emite a versão 1 e os documentos passam a imprimir o plano parado;
+#     mudou o pedido/cadastro → "conferir com o plano de agora" mostra a diferença e a reemissão pede o motivo;
+#   · PLANEJADO × CONSUMIDO: apontamento por rolo (m), por perfil (barras), por componente da parte e por
+#     material de instalação, com tolerância por tipo e MOTIVO do desvio; relatório por período + CSV;
+#   · CADASTRO: editor da Estrutura (componentes com destino/unidade/código, material da barra por corte,
+#     variantes do Núcleo), revisão em massa de materiais, Parâmetros da produção, Motivos de desvio; permissão
+#     nova "consumo" (Planejado × consumido);
+#   · Plano de corte por peça manda ao Núcleo se a venda PÔS o trilho plus (v14.103).
+# Migration: no BOOT do servidor — pcp_produtos.variantes_nucleo (de-para das 34 Estruturas, só onde está
+#   vazio), pcp_pedido_info.ordem_partes / sequencia_corte, tabelas pcp_producao_emissoes, pcp_motivos_desvio
+#   (10 motivos, só com a tabela vazia) e pcp_consumo_real, pcp_config.producao_cfg (ON CONFLICT DO NOTHING) e,
+#   UMA vez, a altura do tecido SHEER nas Estruturas ("A + folga" → "2*A + folga", só na fórmula que ainda é a
+#   do cadastro original — fórmula editada no PCP fica). Não muda preço (o PCP não calcula preço).
+#
+# ⚠ ORDEM (provedor antes do consumidor — docs/PROTOCOLO-FEDERACAO.md, regra 2):
+#   1º NÚCLEO v14.103  cd /var/www/produtos && git pull --ff-only origin main && bash deploy/aplicar-v14-103-corte-sem-trilho-plus.sh
+#   2º este script.
+#   O script SONDA o Núcleo e ABORTA dizendo o que aplicar antes. Com o Núcleo anterior a Soft lisa SEM trilho
+#   plus acharia a Estrutura "com Trilho Plus" (um corte e componentes que a peça não leva). Para subir assim
+#   mesmo:   PULAR_SONDAS=1 bash deploy/aplicar-lote-de-producao.sh
+#   Logística e Comercial: SEM deploy por causa desta entrega (nenhuma chave da integração mudou).
+#
+# Uso: cd /var/www/fabrica && git pull --ff-only origin claude/unified-server-status-7633oz \
+#      && bash deploy/aplicar-lote-de-producao.sh
+set -euo pipefail
+cd /var/www/fabrica
+
+[ -f deploy/lib-estado.sh ] || { echo "ERRO: deploy/lib-estado.sh ausente — rode git pull antes"; exit 1; }
+source deploy/lib-estado.sh
+estado_antes "$(basename "$0")" "lote de producao"
+
+# ── guardas: o commit desta entrega está no checkout?
+[ -f server/src/estrutura-peca.js ] || { echo "ERRO: server/src/estrutura-peca.js ausente — rode git pull antes"; exit 1; }
+[ -f server/src/plano-emitido.js ] || { echo "ERRO: server/src/plano-emitido.js ausente — rode git pull antes"; exit 1; }
+[ -f server/src/producao-emissao.js ] || { echo "ERRO: server/src/producao-emissao.js ausente — rode git pull antes"; exit 1; }
+[ -f server/bin/emitir-planos.js ] || { echo "ERRO: server/bin/emitir-planos.js ausente — rode git pull antes"; exit 1; }
+[ -f pcp/public/assets/js/producao-cadastros.js ] || { echo "ERRO: pcp/public/assets/js/producao-cadastros.js ausente — rode git pull antes"; exit 1; }
+[ -f server/test/estrutura-peca.test.mjs ] || { echo "ERRO: server/test/estrutura-peca.test.mjs ausente — rode git pull antes"; exit 1; }
+[ -f server/test/producao-estrutura.test.mjs ] || { echo "ERRO: server/test/producao-estrutura.test.mjs ausente — rode git pull antes"; exit 1; }
+[ -f server/test/plano-emitido.test.mjs ] || { echo "ERRO: server/test/plano-emitido.test.mjs ausente — rode git pull antes"; exit 1; }
+grep -q "export function calcularPecaPelaEstrutura" server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem o calculo da peca pela Estrutura do PCP — rode git pull antes"; exit 1; }
+grep -q "export function conferirCortes" server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem a conferencia dos cortes com o Nucleo"; exit 1; }
+grep -q "export function producaoCfg" server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem os parametros da producao"; exit 1; }
+grep -q "setores_de_corte" server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem o parametro dos setores de corte"; exit 1; }
+grep -q "export function aplicarMudancaEmMassa" server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem a revisao em massa dos materiais"; exit 1; }
+grep -q "export function retratoDoPlano" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js sem o retrato do plano"; exit 1; }
+grep -q "export function diferencasDoPlano" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js sem a diferenca entre o plano emitido e o de agora"; exit 1; }
+grep -q "export function compararConsumo" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js sem o planejado x consumido"; exit 1; }
+grep -q "export function aplicarAndamento" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js nao atualiza o andamento sobre o plano emitido"; exit 1; }
+grep -q "export async function emitirPlano" server/src/producao-emissao.js \
+  || { echo "ERRO: producao-emissao.js sem a emissao do plano"; exit 1; }
+grep -q "export async function apontarConsumo" server/src/producao-emissao.js \
+  || { echo "ERRO: producao-emissao.js sem o apontamento do consumo"; exit 1; }
+grep -q "export async function relatorioDeConsumo" server/src/producao-emissao.js \
+  || { echo "ERRO: producao-emissao.js sem o relatorio do planejado x consumido"; exit 1; }
+grep -q "export function setoresDeCorte" server/src/producao.js \
+  || { echo "ERRO: producao.js sem os setores de corte (a montagem liberada pelo corte)"; exit 1; }
+grep -q "export function detalhesDaPeca" server/src/producao.js \
+  || { echo "ERRO: producao.js sem os detalhes da peca para a montagem"; exit 1; }
+grep -q "export async function definirSequenciaDoCorte" server/src/producao-pedido.js \
+  || { echo "ERRO: producao-pedido.js sem a sequencia do corte por pedido"; exit 1; }
+grep -q "export async function carregarProducaoCfg" server/src/producao-pedido.js \
+  || { echo "ERRO: producao-pedido.js sem a leitura dos parametros da producao"; exit 1; }
+grep -q "CREATE TABLE IF NOT EXISTS pcp_producao_emissoes" server/src/db.js \
+  || { echo "ERRO: db.js sem a tabela do plano emitido"; exit 1; }
+grep -q "CREATE TABLE IF NOT EXISTS pcp_consumo_real" server/src/db.js \
+  || { echo "ERRO: db.js sem a tabela do consumo real"; exit 1; }
+grep -q "CREATE TABLE IF NOT EXISTS pcp_motivos_desvio" server/src/db.js \
+  || { echo "ERRO: db.js sem a tabela dos motivos de desvio"; exit 1; }
+grep -q "ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS sequencia_corte" server/src/db.js \
+  || { echo "ERRO: db.js sem a coluna sequencia_corte do pedido"; exit 1; }
+grep -q "ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS ordem_partes" server/src/db.js \
+  || { echo "ERRO: db.js sem a coluna ordem_partes do pedido"; exit 1; }
+grep -q "ALTER TABLE pcp_produtos ADD COLUMN IF NOT EXISTS variantes_nucleo" server/src/db.js \
+  || { echo "ERRO: db.js sem a coluna variantes_nucleo da Estrutura"; exit 1; }
+grep -q "migracao_sheer_altura_dobro" server/src/db.js \
+  || { echo "ERRO: db.js sem a correcao da altura do tecido sheer nas Estruturas"; exit 1; }
+grep -q "'/pedido/producao/emitir'," server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js sem a rota POST /pedido/producao/emitir"; exit 1; }
+grep -q "'/pedido/producao/consumo'," server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js sem as rotas do apontamento do consumo"; exit 1; }
+grep -q "'/pedido/producao/ordem-partes'," server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js sem a rota PUT /pedido/producao/ordem-partes"; exit 1; }
+grep -q "'/pedido/producao/sequencia'," server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js sem a rota PUT /pedido/producao/sequencia"; exit 1; }
+grep -q "r.get('/producao/consumo/relatorio'" server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js sem o relatorio do planejado x consumido"; exit 1; }
+grep -q "r.put('/producao/cfg'" server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js sem a gravacao dos parametros da producao"; exit 1; }
+grep -q "r.get('/estrutura/materiais'" server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js sem a revisao em massa dos materiais da Estrutura"; exit 1; }
+grep -q "'necessidade', 'consumo', 'busca'" server/src/routes/admin.js \
+  || { echo "ERRO: routes/admin.js sem a permissao 'consumo' (Planejado x consumido)"; exit 1; }
+grep -q "p.trilho_plus = spec.nucleoTrilhoPlus" server/src/ordem-corte-nucleo.js \
+  || { echo "ERRO: ordem-corte-nucleo.js nao manda ao Nucleo o trilho plus da venda"; exit 1; }
+grep -q "sonda-sem-trilho-plus" server/bin/conferir-lista-materiais.js \
+  || { echo "ERRO: conferir-lista-materiais.js sem a sonda do Nucleo v14.103"; exit 1; }
+grep -q "export const VERSAO = '2026.11.29';" server/src/server.js \
+  || { echo "ERRO: server.js sem a versao 2026.11.29 no /healthz"; exit 1; }
+grep -q "function docSeparacao" pcp/public/assets/js/producao.js \
+  || { echo "ERRO: producao.js (pagina) sem o documento Separacao de materiais"; exit 1; }
+grep -q "function docEntrega" pcp/public/assets/js/producao.js \
+  || { echo "ERRO: producao.js (pagina) sem o documento Entrega e instalacao"; exit 1; }
+grep -q "function docConsumo" pcp/public/assets/js/producao.js \
+  || { echo "ERRO: producao.js (pagina) sem o Planejado x consumido"; exit 1; }
+grep -q "function painelDaConferencia" pcp/public/assets/js/producao.js \
+  || { echo "ERRO: producao.js (pagina) sem a conferencia dos cortes PCP x Nucleo"; exit 1; }
+grep -q "function renderConsumoPagina" pcp/public/assets/js/producao-cadastros.js \
+  || { echo "ERRO: producao-cadastros.js sem a aba Planejado x consumido"; exit 1; }
+grep -q "function pcdSalvarParametros" pcp/public/assets/js/producao-cadastros.js \
+  || { echo "ERRO: producao-cadastros.js sem os Parametros da producao"; exit 1; }
+grep -q "assets/js/producao.js?v=20261129a" pcp/public/producao.html \
+  || { echo "ERRO: producao.html nao aponta para o producao.js desta entrega"; exit 1; }
+grep -q 'data-page="consumo"' pcp/public/index.html \
+  || { echo "ERRO: index.html sem a aba Planejado x consumido"; exit 1; }
+grep -q "producao-cadastros.js?v=20261129a" pcp/public/index.html \
+  || { echo "ERRO: index.html nao carrega o producao-cadastros.js"; exit 1; }
+grep -q "function epCarregarApoio" pcp/public/assets/js/app.js \
+  || { echo "ERRO: app.js sem o editor da Estrutura com destino / material da barra / variantes"; exit 1; }
+grep -q "test/estrutura-peca.test.mjs test/producao-estrutura.test.mjs test/plano-emitido.test.mjs" server/package.json \
+  || { echo "ERRO: npm test nao roda os testes desta entrega"; exit 1; }
+echo "== commit da entrega confirmado =="
+
+node --check pcp/public/assets/js/producao.js
+node --check pcp/public/assets/js/producao-cadastros.js
+node --check pcp/public/assets/js/app.js
+node --check server/src/server.js
+node --check server/src/routes/admin.js
+( cd server && npm run -s check > /tmp/fabrica-check-lote.log 2>&1 ) \
+  || { echo "ERRO: npm run check falhou:"; tail -20 /tmp/fabrica-check-lote.log; exit 1; }
+( cd server && npm test > /tmp/fabrica-testes-lote.log 2>&1 ) \
+  || { echo "ERRO: os testes sem banco falharam:"; tail -40 /tmp/fabrica-testes-lote.log; exit 1; }
+echo "== testes sem banco OK ($(grep -E '^# pass' /tmp/fabrica-testes-lote.log | grep -o '[0-9]*' | head -1) testes) =="
+
+# ── sonda do PROVEDOR (com a configuracao do proprio fabrica-server; nada e gravado)
+echo "== sonda: Nucleo v14.103 (no plano de corte, a peca de rolo SEM trilho plus nao corta 'Trilho Plus') =="
+set +e
+( cd server && node bin/conferir-lista-materiais.js --sonda-sem-trilho-plus )
+SONDA=$?
+set -e
+case "$SONDA" in
+  0) echo "== provedor pronto ==" ;;
+  5) echo "AVISO: nao deu para sondar o Nucleo (motivo acima) — o deploy segue; confira depois com:"
+     echo "       cd /var/www/fabrica/server && node bin/conferir-lista-materiais.js --sonda-sem-trilho-plus" ;;
+  3)
+     if [ "${PULAR_SONDAS:-0}" = "1" ]; then
+       echo "AVISO: PULAR_SONDAS=1 — subindo com o Nucleo ANTERIOR (acima). A Soft lisa SEM trilho plus vai achar a"
+       echo "       Estrutura 'com Trilho Plus' (um corte e componentes que a peca nao leva) ate o Nucleo v14.103 entrar;"
+       echo "       enquanto isso, escolha a Estrutura 'Sem Plus' no item (fila > Ver) ou nao emita o plano dessas pecas."
+     else
+       echo "ERRO: Nucleo anterior a v14.103 (acima) — aplique-o ANTES e rode este script de novo."
+       echo "      (para subir assim mesmo: PULAR_SONDAS=1 bash deploy/aplicar-lote-de-producao.sh)"
+       exit 1
+     fi ;;
+  *) echo "ERRO: a sonda falhou (saida $SONDA) — veja a mensagem acima"; exit 1 ;;
+esac
+
+# ── copia das tabelas que o BOOT altera (Estruturas: variantes do Nucleo e, uma vez, a altura do tecido sheer)
+COPIA="/tmp/fabrica-lote-de-producao-$(date +%F-%H%M).sql.gz"
+if sudo -u postgres pg_dump fabrica_db -t pcp_produtos -t pcp_pedido_info -t pcp_config 2>/dev/null | gzip > "$COPIA"; then
+  echo "== copia de pcp_produtos, pcp_pedido_info e pcp_config em $COPIA =="
+else
+  echo "AVISO: nao consegui copiar as tabelas antes (o deploy segue: colunas novas aceitam nulo; a altura do sheer so"
+  echo "       muda na formula que ainda e a do cadastro original)"
+fi
+
+# a altura do tecido nas Estruturas SHEER, antes do boot (para mostrar o que a correcao unica muda)
+SQL_SHEER="SELECT p.nome||' — '||(c->>'nome')||': '||(c->>'formula') FROM pcp_produtos p, jsonb_array_elements(CASE WHEN jsonb_typeof(p.cortes) = 'array' THEN p.cortes ELSE '[]'::jsonb END) c WHERE p.chave ILIKE '%sheer%' AND (c->>'nome') ILIKE '%tecido%' AND upper(COALESCE(c->>'dim','L')) = 'A' ORDER BY p.nome"
+SHEER_ANTES="$(sudo -u postgres psql fabrica_db -At -P pager=off -c "$SQL_SHEER" 2>/dev/null || true)"
+
+pm2 restart fabrica-server
+sleep 4
+curl -sf http://127.0.0.1:3020/healthz >/dev/null
+echo "== health OK =="
+
+# ── o processo NO AR e o desta entrega? (o /healthz diz a versao do codigo que subiu — toda rota de /api/pcp
+#    responde 401 sem sessao, exista ou nao, entao rota nova nao serve de sonda)
+NO_AR="$(curl -s http://127.0.0.1:3020/healthz || true)"
+case "$NO_AR" in
+  *'"versao":"2026.11.29"'*) echo "== processo no ar e o desta entrega (healthz: versao 2026.11.29) ==" ;;
+  *) echo "ERRO: o /healthz nao diz a versao 2026.11.29 (respondeu: ${NO_AR:-nada}) — o processo no ar e o ANTIGO."
+     echo "      Tente: pm2 delete fabrica-server && cd /var/www/fabrica/server && pm2 start src/server.js --name fabrica-server && pm2 save"
+     exit 1 ;;
+esac
+
+# ── o boot criou tudo? (3 colunas, 3 tabelas e 2 chaves de configuracao)
+CRIADOS="$(sudo -u postgres psql fabrica_db -At -P pager=off -c "SELECT (SELECT count(*) FROM information_schema.columns WHERE (table_name='pcp_produtos' AND column_name='variantes_nucleo') OR (table_name='pcp_pedido_info' AND column_name IN ('ordem_partes','sequencia_corte'))) + (SELECT count(*) FROM information_schema.tables WHERE table_name IN ('pcp_producao_emissoes','pcp_motivos_desvio','pcp_consumo_real')) + (SELECT count(*) FROM pcp_config WHERE chave IN ('producao_cfg','migracao_sheer_altura_dobro'));" 2>/dev/null || true)"
+[ "$CRIADOS" = "8" ] || { echo "ERRO: o boot nao criou tudo (achei ${CRIADOS:-?} de 8: 3 colunas, 3 tabelas, 2 chaves de configuracao) — veja: pm2 logs fabrica-server --lines 40"; exit 1; }
+echo "== banco: colunas, tabelas e parametros desta entrega criados no boot =="
+
+for ARQ in pcp/producao.html pcp/assets/js/producao.js pcp/assets/js/producao-cadastros.js; do
+  HTTP="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3020/$ARQ" || true)"
+  [ "$HTTP" = "200" ] || { echo "ERRO: /$ARQ respondeu HTTP ${HTTP:-?} (esperado 200)"; exit 1; }
+done
+echo "== paginas no ar (producao.html + producao.js + producao-cadastros.js) =="
+
+# ── a correcao UNICA da altura do tecido sheer nas Estruturas (decisao do cliente de 27/11: 2 x altura + folga)
+SHEER_DEPOIS="$(sudo -u postgres psql fabrica_db -At -P pager=off -c "$SQL_SHEER" 2>/dev/null || true)"
+echo "== Estruturas SHEER — a formula da altura do tecido =="
+if [ -z "$SHEER_DEPOIS" ]; then
+  echo "   (nenhuma Estrutura com 'sheer' na chave e corte de altura do tecido — nada a corrigir)"
+elif [ "$SHEER_ANTES" = "$SHEER_DEPOIS" ]; then
+  echo "$SHEER_DEPOIS" | sed 's/^/   /'
+  echo "   (nada mudou neste boot: ja estavam assim — ou a formula foi editada no PCP e fica como esta)"
+else
+  echo "   ANTES:"; echo "${SHEER_ANTES:-(vazio)}" | sed 's/^/     /'
+  echo "   AGORA:"; echo "$SHEER_DEPOIS" | sed 's/^/     /'
+fi
+SEM_DOBRO="$(echo "$SHEER_DEPOIS" | grep -v '2 *\* *A' | grep -c . || true)"
+[ "${SEM_DOBRO:-0}" = "0" ] || echo "   ATENCAO: $SEM_DOBRO Estrutura(s) sheer acima NAO estao com '2*A + folga' — confira no editor de Estrutura (a Visao geral do lote acusa a diferenca para o Nucleo)."
+
+# ── pedidos que JA tinham documento de producao impresso: o plano deles e emitido no MODO COMPATIVEL (igual
+#    ao papel que esta na bancada). O PCP reemite quando quiser passar o pedido para as regras novas.
+echo "== plano emitido dos pedidos que ja tinham documento impresso (modo compativel) =="
+set +e
+( cd server && node bin/emitir-planos.js )
+EMISSAO=$?
+set -e
+case "$EMISSAO" in
+  0) ;;
+  2) echo "AVISO: algum pedido nao pode ser emitido agora (motivo acima) — rode de novo depois:"
+     echo "       cd /var/www/fabrica/server && node bin/emitir-planos.js" ;;
+  *) echo "AVISO: a emissao de implantacao falhou (saida $EMISSAO, mensagem acima) — o deploy segue; os documentos desses"
+     echo "       pedidos continuam calculados na hora. Rode depois: cd /var/www/fabrica/server && node bin/emitir-planos.js" ;;
+esac
+
+echo "== conferencia =="
+( cd server && node bin/conferir-lista-materiais.js --lote ) || true
+
+echo
+echo "DEPOIS DO DEPLOY (Ctrl+F5 no PCP):"
+echo " 1. ONDE ABRIR: Editar Pedido > 'Lote de producao' (tambem na aba Pedidos Comercial, no Plano de Corte, na"
+echo "    Necessidade e na Ficha). Cada aba e UM documento, impresso em separado para o seu setor, nesta ordem:"
+echo "    S Separacao de materiais > 1 Corte do tecido > 2 Corte dos perfis > 3 Montagem > 4 Entrega e instalacao."
+echo " 2. VISAO GERAL: o sincronismo por PARTE (separado, cortado, pode montar, embalado, pronto para a entrega), a ordem"
+echo "    de prioridade das partes (setas), a sequencia do corte e a CONFERENCIA dos cortes PCP x Nucleo. Diferenca de"
+echo "    medida aparece ali com as duas contas e um exemplo — decida qual vale e acerte o cadastro."
+echo " 3. PLANO EMITIDO: a 1a impressao emite a versao 1 e os documentos passam a imprimir esse plano, parado. Mudou o"
+echo "    pedido, o cadastro ou a ordem das partes? 'Conferir com o plano de agora' mostra a diferenca; reemitir pede o"
+echo "    motivo e os papeis antigos saem da bancada. Pedido que JA tinha papel impresso ficou com o plano do papel"
+echo "    (lista acima): para passar as regras novas, 'Conferir com o plano de agora' > 'Reemitir'."
+echo " 4. RODADAS: o corte segue a ordem das partes — os rolos e as barras que liberam a 1a parte, depois a 2a... A"
+echo "    MONTAGEM de uma parte so e liberada quando o corte dela terminou. Prefere o pedido inteiro, uma largura de"
+echo "    rolo / um perfil por vez? Troque na Visao geral (so deste pedido) ou nos Parametros (padrao da fabrica)."
+echo " 5. SEPARACAO: o documento S diz o que DESCE para a producao em cada rodada (rolos, barras, a caixa de componentes"
+echo "    de cada parte). O material de INSTALACAO nao desce: sai no documento 4, separado so na entrega da parte."
+echo " 6. PLANEJADO x CONSUMIDO: aba do lote (apontar por rolo, perfil, componente e material de instalacao; '= plano'"
+echo "    preenche o planejado). Fora da tolerancia pede o MOTIVO. Relatorio por periodo e CSV em PCP > Planejado x"
+echo "    consumido. Quem aponta precisa da permissao 'Planejado x consumido' (Usuarios)."
+echo " 7. CADASTRO (uma vez, vale para todos os pedidos) — PCP > Planejado x consumido > Parametros:"
+echo "    a) SETORES DE CORTE: marque quais setores cortam tecido e perfil (a conferencia acima diz os que o sistema"
+echo "       reconheceu pelo nome) — e por eles que a montagem sabe que o corte da parte terminou;"
+echo "    b) PRODUCAO x INSTALACAO: PCP > Estrutura do Produto > 'Materiais das estruturas' lista cada componente com o"
+echo "       destino (o sistema sugere 'instalacao' para suporte, parafuso, bucha...). Revise e corrija em massa;"
+echo "    c) MATERIAL DA BARRA: o mesmo perfil com dois nomes em Estruturas diferentes vira duas filas de barras —"
+echo "       unifique o nome na mesma tela; d) tolerancias, perda da serra e motivos de desvio."
+echo " 8. Pecas SEM Estrutura do PCP (a Visao geral lista) saem pelo plano de corte do Nucleo, com aviso. Para elas"
+echo "    entrarem pela Estrutura: cadastre a Estrutura e ligue a variante do Nucleo no editor."
+
+registrar_deploy "lote de producao" "LOTE DE PRODUCAO (29/11; par do Nucleo v14.103 — pedido do cliente com o 2026/1348: cruzar os cortes com as formulas de desconto do PCP, separar producao x instalacao, planejado x consumido, tudo parametrizavel; lote = separacao > corte do tecido > corte dos perfis > montagem por parte > entrega, sincronizado): producao.html com oito documentos (Visao geral com o sincronismo por parte, S Separacao de materiais, 1 Corte do tecido, 2 Corte dos perfis, 3 Montagem, 4 Entrega e instalacao, Planejado x consumido, Lista de compra); cortes pela ESTRUTURA DO PRODUTO do PCP conferidos medida a medida com o Nucleo (estrutura-peca.js; no 1348, 2.100 medidas iguais), regra do desconto escrita no documento; RODADAS do corte por parte na ordem de entrega e montagem liberada pelo corte (setores de corte); separacao producao x instalacao pelo destino do componente; PLANO EMITIDO por versao (1a impressao emite; reemissao com motivo) e PLANEJADO x CONSUMIDO com tolerancia e motivo de desvio + relatorio/CSV; cadastro: editor da Estrutura (destino, material da barra, variantes do Nucleo), revisao em massa, Parametros da producao, permissao 'consumo'. Boot: pcp_produtos.variantes_nucleo, pcp_pedido_info.ordem_partes/sequencia_corte, pcp_producao_emissoes, pcp_motivos_desvio, pcp_consumo_real, pcp_config.producao_cfg e, uma vez, a altura do tecido sheer nas Estruturas (2 x altura + folga). /healthz passa a dizer a versao. npm test 97. Nao muda preco" "fabrica-server"

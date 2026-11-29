@@ -260,7 +260,8 @@
     const origem = { impressao: 'emitido na 1ª impressão', apontamento: 'emitido no 1º apontamento do consumo', implantacao: 'emitido na implantação (igual ao papel que já estava na bancada)', emissao: 'emitido pelo PCP' }[e.origem] || '';
     return `<div class="painel"><div class="pn-t">Plano de produção</div>
       <div class="pn-c"><b>PLANO EMITIDO — versão ${e.versao}</b> · ${esc(quando(e.quando))}${e.por ? ` · por ${esc(e.por)}` : ''}${origem ? ` · ${origem}` : ''}${e.motivo ? `<br><span class="sec2">Motivo: ${esc(e.motivo)}</span>` : ''}
-        <div class="sec2">Os documentos e o planejado × consumido usam este plano, parado. Mudou o pedido, o cadastro ou a ordem das partes? Confira com o plano de agora e reemita.</div></div>
+        <div class="sec2">Os documentos e o planejado × consumido usam este plano, parado. Mudou o pedido, o cadastro ou a ordem das partes? Confira com o plano de agora e reemita.</div>
+        ${e.origem === 'implantacao' ? `<div class="nota no-print"><b>Este pedido já tinha documento de produção impresso quando o lote de produção entrou no ar.</b> Por isso o plano em vigor é o do papel: cortes pelo plano do Núcleo, o pedido inteiro, sem rodadas por parte. Para passar o pedido às regras novas (cortes pela Estrutura do PCP, rodadas por parte, separação de materiais), clique em <b>Conferir com o plano de agora</b> e reemita — e recolha os papéis antigos da bancada.</div>` : ''}</div>
       <div class="pn-a no-print">${botao('ver-agora', 'Conferir com o plano de agora')}</div></div>`;
   }
 

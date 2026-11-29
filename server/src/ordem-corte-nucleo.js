@@ -21,7 +21,7 @@ export async function calcularPlanoNucleo(pedido, overrides = {}) {
   if (!codigo) throw new HttpError(422, 'Informe o pedido');
 
   const { rows: itens } = await q(
-    `SELECT i.id, i.produto, i.colecao, i.acionamento, i.ambiente, i.grupo_pedido, i.atributos,
+    `SELECT i.id, i.produto, i.colecao, i.acionamento, i.ambiente, i.grupo_pedido, i.atributos, i.spec_nucleo,
             i.produto_sku, p.produto_sku AS estrutura_sku
      FROM pcp_itens i LEFT JOIN pcp_produtos p ON p.id = i.produto_id
      WHERE i.pedido = $1 ORDER BY i.id`, [codigo]);
@@ -57,6 +57,12 @@ export async function calcularPlanoNucleo(pedido, overrides = {}) {
     // v10/08 — dois kits do box: "somente box"/"sem guias"/"só box" no
     // acabamento = SOMENTE BOX → o Núcleo tira as linhas de guia do plano.
     if (p.box && /somente\s*box|sem\s*guia|s[oó]\s*box/.test(acab)) p.box_guias = false;
+    // 29/11/2026 — TRILHO PLUS da peça (a barra estabilizadora): a venda põe ou tira (`nucleoTrilhoPlus` da
+    // especificação) e o Núcleo v14.103 escolhe a variante de corte por isso — a Soft lisa sem a barra sai
+    // pela variante "sem Trilho Plus". Sem a escolha da venda, vale a receita do produto (o Núcleo decide).
+    const spec = (item.spec_nucleo && typeof item.spec_nucleo === 'object') ? item.spec_nucleo : {};
+    if (spec.nucleoTrilhoPlus === true || spec.nucleoTrilhoPlus === false) p.trilho_plus = spec.nucleoTrilhoPlus;
+    else if (/trilho\s*plus/.test(acab) && !/sem\s*trilho/.test(acab)) p.trilho_plus = true; // item antigo: só o texto do acabamento
     // override por peça: o texto da variante (o operador trocou na tela do Plano de corte) ou, 29/11/2026,
     // { variante, produto_sku, modo } — a peça COMO A VENDA COTOU (a lista de materiais resolveu assim: tubo
     // equiparado, box que não coube…), para o plano por peça não resolver outra estrutura por conta própria

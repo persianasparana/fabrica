@@ -35,10 +35,24 @@
  *     está ligada no painel. Saída: 0 = pronto · 3 = Núcleo anterior à v14.101 · 5 = não
  *     deu para sondar.
  *
+ *   node bin/conferir-lista-materiais.js --sonda-sem-trilho-plus
+ *     Sonda o Núcleo de Produtos v14.103 (29/11/2026 — no plano de corte, a peça de rolô SEM
+ *     a barra estabilizadora não corta "Trilho Plus": a Soft lisa sai pela variante
+ *     `soft_lisa_semplus`, a que acha a Estrutura "Sem Plus" do PCP): lê a versão do
+ *     produtos-api e, se achar uma coleção da Soft, pede o plano de uma peça e diz se a regra
+ *     está ligada no painel. Saída: 0 = pronto · 3 = Núcleo anterior à v14.103 · 5 = não deu
+ *     para sondar.
+ *
  *   node bin/conferir-lista-materiais.js --producao [--pedido PED-AAAA/NNNN]
  *     Resumo dos documentos da PRODUÇÃO POR ETAPAS de um pedido (padrão: o pedido aberto
  *     com mais peças): se é por partes, o tecido por largura de rolo (metros e rolos), as
  *     barras por perfil e o andamento das partes. Só leitura.
+ *
+ *   node bin/conferir-lista-materiais.js --lote [--pedido PED-AAAA/NNNN]
+ *     Resumo do LOTE DE PRODUÇÃO (29/11/2026) de um pedido (padrão: o pedido aberto com mais
+ *     peças) e do cadastro que ele usa: de onde vêm os cortes (Estrutura do PCP × Núcleo), a
+ *     conferência dos cortes com o Núcleo, a sequência do corte e as rodadas, a separação
+ *     produção × instalação, o plano emitido e os setores de corte. Só leitura.
  *
  *   node bin/conferir-lista-materiais.js [--pedido PED-AAAA/NNNN]
  *     Resumo da lista de um pedido (padrão: o pedido aberto mais recente com a
@@ -178,6 +192,46 @@ async function sondarCorteSheer() {
   return { rc: 0, msg: `Núcleo OK (v${versao}): ${estado}` };
 }
 
+// 29/11/2026 — a versão do produtos-api (o /api/health fica ao lado do /api/v1)
+async function versaoDoNucleo() {
+  const base = (process.env.PRODUTOS_API_BASE || 'http://127.0.0.1:3070/api/v1').replace(/\/+$/, '');
+  try {
+    const r = await fetch(`${base.replace(/\/v\d+$/, '')}/health`, { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return { base, erro: `Núcleo: /health respondeu HTTP ${r.status}` };
+    const versao = String(((await r.json()) || {}).versao || '');
+    const m = /^(\d+)\.(\d+)/.exec(versao);
+    if (!m) return { base, erro: `Núcleo: /health sem versão legível ("${versao}")` };
+    return { base, versao, maior: Number(m[1]), menor: Number(m[2]) };
+  } catch (e) { return { base, erro: `Núcleo inacessível em ${base} (${e.message})` }; }
+}
+
+async function sondarSemTrilhoPlus() {
+  if (!planoCorteHabilitado()) return { rc: 5, msg: 'Núcleo: PRODUTOS_SERVICE_KEY ausente em server/.env — o plano de corte pelo Núcleo está desligado; nada a sondar' };
+  const v = await versaoDoNucleo();
+  if (v.erro) return { rc: 5, msg: v.erro };
+  // comparação NUMÉRICA (14.103 vem depois de 14.99; como texto viria antes)
+  const temARegra = v.maior > 14 || (v.maior === 14 && v.menor >= 103);
+  if (!temARegra) return { rc: 3, msg: `Núcleo ANTERIOR à v14.103: está na ${v.versao} — a Soft lisa SEM trilho plus ainda sai pela variante "com Trilho Plus" (a peça acharia a Estrutura errada no PCP). Aplique no produtos: bash deploy/aplicar-v14-103-corte-sem-trilho-plus.sh` };
+  // a regra está ligada? (melhor esforço: precisa de uma coleção da Soft no catálogo)
+  let ligada = null;
+  try {
+    const r = await fetch(`${v.base}/catalogo/colecoes?produto_sku=soft`, { headers: { 'X-Service-Key': process.env.PRODUTOS_SERVICE_KEY || '' }, signal: AbortSignal.timeout(8000) });
+    const colecoes = r.ok ? ((await r.json()).data || []).map((c) => c && c.colecao).filter(Boolean) : [];
+    for (const colecao of colecoes.slice(0, 6)) {
+      const plano = await buscarPlanoCorte([{ ref: 1, produto_sku: 'soft', colecao, largura: 1.2, altura: 1.6, modo: 'manual', bando: false, box: false, trilho_plus: false }]);
+      const p = plano && plano.pecas && plano.pecas[0];
+      if (!p || p.ok === false || !('trilho_plus_efetivo' in p)) continue;
+      if (p.trilho_plus_efetivo !== false) continue;   // nesta coleção a Soft leva a barra (cadastro) — não serve de sonda
+      ligada = p.sem_trilho_plus === true;
+      break;
+    }
+  } catch { /* fica sem saber: a versão já basta */ }
+  const estado = ligada == null ? 'não deu para conferir se a regra está ligada (sem peça da Soft sem trilho plus que corte na sonda)'
+    : ligada ? 'regra LIGADA: a peça de rolô sem a barra estabilizadora não corta "Trilho Plus" (a Soft lisa sai pela variante "sem Trilho Plus")'
+      : 'ATENÇÃO: a regra está DESLIGADA no painel do Núcleo (Regras gerais → Parâmetros → "Plano de corte — peça sem TRILHO PLUS") — a Soft lisa sem trilho plus segue pela variante "com Trilho Plus"; no PCP, escolha a Estrutura "Sem Plus" no item, ou ligue a regra';
+  return { rc: 0, msg: `Núcleo OK (v${v.versao}): ${estado}` };
+}
+
 async function sondarComercial() {
   if (!comercialConfigurado()) return { rc: 5, msg: 'Comercial: COMERCIAL_API_BASE/COMERCIAL_SERVICE_KEY ausentes em server/.env — nada a sondar' };
   const { rows } = await q(`SELECT pedido, comercial_id FROM pcp_pedido_info WHERE comercial_id IS NOT NULL ORDER BY updated_at DESC LIMIT 5`);
@@ -194,9 +248,58 @@ async function sondarComercial() {
   return { rc: 5, msg: `Comercial: não deu para ler um pedido da fila (${ultimoErro || 'pedidos sem peças'})` };
 }
 
+// 29/11/2026 — o LOTE DE PRODUÇÃO de um pedido e o cadastro que ele usa, em resumo (só leitura)
+async function resumoDoLote(pedidoPedido) {
+  const { carregarProducaoCfg } = await import('../src/producao-pedido.js');
+  const { setoresDeCorte } = await import('../src/producao.js');
+  const cfg = await carregarProducaoCfg();
+  const { rows: setores } = await q('SELECT id, nome, ordem, ordem_corte FROM pcp_setores WHERE ativo = TRUE ORDER BY ordem, id');
+  const sc = setoresDeCorte(setores, cfg.setores_de_corte);
+  const { rows: [est] } = await q(`SELECT count(*)::int AS total,
+      count(*) FILTER (WHERE jsonb_typeof(variantes_nucleo) = 'array' AND jsonb_array_length(variantes_nucleo) > 0)::int AS com_variante
+    FROM pcp_produtos WHERE ativo`);
+  const { rows: [mot] } = await q('SELECT count(*) FILTER (WHERE ativo)::int AS ativos FROM pcp_motivos_desvio');
+  const { rows: [emi] } = await q('SELECT count(DISTINCT pedido)::int AS pedidos, count(*)::int AS versoes FROM pcp_producao_emissoes');
+  const { rows: [con] } = await q('SELECT count(*)::int AS linhas, count(DISTINCT pedido)::int AS pedidos FROM pcp_consumo_real');
+  const nomeSeq = (s) => (s === 'pedido' ? 'o pedido inteiro (uma largura de rolo / um perfil por vez)' : 'por rodadas de parte (na ordem de entrega)');
+  console.log('  CADASTRO E PARÂMETROS DA PRODUÇÃO');
+  console.log(`    · cortes pelos: ${cfg.fonte_cortes === 'nucleo' ? 'plano de corte do NÚCLEO (peça a peça)' : 'ESTRUTURA DO PRODUTO do PCP, conferidos com o Núcleo'} · sequência do corte (padrão da fábrica): ${nomeSeq(cfg.sequencia_de_corte)}`);
+  console.log(`    · Estruturas ativas: ${est.total} — ${est.com_variante} ligadas a uma variante do plano de corte do Núcleo`);
+  console.log(`    · setores de CORTE: ${sc.nomes.length ? sc.nomes.join(', ') + (sc.pelo === 'parametro' ? ' (definidos nos Parâmetros)' : sc.pelo === 'cadastro' ? ' (marcados no cadastro de Setores)' : ' (reconhecidos pelo NOME — confirme nos Parâmetros)') : 'NENHUM — sem eles a Montagem não sabe quando o corte de uma parte terminou (Planejado × consumido → Parâmetros)'}`);
+  console.log(`    · tolerância do consumo: tecido ${cfg.consumo.tolerancia_pct.tecido}% · perfis ${cfg.consumo.tolerancia_pct.perfil}% · componentes ${cfg.consumo.tolerancia_pct.componente}% — motivo ${cfg.consumo.exigir_motivo ? 'obrigatório' : 'opcional'} acima dela · ${mot.ativos} motivo(s) de desvio ativos`);
+  console.log(`    · planos emitidos: ${emi.pedidos} pedido(s), ${emi.versoes} versão(ões) · apontamentos de consumo: ${con.linhas} linha(s) em ${con.pedidos} pedido(s)`);
+  let pedido = pedidoPedido;
+  if (!pedido) {
+    const { rows } = await q(`SELECT i.pedido FROM pcp_itens i JOIN pcp_pecas pp ON pp.item_id = i.id
+      WHERE i.conclusao IS NULL AND btrim(COALESCE(i.pedido, '')) <> ''
+      GROUP BY i.pedido ORDER BY count(*) DESC, max(i.id) DESC LIMIT 1`);
+    pedido = rows[0] ? rows[0].pedido : null;
+  }
+  if (!pedido) { console.log('  nenhum pedido aberto na fila — o lote da 1ª liberação já sai pelas regras novas.'); return; }
+  const { producaoDoPedido } = await import('../src/producao-pedido.js');
+  const d = await producaoDoPedido(pedido);
+  const c = d.conferencia || {};
+  const l = c.linhas || {};
+  console.log(`  LOTE DO ${pedido}: ${d.resumo.itens} item(ns), ${d.resumo.pecas} peça(s) — ${d.por_partes.ativo ? `POR PARTES (${d.resumo.partes})` : 'pedido inteiro'} · sequência: ${nomeSeq(d.sequencia)}`);
+  console.log(`    · cortes: ${c.com_estrutura ?? 0} de ${c.pecas ?? d.resumo.pecas} peça(s) pela Estrutura do PCP${(c.sem_estrutura || []).length ? ` — ${(c.sem_estrutura || []).length} grupo(s) SEM Estrutura (saem pelo Núcleo)` : ''} · conferência com o Núcleo: ${l.comparadas ?? 0} medida(s), ${l.iguais ?? 0} iguais, ${l.diferentes ?? 0} diferentes, ${l.so_estrutura ?? 0} só no PCP, ${l.so_nucleo ?? 0} só no Núcleo`);
+  const rd = (d.rodadas || []).filter((r) => (r.tecido || []).length || (r.perfis || []).length || (r.libera || []).length);
+  if (rd.length) console.log(`    · rodadas do corte: ${rd.length} — ${rd.slice(0, 10).map((r, i) => `${i + 1}ª ${r.parte || 'pedido'}`).join(' · ')}${rd.length > 10 ? '…' : ''}`);
+  const sep = d.separacao || {};
+  console.log(`    · separação: ${(sep.producao || []).length} componente(s) de PRODUÇÃO (descem com o lote) · ${(sep.instalacao || []).length} material(is) de INSTALAÇÃO (separados só na entrega)`);
+  const { rows: [ult] } = await q('SELECT versao, origem, created_at FROM pcp_producao_emissoes WHERE pedido = $1 ORDER BY versao DESC LIMIT 1', [pedido]);
+  console.log(`    · plano: ${ult ? `EMITIDO — versão ${ult.versao} (${ult.origem}), em ${new Date(ult.created_at).toLocaleString('pt-BR')}` : 'ainda não emitido (a 1ª impressão de um documento emite a versão 1)'}`);
+  for (const a of (d.avisos || []).slice(0, 6)) console.log(`    · ${a.texto}`);
+}
+
 let rc = 0;
 try {
-  if (args.includes('--sonda-corte-sheer')) {
+  if (args.includes('--sonda-sem-trilho-plus')) {
+    const n = await sondarSemTrilhoPlus();
+    console.log(`  ${n.rc === 0 ? '✓' : n.rc === 5 ? '?' : '✗'} ${n.msg}`);
+    rc = n.rc;
+  } else if (args.includes('--lote')) {
+    await resumoDoLote(arg('--pedido'));
+  } else if (args.includes('--sonda-corte-sheer')) {
     const n = await sondarCorteSheer();
     console.log(`  ${n.rc === 0 ? '✓' : n.rc === 5 ? '?' : '✗'} ${n.msg}`);
     rc = n.rc;
