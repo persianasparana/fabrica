@@ -47,6 +47,9 @@ export const PRODUCAO_CFG_PADRAO = Object.freeze({
   serra_mm: 0,
   // pedido com peças de cores de perfil diferentes: cada cor tem as suas barras
   barras_por_cor: true,
+  // …menos os perfis SEM COR (o tubo de alumínio natural serve a qualquer cor): o perfil cujo nome traz uma
+  // destas palavras não é separado por cor — senão o plano pede barras a mais e o consumido nunca fecha
+  barras_sem_cor_palavras: ['natural'],
   // os SETORES que contam como corte (ids de pcp_setores): a montagem de uma parte só é liberada quando TODAS
   // as peças dela passaram por todos eles. Vazio = automático: os setores marcados "imprime ordem de corte"
   // no cadastro e, se nenhum estiver marcado, os de nome "Corte…"
@@ -77,6 +80,9 @@ export function producaoCfg(bruto) {
   const palavras = Array.isArray(o.instalacao_palavras)
     ? [...new Set(o.instalacao_palavras.map((x) => semAcento(x)).filter(Boolean))].slice(0, 60)
     : [...p.instalacao_palavras];
+  const semCor = Array.isArray(o.barras_sem_cor_palavras)
+    ? [...new Set(o.barras_sem_cor_palavras.map((x) => semAcento(x)).filter(Boolean))].slice(0, 30)
+    : [...p.barras_sem_cor_palavras];
   return {
     fonte_cortes: FONTES_DE_CORTE.includes(o.fonte_cortes) ? o.fonte_cortes : p.fonte_cortes,
     tolerancia_cm: num(o.tolerancia_cm, p.tolerancia_cm, { min: 0, max: 5 }),
@@ -84,6 +90,7 @@ export function producaoCfg(bruto) {
     sequencia_de_corte: ['partes', 'pedido'].includes(o.sequencia_de_corte) ? o.sequencia_de_corte : p.sequencia_de_corte,
     serra_mm: num(o.serra_mm, p.serra_mm, { min: 0, max: 20 }),
     barras_por_cor: o.barras_por_cor === undefined ? p.barras_por_cor : o.barras_por_cor === true,
+    barras_sem_cor_palavras: semCor,
     setores_de_corte: Array.isArray(o.setores_de_corte)
       ? [...new Set(o.setores_de_corte.map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 30)
       : [...p.setores_de_corte],

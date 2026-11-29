@@ -106,6 +106,9 @@ async function pcdParametros() {
         ${campo('pc-serra', 'Perda da serra por corte (mm)', c.serra_mm, '0 = não conta. Com valor, cada corte de perfil ocupa a medida + a serra na barra.')}
         <div class="form-group"><label style="display:flex;gap:8px;align-items:center;text-transform:none"><input type="checkbox" id="pc-cor" ${c.barras_por_cor ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--red)"> Cada cor de perfil tem as suas barras</label>
           <div style="font-size:10px;color:var(--text3);margin-top:2px">Pedido com perfil branco e preto: os cortes não dividem a mesma barra.</div></div>
+        <div class="form-group"><label>Perfis SEM COR (não são separados por cor)</label>
+          <input type="text" id="pc-sem-cor" value="${esc((c.barras_sem_cor_palavras || []).join(', '))}" placeholder="natural">
+          <div style="font-size:10px;color:var(--text3);margin-top:2px">Palavras do nome do perfil, separadas por vírgula. Ex.: “natural” — o “Tubo 32mm Natural” serve à peça branca e à preta, numa fila de barras só.</div></div>
       </div></div>
     <div class="card"><h3 style="font-size:13px;margin-bottom:4px">Setores que contam como CORTE</h3>
       <div style="font-size:11px;color:var(--text3);margin-bottom:8px">A montagem de uma parte só fica <b>liberada</b> quando todas as peças dela têm a etapa concluída em <b>todos</b> estes setores (corte do tecido e dos perfis). Sem nenhum marcado vale o automático: ${automatico.length ? `<b>${esc(automatico.join(', '))}</b>` : '<b style="color:var(--amber)">nenhum setor identificado — marque abaixo</b>'}.</div>
@@ -134,6 +137,7 @@ async function pcdSalvarParametros() {
       sequencia_de_corte: document.getElementById('pc-sequencia').value,
       tolerancia_cm: n('pc-tol-cm'), serra_mm: n('pc-serra'),
       barras_por_cor: document.getElementById('pc-cor').checked,
+      barras_sem_cor_palavras: document.getElementById('pc-sem-cor').value.split(',').map((x) => x.trim()).filter(Boolean),
       setores_de_corte: [...document.querySelectorAll('.pc-setor:checked')].map((x) => Number(x.value)),
       instalacao_palavras: document.getElementById('pc-palavras').value.split(',').map((x) => x.trim()).filter(Boolean),
       consumo: {

@@ -160,6 +160,8 @@ test('validarApontamento: vírgula decimal, barra inteira, linha fora do plano e
   assert.deepEqual(validarApontamento({ consumido: 33, motivo_id: '2' }, rolo), { consumido: 33, sobra: null, motivo_id: 2, obs: null });
   assert.throws(() => validarApontamento({ consumido: 33 }, rolo), /ACIMA do planejado.*escolha o MOTIVO/);
   assert.throws(() => validarApontamento({ consumido: '' }, rolo), /Informe o consumido/);
+  assert.throws(() => validarApontamento({ consumido: '   ', motivo_id: 1 }, rolo), /Informe o consumido/, 'só espaços = não informado (não vira zero)');
+  assert.throws(() => validarApontamento({ consumido: '1.234,5' }, rolo), /Consumido inválido/, 'separador de milhar não é adivinhado');
   assert.throws(() => validarApontamento({ consumido: 'abc' }, rolo), /inválido/);
   assert.throws(() => validarApontamento({ consumido: -1 }, rolo), /inválido/);
   assert.throws(() => validarApontamento({ consumido: 30, sobra: -2 }, rolo), /Sobra inválida/);

@@ -667,10 +667,13 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   // (só quando DUAS cores ou mais estão informadas; peça sem a cor no item, sozinha, não separa nada)
   const cores = new Set(todas.filter((p) => p.cortes.some((c) => c.cm != null)).map((p) => chaveMaterial(p.cor_perfil)).filter(Boolean));
   const porCor = conf.barras_por_cor !== false && cores.size > 1;
+  // perfil SEM COR (tubo de alumínio natural…): serve a qualquer cor, fica numa fila de barras só
+  const palavrasSemCor = Array.isArray(conf.barras_sem_cor_palavras) ? conf.barras_sem_cor_palavras : [];
+  const semCor = (material) => { const n = chaveMaterial(material); return palavrasSemCor.some((w) => w && n.includes(w)); };
   for (const p of todas) {
     for (const c of p.cortes) {
       const material = txt(c.perfil) || nomeEVezes(c.comp).nome;
-      const nome = porCor && c.cm != null ? `${material} — ${txt(p.cor_perfil) || 'sem cor informada'}` : material;
+      const nome = porCor && c.cm != null && !semCor(material) ? `${material} — ${txt(p.cor_perfil) || 'sem cor informada'}` : material;
       if (c.cm == null) {
         if (!porFormula.has(nome)) porFormula.set(nome, { perfil: nome, formula: c.formula, pecas: 0 });
         porFormula.get(nome).pecas += 1;

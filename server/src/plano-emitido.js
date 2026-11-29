@@ -229,8 +229,10 @@ export function linhasPlanejadas(doc) {
 
 // ── O APONTAMENTO ──────────────────────────────────────────────────────────────────────────────
 const numero = (v) => {
-  if (v === '' || v == null) return null;
-  const n = Number(String(v).replace(/\s/g, '').replace(',', '.'));
+  if (v == null) return null;
+  const t = String(v).replace(/\s/g, '');
+  if (t === '') return null;   // vazio ou só espaços = não informado (não é zero)
+  const n = Number(t.replace(',', '.'));
   return Number.isFinite(n) ? n : NaN;
 };
 

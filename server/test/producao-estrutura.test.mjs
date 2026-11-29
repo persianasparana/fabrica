@@ -290,6 +290,15 @@ test('BARRAS: cores de perfil diferentes não dividem barra; a perda da serra é
   ]);
   const junto = montarProducao({ ...pedido(def), cfg: producaoCfg({ barras_por_cor: false }) });
   assert.equal(junto.perfis.find((x) => x.perfil === 'Bandô Vision').cortes, 3);
+  // perfil SEM COR (o nome traz uma das palavras do parâmetro — padrão "natural"): uma fila de barras só, com os
+  // cortes das três peças; tirando a palavra, ele também se separa por cor
+  const naturais = d.perfis.filter((x) => /natural/i.test(x.perfil));
+  assert.ok(naturais.length >= 1, 'a estrutura de teste tem um perfil "Natural"');
+  for (const x of naturais) { assert.ok(!/ — /.test(x.perfil), `"${x.perfil}" não leva a cor no nome`); assert.equal(x.cortes % 3, 0, 'os cortes das três peças ficam juntos'); assert.equal(x.cor, null); }
+  const tudoPorCor = montarProducao({ ...pedido(def), cfg: producaoCfg({ barras_sem_cor_palavras: [] }) });
+  assert.ok(tudoPorCor.perfis.filter((x) => /natural/i.test(x.perfil)).every((x) => / — /.test(x.perfil)), 'lista vazia: todo perfil se separa por cor');
+  assert.deepEqual(producaoCfg({ barras_sem_cor_palavras: [' Natural ', 'TUBO', 'tubo', ''] }).barras_sem_cor_palavras, ['natural', 'tubo']);
+  assert.deepEqual(producaoCfg({}).barras_sem_cor_palavras, ['natural']);
   // uma cor só (ou só uma informada): nada muda no nome do perfil
   assert.ok(montarProducao(pedido(def.slice(0, 1))).perfis.some((x) => x.perfil === 'Bandô Vision'));
   assert.ok(montarProducao(pedido([def[0], def[2]])).perfis.some((x) => x.perfil === 'Bandô Vision'));
