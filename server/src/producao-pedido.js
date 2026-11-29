@@ -51,6 +51,9 @@ export async function carregarProducaoCfg() {
   return producaoCfg(rows[0] ? rows[0].valor : null);
 }
 
+/** as sequências de corte que um pedido pode ter (a da fábrica é `producao_cfg.sequencia_de_corte`) */
+export const SEQUENCIAS = ['partes', 'pedido'];
+
 /** os documentos da produção por etapas — cada um é impresso (e registrado) em separado */
 export const DOCS_DE_PRODUCAO = ['partes', 'separacao', 'tecido', 'perfis', 'montagem', 'entrega', 'consumo', 'compra'];
 /** os documentos que saem POR PARTE (a impressão de uma parte só fica registrada com a parte) */
@@ -124,12 +127,16 @@ export async function producaoDoPedido(pedido, { compativel = false } = {}) {
   const { itens, pecas, setores } = await filaDoPedido(codigo);
   if (!itens.length) throw new HttpError(404, 'Pedido não encontrado na fila do PCP');
   const { rows: info } = await q(
-    `SELECT cliente, vendedor, modalidade, observacoes, prazo_dias, to_char(aprovado_fin, 'YYYY-MM-DD') AS aprovado_fin, por_partes, ordem_partes
+    `SELECT cliente, vendedor, modalidade, observacoes, prazo_dias, to_char(aprovado_fin, 'YYYY-MM-DD') AS aprovado_fin, por_partes, ordem_partes, sequencia_corte
      FROM pcp_pedido_info WHERE pedido = $1`, [codigo]);
   const [estruturas, cfgGravada, impressoes] = await Promise.all([
     estruturasDoPcp(), carregarProducaoCfg(), impressoesDoPedido(codigo).catch(() => ({})),
   ]);
-  const cfg = compativel ? { ...cfgGravada, fonte_cortes: 'nucleo', sequencia_de_corte: 'pedido' } : cfgGravada;
+  // a sequência do corte: a escolhida para ESTE pedido vence o padrão da fábrica
+  const doPedido = info[0] && SEQUENCIAS.includes(info[0].sequencia_corte) ? info[0].sequencia_corte : null;
+  const cfg = compativel
+    ? { ...cfgGravada, fonte_cortes: 'nucleo', sequencia_de_corte: 'pedido' }
+    : (doPedido ? { ...cfgGravada, sequencia_de_corte: doPedido } : cfgGravada);
   // 1º a lista de materiais (a peça como a venda cotou — é ela que diz a variante de corte); 2º o plano de
   // corte por peça, pedido com essa variante. Cada um falha sozinho.
   const lista = await listaMateriaisDosPedidos([codigo]).catch((e) => ({ habilitado: false, motivo: e.message, data: null, avisos: [] }));
@@ -149,8 +156,23 @@ export async function producaoDoPedido(pedido, { compativel = false } = {}) {
     info: info[0] || null,
     data_cliente: itens.map((i) => i.data_cliente).filter(Boolean).sort()[0] || null,
     setores: setores.map((s) => ({ id: Number(s.id), nome: s.nome, ordem_corte: s.ordem_corte === true })),
+    // a escolha da sequência do corte: a deste pedido (null = segue a fábrica) e a da fábrica
+    sequencia_escolha: { do_pedido: doPedido, da_fabrica: cfgGravada.sequencia_de_corte },
     impressoes,
   };
+}
+
+/** A SEQUÊNCIA DO CORTE deste pedido: 'partes' (rodadas por parte), 'pedido' (inteiro) ou null = padrão da fábrica. */
+export async function definirSequenciaDoCorte(pedido, valor) {
+  const codigo = String(pedido || '').trim();
+  if (!codigo) throw new HttpError(422, 'Informe o pedido');
+  if (!(valor === null || SEQUENCIAS.includes(valor))) throw new HttpError(422, 'sequencia deve ser "partes", "pedido" ou null (padrão da fábrica)');
+  const { rows: existe } = await q('SELECT 1 FROM pcp_itens WHERE pedido = $1 LIMIT 1', [codigo]);
+  if (!existe.length) throw new HttpError(404, 'Pedido não encontrado na fila do PCP');
+  await q(
+    `INSERT INTO pcp_pedido_info (pedido, sequencia_corte, updated_at) VALUES ($1, $2, now())
+     ON CONFLICT (pedido) DO UPDATE SET sequencia_corte = EXCLUDED.sequencia_corte, updated_at = now()`, [codigo, valor]);
+  return { pedido: codigo, sequencia: valor };
 }
 
 /** O PCP diz se o pedido é por partes: true / false, ou null para voltar ao automático. */

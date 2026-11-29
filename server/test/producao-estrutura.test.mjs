@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { montarProducao, planoComoAVenda, separacaoDasPecas, andamentoDasPecas, prioridadeDasPartes, encaixarBarras } from '../src/producao.js';
+import { montarProducao, planoComoAVenda, separacaoDasPecas, andamentoDasPecas, setoresDeCorte, prioridadeDasPartes, encaixarBarras, detalhesDaPeca } from '../src/producao.js';
 import { producaoCfg, PRODUCAO_CFG_PADRAO } from '../src/estrutura-peca.js';
 import { DE_PARA_VARIANTE, SHEER_ALTURA_DOBRO } from '../src/db.js';
 
@@ -249,9 +249,33 @@ test('ANDAMENTO: a parte só pode ser montada com TODAS as peças dela cortadas 
   assert.deepEqual([a('PARTE 1').cortadas, a('PARTE 1').pode_montar], [1, false]);
   assert.deepEqual([a('PARTE 2').cortadas, a('PARTE 2').pode_montar], [2, true]);
   assert.deepEqual([a('PARTE 3').cortadas, a('PARTE 3').pode_montar], [0, false]);
-  // sem setor marcado como de corte não dá para saber
-  assert.deepEqual(andamentoDasPecas([{ etapas: [] }], [{ id: 1, nome: 'Corte' }]).pode_montar, null);
   assert.equal(andamentoDasPecas([], SETORES).pode_montar, false);
+});
+
+test('SETORES DE CORTE: o parâmetro manda; senão os marcados no cadastro; senão os de nome "Corte…"; sem nenhum, não se sabe', () => {
+  const T = '2026-11-29T10:00:00Z';
+  const fabrica = [{ id: 1, nome: 'Corte Tecido' }, { id: 2, nome: 'Serra dos perfis' }, { id: 3, nome: 'Montagem', ordem_corte: true }, { id: 4, nome: 'Embalagem' }];
+  // 1º o parâmetro: tecido E perfis (a peça só conta cortada quando passou pelos DOIS)
+  assert.deepEqual(setoresDeCorte(fabrica, [1, 2]), { ids: [1, 2], nomes: ['Corte Tecido', 'Serra dos perfis'], pelo: 'parametro' });
+  const soTecido = [{ etapas: [{ setor_id: 1, inicio: T, fim: T }] }];
+  const osDois = [{ etapas: [{ setor_id: 1, inicio: T, fim: T }, { setor_id: 2, inicio: T, fim: T }] }];
+  assert.equal(andamentoDasPecas(soTecido, fabrica, { setoresCorte: [1, 2] }).pode_montar, false);
+  assert.equal(andamentoDasPecas(osDois, fabrica, { setoresCorte: [1, 2] }).pode_montar, true);
+  assert.deepEqual(andamentoDasPecas(osDois, fabrica, { setoresCorte: [1, 2] }).corte, { setores: ['Corte Tecido', 'Serra dos perfis'], pelo: 'parametro' });
+  // setor do parâmetro que não existe mais é ignorado; sem nenhum válido cai no automático
+  assert.equal(setoresDeCorte(fabrica, [99]).pelo, 'cadastro');
+  // 2º o cadastro (a regra da Necessidade): os marcados "imprime ordem de corte"
+  assert.deepEqual(setoresDeCorte(fabrica).ids, [3]);
+  // 3º o nome — "Recorte" não é corte; "Corte" e "Mesa de corte" são
+  const semMarca = [{ id: 1, nome: 'Mesa de Corte' }, { id: 2, nome: 'Recorte' }, { id: 3, nome: 'CORTE PERFIL' }, { id: 4, nome: 'Montagem' }];
+  assert.deepEqual(setoresDeCorte(semMarca), { ids: [1, 3], nomes: ['Mesa de Corte', 'CORTE PERFIL'], pelo: 'nome' });
+  assert.equal(andamentoDasPecas([{ etapas: [] }], [{ id: 1, nome: 'Corte' }]).pode_montar, false);
+  // sem setor de corte nenhum não dá para saber
+  const nada = andamentoDasPecas([{ etapas: [] }], [{ id: 1, nome: 'Montagem' }]);
+  assert.deepEqual([nada.cortadas, nada.pode_montar, nada.corte.pelo], [null, null, null]);
+  // o parâmetro é lido da configuração gravada (lixo não entra)
+  assert.deepEqual(producaoCfg({ setores_de_corte: [2, '3', 'x', -1, 2] }).setores_de_corte, [2, 3]);
+  assert.deepEqual(producaoCfg({}).setores_de_corte, []);
 });
 
 test('BARRAS: cores de perfil diferentes não dividem barra; a perda da serra é parâmetro', () => {
@@ -307,4 +331,24 @@ test('troca de tela e Núcleo fora: sem perfis nem materiais na troca; sem o pla
   assert.deepEqual(semPlano.fontes, { plano: false, lista: true, estruturas: 5 });
   assert.equal(semPlano.conferencia.conferidas, 0);
   assert.deepEqual(JSON.parse(JSON.stringify(PRODUCAO_CFG_PADRAO)).sequencia_de_corte, 'partes');
+});
+
+test('DETALHES da peça para a montagem: os atributos da venda e as medidas extras, sem o acabamento e sem lixo', () => {
+  assert.deepEqual(detalhesDaPeca(
+    { acabamento: 'Com bandô', acionamento_lado: 'Direito', janela: 'J1', vazio: '', objeto: { a: 1 }, altura_menor: 1.2, lista: ['a', '', 'b'] },
+    { comando: 120, furos: 4, modelo: 'X', nulo: null },
+  ), [
+    { rotulo: 'Lado do comando', texto: 'Direito' }, { rotulo: 'Janela', texto: 'J1' }, { rotulo: 'Altura menor', texto: '1.2' }, { rotulo: 'Lista', texto: 'a, b' },
+    { rotulo: 'Comando', texto: '120,0 cm' }, { rotulo: 'Furos', texto: '4' }, { rotulo: 'Modelo', texto: 'X' },
+  ]);
+  assert.deepEqual(detalhesDaPeca(null, null), []);
+  assert.deepEqual(detalhesDaPeca('texto', [1, 2]), []);
+  // a peça do documento leva os detalhes (a montagem imprime)
+  const def = DEF.map((p) => ({ ...p }));
+  const ped = pedido(def);
+  ped.itens[0].atributos = { ...(ped.itens[0].atributos || {}), acionamento_lado: 'Esquerdo' };
+  ped.pecas[0].medidas = { comando: 150 };
+  const d = montarProducao(ped);
+  const p0 = d.pecas.find((p) => p.id === ped.pecas[0].id);
+  assert.deepEqual(p0.detalhes, [{ rotulo: 'Lado do comando', texto: 'Esquerdo' }, { rotulo: 'Comando', texto: '150,0 cm' }]);
 });

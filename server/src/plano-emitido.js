@@ -60,9 +60,9 @@ export function assinaturaDaFila(itens, pecas) {
  * O retrato com o ANDAMENTO de agora: as peças embaladas/guardadas e as etapas vêm da fila (isso não é
  * plano — muda a cada bipagem); todo o resto é o que foi emitido.
  * @param retrato  o plano emitido
- * @param fila     { pecas: [{ id, conclusao, gaveta_id, etapas: [{ setor_id, inicio, fim }] }], setores: [{ id, nome }] }
+ * @param fila     { pecas: [{ id, conclusao, gaveta_id, etapas: [{ setor_id, inicio, fim }] }], setores: [{ id, nome }], cfg }
  */
-export function aplicarAndamento(retrato, { pecas = [], setores = [] } = {}) {
+export function aplicarAndamento(retrato, { pecas = [], setores = [], cfg = null } = {}) {
   const doc = JSON.parse(JSON.stringify(retrato || {}));
   const viva = new Map((pecas || []).map((p) => [Number(p.id), p]));
   for (const p of doc.pecas || []) {
@@ -79,7 +79,7 @@ export function aplicarAndamento(retrato, { pecas = [], setores = [] } = {}) {
       const v = viva.get(Number(p.id));
       return { embalada: p.embalada, guardada: p.guardada, etapas: v && Array.isArray(v.etapas) ? v.etapas : [] };
     });
-    parte.andamento = andamentoDasPecas(daParte, setores);
+    parte.andamento = andamentoDasPecas(daParte, setores, { setoresCorte: cfg ? cfg.setores_de_corte : null });
   }
   if (doc.resumo) {
     doc.resumo.embaladas = (doc.pecas || []).filter((p) => p.embalada).length;
@@ -95,7 +95,7 @@ export function aplicarAndamento(retrato, { pecas = [], setores = [] } = {}) {
 // por "Rolete da Base Duo" não muda o que a serra corta (a troca de nome aparece na lista dos perfis)
 const cortesDe = (p) => JSON.stringify([
   (p.cortes || []).filter((c) => c.cm != null).map((c) => [c.cm, c.qtd || 1]).sort((a, b) => a[0] - b[0] || a[1] - b[1]),
-  (p.medidas || []).filter((m) => m.valor != null && m.origem !== 'nucleo').map((m) => [m.valor, m.qtd || 1]).sort((a, b) => a[0] - b[0] || a[1] - b[1]),
+  (p.medidas || []).filter((m) => m.medida != null && m.origem !== 'nucleo').map((m) => [m.medida, m.qtd || 1]).sort((a, b) => a[0] - b[0] || a[1] - b[1]),
 ]);
 const tecidoDe = (p) => JSON.stringify([p.tecido && p.tecido.corte_largura_cm, p.tecido && p.tecido.corte_altura_cm]);
 const lugarDe = (p) => JSON.stringify([p.tecido && p.tecido.rolo_m, p.tecido && p.tecido.rolo_n, p.tecido && p.tecido.faixa_n, !!(p.tecido && p.tecido.deitada)]);
@@ -123,6 +123,12 @@ export function diferencasDoPlano(emitido, agora) {
   if (comCorte.length) itens.push(`${comCorte.length} peça(s) com corte de perfil diferente: ${lista(comCorte, B)}.`);
   if (comTecido.length) itens.push(`${comTecido.length} peça(s) com corte de tecido diferente: ${lista(comTecido, B)}.`);
   if (deLugar.length) itens.push(`${deLugar.length} peça(s) mudaram de rolo ou de faixa no plano do tecido.`);
+  // a sequência do corte e a ordem de prioridade das partes (mudam a numeração dos rolos e das barras)
+  const seq = (d) => ((d && d.sequencia) === 'partes' ? 'por rodadas de parte' : 'o pedido inteiro');
+  if (emitido && agora && (emitido.sequencia || 'pedido') !== (agora.sequencia || 'pedido')) itens.push(`A sequência do corte mudou: ${seq(emitido)} → ${seq(agora)}.`);
+  const ordem = (d) => ((d && d.partes) || []).map((x) => x.parte);
+  const OA = ordem(emitido); const OB = ordem(agora);
+  if (OA.length > 1 && OA.length === OB.length && OA.every((x) => OB.includes(x)) && OA.join('|') !== OB.join('|')) itens.push(`A ordem de prioridade das partes mudou: ${OA.join(' › ')} → ${OB.join(' › ')}.`);
   // tecido por largura
   const larguras = (d) => new Map(((d && d.tecido) || []).flatMap((t) => (t.larguras || []).map((l) => [`${t.colecao || ''} · ${t.cor || ''} · ${nBR(l.largura_rolo)} m`, l])));
   const LA = larguras(emitido); const LB = larguras(agora);

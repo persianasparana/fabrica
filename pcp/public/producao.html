@@ -4,13 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>Produção por etapas — PCP Persianas Paraná</title>
+<title>Lote de produção — PCP Persianas Paraná</title>
 <link rel="icon" type="image/png" href="assets/brand/logos/favicon.png">
 <link rel="stylesheet" href="assets/fonts/manrope.css">
 <style>
 /* ============================================================================
-   PRODUÇÃO POR ETAPAS — documentos de chão de fábrica (27/11/2026)
-   Padrão dos documentos (vale para os cinco):
+   O LOTE DE PRODUÇÃO — documentos de chão de fábrica (27/11/2026; revisto em 29/11/2026)
+   Padrão dos documentos (vale para todos):
    · bloco de identificação no topo, com os campos da ISO 7200 (dono, tipo e título do documento,
      número de identificação, data de emissão, emitente, via/revisão; a folha x/y sai no rodapé);
    · identificação e controle de emissão/reimpressão (ISO 9001, 7.5 — informação documentada);
@@ -61,7 +61,7 @@ body { font-family: 'Manrope', 'Helvetica Neue', Arial, sans-serif; font-size: 1
 .tb-pedido .qt { display: block; font-size: 11px; font-weight: 700; margin-top: 2px; white-space: nowrap; }
 .tb-qr { padding: 6px; display: flex; align-items: center; justify-content: center; }
 .tb-qr svg { width: 76px; height: 76px; display: block; }
-.tb-campos { grid-column: 1 / -1; display: grid; grid-template-columns: 1.6fr 1.05fr 1fr 1.25fr .9fr; border-top: 1.5px solid var(--preto); border-right: none !important; }
+.tb-campos { grid-column: 1 / -1; display: grid; grid-template-columns: 1.5fr 1fr 1fr 1.05fr 1.25fr .85fr; border-top: 1.5px solid var(--preto); border-right: none !important; }
 .tb-campos > div { padding: 4px 10px 5px; border-right: 1px solid var(--linha); min-width: 0; }
 .tb-campos > div:last-child { border-right: none; }
 .tb-campos dd { font-size: 11.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -188,6 +188,59 @@ tr.grupo, tr.item { break-after: avoid; }
 .sit.andando { border-color: #D9A21B; background: var(--atencao-bg); color: #7A4A00; }
 .docs td.st { font-size: 11.5px; }
 
+/* ── o LOTE: rodadas do corte, pré-requisito da montagem, campos do REAL (29/11/2026) ───────── */
+.sec .g small { font-size: 11px; font-weight: 600; color: #E8E3D0; }
+.sec.rd { border-left: 9px solid var(--dourado); padding-left: 10px; margin-top: 20px; }
+/* subtítulo dentro da rodada: a largura do rolo / o perfil */
+.sub { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 14px; background: var(--cinza); border: 1.2px solid var(--preto); padding: 5px 10px; margin: 10px 0 0; break-after: avoid; break-inside: avoid; }
+.sub .g { font-size: 13.5px; font-weight: 800; }
+.sub .d { font-size: 11.5px; color: var(--texto2); }
+.sub .dir { margin-left: auto; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+.sub + .barras { border-top: none; }
+/* o fim da rodada: o sinal para a montagem */
+.fim-rd { display: flex; align-items: center; gap: 10px; border: 1.6px solid var(--preto); border-left-width: 9px; padding: 6px 10px; margin: 10px 0 4px; font-size: 12px; break-inside: avoid; background: #fff; }
+.fim-rd > div:first-of-type { flex: 1; }
+.fim-rd .quando { display: flex; gap: 12px; white-space: nowrap; }
+/* campo para escrever à mão (o REAL do planejado × consumido) */
+.real { display: inline-flex; align-items: flex-end; gap: 5px; white-space: nowrap; }
+.real .rot { font-size: 8.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--texto3); }
+.real .linha { display: inline-block; height: 15px; border-bottom: 1.2px solid var(--preto); }
+.rolo-real { display: flex; align-items: flex-end; gap: 16px; padding: 5px 10px 6px; border-top: 1px solid var(--linha); background: var(--cinza-claro); font-size: 10.5px; }
+.rolo-real b { font-size: 10px; letter-spacing: .08em; }
+.visto-rd { display: flex; flex-wrap: wrap; gap: 8px 22px; border: 1.2px solid var(--preto); padding: 8px 10px 9px; margin-top: 10px; break-inside: avoid; }
+/* medida que NÃO confere entre a Estrutura do PCP e o Núcleo: caixa tracejada com o outro valor */
+.difere { display: inline-block; border: 1.2px dashed var(--preto); border-radius: 2px; padding: 0 4px; font-size: 9.5px; font-weight: 800; white-space: nowrap; }
+td.n .difere { display: block; margin-top: 1px; }
+/* o pré-requisito da montagem da parte */
+.gate { border: 1.2px solid var(--preto); border-top: none; border-left-width: 9px; padding: 5px 10px 6px; font-size: 12px; break-inside: avoid; break-after: avoid; }
+.gate .agora { margin-top: 3px; font-size: 11px; color: var(--texto2); }
+.gate + table thead tr:first-child th { border-top: none; }
+ul.semponto { list-style: none; margin: 0; }
+ul.semponto li + li { margin-top: 2px; }
+/* painéis de quem planeja (plano emitido) */
+.painel { display: grid; grid-template-columns: 150px 1fr; border: 1.2px solid var(--preto); margin: 10px 0; break-inside: avoid; }
+.painel .pn-t { grid-row: span 2; background: var(--preto); color: #fff; padding: 8px 10px; font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.painel .pn-c { padding: 7px 12px; font-size: 12px; }
+.painel .pn-c ul { margin: 4px 0 4px 18px; }
+.painel .pn-a { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 0 12px 8px; }
+.painel .pn-a:empty { display: none; }
+.mini { font-family: inherit; font-size: 10.5px; font-weight: 700; padding: 2px 7px; border: 1px solid var(--linha); border-radius: 4px; background: #fff; color: var(--preto); cursor: pointer; }
+.mini:disabled, .btn:disabled { opacity: .4; cursor: default; }
+.sel { margin-left: 8px; font-family: inherit; font-size: 12px; padding: 3px 6px; border: 1px solid var(--linha); border-radius: 4px; background: #fff; max-width: 100%; }
+a.btn { text-decoration: none; display: inline-block; }
+th.so-print, td.so-print { display: none; }
+/* ── planejado × consumido: a tabela de apontamento ────────────────────────── */
+.ap input, .ap select { font-family: inherit; font-size: 12px; padding: 3px 5px; border: 1px solid var(--linha); border-radius: 3px; background: #fff; color: var(--preto); max-width: 100%; }
+.ap input[data-campo="consumido"], .ap input[data-campo="sobra"] { text-align: right; font-weight: 700; }
+.ap select { width: 100%; }
+.ap td { vertical-align: top; }
+.ap tr.sujo td:first-child { border-left: 6px solid var(--dourado-escuro); }
+.ap tr.fora td.dv { font-weight: 800; }
+.ap .quem { font-size: 10px; line-height: 1.2; }
+.ap-barra { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: #fff; border: 1.2px solid var(--preto); padding: 7px 10px; margin: 10px 0; }
+.ap-barra > span { margin-right: auto; font-size: 12px; }
+.ap-barra .btn { padding: 6px 14px; }
+
 /* ── visto / conferência ───────────────────────────────────────────────────── */
 .visto { display: grid; grid-template-columns: 1.6fr .8fr 1.6fr .8fr; border: 1.2px solid var(--preto); margin-top: 14px; break-inside: avoid; }
 .visto > div { padding: 4px 10px 22px; border-right: 1px solid var(--linha); font-size: 8.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--texto3); }
@@ -208,6 +261,12 @@ tr.grupo, tr.item { break-after: avoid; }
   .forte { font-size: 11.5px; }
   .etq { font-size: 10.5px; }
   .fim { display: none; }
+  .sub .g { font-size: 12px; }
+  th.so-print, td.so-print { display: table-cell; }
+  /* o apontamento no papel: os campos viram o próprio texto (vazio = espaço para escrever) */
+  .ap input, .ap select { border: none; background: transparent; padding: 0; font-size: 10.5px; -webkit-appearance: none; appearance: none; }
+  .ap tr.sujo td:first-child { border-left-width: 1px; border-left-color: var(--linha); }
+  .painel .pn-t { background: #fff; color: var(--preto); border-right: 1.2px solid var(--preto); }
 }
 </style>
 <!-- o tamanho da página e o rodapé de cada folha (documento · pedido · emissão · folha x/y) são escritos
@@ -220,7 +279,7 @@ tr.grupo, tr.item { break-after: avoid; }
     <button class="btn btn-red" id="btn-imprimir">Imprimir este documento</button>
     <button class="btn" id="btn-fechar">Fechar</button>
     <span id="filtro-parte"></span>
-    <span class="dica">Cada aba é um documento, impresso em separado para o seu setor. A peça tem a mesma etiqueta em todos.</span>
+    <span class="dica">Cada aba é um documento, impresso em separado para o seu setor, na ordem S → 1 → 2 → 3 → 4. A peça tem a mesma etiqueta em todos.</span>
   </div>
   <div class="abas no-print" id="abas"></div>
   <div id="conteudo">
@@ -228,6 +287,6 @@ tr.grupo, tr.item { break-after: avoid; }
   </div>
 </div>
 <script src="assets/vendor/qrcode.js" defer></script>
-<script src="assets/js/producao.js?v=20261127b" defer></script>
+<script src="assets/js/producao.js?v=20261129a" defer></script>
 </body>
 </html>

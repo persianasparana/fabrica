@@ -9,7 +9,7 @@
  */
 import { pool, q } from './db.js';
 import { HttpError } from './util.js';
-import { producaoDoPedido, filaDoPedido, carregarProducaoCfg, impressoesDoPedido } from './producao-pedido.js';
+import { producaoDoPedido, filaDoPedido, carregarProducaoCfg, impressoesDoPedido, SEQUENCIAS } from './producao-pedido.js';
 import {
   retratoDoPlano, assinaturaDaFila, aplicarAndamento, diferencasDoPlano, linhasPlanejadas, compararConsumo,
   validarApontamento, resumoDoPlano, ETAPAS,
@@ -56,16 +56,19 @@ export async function producaoDoPedidoEmitida(pedido, { aoVivo = false } = {}) {
   }
   const { itens, pecas, setores } = await filaDoPedido(codigo);
   if (!itens.length) throw new HttpError(404, 'Pedido não encontrado na fila do PCP');
-  const doc = aplicarAndamento(emitida.plano, { pecas, setores });
+  const cfg = await carregarProducaoCfg();
+  const doc = aplicarAndamento(emitida.plano, { pecas, setores, cfg });
   const fila = assinaturaDaFila(itens, pecas);
   const antes = (emitida.resumo && emitida.resumo.fila) || null;
   const { rows: info } = await q(
-    `SELECT cliente, vendedor, modalidade, observacoes, prazo_dias, to_char(aprovado_fin, 'YYYY-MM-DD') AS aprovado_fin, por_partes, ordem_partes
+    `SELECT cliente, vendedor, modalidade, observacoes, prazo_dias, to_char(aprovado_fin, 'YYYY-MM-DD') AS aprovado_fin, por_partes, ordem_partes, sequencia_corte
      FROM pcp_pedido_info WHERE pedido = $1`, [codigo]);
   return {
     ...doc,
     gerado_em: new Date().toISOString(),
     info: info[0] || doc.info || null,
+    // a escolha de AGORA (o plano emitido guarda a sequência com que saiu, em `sequencia`)
+    sequencia_escolha: { do_pedido: info[0] && SEQUENCIAS.includes(info[0].sequencia_corte) ? info[0].sequencia_corte : null, da_fabrica: cfg.sequencia_de_corte },
     impressoes: await impressoesDoPedido(codigo).catch(() => ({})),
     emissao: cabecalho(emitida, { ao_vivo: false, fila_mudou: !!antes && antes.hash !== fila.hash }),
   };

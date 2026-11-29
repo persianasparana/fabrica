@@ -30,7 +30,7 @@ import { ah, HttpError } from '../util.js';
 import { avancarPedidoSilencioso, ehPedidoComercial } from '../comercial-client.js';
 // P0 do planejamento (06/11/2026): lista de materiais pelo Núcleo + roteiro por linha
 import { listaMateriaisDosPedidos } from '../lista-materiais.js';
-import { registrarImpressaoDoDocumento, definirPorPartes, definirOrdemDasPartes, estruturasDoPcp, carregarProducaoCfg } from '../producao-pedido.js';
+import { registrarImpressaoDoDocumento, definirPorPartes, definirOrdemDasPartes, definirSequenciaDoCorte, estruturasDoPcp, carregarProducaoCfg } from '../producao-pedido.js';
 // 29/11/2026 — plano EMITIDO (o retrato do plano de produção) e planejado × consumido
 import {
   producaoDoPedidoEmitida, emitirPlano, emissaoAtual, emissoesDoPedido, consumoDoPedido, apontarConsumo, desfazerApontamento,
@@ -596,7 +596,7 @@ r.get(
 // lista de compra em rolos/barras/unidades. Só leitura; a regra é `producao.js` (puro).
 r.get(
   '/pedido/producao',
-  requirePerm('fila', 'ver'),
+  requireUmaDe(['fila', 'ver'], ['consumo', 'ver']),
   ah(async (req, res) => {
     const pedido = String(req.query.pedido || '').trim();
     if (!pedido) throw new HttpError(400, 'Parâmetro "pedido" obrigatório');
@@ -730,7 +730,7 @@ r.put('/producao/cfg', requireAdmin, requireCsrf, ah(async (req, res) => {
 r.post(
   '/pedido/producao/impressao',
   requireCsrf,
-  requirePerm('fila', 'ver'),
+  requireUmaDe(['fila', 'ver'], ['consumo', 'ver']),
   ah(async (req, res) => {
     const pedido = String(req.body?.pedido || '').trim();
     if (!pedido) throw new HttpError(400, 'Envie { pedido, doc }');
@@ -776,6 +776,20 @@ r.put(
     if (!pedido) throw new HttpError(400, 'Envie { pedido, ordem_partes: [nomes] | null }');
     const out = await definirOrdemDasPartes(pedido, req.body?.ordem_partes === undefined ? null : req.body.ordem_partes);
     await audit(req.session.user.id, 'pcp', 'producao.ordem_partes', { entityType: 'pcp_pedido', entityId: pedido });
+    res.json({ ok: true, ...out });
+  })
+);
+
+// a SEQUÊNCIA DO CORTE deste pedido: 'partes' (rodadas por parte) | 'pedido' (inteiro) | null = padrão da fábrica
+r.put(
+  '/pedido/producao/sequencia',
+  requireCsrf,
+  requirePerm('fila', 'editar'),
+  ah(async (req, res) => {
+    const pedido = String(req.body?.pedido || '').trim();
+    if (!pedido) throw new HttpError(400, 'Envie { pedido, sequencia: "partes" | "pedido" | null }');
+    const out = await definirSequenciaDoCorte(pedido, req.body?.sequencia === undefined ? null : req.body.sequencia);
+    await audit(req.session.user.id, 'pcp', 'producao.sequencia', { entityType: 'pcp_pedido', entityId: pedido });
     res.json({ ok: true, ...out });
   })
 );

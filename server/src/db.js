@@ -710,6 +710,9 @@ export async function migrate() {
   // a ORDEM DE PRIORIDADE das partes do pedido (a ordem de entrega): o corte segue por rodadas nessa ordem.
   // NULL = a ordem natural dos nomes ("PARTE 1", "PARTE 2"…); a liberação não mexe nela.
   await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS ordem_partes JSONB`);
+  // a SEQUÊNCIA DO CORTE escolhida para este pedido: 'partes' (rodadas por parte) | 'pedido' (inteiro, uma
+  // largura de rolo / um perfil por vez); NULL = o padrão da fábrica (`producao_cfg.sequencia_de_corte`)
+  await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS sequencia_corte VARCHAR(10)`);
   // (d) PLANO EMITIDO — o retrato do plano de produção do pedido (cortes, rolos, barras, materiais) no
   //     momento em que a ordem foi emitida. É contra ELE que se compara o que foi consumido; os documentos
   //     de um pedido emitido imprimem o retrato (não recalculam), e reemitir cria outra versão.

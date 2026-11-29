@@ -193,3 +193,20 @@ test('o quadro planejado × consumido: totais por etapa e unidade só do que foi
   assert.deepEqual(q.orfaos, [{ etapa: 'producao', chave: 'producao|PARTE 9|x|un', descricao: 'PARTE 9 — X', unidade: 'un', planejado: 3, consumido: 3, sobra: null, motivo: null, obs: null, por: null, quando: null }]);
   assert.deepEqual(compararConsumo([], []).totais, { linhas: 0, apontadas: 0, pendentes: 0, fora_da_tolerancia: 0, sem_motivo: 0 });
 });
+
+test('plano emitido × plano de agora: mudar a ORDEM das partes ou a SEQUÊNCIA do corte aparece (a numeração dos rolos muda)', () => {
+  const emitido = retratoDoPlano(doc());
+  assert.equal(emitido.sequencia, 'partes');
+  assert.deepEqual(emitido.partes.map((p) => p.parte), ['PARTE 1', 'PARTE 2']);
+  // a PARTE 2 passa a ser a primeira a ficar pronta
+  const invertido = retratoDoPlano(doc(null, { ordemPartes: ['PARTE 2', 'PARTE 1'] }));
+  const dif = diferencasDoPlano(emitido, invertido);
+  assert.equal(dif.iguais, false);
+  assert.ok(dif.itens.some((t) => t === 'A ordem de prioridade das partes mudou: PARTE 1 › PARTE 2 → PARTE 2 › PARTE 1.'), JSON.stringify(dif.itens));
+  // o pedido inteiro, sem rodadas
+  const inteiro = retratoDoPlano(doc(null, { cfg: producaoCfg({ sequencia_de_corte: 'pedido' }) }));
+  assert.equal(inteiro.sequencia, 'pedido');
+  assert.ok(diferencasDoPlano(emitido, inteiro).itens.some((t) => t === 'A sequência do corte mudou: por rodadas de parte → o pedido inteiro.'));
+  // a mesma ordem e a mesma sequência: nada a dizer
+  assert.equal(diferencasDoPlano(emitido, retratoDoPlano(doc(null, { ordemPartes: ['PARTE 1', 'PARTE 2'] }))).iguais, true);
+});

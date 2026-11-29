@@ -190,13 +190,64 @@ function regraDaLinhaDoNucleo(l) {
 /** Linha de corte do tecido no plano por peça (o Núcleo chama de "Tecido largura" / "Tecido altura"). */
 const linhaTecido = (linhas, qual) => (linhas || []).find((l) => new RegExp(`^tecido\\s+${qual}$`, 'i').test(txt(l.comp)) && l.medida != null) || null;
 
+// o que mais a bancada precisa saber da peça e não é medida de corte: os atributos do formulário da venda
+// (lado do comando, janela, cor dos componentes, afastamento, revestimento do bandô…) e as medidas extras
+const ROTULO_DO_ATRIBUTO = {
+  janela: 'Janela', cor_componentes: 'Cor dos componentes', afastamento: 'Afastamento', revestimento_bando: 'Revestimento do bandô',
+  altura_comando: 'Altura do comando', curvas_trilho: 'Curvas do trilho', cor_trilho: 'Cor do trilho',
+  acionamento_lado: 'Lado do comando', lado: 'Lado do comando', lado_comando: 'Lado do comando',
+};
 /**
- * O ANDAMENTO de um conjunto de peças (uma parte), pela bipagem: por setor, cortadas (todos os setores de
- * CORTE da fábrica concluídos — `setores[].ordem_corte`), embaladas (baixa) e guardadas (gaveta).
+ * Os DETALHES da peça para a montagem: `[{ rotulo, texto }]`. O acabamento já tem campo próprio; valor vazio
+ * ou que não é texto/número não entra. `medidas` = as medidas extras da peça, em cm (comando), furos, modelo.
+ */
+export function detalhesDaPeca(atributos, medidas) {
+  const out = [];
+  const a = (atributos && typeof atributos === 'object' && !Array.isArray(atributos)) ? atributos : {};
+  for (const [k, v] of Object.entries(a)) {
+    if (k === 'acabamento') continue;
+    const texto = Array.isArray(v) ? v.map((x) => txt(x)).filter(Boolean).join(', ') : (v != null && typeof v !== 'object' ? txt(v) : '');
+    if (!texto) continue;
+    out.push({ rotulo: ROTULO_DO_ATRIBUTO[k] || txt(k).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()), texto: texto.slice(0, 160) });
+  }
+  const m = (medidas && typeof medidas === 'object' && !Array.isArray(medidas)) ? medidas : {};
+  for (const [k, v] of Object.entries(m)) {
+    if (v == null || v === '' || typeof v === 'object') continue;
+    const n = Number(v);
+    if (k === 'comando') out.push({ rotulo: 'Comando', texto: Number.isFinite(n) ? `${n.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} cm` : txt(v) });
+    else if (k === 'furos') out.push({ rotulo: 'Furos', texto: txt(v) });
+    else out.push({ rotulo: txt(k).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()), texto: txt(v).slice(0, 80) });
+  }
+  return out;
+}
+
+/**
+ * Os setores que contam como CORTE (do tecido e dos perfis), na ordem de quem manda:
+ *   1º os do parâmetro `setores_de_corte` (o PCP escolheu);
+ *   2º os marcados "imprime ordem de corte" no cadastro de setores (a regra da Necessidade de materiais);
+ *   3º os de nome "Corte…" (fábrica que ainda não marcou nenhum).
+ * @returns { ids: number[], nomes: string[], pelo: 'parametro' | 'cadastro' | 'nome' | null }
+ */
+export function setoresDeCorte(setores, ids = null) {
+  const todos = (setores || []).map((s) => ({ id: Number(s.id), nome: txt(s.nome), marcado: s.ordem_corte === true }));
+  const sai = (lista, pelo) => ({ ids: lista.map((s) => s.id), nomes: lista.map((s) => s.nome), pelo });
+  const pedidos = Array.isArray(ids) ? todos.filter((s) => ids.map(Number).includes(s.id)) : [];
+  if (pedidos.length) return sai(pedidos, 'parametro');
+  const marcados = todos.filter((s) => s.marcado);
+  if (marcados.length) return sai(marcados, 'cadastro');
+  const peloNome = todos.filter((s) => /(^|[^a-z])cort/.test(s.nome.toLowerCase()));
+  if (peloNome.length) return sai(peloNome, 'nome');
+  return sai([], null);
+}
+
+/**
+ * O ANDAMENTO de um conjunto de peças (uma parte), pela bipagem: por setor, cortadas (TODOS os setores de
+ * corte concluídos — `setoresDeCorte`), embaladas (baixa) e guardadas (gaveta).
  * `pode_montar`: a montagem da parte só começa com TODO o tecido e TODOS os perfis dela cortados.
  * @param pecas [{ embalada, guardada, etapas: [{ setor_id, inicio, fim }] }]   @param setores [{ id, nome, ordem_corte? }]
+ * @param opts.setoresCorte  ids do parâmetro `setores_de_corte` (vazio/ausente = automático)
  */
-export function andamentoDasPecas(pecas, setores) {
+export function andamentoDasPecas(pecas, setores, { setoresCorte = null } = {}) {
   const lista = pecas || [];
   const feita = (p, sid, campo) => (p.etapas || []).some((e) => Number(e.setor_id) === sid && e[campo]);
   const porSetor = (setores || []).map((s) => ({
@@ -204,12 +255,14 @@ export function andamentoDasPecas(pecas, setores) {
     iniciadas: lista.filter((p) => feita(p, Number(s.id), 'inicio')).length,
     concluidas: lista.filter((p) => feita(p, Number(s.id), 'fim')).length,
   }));
-  const deCorte = (setores || []).filter((s) => s.ordem_corte === true).map((s) => Number(s.id));
-  const cortadas = deCorte.length ? lista.filter((p) => deCorte.every((sid) => feita(p, sid, 'fim'))).length : null;
+  const corte = setoresDeCorte(setores, setoresCorte);
+  const cortadas = corte.ids.length ? lista.filter((p) => corte.ids.every((sid) => feita(p, sid, 'fim'))).length : null;
   const embaladas = lista.filter((p) => p.embalada).length;
   const guardadas = lista.filter((p) => p.guardada).length;
   return {
     setores: porSetor, cortadas,
+    // quais setores contaram como corte, e por quê (a tela explica; sem nenhum, "cortadas" fica desconhecido)
+    corte: { setores: corte.nomes, pelo: corte.pelo },
     pode_montar: cortadas == null ? null : (lista.length > 0 && cortadas === lista.length),
     embaladas, guardadas,
     pronta: lista.length > 0 && embaladas === lista.length,
@@ -385,7 +438,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
           });
         } else {
           medidas.push({
-            comp: c.nome, valor: c.valor, unidade: c.unidade, qtd: c.qtd, origem: 'estrutura',
+            comp: c.nome, medida: c.valor, unidade: c.unidade, qtd: c.qtd, origem: 'estrutura',
             ...(regra ? { regra } : { formula: c.formula }),
             ...(c.erro ? { erro: c.erro } : {}),
           });
@@ -394,7 +447,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       // o que SÓ o Núcleo tem (linha em texto — "Tamanho dos gomos" —, ou corte que a Estrutura não cadastrou)
       for (const n of pe.so_nucleo) {
         if (ehTecido(n.comp)) continue;
-        medidas.push({ comp: n.comp, valor: n.cm, unidade: 'cm', qtd: 1, origem: 'nucleo', ...(n.formula ? { formula: n.formula } : {}) });
+        medidas.push({ comp: n.comp, medida: n.cm, unidade: 'cm', qtd: 1, origem: 'nucleo', ...(n.formula ? { formula: n.formula } : {}) });
       }
     } else if (!soTecido) {
       for (const l of linhas) {
@@ -450,6 +503,8 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       acionamento: txt(item.acionamento) || null,
       acabamento: txt(atributos.acabamento) || null,
       observacoes: txt(item.observacoes) || null,
+      // o que mais a montagem precisa saber (lado do comando, janela, cor dos componentes, medidas extras…)
+      detalhes: detalhesDaPeca(atributos, pc.medidas),
       so_tecido: soTecido,
       // cortes de PERFIL (cm), cada um com o material (`perfil`), a quantidade e a regra em palavras; o tecido
       // vai à parte. `medidas` = o que não é corte de barra (cordas, lâminas, itens só em texto)
@@ -786,7 +841,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       // o que SEPARAR para montar a parte (PRODUÇÃO) e o que só sai na INSTALAÇÃO — pela Estrutura do PCP
       separacao,
       kits,
-      andamento: andamentoDasPecas(daParte, setores),
+      andamento: andamentoDasPecas(daParte, setores, { setoresCorte: conf.setores_de_corte }),
     };
   });
 
