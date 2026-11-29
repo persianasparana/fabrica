@@ -181,6 +181,9 @@ tbody td { padding: 8px 10px; white-space: nowrap; }
   background: var(--surface); border-radius: 10px; width: 560px; max-width: 95vw;
   max-height: 90vh; overflow-y: auto; box-shadow: 0 8px 32px rgba(0,0,0,.2);
 }
+/* o editor da Estrutura do Produto tem grades largas (cortes e componentes): janela larga */
+#modal.largo { width: 1020px; }
+#ep-cortes-lista input, #ep-cortes-lista select, #ep-comps-lista input, #ep-comps-lista select { min-width: 0; width: 100%; }
 #modal .modal-header {
   background: var(--black); color: #fff; padding: 14px 20px; border-radius: 10px 10px 0 0;
   display: flex; align-items: center; justify-content: space-between;

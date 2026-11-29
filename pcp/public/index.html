@@ -19,6 +19,7 @@
 <script src="assets/js/manual.js" defer></script>
 <script src="assets/js/carga.js" defer></script>
 <script src="assets/js/necessidade.js" defer></script>
+<script src="assets/js/producao-cadastros.js?v=20261129a" defer></script>
 </head>
 <div id="app">
 
@@ -52,6 +53,10 @@
     <a onclick="goTo('necessidade')" data-page="necessidade">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
       <span>Necessidade de materiais</span>
+    </a>
+    <a onclick="goTo('consumo')" data-page="consumo">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" y1="20" x2="6" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="18" y1="20" x2="18" y2="14"/><line x1="3" y1="20" x2="21" y2="20"/></svg>
+      <span>Planejado × consumido</span>
     </a>
     <a onclick="goTo('busca')" data-page="busca">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -268,6 +273,24 @@
       </div>
     </div>
 
+    <!-- PLANEJADO × CONSUMIDO (29/11/2026): relatório do período, parâmetros da produção e motivos de desvio -->
+    <div class="section" id="sec-consumo">
+      <div class="toolbar">
+        <span id="consumo-abas" style="display:flex;gap:6px;flex-wrap:wrap"></span>
+        <div class="spacer"></div>
+        <span id="consumo-filtro" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <label style="font-size:11px;color:var(--text3)">Lançado de <input type="date" id="consumo-de" style="margin-left:4px"></label>
+          <label style="font-size:11px;color:var(--text3)">até <input type="date" id="consumo-ate" style="margin-left:4px"></label>
+          <button class="btn btn-black" onclick="renderConsumoPagina()">Calcular</button>
+          <button class="btn btn-outline" onclick="pcdCsv()">CSV</button>
+        </span>
+      </div>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:12px">
+        O que o plano de cada pedido previa × o que foi gasto de verdade — tecido (rolo a rolo), perfis (em barras), componentes da montagem e material de instalação. O apontamento é feito no pedido: fila → pedido → <b>Lote de produção</b> → <b>Planejado × consumido</b>.
+      </div>
+      <div id="consumo-conteudo"></div>
+    </div>
+
     <!-- PLANEJAMENTO DE CARGA (P2 do planejamento, 06/11/2026) -->
     <div class="section" id="sec-carga">
       <div class="toolbar">
@@ -433,6 +456,7 @@
         Estrutura oficial dos produtos: fórmulas de corte e componentes (BOM). L = largura, A = altura — medidas em centímetros, exceto PH 25/PH 50 (metros). A lista de produtos do novo pedido vem daqui.
       </div>
       <div id="estrutura-lista"></div>
+      <div id="estrutura-materiais" style="margin-top:16px"></div>
       <div id="regras-box" style="margin-top:16px"></div>
     </div>
 
