@@ -61,7 +61,7 @@ body { font-family: 'Manrope', 'Helvetica Neue', Arial, sans-serif; font-size: 1
 .tb-pedido .qt { display: block; font-size: 11px; font-weight: 700; margin-top: 2px; white-space: nowrap; }
 .tb-qr { padding: 6px; display: flex; align-items: center; justify-content: center; }
 .tb-qr svg { width: 76px; height: 76px; display: block; }
-.tb-campos { grid-column: 1 / -1; display: grid; grid-template-columns: 1.5fr 1fr 1fr 1.05fr 1.25fr .85fr; border-top: 1.5px solid var(--preto); border-right: none !important; }
+.tb-campos { grid-column: 1 / -1; display: grid; grid-template-columns: 1.5fr 1fr .95fr 1.1fr 1.35fr .8fr; border-top: 1.5px solid var(--preto); border-right: none !important; }
 .tb-campos > div { padding: 4px 10px 5px; border-right: 1px solid var(--linha); min-width: 0; }
 .tb-campos > div:last-child { border-right: none; }
 .tb-campos dd { font-size: 11.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -176,6 +176,8 @@ tr.grupo, tr.item { break-after: avoid; }
 .uso > span { display: block; height: 100%; background: var(--preto); }
 
 /* ── andamento das partes ──────────────────────────────────────────────────── */
+.andamento th.c-sit { width: 118px; }
+.andamento th.c-ent { width: 58px; }
 .pg .v { display: block; font-size: 12px; font-weight: 800; white-space: nowrap; }
 .pg .v small { font-size: 10px; font-weight: 600; color: var(--texto2); }
 .pg .trilho { height: 9px; border: 1px solid var(--preto); background: #fff; margin-top: 2px; }
@@ -241,6 +243,13 @@ th.so-print, td.so-print { display: none; }
 .ap-barra > span { margin-right: auto; font-size: 12px; }
 .ap-barra .btn { padding: 6px 14px; }
 
+/* a conferência dos cortes (Visão geral) */
+h2.h3 { font-size: 11px; border-bottom-width: 1px; margin-top: 10px; }
+table.conf td { font-size: 11.5px; vertical-align: top; }
+table.conf td.quebra-texto { overflow-wrap: anywhere; }
+details.conf-mais { margin: 8px 0; }
+details.conf-mais summary { cursor: pointer; font-size: 11.5px; font-weight: 700; padding: 4px 0; }
+
 /* ── visto / conferência ───────────────────────────────────────────────────── */
 .visto { display: grid; grid-template-columns: 1.6fr .8fr 1.6fr .8fr; border: 1.2px solid var(--preto); margin-top: 14px; break-inside: avoid; }
 .visto > div { padding: 4px 10px 22px; border-right: 1px solid var(--linha); font-size: 8.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--texto3); }
@@ -263,6 +272,17 @@ th.so-print, td.so-print { display: none; }
   .fim { display: none; }
   .sub .g { font-size: 12px; }
   th.so-print, td.so-print { display: table-cell; }
+  /* a identificação nunca é cortada no papel: o campo quebra a linha */
+  .tb-campos > div { padding: 3px 7px 4px; }
+  .tb-campos dd { font-size: 10px; white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.15; }
+  /* o quadro das partes tem muitas colunas: no papel, mais compacto e a situação quebra a linha */
+  .andamento th, .andamento td { padding: 2px 4px; font-size: 9.5px; }
+  .andamento thead th { font-size: 7.5px; letter-spacing: .02em; }
+  .andamento .sit { white-space: normal; padding: 1px 4px; font-size: 8px; letter-spacing: 0; text-align: center; }
+  .andamento .pg .v { font-size: 10px; }
+  .andamento .sec2 { font-size: 8.5px; }
+  .andamento th.c-sit { width: 78px; }
+  .andamento th.c-ent { width: 40px; }
   /* o apontamento no papel: os campos viram o próprio texto (vazio = espaço para escrever) */
   .ap input, .ap select { border: none; background: transparent; padding: 0; font-size: 10.5px; -webkit-appearance: none; appearance: none; }
   .ap tr.sujo td:first-child { border-left-width: 1px; border-left-color: var(--linha); }

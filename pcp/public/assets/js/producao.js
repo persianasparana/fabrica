@@ -272,12 +272,22 @@
       ? 'As medidas de corte dos perfis saem da <b>Estrutura do Produto do PCP</b> (as fórmulas de desconto do cadastro) e cada uma é <b>conferida com o plano de corte do Núcleo de Produtos</b>.'
       : 'As medidas de corte saem do <b>plano de corte do Núcleo de Produtos</b>; a Estrutura do Produto do PCP confere.';
     const tudoIgual = !c.divergencias.length && !c.sem_estrutura.length && !c.estrutura_do_item_difere.length;
-    const tipo = { medida: 'MEDIDA DIFERENTE', quantidade: 'QUANTIDADE DIFERENTE', so_estrutura: 'Só no PCP', so_nucleo: 'Só no Núcleo', texto: 'Núcleo sem medida (texto)' };
-    const div = c.divergencias.length ? `<table><thead><tr><th style="width:150px">O que</th><th>Estrutura do PCP</th><th>Corte</th><th class="n">PCP</th><th class="n">Núcleo</th><th class="n">Diferença</th><th class="n">Peças</th><th>Exemplo</th></tr></thead>
-      <tbody>${c.divergencias.map((x) => `<tr><td><b>${esc(tipo[x.tipo] || x.tipo)}</b></td><td>${esc(x.estrutura || '—')}<div class="sec2">${esc(x.plano || x.variante || '')}</div></td><td>${esc(x.linha || '')}</td>
-        <td class="n">${x.pcp != null ? esc(x.pcp) : '—'}</td><td class="n">${x.nucleo != null ? esc(x.nucleo) : '—'}</td><td class="n forte">${x.delta_cm != null ? `${cm(x.delta_cm)} cm` : '—'}</td><td class="n">${x.pecas}</td>
-        <td class="sec2">${x.exemplo ? `${esc(x.exemplo.peca || '')}: ${cm(x.exemplo.largura_cm)} × ${cm(x.exemplo.altura_cm)} → PCP ${x.exemplo.pcp_cm != null ? cm(x.exemplo.pcp_cm) : '—'} · Núcleo ${x.exemplo.nucleo_cm != null ? cm(x.exemplo.nucleo_cm) : '—'}` : ''}</td></tr>`).join('')}</tbody></table>
-      <div class="nota">Divergência nunca é resolvida em silêncio: este pedido usa as medidas ${c.fonte === 'estrutura' ? 'da Estrutura do PCP' : 'do Núcleo'}. Acerte a fórmula na Estrutura do Produto (PCP) ou o padrão de corte no Núcleo, e reemita o plano.</div>` : '';
+    const tipo = { medida: 'MEDIDA DIFERENTE', quantidade: 'QUANTIDADE DIFERENTE', so_estrutura: 'Só no PCP', so_nucleo: 'Só no Núcleo', texto: 'Núcleo sem medida (só texto)' };
+    const linhaDiv = (x) => {
+      const ex = x.exemplo;
+      const nomes = [x.estrutura, x.plano && x.plano !== x.estrutura ? x.plano : null].filter(Boolean);
+      return `<tr><td><b>${esc(tipo[x.tipo] || x.tipo)}</b></td><td>${esc(nomes[0] || x.variante || '—')}${nomes[1] ? `<div class="sec2">Núcleo: ${esc(nomes[1])}</div>` : ''}</td><td><b>${esc(x.linha || '')}</b></td>
+        <td class="quebra-texto">${x.pcp != null ? esc(x.pcp) : '—'}</td><td class="quebra-texto">${x.nucleo != null ? esc(x.nucleo) : '—'}</td><td class="n forte">${x.delta_cm != null ? `${cm(x.delta_cm)} cm` : '—'}</td><td class="n">${x.pecas}</td>
+        <td class="sec2">${ex ? `${esc(ex.peca || '')} (${cm(ex.largura_cm)} × ${cm(ex.altura_cm)})${ex.pcp_cm != null || ex.nucleo_cm != null ? `: PCP ${ex.pcp_cm != null ? cm(ex.pcp_cm) : '—'} · Núcleo ${ex.nucleo_cm != null ? cm(ex.nucleo_cm) : '—'}` : ''}` : ''}</td></tr>`;
+    };
+    const cabDiv = '<thead><tr><th style="width:112px">O que</th><th style="width:170px">Estrutura do PCP</th><th style="width:120px">Corte</th><th>Pelo PCP</th><th>Pelo Núcleo</th><th class="n" style="width:74px">Diferença</th><th class="n" style="width:48px">Peças</th><th style="width:170px">Exemplo</th></tr></thead>';
+    const graves = c.divergencias.filter((x) => x.tipo === 'medida' || x.tipo === 'quantidade');
+    const leves = c.divergencias.filter((x) => x.tipo !== 'medida' && x.tipo !== 'quantidade');
+    const div = `${graves.length ? `<h2 class="h3">Diferenças que mudam o corte — decidir qual vale</h2>
+      <table class="conf">${cabDiv}<tbody>${graves.map(linhaDiv).join('')}</tbody></table>
+      <div class="nota">Divergência nunca é resolvida em silêncio: este pedido usa as medidas ${c.fonte === 'estrutura' ? 'da <b>Estrutura do PCP</b>' : 'do <b>Núcleo</b>'} (Parâmetros da produção → fonte dos cortes). Acerte a fórmula na Estrutura do Produto (PCP) ou o padrão de corte no Núcleo, e emita o plano de novo.</div>` : ''}
+      ${leves.length ? `<details class="conf-mais"${leves.length <= 6 && !graves.length ? ' open' : ''}><summary>Linhas que só um dos cadastros tem (${leves.length}) — informativo: cordas, lâminas e itens que o outro cadastro não descreve</summary>
+      <table class="conf">${cabDiv}<tbody>${leves.map(linhaDiv).join('')}</tbody></table></details>` : ''}`;
     const sem = c.sem_estrutura.length ? `<table><thead><tr><th>Peças sem Estrutura do Produto no PCP (plano do Núcleo)</th><th class="n" style="width:70px">Peças</th><th>O que fazer</th></tr></thead>
       <tbody>${c.sem_estrutura.map((x) => `<tr><td><b>${esc(x.plano || x.variante || '—')}</b> <span class="sec2">${esc(x.variante || '')}</span></td><td class="n forte">${x.pecas}</td><td class="sec2">${x.motivo === 'ambigua' ? `Mais de uma Estrutura diz corresponder a esta variante (${(x.candidatas || []).map((n) => esc(n)).join(', ')}): escolha a Estrutura no item (fila → Ver).` : 'Cadastre a Estrutura do Produto, ou diga na Estrutura a que variante do Núcleo ela corresponde. Enquanto isso os cortes e os materiais saem só pelo Núcleo, sem conferência.'}</td></tr>`).join('')}</tbody></table>` : '';
     const dif = c.estrutura_do_item_difere.length ? `<div class="nota">O PCP escolheu no item uma Estrutura que não é a da variante vendida — vale a escolha do PCP, sem comparação: ${c.estrutura_do_item_difere.map((x) => `<b>${esc(x.estrutura)}</b> (venda: ${esc(x.variante || '—')}) · ${x.pecas} peça(s)`).join('; ')}.</div>` : '';
@@ -392,7 +402,7 @@
       ${chaves}
       <h2>${temPartes() ? 'Sincronismo por parte — na ordem de entrega' : 'Andamento do pedido'}</h2>
       <table class="andamento">
-        <thead><tr>${temPartes() ? '<th class="c" style="width:58px">Entrega</th>' : ''}<th>${temPartes() ? 'Parte' : 'Pedido'}</th><th class="n">Peças</th>${temPartes() && porRodadas() ? '<th>Corte da parte</th>' : ''}${setores.map((s) => `<th>${esc(s.nome)}</th>`).join('')}<th>Embaladas</th><th>Na expedição</th><th style="width:118px">Situação</th></tr></thead>
+        <thead><tr>${temPartes() ? '<th class="c c-ent">Entrega</th>' : ''}<th>${temPartes() ? 'Parte' : 'Pedido'}</th><th class="n">Peças</th>${temPartes() && porRodadas() ? '<th>Corte da parte</th>' : ''}${setores.map((s) => `<th>${esc(s.nome)}</th>`).join('')}<th>Embaladas</th><th>Na expedição</th><th class="c-sit">Situação</th></tr></thead>
         <tbody>${partes.map(linha).join('')}</tbody>
       </table>
       ${temPartes() ? `<div class="no-print" style="margin:6px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
