@@ -7,6 +7,41 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 29/11/2026 — LOTE DE PRODUÇÃO: cortes pela Estrutura do PCP, separação produção × instalação, rodadas por parte, plano emitido e planejado × consumido (PENDENTE DE DEPLOY)
+- Pedido do cliente com o pedido 2026/1348 (Neodent, 350 peças em 8 partes): cruzar os cortes com as fórmulas de
+  desconto do PCP para gerar as ordens de produção certas, o mais didático possível; separar o material da
+  produção do material da instalação (que só é separado na instalação); planejado × efetivamente consumido; tudo
+  parametrizável. E: o lote de produção = plano de corte do tecido + plano de corte dos perfis + lista de
+  materiais para descer + ficha de montagem por parte, sincronizados (a montagem só depois do corte; prioridade =
+  fechar cada parte para a logística agendar).
+- **Cortes pela Estrutura do Produto do PCP** (as fórmulas de desconto do cadastro), conferidos medida a medida
+  com o plano de corte do Núcleo — no 1348: 350 peças, 2.100 medidas, todas iguais. Divergência aparece na Visão
+  geral com as duas contas; a regra do desconto sai escrita no documento. Parâmetro "fonte dos cortes".
+- **Lote** (`producao.html`): Visão geral (sincronismo por parte) · S Separação de materiais · 1 Corte do tecido ·
+  2 Corte dos perfis · 3 Montagem · 4 Entrega e instalação · Planejado × consumido · Lista de compra.
+- **Rodadas do corte por parte**, na ordem de entrega (editável por pedido); a montagem de uma parte só é
+  liberada quando o corte dela terminou (setores de corte). Alternativa: o pedido inteiro, uma largura de rolo /
+  um perfil por vez (padrão da fábrica ou por pedido). O plano e o consumo são os mesmos — muda a ordem.
+- **Separação produção × instalação** pelo destino de cada componente da Estrutura (padrão por palavra); o
+  material de instalação sai no documento 4, por parte.
+- **Plano emitido** (versão): a 1ª impressão emite a versão 1; "conferir com o plano de agora" mostra a
+  diferença; reemitir pede o motivo. Pedido que já tinha papel impresso recebe, no deploy, a versão 1 no modo
+  compatível (igual ao papel).
+- **Planejado × consumido**: apontamento por rolo (m), perfil (barras), componente da parte e material de
+  instalação; tolerância por tipo; motivo do desvio; relatório por período e CSV. Permissão nova "Planejado ×
+  consumido".
+- **Cadastro**: editor da Estrutura com destino / unidade / código do componente, material da barra por corte e
+  variantes do Núcleo; revisão em massa dos materiais; Parâmetros da produção; Motivos de desvio.
+- **Correção única no boot**: a altura do tecido das 8 Estruturas sheer passa de "A + folga" para "2*A + folga"
+  (decisão do cliente de 27/11) — só a fórmula que ainda é a do cadastro original.
+- Revisão das contas antes do deploy: invariantes em 132 pedidos × 2 modos (0 violação); em pedido com duas cores
+  de perfil o tubo natural era separado por cor (barras a mais) → parâmetro "perfis sem cor" (padrão "natural");
+  consumido só com espaços não conta mais como zero.
+- Migration: no boot (`variantes_nucleo`, `ordem_partes`, `sequencia_corte`, `pcp_producao_emissoes`,
+  `pcp_motivos_desvio`, `pcp_consumo_real`, `pcp_config.producao_cfg`). `/healthz` passa a dizer a `versao`.
+  `npm test` = 97. Deploy: `aplicar-lote-de-producao.sh` (ensaiado nos quatro caminhos). **Depende do Núcleo
+  v14.103 ANTES** (a Soft lisa sem trilho plus sai pela variante certa). Logística e Comercial: sem deploy.
+
 ## 27/11/2026 — a Necessidade de materiais não soma o tubo duas vezes (em produção desde 28/11/2026 03:53)
 - Achado na auditoria do Relatório de custo do pedido 2026/1348 (o cliente perguntou se o aproveitamento de tecido
   estava certo — o tecido está): a métrica "Perfis / tubos" e o CSV da Necessidade de materiais contavam o tubo de

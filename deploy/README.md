@@ -20,8 +20,9 @@ do tecido na Ficha + ambiente da peça** (26/11/2026 — `aplicar-plano-de-corte
 Núcleo v14.98 ANTES) — em produção desde 26/11/2026 19:06 — e **o cômodo é o Ambiente escrito
 na peça + plano de corte rolo a rolo** (27/11/2026 — `aplicar-comodo-da-peca.sh`; exige o Núcleo v14.100 ANTES) —
 em produção desde 27/11/2026 12:49 — e a **produção por etapas** (27/11/2026 — `aplicar-producao-por-etapas.sh`;
-exige o Núcleo v14.101 ANTES) — em produção desde 27/11/2026 19:14. **Pendente:** a **Necessidade sem o tubo em
-dobro** (27/11/2026 — `aplicar-necessidade-sem-tubo-dobrado.sh`; não depende de versão do Núcleo).
+exige o Núcleo v14.101 ANTES) — em produção desde 27/11/2026 19:14 — e a **Necessidade sem o tubo em dobro**
+(27/11/2026 — `aplicar-necessidade-sem-tubo-dobrado.sh`) — em produção desde 28/11/2026 03:53. **Pendente:** o
+**lote de produção** (29/11/2026 — `aplicar-lote-de-producao.sh`; exige o Núcleo v14.103 ANTES).
 
 ## Arquivos
 
@@ -29,6 +30,7 @@ dobro** (27/11/2026 — `aplicar-necessidade-sem-tubo-dobrado.sh`; não depende 
 |---|---|
 | `install.sh` | Primeira instalação no servidor (pergunta admin/senhas, cria role+banco, `npm ci`, `install-app`, PM2). Idempotente. Imprime o único passo manual (include no Nginx). |
 | `ecosystem.config.js` | Definição do processo PM2 (`cwd` = `server/`, `NODE_ENV=production`, envs do `server/.env`). |
+| `aplicar-lote-de-producao.sh` | Deploy do lote de produção (29/11/2026 — cortes pela Estrutura do PCP conferidos com o Núcleo, separação produção × instalação, rodadas por parte, plano emitido, planejado × consumido): guardas (54), `node --check`, `npm run check`, `npm test` (97), **sonda** do Núcleo v14.103 (`conferir-lista-materiais.js --sonda-sem-trilho-plus`; aborta com a instrução, `PULAR_SONDAS=1` sobe assim mesmo), cópia de `pcp_produtos`/`pcp_pedido_info`/`pcp_config`, restart, health, **prova de que o processo no ar é o novo** (o `/healthz` passou a dizer a `versao`), confere o que o boot criou (3 colunas, 3 tabelas, 2 chaves), mostra a correção única da altura do tecido sheer nas Estruturas (antes × agora), emite no modo compatível o plano dos pedidos que já tinham documento impresso (`bin/emitir-planos.js`), resumo do lote (`--lote`) e registra. Ensaiado nos quatro caminhos (Fábrica antes do Núcleo → aborta; Núcleo primeiro → OK; reexecução; `PULAR_SONDAS=1`). |
 | `aplicar-necessidade-sem-tubo-dobrado.sh` | Deploy da correção da Necessidade de materiais (27/11/2026 — a métrica "Perfis / tubos" e o CSV não somam mais o tubo de enrolar duas vezes): guardas (3), `node --check`, `npm run check`, os testes sem banco, informa a versão do Núcleo (a v14.102 já tira o rolete dos tubos — não obrigatório), restart, health, sonda da lista de materiais, registra. |
 | `aplicar-producao-por-etapas.sh` | Deploy da produção por etapas (27/11/2026 — corte do tecido, corte dos perfis e montagem em documentos separados, andamento por parte, compra em rolos, partes na integração): guardas (33), `node --check`, os cinco testes sem banco, **sonda** do Núcleo v14.101 (`conferir-lista-materiais.js --sonda-corte-sheer`; aborta com a instrução, `PULAR_SONDAS=1` sobe assim mesmo), cópia das duas tabelas que ganham coluna, restart, health, confere as colunas criadas no boot (a prova de que o processo no ar é o novo), a página no ar e as chaves novas da integração, resumo do maior pedido aberto, registra. |
 | `aplicar-comodo-da-peca.sh` | Deploy do cômodo da peça + plano rolo a rolo (27/11/2026): guardas, `node --check`, os quatro testes sem banco, **sonda** do Núcleo v14.100 (`conferir-lista-materiais.js --sonda-comodo`; aborta com a instrução; `PULAR_SONDAS=1` sobe assim mesmo), `pm2 restart` (as duas colunas novas de `pcp_itens` nascem no boot — o script confere), `completar-ambiente.js --detalhe` (relê no Comercial as peças já na fila: o ambiente vira o cômodo escrito na peça onde estava vazio ou era o nome do bloco), conferência e registro. |

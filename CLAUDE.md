@@ -27,7 +27,12 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
 - Coordenação entre conversas: docs no repo `compras` (`PLANO-INTEGRACAO-ERP.md`,
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
-## Estado atual (28/11/2026)
+## Estado atual (29/11/2026)
+- **PENDENTE DE DEPLOY: LOTE DE PRODUÇÃO** (29/11/2026 — `deploy/aplicar-lote-de-producao.sh`; seção "Estado
+  (29/11/2026)" abaixo): cortes pela Estrutura do Produto do PCP conferidos com o Núcleo, separação de materiais
+  produção × instalação, corte em rodadas por parte, montagem liberada pelo corte, plano EMITIDO e planejado ×
+  consumido — tudo por cadastro e parâmetro. Provedor ANTES: **Núcleo v14.103**
+  (`aplicar-v14-103-corte-sem-trilho-plus.sh`). Migration no boot; não muda preço.
 - **Em produção** (`/var/www/fabrica`, branch `claude/unified-server-status-7633oz`): tudo até o
   **P3 do planejamento de produção**, publicado em **10/11/2026** pelo `deploy/aplicar-planejamento-p3.sh`
   (cobre P0–P2) — commit `44bde24` (linha em `deploy/REGISTRO-DEPLOYS.md`). As seções "Estado"
@@ -99,19 +104,31 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
   **outbox `pcp_ciclo_pendencias`** (retry do avanço de ciclo com o Comercial fora).
 - `server/src/compras-client.js` — cliente REST do Compras (X-Service-Key) + **outbox
   `pcp_compras_pendencias`** (requisição de compra e saída de produção — P3, 06/11/2026).
-- `server/src/producao.js` (puro) + `producao-pedido.js` — **produção por etapas** (27/11/2026): os documentos
-  separados do pedido (corte do tecido, corte dos perfis, montagem), o andamento por parte, a compra em rolos e a regra
-  "pedido por partes"; página `pcp/public/producao.html` + `assets/js/producao.js`.
+- `server/src/producao.js` (puro) + `producao-pedido.js` — **lote de produção** (27 e 29/11/2026): os documentos
+  do pedido (separação, corte do tecido, corte dos perfis, montagem, entrega), as rodadas do corte por parte, o
+  andamento por parte, a compra em rolos e a regra "pedido por partes"; página `pcp/public/producao.html` +
+  `assets/js/producao.js`.
+- `server/src/estrutura-peca.js` (puro, 29/11/2026) — a peça pela **Estrutura do Produto do PCP**: cortes pelas
+  fórmulas de desconto, componentes com destino (produção × instalação), conferência medida a medida com o plano
+  de corte do Núcleo, revisão em massa dos materiais e os **parâmetros da produção** (`PRODUCAO_CFG_PADRAO` /
+  `producaoCfg` — gravados em `pcp_config.producao_cfg`).
+- `server/src/plano-emitido.js` (puro) + `producao-emissao.js` (banco) — o **plano EMITIDO** (retrato versionado
+  do lote: `pcp_producao_emissoes`) e o **planejado × consumido** (`pcp_consumo_real`, `pcp_motivos_desvio`):
+  linhas planejadas, validação do apontamento, tolerância, relatório. Tela do cadastro/relatório:
+  `pcp/public/assets/js/producao-cadastros.js` (aba "Planejado × consumido" e "Materiais das estruturas").
 - `server/bin/` — `install.js` (schema+seed+admin), `migrate.js` (só o schema), `reset-senha.js`
   (recuperar senha pelo servidor), `limpar-fila.js` (zera a fila, preserva cadastros), `completar-spec-nucleo.js` e
   `completar-ambiente.js` (completam as peças JÁ NA FILA relendo o pedido no Comercial — o segundo relê o AMBIENTE:
   o cômodo escrito na peça e o grupo do pedido, 27/11), `conferir-lista-materiais.js`
-  (sondas dos provedores + resumo da lista de um pedido; `--producao` = resumo da produção por etapas) e utilitários
+  (sondas dos provedores + resumo da lista de um pedido; `--producao` = resumo dos documentos; `--lote` = cadastro,
+  parâmetros e o lote de um pedido; `--sonda-sem-trilho-plus` = Núcleo v14.103), `emitir-planos.js` (emite no modo
+  compatível o plano dos pedidos que já tinham documento impresso — o deploy do lote roda uma vez) e utilitários
   da Estrutura: `preencher-barras.js`, `reparar-keys.js`, `preencher-medidas.js`,
   `preencher-componentes.js`, `seed-tipos.js`, `validar-cortes.js` (motor de corte × planilhas,
   sem banco), `atualizar-horizontais.js`.
-- `server/test/carga.test.mjs`, `nucleo-spec.test.mjs`, `lista-materiais.test.mjs`, `ambiente.test.mjs` e
-  `producao.test.mjs` — as suítes sem banco (`npm test`, 59 casos);
+- `server/test/carga.test.mjs`, `nucleo-spec.test.mjs`, `lista-materiais.test.mjs`, `ambiente.test.mjs`,
+  `producao.test.mjs`, `estrutura-peca.test.mjs`, `producao-estrutura.test.mjs` e `plano-emitido.test.mjs` — as
+  suítes sem banco (`npm test`, 97 casos);
   `npm run check` = `node --check` nos módulos principais.
 - `pcp/public/assets/js/` — `app.js` (fila/editar pedido/estrutura), `comercial.js`
   (análise/liberação), `ordem-corte-plano.js` (FFD/desenho/CSV), `ficha-producao.js`,
@@ -142,10 +159,11 @@ digita metros ×100). A OC converte para a unidade do PRODUTO (`unidade='m'` →
    `POST /lista-materiais` v14.88; sem dinheiro; Núcleo fora = ficha sai sem a lista).
    **Ordem de Corte**: tabela item×corte igual às planilhas oficiais + SAÍDA DE PERFIS
    (ceil(metros/barra)) + desenho das barras (FFD) + SAÍDA DE MATERIAIS + CSV.
-   **Produção por etapas** (`producao.html?pedido=PED-…`, 27/11/2026): os documentos SEPARADOS do pedido —
-   1 Corte do tecido (pedido inteiro, por largura de rolo → rolo → faixa), 2 Corte dos perfis (pedido inteiro, por
-   perfil → barra), 3 Montagem (por parte → cômodo → peça) —, a Visão geral (andamento por parte) e a Lista de
-   compra; cada um registra a própria impressão. É o caminho para pedido grande ou instalado por partes.
+   **Lote de produção** (`producao.html?pedido=PED-…`, 27 e 29/11/2026): os documentos SEPARADOS do pedido, na
+   ordem do processo — S Separação de materiais → 1 Corte do tecido → 2 Corte dos perfis → 3 Montagem (por parte)
+   → 4 Entrega e instalação (por parte) —, a Visão geral (sincronismo por parte), o Planejado × consumido e a Lista
+   de compra. Cortes pela Estrutura do PCP conferidos com o Núcleo; corte em rodadas por parte; a 1ª impressão EMITE
+   o plano (versão) e cada documento registra a própria via. É o caminho para gerar as ordens de produção.
 5. Produção avança o ciclo federado: EM_PRODUCAO → EMBALADO → NA_EXPEDICAO (avanço
    automático com outbox se o Comercial estiver fora).
 6. Excluir pedido (Editar Pedido) limpa itens/peças em cascata **e** `pcp_pedido_info`
@@ -165,6 +183,139 @@ cd server && node bin/install.js         # schema + seed + admin (admin/Senha123
 COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node src/server.js  # :3021 via .env
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
+
+## Estado (29/11/2026) — PENDENTE DE DEPLOY (`aplicar-lote-de-producao.sh`; Núcleo v14.103 ANTES): **LOTE DE PRODUÇÃO — cortes pela Estrutura do PCP, separação produção × instalação, rodadas por parte, plano emitido e planejado × consumido**
+Pedido do cliente (29/11), com o pedido 2026/1348 (Neodent — 350 peças, 8 partes): *"Revise tudo para que funcione
+corretamente antes de eu aplicar o deploy (...) Preciso contabilizar corretamente os consumos, cruze com as fórmulas
+de desconto de corte que tínhamos no PCP pois com isso iremos gerar as ordens de produção corretamente (...) o mais
+didático possível para a produção entender. Outra coisa é a lista de materiais descrita no PCP legado (...) separar o
+que é da produção do que é da instalação, a separação de material da instalação só ocorre na instalação. (...) o que
+foi planejado X o que foi efetivamente consumido. (...) não é só esse pedido (...) portanto parametrizáveis."* E:
+*"em um lote de produção temos o plano de corte dos tecidos, e o plano de corte dos perfis, temos a lista de materiais
+para separar e descer para a produção, temos a ficha de montagem que deve seguir a lógica das partes dos pedidos, para
+que no final a logística saiba de quem é cada coisa. Tudo ordenado, sincronizado (...) a montagem só consegue depois que
+o tecido e os perfis de alumínio foram cortados. E a prioridade é finalizar cada parte para que a logística possa
+agendar as entregas."* **Apurado:** os documentos de 27/11 cortavam pelos padrões de corte do NÚCLEO; as fórmulas de
+desconto da **Estrutura do Produto** do PCP (34 estruturas) não entravam neles. Cruzadas no 1348: **350 peças, 2.100
+medidas — todas iguais**. Fora dele: a altura do tecido SHEER das Estruturas era "A + folga" (metade — decisão do
+cliente de 27/11: o dobro + a folga); Box: "Perfil Lateral" 1× no PCP × 2 no Núcleo; 13 variantes do Núcleo sem
+Estrutura; a Soft lisa sem trilho plus saía pela variante "com Trilho Plus" (**Núcleo v14.103**). A lista de materiais
+da Estrutura não dizia o que é da instalação; o corte seguia o pedido inteiro (a 1ª parte só fechava quase no fim); não
+havia plano parado nem apontamento do consumido.
+- **De onde saem os cortes** (`estrutura-peca.js`, puro — `test/estrutura-peca.test.mjs`): por peça,
+  `resolverEstrutura({item, variante, estruturas})` = a Estrutura escolhida no item (`produto_id`) › a que diz
+  corresponder à variante do plano de corte do Núcleo como a venda cotou (`pcp_produtos.variantes_nucleo`) › nenhuma
+  (a peça sai pelo Núcleo, com aviso; duas Estruturas com a mesma variante = ambígua = nenhuma).
+  `calcularPecaPelaEstrutura` avalia as fórmulas do cadastro (o MESMO motor da Ordem de Corte, `corte.js`) e devolve
+  cortes em cm (1 casa) com a **regra em palavras** (`textoDaRegra`: "largura − 3,0 cm") e os componentes com o
+  **destino**. `conferirCortes(cortes, linhasDoNucleo, {tolCm})` compara medida a medida (igual · medida diferente ·
+  quantidade diferente · só no PCP · só no Núcleo · Núcleo só com texto) — **divergência nunca é resolvida em
+  silêncio**: vai para `conferencia` e para a Visão geral, com as duas contas e um exemplo. Parâmetro
+  `fonte_cortes`: `'estrutura'` (padrão) | `'nucleo'`. O TECIDO segue pelo plano de consumo do Núcleo (rolos e
+  faixas); a Estrutura confere a largura e a altura de corte.
+- **O lote** (`producao.js montarProducao` → `GET /api/pcp/pedido/producao`): chaves novas `fontes`, `sequencia`
+  (`'partes'` | `'pedido'`), `rodadas[]`, `separacao {producao[], instalacao[]}`, `kits[]`, `conferencia`,
+  `sequencia_escolha`, `emissao`; em cada peça `estrutura`, `fonte_cortes`, `cortes[].{regra, conf}`,
+  `tecido.{largura_como, altura_como, conf, rodada}`, `detalhes[]`, `rodada_do_corte`; em cada parte `rodada`,
+  `cortada_na_rodada`, `corte`, `separacao`, `kits`, `andamento.{cortadas, corte, pode_montar}`.
+  - **RODADAS** (pedido por partes, sequência `'partes'`): as partes em ordem de prioridade (a natural dos nomes, ou
+    `pcp_pedido_info.ordem_partes`); o rolo / a barra pertence à rodada da parte de MAIOR prioridade que contém; a
+    rodada k "libera" a parte k (tudo dela foi cortado até ali). O plano e o consumo são os MESMOS do pedido inteiro
+    — muda a ordem. Rodada sem nada a cortar nem liberar não aparece (a tela numera em sequência). Sequência
+    `'pedido'` = o pedido inteiro, uma largura de rolo / um perfil por vez (o pedido do cliente de 27/11): padrão da
+    fábrica (`sequencia_de_corte`) ou por pedido (`pcp_pedido_info.sequencia_corte`).
+  - **PERFIS**: `encaixarBarras` (first-fit do maior para o menor; `serra_mm` por corte); `barras_por_cor` separa as
+    barras por cor de perfil quando o pedido tem duas cores ou mais (o nome do perfil leva a cor), menos os perfis
+    SEM COR (`barras_sem_cor_palavras`, padrão "natural" — o tubo de alumínio natural serve a qualquer cor).
+  - **SEPARAÇÃO**: `producao` = o que desce para a fábrica (por parte: a caixa de componentes); `instalacao` = só
+    na entrega. O destino é o campo `destino` do componente na Estrutura; sem ele, vale o padrão por palavra
+    (`instalacao_palavras`, padrão garra/parafuso/bucha — o resto é produção, suportes inclusive).
+  - **MONTAGEM liberada pelo corte**: `setoresDeCorte(setores, ids)` = parâmetro `setores_de_corte` › setores com
+    "imprime ordem de corte" › setores de nome "Corte…"; `pode_montar` só com TODAS as peças da parte concluídas em
+    todos eles.
+- **Plano EMITIDO** (`plano-emitido.js` + `producao-emissao.js`; tabela `pcp_producao_emissoes`, uma linha por
+  versão): `GET /pedido/producao` devolve o RETRATO da última emissão com o andamento de agora
+  (`aplicarAndamento`); `?ao_vivo=1` recalcula e devolve `emissao.diferencas` (peça nova/removida/alterada, rolo ou
+  faixa, barras, sequência, ordem das partes, materiais). A **1ª impressão** de qualquer documento emite a versão 1
+  (`POST /pedido/producao/impressao` devolve `emitiu`); imprimir o plano "de agora" é recusado na tela; reemitir
+  (`POST /pedido/producao/emitir {pedido, motivo}`) exige o MOTIVO quando o plano mudou. Advisory lock por pedido
+  (duas impressões juntas não criam duas "versão 1"). Sem a lista de materiais do Núcleo o plano NÃO é emitido (503).
+  `bin/emitir-planos.js`: no deploy, o pedido que já tinha documento impresso recebe a versão 1 no **modo
+  compatível** (cortes do Núcleo, pedido inteiro — igual ao papel da bancada; origem `implantacao`); a tela explica
+  como passar às regras novas (Conferir com o plano de agora → Reemitir).
+- **Planejado × consumido** (`pcp_consumo_real`, um lançamento por pedido + etapa + chave): `linhasPlanejadas(plano)`
+  = por ROLO de tecido (m) · por PERFIL (barras inteiras) · por componente de produção de cada parte · por material
+  de instalação de cada parte. `validarApontamento`: vírgula decimal, barras inteiras, vazio = não informado; fora da
+  tolerância (`consumo.tolerancia_pct` por tipo — padrão tecido 3 %, perfil 3 %, componente 0 %) exige o **motivo**
+  (`pcp_motivos_desvio`, 10 no seed; `consumo.exigir_motivo`). Apontamento de linha que saiu do plano na reemissão
+  fica como ÓRFÃO, à vista. Relatório por período (etapa · motivo · pedido · lançamentos) + CSV.
+- **Rotas novas** (`routes/pcp.js`; escrita = CSRF): `POST /pedido/producao/emitir` · `GET /pedido/producao/emissoes`
+  · `GET|PUT|DELETE /pedido/producao/consumo` · `GET /producao/consumo/relatorio[?formato=csv]` · `GET|POST|PUT
+  /producao/motivos` · `GET|PUT /producao/cfg` · `PUT /pedido/producao/ordem-partes` · `PUT
+  /pedido/producao/sequencia` · `GET /estrutura/variantes-nucleo` · `GET|PUT /estrutura/materiais`. Permissão nova
+  **`consumo`** (aba "Planejado × consumido": ver = relatório e leitura dos documentos; editar = apontar) —
+  `requireUmaDe` aceita `fila` OU `consumo`. `/healthz` devolve `versao` (aditiva; a prova, no deploy, de que o
+  processo no ar é o novo).
+- **Banco (boot, `db.js`)**: `pcp_produtos.variantes_nucleo` JSONB (de-para `DE_PARA_VARIANTE` das 34 Estruturas, só
+  onde NULL; `[]` = esvaziada de propósito), `pcp_pedido_info.ordem_partes` / `sequencia_corte`,
+  `pcp_producao_emissoes`, `pcp_motivos_desvio`, `pcp_consumo_real`, `pcp_config.producao_cfg` (`ON CONFLICT DO
+  NOTHING`) e, UMA vez (`pcp_config.migracao_sheer_altura_dobro`), a altura do tecido das 8 Estruturas sheer
+  (`SHEER_ALTURA_DOBRO`: "A + 15/20" → "2*A + 15/20"; só a fórmula que ainda é a do cadastro original).
+- **Cadastro (telas)**: editor da Estrutura (`app.js`, modal largo): componentes com **destino / unidade / código**,
+  corte com o **material da barra** (`perfil` — o mesmo material com dois nomes vira duas filas de barras), variantes
+  do Núcleo; o editor PRESERVA as chaves que não conhece. Aba Estrutura → **Materiais das estruturas** (revisão em
+  massa: destino por componente, material por corte — `PUT /estrutura/materiais`). Aba **Planejado × consumido**
+  (`producao-cadastros.js`): Relatório · Parâmetros · Motivos.
+- **Página** (`producao.html` + `assets/js/producao.js`): documentos `PCP-<AP|SM|CT|CP|MT|EI|PC|LC>-<pedido>` no
+  padrão dos documentos de produção (seção de 27/11); o bloco de identificação diz o **plano** (versão) e a **via**;
+  cada documento de corte fecha a rodada com "FIM DA RODADA n — … a montagem da PARTE x pode começar"; campos **REAL** no papel
+  (puxado do rolo, sobra, barras usadas) para o apontamento.
+- Testes sem banco: `npm test` = **97** (os 59 de antes + `estrutura-peca`, `producao-estrutura`, `plano-emitido`).
+- **Depende de**: **Núcleo v14.103** ANTES (o script daqui sonda e aborta; `PULAR_SONDAS=1` sobe assim mesmo). Sem
+  ele a Soft lisa sem trilho plus acha a Estrutura "com Trilho Plus". Logística e Comercial: sem deploy (nenhuma
+  chave da integração mudou). Migration no boot; não muda preço.
+- **Provado na réplica** (Núcleo v14.103 real): cruzamento do 1348 — 350 peças / 2.100 medidas iguais; 958,38 m em
+  33 rolos; 288 barras (Bandô Vision 71 · Rolete da Base Duo 59 · Tubo 32mm 59 · Base Sheer 57 · Base Duo 15 · Tubo
+  40mm 12 · Tubo Rolete Duo 12 · Trilho Plus 3); **invariantes em 132 pedidos × 2 modos, 0 violação** (cada peça
+  uma vez no plano; soma dos rolos/barras das rodadas = total; nenhuma peça cortada depois da rodada que libera a
+  parte; pedido = soma das partes na separação; chaves do apontamento únicas) + cenário de duas cores de perfil; e2e
+  API **65**; Playwright: fluxos **41**, cadastro **31**, pós-deploy **13** (plano do papel → conferir → reemitir),
+  injeção de HTML **22** (nenhum texto vira tag); papel A4 do 1348 — Visão geral 3 · Separação 9 · Corte do tecido 22
+  · Corte dos perfis 21 · Montagem 33 · Entrega 25 · Consumo 14 · Compra 2 folhas. **Deploy ensaiado inteiro** no
+  `/var/www` simulado, partindo do estado de produção de 28/11: Fábrica ANTES do Núcleo → para na sonda (rc=1, linha
+  FALHOU); Núcleo v14.103 → rc=0 (boot cria tudo, as 8 fórmulas do sheer corrigidas, o 1348 emitido no modo
+  compatível); reexecução → REAPLICADO; `PULAR_SONDAS=1` com o Núcleo anterior → rc=0 com aviso. Roteiros no
+  scratchpad da sessão (não versionados).
+- ⚠ **Para quem for mexer:** (a) regra de produto NÃO entra em `producao.js`: corte = Estrutura do PCP (ou Núcleo),
+  consumo de tecido = Núcleo; (b) chave nova na resposta do lote entra no RETRATO (`retratoDoPlano`) — pense em
+  `diferencasDoPlano` (o que conta como "o plano mudou") e em `linhasPlanejadas` (a `chave` da linha é o que liga o
+  apontamento ao plano: mudou a chave, o apontamento vira órfão); (c) parâmetro novo = `PRODUCAO_CFG_PADRAO` +
+  `producaoCfg` (saneia) + a tela Parâmetros — chave ausente no banco = o padrão do código; (d) documento novo segue
+  o padrão de 27/11 (sem emoji, cor nunca sozinha, cm com 1 casa) e imprime o plano EMITIDO; (e) a resposta não pode
+  ter chave com custo/preço/valor no nome; (f) em script de deploy a prova de "processo novo no ar" é a `versao` do
+  `/healthz` — suba a constante `VERSAO` do `server.js` a cada entrega.
+- ⚠ **Depois do deploy é CADASTRO** (uma vez; vale para todos os pedidos): marcar os **setores de corte**
+  (Parâmetros); revisar o **destino** dos componentes (Materiais das estruturas — o padrão só manda garra, parafuso e
+  bucha para a instalação); **unificar o material da barra** onde o mesmo perfil tem dois nomes (na réplica "Rolete
+  da Base Duo" e "Tubo Rolete Duo": unificados, um perfil com 350 cortes, sem barra a mais); conferir as
+  tolerâncias e os motivos; ligar a variante do Núcleo nas Estruturas criadas fora do de-para.
+- ⚠ **Pendências/observações (não mexidas — decisão ou dado do cliente):**
+  (a) **o plano do tecido é do PEDIDO inteiro**: no 1348 a rodada 1 precisa de 11 dos 33 rolos para liberar a 1ª
+  parte (as peças dela estão espalhadas pelo aproveitamento). Planejar o tecido POR PARTE fecharia cada parte com
+  menos rolos abertos e custaria ≈ +1 % de tecido (+1 rolo no cenário medido) — ficaria como parâmetro; é decisão;
+  (b) divergências de cadastro PCP × Núcleo fora do 1348: Box "Perfil Lateral" 1× × 2 e "Tampa Box" só no PCP;
+  Motorizada Sheer 47 Base Duo (L − 3,3/4,2 × L − 3,1/4,0); Painel 3 vias (− 0,3 só no PCP); PH 50mm (cordas: texto
+  no Núcleo); 13 variantes do Núcleo sem Estrutura (lista em `produtos/CLAUDE.md` § v14.103); Plus Size/Vision sem a
+  barra na receita — a Visão geral do pedido acusa cada uma quando a peça aparece;
+  (c) o apontamento do consumido NÃO baixa estoque no Compras (a baixa segue pela 1ª bipagem, peça a peça); ligar os
+  dois é a próxima fase (o componente já aceita `sku`);
+  (d) o documento 4 (Entrega e instalação) é impresso AQUI; a Logística (v5.47, expedição por parte) não lê a lista do
+  material de instalação — fase 2;
+  (e) o modo compatível só existe para a emissão de implantação; (f) a Ficha de Produção e o Plano de corte por peça
+  continuam no layout antigo; (g) `barras_sem_cor_palavras` é por NOME do perfil (padrão "natural") — perfil sem cor
+  com outro nome entra na lista pelos Parâmetros; (h) o ciclo federado (EMBALADO / NA_EXPEDICAO) continua por pedido
+  inteiro; (i) `docs/PROTOCOLO-FEDERACAO.md`: nada a registrar (nenhuma chave de integração mudou; o `/healthz` ganhou
+  `versao`, aditiva).
 
 ## Estado (27/11/2026) — EM PRODUÇÃO desde 27/11/2026 19:14 (commit b527da9, `aplicar-producao-por-etapas.sh`): **PRODUÇÃO POR ETAPAS — corte do tecido, corte dos perfis e montagem em documentos separados**
 Pedido do cliente (27/11), com o pedido 2026/1348 (350 peças, instalado em 8 partes): *"Preciso que na produção eu

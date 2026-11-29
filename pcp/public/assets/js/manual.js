@@ -102,6 +102,23 @@ function renderManual() {
       `${b('Baixa de estoque')}: a ${b('1ª bipagem')} de cada peça baixa os materiais dela no Compras (idempotente); Editar Pedido tem o botão ${b('Baixar materiais no Compras')} para fazer à mão o que ainda não baixou. ${b('CSV')} e impressão continuam.`
     )}`)}
 
+  ${S('🏭 Lote de produção', `${ul(
+      `Onde abrir: ${b('Editar Pedido → Lote de produção')} (também na aba Pedidos Comercial, no Plano de Corte, na Necessidade e na Ficha). O lote é o pedido pronto para a fábrica: cada aba é ${b('um documento')}, impresso em separado para o seu setor, ${b('nesta ordem')}: ${b('S Separação de materiais → 1 Corte do tecido → 2 Corte dos perfis → 3 Montagem → 4 Entrega e instalação')}.`,
+      `${b('Visão geral')}: o sincronismo por ${b('parte')} do pedido (separado, cortado, pode montar, embalado, pronto para a entrega). A montagem de uma parte só é liberada quando o corte do tecido e dos perfis dela terminou. As setas mudam a ${b('ordem de entrega')} das partes; o corte segue essa ordem em ${b('rodadas')} (os rolos e as barras que liberam a 1ª parte, depois os da 2ª…). Prefere o pedido inteiro, uma largura de rolo / um perfil por vez? Troque a sequência ali mesmo (só deste pedido) ou nos Parâmetros.`,
+      `${b('De onde vêm as medidas')}: das fórmulas da ${b('Estrutura do Produto')} (PCP), conferidas uma a uma com o plano de corte do Núcleo de Produtos. Diferença aparece na Visão geral com as duas contas e um exemplo — nunca é resolvida em silêncio. A regra do desconto sai escrita no documento (“largura − 3,0 cm”).`,
+      `${b('Separação')}: o que DESCE para a produção em cada rodada (rolos, barras e a caixa de componentes de cada parte). O material de ${b('instalação')} não desce: sai no documento 4, separado só quando a parte vai para a entrega. Quem diz o que é de instalação é o ${b('destino')} de cada componente na Estrutura do Produto.`,
+      `${b('Plano emitido')}: a 1ª impressão emite a ${b('versão 1')} e os documentos passam a imprimir esse plano, parado. Mudou o pedido, o cadastro ou a ordem das partes? ${b('Conferir com o plano de agora')} mostra a diferença; reemitir pede o motivo e os papéis antigos saem da bancada. O papel sempre diz a versão do plano e a via (1ª via / reimpressão).`,
+      `${b('Planejado × consumido')} (aba do lote): aponte o que foi realmente usado — por rolo (metros), por perfil (barras), por componente da parte e por material de instalação. ${b('= plano')} preenche o planejado; fora da tolerância o sistema pede o ${b('motivo')}.`
+    )}`)}
+
+  ${S('📐 Planejado × consumido (relatório e cadastro)', `${ul(
+      `${b('Relatório')}: o desvio entre o planejado e o consumido no período — por etapa, por motivo, por pedido e lançamento a lançamento; exporta ${b('CSV')}.`,
+      `${b('Parâmetros')} (admin): de onde saem os cortes (Estrutura do PCP × Núcleo), a sequência do corte padrão, os ${b('setores que contam como corte')}, a perda da serra, barras por cor de perfil (e os perfis sem cor, como o tubo natural), as palavras que marcam material de instalação e as ${b('tolerâncias')} do consumo.`,
+      `${b('Motivos de desvio')} (admin): a lista que a produção escolhe quando o consumido sai da tolerância.`,
+      `Em ${b('Estrutura do Produto')}: cada componente tem ${b('destino')} (produção ou instalação), unidade e código; cada corte diz o ${b('material da barra')}; a Estrutura diz a que variante do Núcleo corresponde. O quadro ${b('Materiais das estruturas')} corrige destino e material em todas as Estruturas de uma vez.`,
+      `Quem aponta o consumo precisa da permissão ${b('Planejado × consumido')} (Usuários).`
+    )}`)}
+
   ${S('📊 Indicadores', 'Números da produção no período: concluídos, atraso médio, distribuição por tipo/status.')}
 
   ${S('⚙️ Administração (admin)', `${ul(
