@@ -9,6 +9,8 @@ import { listaMateriaisDosPedidos } from './lista-materiais.js';
 import { planoCorteHabilitado } from './produtos-client.js';
 import { montarProducao, planoComoAVenda, resumoDasPartes, parteDoItem, comodoDoItem } from './producao.js';
 import { producaoCfg } from './estrutura-peca.js';
+import { roteiroDaLinha } from './roteiro.js';
+import { linhaDoSku, semEstruturaLocal } from './nucleo-spec.js';
 
 /** itens, peças (com as etapas por setor) e setores do pedido — só leitura */
 export async function filaDoPedido(pedido) {
@@ -34,6 +36,22 @@ export async function filaDoPedido(pedido) {
   }
   for (const p of pecas) p.etapas = porPeca.get(Number(p.id)) || [];
   const { rows: setores } = await q('SELECT id, nome, ordem, ordem_corte FROM pcp_setores WHERE ativo = TRUE ORDER BY ordem, id');
+  // o ROTEIRO de cada peça (ids de setor): o da Estrutura do item; sem Estrutura local, o da linha (cortina,
+  // celular…). Vazio = desconhecido. É por ele que o andamento sabe por quais setores de CORTE a peça passa.
+  const { rows: rotas } = await q(
+    `SELECT i.id, i.produto_id, i.produto_sku, p.roteiro
+     FROM pcp_itens i LEFT JOIN pcp_produtos p ON p.id = i.produto_id WHERE i.pedido = $1`, [pedido]);
+  const roteiroDoItem = new Map(); const porLinha = new Map();
+  for (const r of rotas) {
+    let roteiro = Array.isArray(r.roteiro) ? r.roteiro.map((x) => Number(x && x.setor_id)).filter((x) => Number.isFinite(x) && x > 0) : [];
+    if (!roteiro.length && !r.produto_id && semEstruturaLocal(r.produto_sku)) {
+      const linha = linhaDoSku(r.produto_sku);
+      if (!porLinha.has(linha)) porLinha.set(linha, (await roteiroDaLinha(q, linha)).map((x) => Number(x.setor_id)));
+      roteiro = porLinha.get(linha);
+    }
+    roteiroDoItem.set(Number(r.id), roteiro);
+  }
+  for (const p of pecas) p.roteiro = roteiroDoItem.get(Number(p.item_id)) || [];
   return { itens, pecas, setores };
 }
 

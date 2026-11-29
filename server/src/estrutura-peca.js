@@ -225,6 +225,18 @@ export function regraDaFormula(cortes, indice, unidade) {
  * `cm` = a medida em centímetros (1 casa) quando a linha é um comprimento comparável com o Núcleo:
  * estrutura em cm → o próprio valor; estrutura em metros → valor × 100.
  */
+/** Teto de sanidade: quantas vezes UM corte se repete numa peça e quantas unidades de UM componente ela leva. */
+export const QTD_MAX_DO_CORTE = 500;
+export const QTD_MAX_DO_COMPONENTE = 10000;
+/** A quantidade de uma fórmula: número finito ≥ 0, arredondado; senão `null` + o motivo (para a lista de erros). */
+function quantidadeDaFormula(formula, escopo, teto) {
+  const v = avaliarFormula(formula, escopo);
+  if (!Number.isFinite(v)) return { qtd: null, erro: `a fórmula "${formula}" não deu um número (divisão por zero ou medida que falta na peça?)` };
+  const q = Math.max(0, Math.round(v));
+  if (q > teto) return { qtd: null, erro: `a fórmula "${formula}" deu ${q} — acima do teto de ${teto} (confira a fórmula)` };
+  return { qtd: q, erro: null };
+}
+
 export function calcularPecaPelaEstrutura(estrutura, peca, { palavras, regras } = {}) {
   const unidade = estrutura && estrutura.unidade === 'm' ? 'm' : 'cm';
   const defs = Array.isArray(estrutura && estrutura.cortes) ? estrutura.cortes : [];
@@ -235,10 +247,14 @@ export function calcularPecaPelaEstrutura(estrutura, peca, { palavras, regras } 
   const cortes = calc.map((r, i) => {
     const def = defs[i] || {};
     const papel = papelDoCorte(def);
-    let qtd = Number(def.qtd) > 0 ? Number(def.qtd) : 1;
+    let qtd = Number(def.qtd) > 0 && Number.isFinite(Number(def.qtd)) ? Number(def.qtd) : 1;
+    if (qtd > QTD_MAX_DO_CORTE) { erros.push(`quantidade de "${r.nome}": ${qtd} — acima do teto de ${QTD_MAX_DO_CORTE} (confira o cadastro)`); qtd = 0; }
     const qtdPorFormula = !!txt(def.qtdFormula);
     if (qtdPorFormula) {
-      try { qtd = Math.max(0, Math.round(avaliarFormula(def.qtdFormula, emCm))); } catch (e) { erros.push(`quantidade de "${r.nome}": ${e.message}`); qtd = 0; }
+      try {
+        const q = quantidadeDaFormula(txt(def.qtdFormula), emCm, QTD_MAX_DO_CORTE);
+        if (q.erro) { erros.push(`quantidade de "${r.nome}": ${q.erro}`); qtd = 0; } else qtd = q.qtd;
+      } catch (e) { erros.push(`quantidade de "${r.nome}": ${e.message}`); qtd = 0; }
     }
     if (r.erro) erros.push(`"${r.nome}": ${r.erro}`);
     const valor = r.valor != null ? (unidade === 'm' ? r3(r.valor) : r1(r.valor)) : null;
@@ -264,8 +280,14 @@ export function calcularPecaPelaEstrutura(estrutura, peca, { palavras, regras } 
     if (!nome) continue;
     let qtd;
     try {
-      qtd = txt(c.qtdFormula) ? Math.max(0, Math.round(avaliarFormula(c.qtdFormula, emCm))) : Number(c.qtd != null ? c.qtd : 1);
+      if (txt(c.qtdFormula)) {
+        const q = quantidadeDaFormula(txt(c.qtdFormula), emCm, QTD_MAX_DO_COMPONENTE);
+        if (q.erro) { erros.push(`componente "${nome}": ${q.erro}`); continue; }
+        qtd = q.qtd;
+      } else qtd = Number(c.qtd != null ? c.qtd : 1);
     } catch (e) { erros.push(`componente "${nome}": ${e.message}`); continue; }
+    if (!Number.isFinite(qtd)) { erros.push(`componente "${nome}": quantidade inválida no cadastro`); continue; }
+    if (qtd > QTD_MAX_DO_COMPONENTE) { erros.push(`componente "${nome}": ${qtd} — acima do teto de ${QTD_MAX_DO_COMPONENTE} (confira o cadastro)`); continue; }
     if (!(qtd > 0)) continue;
     componentes.push({
       nome, qtd, un: txt(c.un) || 'un', destino: destinoDoComponente(c, palavras),
@@ -350,6 +372,10 @@ export function conferirCortes(cortes, linhas, { tolCm = PRODUCAO_CFG_PADRAO.tol
       k.p.par = { n: k.n, delta: k.n.cm - k.p.c.cm }; k.n.usado = true;
     }
   };
+  // 0º o MESMO nome (ou o mesmo papel de tecido), com a medida igual ou NÃO: "Base Duo" do PCP é a "Base Duo" do
+  //    Núcleo mesmo quando a medida diverge — senão outro corte de nome só parecido e medida coincidente levava
+  //    a linha, e a divergência de verdade sumia em "só no PCP" + "só no Núcleo".
+  casar(candidatos.filter((x) => x.sem >= 0.999));
   casar(candidatos.filter((x) => x.igual && x.sem >= PARECIDO));
   casar(candidatos.filter((x) => !x.igual && x.sem >= PARECIDO));
   casar(candidatos.filter((x) => x.igual && x.sem < PARECIDO));
@@ -434,17 +460,22 @@ export function materiaisDasEstruturas(estruturas, palavras = PRODUCAO_CFG_PADRA
       destino: g.destinos.size === 1 ? [...g.destinos][0] : 'producao',
       do_cadastro: g.gravados === g.total,
       misto: g.destinos.size > 1,
-      un: g.un.size === 1 ? [...g.un][0] : (g.un.size ? [...g.un].join(' / ') : 'un'),
-      sku: g.sku.size === 1 ? [...g.sku][0] : (g.sku.size ? [...g.sku].join(' / ') : null),
+      // um valor só quando TODAS as Estruturas dizem o mesmo; diferentes → vazio + a lista em `*_varios`
+      // (a tela mostrava "un / pc" no campo e o Salvar gravava esse texto em todas as Estruturas)
+      un: g.un.size === 1 ? [...g.un][0] : (g.un.size ? '' : 'un'),
+      un_varios: g.un.size > 1 ? [...g.un] : null,
+      sku: g.sku.size === 1 ? [...g.sku][0] : null,
+      sku_varios: g.sku.size > 1 ? [...g.sku] : null,
       estruturas: g.onde.length, onde: g.onde,
     })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
     perfis: [...perf.values()].map((g) => ({
       corte: g.corte,
-      perfil: g.perfis.size === 1 ? [...g.perfis][0] : [...g.perfis].join(' / '),
+      perfil: g.perfis.size === 1 ? [...g.perfis][0] : '',
+      perfil_varios: g.perfis.size > 1 ? [...g.perfis] : null,
       misto: g.perfis.size > 1,
       barra_m: [...g.barras][0], barras: [...g.barras].sort((a, b) => a - b),
       estruturas: g.onde.length, onde: g.onde,
-    })).sort((a, b) => a.perfil.localeCompare(b.perfil, 'pt-BR') || a.corte.localeCompare(b.corte, 'pt-BR')),
+    })).sort((a, b) => (a.perfil || a.corte).localeCompare(b.perfil || b.corte, 'pt-BR') || a.corte.localeCompare(b.corte, 'pt-BR')),
   };
 }
 

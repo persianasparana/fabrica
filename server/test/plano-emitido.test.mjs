@@ -11,8 +11,9 @@ import { producaoCfg } from '../src/estrutura-peca.js';
 import { DE_PARA_VARIANTE } from '../src/db.js';
 import {
   ETAPAS, retratoDoPlano, assinaturaDaFila, aplicarAndamento, diferencasDoPlano, linhasPlanejadas, compararLinha,
-  compararConsumo, validarApontamento, resumoDoPlano,
+  compararConsumo, validarApontamento, resumoDoPlano, numero,
 } from '../src/plano-emitido.js';
+import { relatorioDeConsumoCsv } from '../src/producao-emissao.js';
 
 const SEED = JSON.parse(fs.readFileSync(new URL('../data/estrutura-produtos.json', import.meta.url), 'utf8')).produtos;
 const VARIANTE = new Map(DE_PARA_VARIANTE);
@@ -99,7 +100,7 @@ test('o andamento de agora no plano emitido: embaladas, cortadas, parte pronta; 
 
 test('plano emitido × plano de agora: igual a si mesmo; medida alterada, peça nova e material aparecem em frases', () => {
   const emitido = retratoDoPlano(doc());
-  assert.deepEqual(diferencasDoPlano(emitido, retratoDoPlano(doc())), { iguais: true, resumo: { pecas_novas: 0, pecas_tiradas: 0, com_medida: 0, com_corte: 0, com_tecido: 0, de_rolo_ou_faixa: 0, materiais: 0 }, itens: [] });
+  assert.deepEqual(diferencasDoPlano(emitido, retratoDoPlano(doc())), { iguais: true, resumo: { pecas_novas: 0, pecas_tiradas: 0, com_medida: 0, com_corte: 0, com_tecido: 0, de_rolo_ou_faixa: 0, materiais: 0, de_parte: 0, de_comodo: 0, com_especificacao: 0, materiais_por_parte: 0 }, itens: [] });
   // a peça 1 mudou de largura (123,2 → 250): corte, tecido e garras mudam
   const agora = retratoDoPlano(doc({ 1: { L: 250 } }));
   const dif = diferencasDoPlano(emitido, agora);
@@ -161,7 +162,12 @@ test('validarApontamento: vírgula decimal, barra inteira, linha fora do plano e
   assert.throws(() => validarApontamento({ consumido: 33 }, rolo), /ACIMA do planejado.*escolha o MOTIVO/);
   assert.throws(() => validarApontamento({ consumido: '' }, rolo), /Informe o consumido/);
   assert.throws(() => validarApontamento({ consumido: '   ', motivo_id: 1 }, rolo), /Informe o consumido/, 'só espaços = não informado (não vira zero)');
-  assert.throws(() => validarApontamento({ consumido: '1.234,5' }, rolo), /Consumido inválido/, 'separador de milhar não é adivinhado');
+  // o número digitado: milhar pt-BR com vírgula é lido certo; "1.250" (mil duzentos e cinquenta ou 1,25?) é recusado
+  assert.equal(validarApontamento({ consumido: '1.234,5', motivo_id: 1 }, rolo).consumido, 1234.5);
+  assert.throws(() => validarApontamento({ consumido: '1.250', motivo_id: 1 }, rolo), /Consumido inválido.*sem ponto de milhar/, '"1.250" é ambíguo: não vira 1,25 em silêncio');
+  for (const lixo of ['0x1C', '1e3', '10 m', true, [28.4]]) assert.throws(() => validarApontamento({ consumido: lixo, motivo_id: 1 }, rolo), /inválido/, `lixo recusado: ${JSON.stringify(lixo)}`);
+  assert.throws(() => validarApontamento({ consumido: 33, motivo_id: true }, rolo), /Motivo inválido/, 'motivo_id true não vira o motivo 1');
+  assert.deepEqual([numero('12.5'), numero('12,5'), numero(' 7 '), numero(''), numero('  '), numero(null)], [12.5, 12.5, 7, null, null, null]);
   assert.throws(() => validarApontamento({ consumido: 'abc' }, rolo), /inválido/);
   assert.throws(() => validarApontamento({ consumido: -1 }, rolo), /inválido/);
   assert.throws(() => validarApontamento({ consumido: 30, sobra: -2 }, rolo), /Sobra inválida/);
@@ -183,17 +189,17 @@ test('o quadro planejado × consumido: totais por etapa e unidade só do que foi
   const q = compararConsumo(linhas, ap);
   assert.deepEqual(q.etapas.map((e) => e.etapa), ['tecido', 'perfis', 'producao', 'instalacao']);
   const tec = q.etapas[0];
-  assert.deepEqual(tec.totais, { linhas: 2, apontadas: 2, pendentes: 0, fora_da_tolerancia: 1, sem_motivo: 0 });
+  assert.deepEqual(tec.totais, { linhas: 2, apontadas: 2, pendentes: 0, fora_da_tolerancia: 1, de_outra_versao: 0, sem_motivo: 0 });
   assert.deepEqual(tec.unidades, [{ unidade: 'm', planejado: 6.25, planejado_apontado: 6.25, consumido: 6.7, sobra: 26.4, desvio: 0.45, desvio_pct: 7.2 }]);
   assert.deepEqual(tec.linhas.map((l) => [l.descricao, l.consumido, l.desvio, l.situacao, l.motivo, l.sobra_curta || false, l.por]), [
     ['Rolo 1 de 2', 4.1, 0, 'ok', null, false, 'João'], ['Rolo 2 de 2', 2.6, 0.45, 'acima', 'Erro de corte', true, null],
   ]);
   const perf = q.etapas[1];
-  assert.deepEqual(perf.totais, { linhas: 4, apontadas: 1, pendentes: 3, fora_da_tolerancia: 1, sem_motivo: 1 });
+  assert.deepEqual(perf.totais, { linhas: 4, apontadas: 1, pendentes: 3, fora_da_tolerancia: 1, de_outra_versao: 0, sem_motivo: 1 });
   assert.deepEqual(perf.unidades, [{ unidade: 'barra', planejado: 4, planejado_apontado: 1, consumido: 2, sobra: 0, desvio: 1, desvio_pct: 100 }], 'o desvio compara o consumido com o planejado DAS LINHAS APONTADAS');
-  assert.deepEqual(q.totais, { linhas: linhas.length, apontadas: 3, pendentes: linhas.length - 3, fora_da_tolerancia: 2, sem_motivo: 1 });
+  assert.deepEqual(q.totais, { linhas: linhas.length, apontadas: 3, pendentes: linhas.length - 3, fora_da_tolerancia: 2, sem_motivo: 1, de_outra_versao: 0 });
   assert.deepEqual(q.orfaos, [{ etapa: 'producao', chave: 'producao|PARTE 9|x|un', descricao: 'PARTE 9 — X', unidade: 'un', planejado: 3, consumido: 3, sobra: null, motivo: null, obs: null, por: null, quando: null }]);
-  assert.deepEqual(compararConsumo([], []).totais, { linhas: 0, apontadas: 0, pendentes: 0, fora_da_tolerancia: 0, sem_motivo: 0 });
+  assert.deepEqual(compararConsumo([], []).totais, { linhas: 0, apontadas: 0, pendentes: 0, fora_da_tolerancia: 0, sem_motivo: 0, de_outra_versao: 0 });
 });
 
 test('plano emitido × plano de agora: mudar a ORDEM das partes ou a SEQUÊNCIA do corte aparece (a numeração dos rolos muda)', () => {
@@ -211,4 +217,83 @@ test('plano emitido × plano de agora: mudar a ORDEM das partes ou a SEQUÊNCIA 
   assert.ok(diferencasDoPlano(emitido, inteiro).itens.some((t) => t === 'A sequência do corte mudou: por rodadas de parte → o pedido inteiro.'));
   // a mesma ordem e a mesma sequência: nada a dizer
   assert.equal(diferencasDoPlano(emitido, retratoDoPlano(doc(null, { ordemPartes: ['PARTE 1', 'PARTE 2'] }))).iguais, true);
+});
+
+// ── revisão independente de 29/11/2026 ────────────────────────────────────────────────────────────
+test('emitido × agora: peça que troca de PARTE, parte renomeada, CÔMODO e ESPECIFICAÇÃO (cor do perfil, atributos) aparecem — nunca "igual"', () => {
+  const base = () => { const f = fila(); return f; };
+  const retrato = (f) => retratoDoPlano(montarProducao(f));
+  const emitido = retrato(base());
+  // a parte 2 foi renomeada
+  let f = base(); f.itens.find((i) => i.id === 11).grupo_pedido = 'BLOCO B';
+  let dif = diferencasDoPlano(emitido, retrato(f));
+  assert.equal(dif.iguais, false);
+  assert.equal(dif.resumo.de_parte, 2);
+  assert.ok(dif.itens.some((t) => /2 peça\(s\) mudaram de PARTE/.test(t)), JSON.stringify(dif.itens));
+  assert.ok(dif.itens.some((t) => /As partes do pedido mudaram — saiu: PARTE 2 — entrou: BLOCO B/.test(t)), JSON.stringify(dif.itens));
+  assert.ok(dif.resumo.materiais_por_parte > 0, 'os materiais por parte (as chaves do apontamento) mudam');
+  // o cômodo das peças do item 11 mudou
+  f = base(); f.itens.find((i) => i.id === 11).ambiente = 'Cozinha';
+  dif = diferencasDoPlano(emitido, retrato(f));
+  assert.equal(dif.iguais, false); assert.equal(dif.resumo.de_comodo, 2);
+  // a cor do perfil e o lado do comando (atributo da venda): o papel imprime os dois
+  f = base(); f.itens.find((i) => i.id === 10).cor_perfil = 'Preto';
+  dif = diferencasDoPlano(emitido, retrato(f));
+  assert.equal(dif.iguais, false); assert.equal(dif.resumo.com_especificacao, 2);
+  assert.ok(dif.itens.some((t) => /ESPECIFICAÇÃO alterada/.test(t)));
+  const f0 = base(); const f1 = base(); f1.itens.find((i) => i.id === 10).cor_perfil = 'Preto';
+  assert.notEqual(assinaturaDaFila(f0.itens, f0.pecas).hash, assinaturaDaFila(f1.itens, f1.pecas).hash, 'a assinatura da fila enxerga a cor do perfil');
+  const f2 = base(); f2.itens.find((i) => i.id === 10).atributos = { ...(f2.itens.find((i) => i.id === 10).atributos || {}), lado_comando: 'Direito' };
+  assert.notEqual(assinaturaDaFila(f0.itens, f0.pecas).hash, assinaturaDaFila(f2.itens, f2.pecas).hash, '… e os atributos da venda');
+  const f3 = base(); f3.itens.find((i) => i.id === 10).observacoes = 'trocar o lado';
+  assert.notEqual(assinaturaDaFila(f0.itens, f0.pecas).hash, assinaturaDaFila(f3.itens, f3.pecas).hash, '… e a observação');
+});
+
+test('lançamento feito noutra VERSÃO do plano cuja linha mudou volta a PENDENTE (não é comparado com o rolo errado)', () => {
+  const linhas = linhasPlanejadas(retratoDoPlano(doc()));
+  const rolo1 = linhas.find((l) => l.etapa === 'tecido' && /rolo 1/.test(l.chave));
+  const ap = [{ etapa: 'tecido', chave: rolo1.chave, versao_plano: 1, planejado: 49.5, consumido: 49.6, sobra: 0.3, por_nome: 'João', quando: '2026-11-29 10:00' }];
+  const q = compararConsumo(linhas, ap, undefined, { versao: 2 });
+  const l = q.etapas[0].linhas.find((x) => x.chave === rolo1.chave);
+  assert.equal(l.situacao, 'pendente'); assert.equal(l.consumido, null);
+  assert.deepEqual([l.de_outra_versao.versao, l.de_outra_versao.planejado, l.de_outra_versao.consumido, l.de_outra_versao.por], [1, 49.5, 49.6, 'João']);
+  assert.equal(q.totais.de_outra_versao, 1); assert.equal(q.orfaos.length, 0);
+  // mesma versão, ou outra versão com o MESMO planejado: o lançamento vale
+  assert.equal(compararConsumo(linhas, ap, undefined, { versao: 1 }).etapas[0].linhas.find((x) => x.chave === rolo1.chave).consumido, 49.6);
+  const igual = [{ ...ap[0], planejado: rolo1.planejado, consumido: rolo1.planejado }];
+  assert.equal(compararConsumo(linhas, igual, undefined, { versao: 2 }).etapas[0].linhas.find((x) => x.chave === rolo1.chave).situacao, 'ok');
+});
+
+test('linhas planejadas: a chave é única — duas linhas na mesma chave viram uma, com o planejado somado', () => {
+  const d = retratoDoPlano(doc());
+  d.compra = { ...(d.compra || {}), tecido_fora_do_plano: [
+    { colecao: 'Linho Wide', cor: 'Bege', largura_rolo: 2.8, metros: 3.2, pecas: 1 },
+    { colecao: 'LINHO WIDE', cor: 'BEGE', largura_rolo: 2.8, metros: 5.1, pecas: 2 },
+  ] };
+  const linhas = linhasPlanejadas(d);
+  const chaves = linhas.map((l) => `${l.etapa}|${l.chave}`);
+  assert.equal(new Set(chaves).size, chaves.length, 'nenhuma chave repetida');
+  const fora = linhas.filter((l) => /^tecido-fora\|/.test(l.chave));
+  assert.equal(fora.length, 1); assert.equal(fora[0].planejado, 8.3); assert.equal(fora[0].detalhe.pecas, 3);
+});
+
+test('tolerância decidida pela QUANTIDADE: com 0 % qualquer desvio pede motivo; 3,04 % não passa por 3 %', () => {
+  const cfg = producaoCfg({});
+  const comp = { etapa: 'producao', chave: 'k', descricao: 'Parafuso', unidade: 'un', planejado: 2500 };
+  assert.deepEqual([compararLinha(comp, { consumido: 2501 }, cfg).situacao, compararLinha(comp, { consumido: 2499 }, cfg).situacao, compararLinha(comp, { consumido: 2500 }, cfg).situacao], ['acima', 'abaixo', 'ok']);
+  assert.throws(() => validarApontamento({ consumido: 2501 }, comp, cfg), /escolha o MOTIVO/);
+  const rolo = { etapa: 'tecido', chave: 'r', descricao: 'Rolo', unidade: 'm', planejado: 28.4 };
+  assert.equal(compararLinha(rolo, { consumido: 29.264 }, cfg).situacao, 'acima', '3,04 % está fora de 3 %');
+  assert.equal(compararLinha(rolo, { consumido: 29.25 }, cfg).situacao, 'ok', '2,99 % está dentro');
+  assert.equal(compararLinha({ ...rolo, planejado: 0 }, { consumido: 0 }, cfg).situacao, 'ok');
+});
+
+test('CSV do relatório: texto que começa com = + - @ não vira fórmula na planilha; os números continuam números', () => {
+  const csv = relatorioDeConsumoCsv({ linhas: [
+    { pedido: 'PED-1', etapa: 'tecido', descricao: '=HYPERLINK("http://x";"ver")', unidade: 'm', planejado: 30, consumido: 28.5, sobra: 1.5, motivo: '+motivo', obs: '-2 m no começo do rolo', por: '@joao', quando: '2026-11-29 10:00' },
+  ] });
+  const linha = csv.split('\r\n')[1];
+  assert.ok(linha.includes(`"'=HYPERLINK(""http://x"";""ver"")"`), linha);
+  assert.ok(linha.includes(`"'+motivo"`) && linha.includes(`"'-2 m no começo do rolo"`) && linha.includes(`"'@joao"`), linha);
+  assert.ok(linha.includes(';30;28,5;-1,5;1,5;'), `os números (inclusive o desvio negativo) seguem como números: ${linha}`);
 });

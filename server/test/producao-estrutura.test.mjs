@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { montarProducao, planoComoAVenda, separacaoDasPecas, andamentoDasPecas, setoresDeCorte, prioridadeDasPartes, encaixarBarras, detalhesDaPeca } from '../src/producao.js';
-import { producaoCfg, PRODUCAO_CFG_PADRAO } from '../src/estrutura-peca.js';
+import { producaoCfg, PRODUCAO_CFG_PADRAO, calcularPecaPelaEstrutura, conferirCortes, QTD_MAX_DO_CORTE } from '../src/estrutura-peca.js';
 import { DE_PARA_VARIANTE, SHEER_ALTURA_DOBRO } from '../src/db.js';
 
 const SEED = JSON.parse(fs.readFileSync(new URL('../data/estrutura-produtos.json', import.meta.url), 'utf8')).produtos;
@@ -360,4 +360,68 @@ test('DETALHES da peça para a montagem: os atributos da venda e as medidas extr
   const d = montarProducao(ped);
   const p0 = d.pecas.find((p) => p.id === ped.pecas[0].id);
   assert.deepEqual(p0.detalhes, [{ rotulo: 'Lado do comando', texto: 'Esquerdo' }, { rotulo: 'Comando', texto: '150,0 cm' }]);
+});
+
+// ── revisão independente de 29/11/2026 ────────────────────────────────────────────────────────────
+test('quantidade por fórmula que NÃO dá número (divisão por zero) ou absurda vira ERRO — nunca um laço sem fim', () => {
+  const est = {
+    id: 1, nome: 'X', unidade: 'cm',
+    cortes: [
+      { nome: 'Vareta', formula: 'L - 2', dim: 'L', barra: 6, qtdFormula: 'A / 0' },
+      { nome: 'Tubo', formula: 'L - 3', dim: 'L', barra: 6, qtd: 1e9 },
+      { nome: 'Base', formula: 'L - 3', dim: 'L', barra: 6, qtdFormula: 'A * 1000' },
+      { nome: 'Bandô', formula: 'L - 1', dim: 'L', barra: 6, qtd: 2 },
+    ],
+    componentes: [{ nome: 'Garra', qtdFormula: 'L / 0' }, { nome: 'Rebite', qtdFormula: 'L * 100000' }, { nome: 'Suporte', qtd: 2 }],
+  };
+  const r = calcularPecaPelaEstrutura(est, { largura: 100, altura: 200, medidas: {} });
+  assert.deepEqual(r.cortes.map((c) => [c.nome, c.qtd]), [['Vareta', 0], ['Tubo', 0], ['Base', 0], ['Bandô', 2]]);
+  assert.deepEqual(r.componentes.map((c) => [c.nome, c.qtd]), [['Suporte', 2]]);
+  assert.ok(r.erros.some((e) => /Vareta.*não deu um número/.test(e)), JSON.stringify(r.erros));
+  assert.ok(r.erros.some((e) => /Tubo.*acima do teto/.test(e)) && r.erros.some((e) => /Base.*acima do teto/.test(e)));
+  assert.ok(r.erros.some((e) => /Garra.*não deu um número/.test(e)) && r.erros.some((e) => /Rebite.*acima do teto/.test(e)));
+  assert.ok(QTD_MAX_DO_CORTE >= 100);
+});
+
+test('conferência PCP × Núcleo: o MESMO nome casa primeiro — a divergência de verdade não some atrás de um nome só parecido', () => {
+  const corte = (nome, cm) => ({ nome, papel: 'barra', dim: 'L', cm, qtd: 1, unidade: 'cm' });
+  const r = conferirCortes(
+    [corte('Base Duo', 116.7), corte('Rolete da Base Duo', 116.9)],
+    [{ comp: 'Base Duo', medida: 116.9, base: 'L' }, { comp: 'Tubo rolete', medida: 116.5, base: 'L' }],
+  );
+  const base = r.cortes.find((c) => c.nome === 'Base Duo');
+  assert.equal(base.conf.situacao, 'difere'); assert.equal(base.conf.delta_cm, 0.2);
+  assert.equal(r.resumo.diferentes, 1);
+  assert.equal(r.resumo.iguais, 0, 'o rolete não "rouba" a linha da Base Duo só porque a medida coincide');
+});
+
+test('setores de corte pelo NOME: a palavra "corte(s)" — "Cortina" não é setor de corte', () => {
+  const s = (id, nome) => ({ id, nome });
+  assert.deepEqual(setoresDeCorte([s(1, 'Corte'), s(2, 'Cortina'), s(3, 'Montagem')]).nomes, ['Corte']);
+  assert.deepEqual(setoresDeCorte([s(1, 'Costura de cortina'), s(2, 'Cortes de perfil'), s(3, 'Corte/Tecido'), s(4, 'Recorte')]).nomes, ['Cortes de perfil', 'Corte/Tecido']);
+});
+
+test('MONTAGEM liberada: a peça conta como cortada pelos setores de corte DO ROTEIRO dela, ou quando já seguiu adiante', () => {
+  const setores = [{ id: 1, nome: 'Corte Tecido', ordem: 1, ordem_corte: true }, { id: 2, nome: 'Corte Perfil', ordem: 2, ordem_corte: true }, { id: 3, nome: 'Montagem', ordem: 3 }, { id: 4, nome: 'Embalagem', ordem: 4 }];
+  const fim = (...ids) => ids.map((setor_id) => ({ setor_id, inicio: 'x', fim: 'y' }));
+  const completa = { etapas: fim(1, 2) };
+  const trocaDeTela = { etapas: fim(1, 3) };                 // roteiro desconhecido: já tem a Montagem concluída
+  const cortina = { roteiro: [1, 3, 4], etapas: fim(1) };    // o roteiro dela não tem o corte de perfil
+  const terceirizada = { roteiro: [4], etapas: [] };         // roteiro sem setor de corte nenhum
+  const embalada = { embalada: true, etapas: [] };
+  const pendente = { etapas: fim(1) };                       // roteiro desconhecido e só o tecido cortado
+  let a = andamentoDasPecas([completa, trocaDeTela, cortina, terceirizada, embalada, pendente], setores);
+  assert.equal(a.cortadas, 5); assert.equal(a.pode_montar, false);
+  a = andamentoDasPecas([completa, trocaDeTela, cortina, terceirizada, embalada], setores);
+  assert.equal(a.cortadas, 5); assert.equal(a.pode_montar, true);
+  // etapa concluída num setor ANTES do corte não conta como "seguiu adiante"
+  const comSeparacao = [{ id: 9, nome: 'Separação', ordem: 0 }, ...setores];
+  assert.equal(andamentoDasPecas([{ etapas: fim(9) }], comSeparacao).cortadas, 0);
+});
+
+test('kit da separação: o mesmo material em duas linhas da peça soma ANTES do "cada peça leva"', () => {
+  const peca = { estrutura: { id: 1, nome: 'E' }, separar: [{ nome: 'Parafuso 4x40', qtd: 2, un: 'un', destino: 'instalacao' }, { nome: 'Parafuso 4x40', qtd: 4, un: 'un', destino: 'instalacao' }] };
+  const r = separacaoDasPecas([peca, { ...peca }]);
+  assert.equal(r.separacao.instalacao[0].qtd, 12);
+  assert.deepEqual(r.kits[0].itens, [{ nome: 'Parafuso 4x40', un: 'un', destino: 'instalacao', qtd: 6 }]);
 });

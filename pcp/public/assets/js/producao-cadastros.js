@@ -14,7 +14,9 @@
 // O apontamento em si é feito no pedido (producao.html?pedido=…&doc=consumo). Rotas: /api/pcp/producao/*
 // e /api/pcp/estrutura/materiais. Arquivo novo de propósito (regra: arquivo novo > editar o app.js).
 
-let PCD = { rel: null, cfg: null, padrao: null, motivos: null, mat: null, aba: 'relatorio', filtroMat: '' };
+let PCD = { rel: null, cfg: null, padrao: null, motivos: null, mat: null, aba: 'relatorio', filtroMat: '', matVisiveis: { comps: [], perfis: [] },
+  // o que foi digitado e ainda não salvo (por nome do material / id do motivo) — sobrevive ao redesenho da tabela
+  editMat: { comps: new Map(), perfis: new Map() }, editMotivos: new Map() };
 const pcdNum = (v, casas) => (v == null || v === '' || Number.isNaN(Number(v)) ? '—' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: casas == null ? 2 : casas, maximumFractionDigits: casas == null ? 2 : casas }));
 const pcdCasas = (un) => (un === 'm' ? 2 : 0);
 const PCD_ETAPA = { tecido: 'Corte do tecido', perfis: 'Corte dos perfis', producao: 'Montagem (componentes)', instalacao: 'Instalação (materiais)' };
@@ -164,8 +166,8 @@ async function pcdMotivos() {
     <div style="font-size:11px;color:var(--text3);margin-bottom:8px">É a lista que aparece no apontamento quando o consumido foge do planejado além da tolerância. Motivo desativado some da lista, mas continua nos lançamentos já feitos.</div>
     <table><thead><tr><th style="width:70px">Ordem</th><th>Motivo</th><th style="width:90px">Situação</th><th style="width:170px"></th></tr></thead>
     <tbody>${PCD.motivos.map((m) => `<tr>
-      <td><input type="text" id="pm-ordem-${m.id}" value="${m.ordem}" style="width:54px;font-size:11px"></td>
-      <td><input type="text" id="pm-nome-${m.id}" value="${esc(m.nome)}" maxlength="120" style="width:100%;font-size:12px"></td>
+      <td><input type="text" id="pm-ordem-${m.id}" value="${esc((PCD.editMotivos.get(String(m.id)) || {}).ordem !== undefined ? PCD.editMotivos.get(String(m.id)).ordem : m.ordem)}" oninput="pcdEditMotivo(${m.id}, 'ordem', this.value)" style="width:54px;font-size:11px"></td>
+      <td><input type="text" id="pm-nome-${m.id}" value="${esc((PCD.editMotivos.get(String(m.id)) || {}).nome !== undefined ? PCD.editMotivos.get(String(m.id)).nome : m.nome)}" oninput="pcdEditMotivo(${m.id}, 'nome', this.value)" maxlength="120" style="width:100%;font-size:12px"></td>
       <td>${m.ativo ? '<span class="st st-ok">ativo</span>' : '<span class="st st-gray">desativado</span>'}</td>
       <td style="white-space:nowrap"><button class="btn btn-outline" style="font-size:10px;padding:3px 8px" onclick="pcdMotivoSalvar(${m.id})">Salvar</button> <button class="btn btn-outline" style="font-size:10px;padding:3px 8px" onclick="pcdMotivoAtivar(${m.id}, ${m.ativo ? 'false' : 'true'})">${m.ativo ? 'Desativar' : 'Reativar'}</button></td></tr>`).join('')}</tbody></table>
     <div style="display:flex;gap:8px;margin-top:10px"><input type="text" id="pm-novo" placeholder="Novo motivo (ex.: Tecido com emenda de fábrica)" maxlength="120" style="flex:1;max-width:460px"><button class="btn btn-red" onclick="pcdMotivoNovo()">+ Adicionar</button></div></div>`;
@@ -176,10 +178,14 @@ async function pcdMotivoNovo() {
   try { await api('pcp/producao/motivos', { method: 'POST', body: { nome } }); toast('Motivo adicionado.'); await pcdMotivos(); } catch (e) { toast('Erro: ' + e.message); }
 }
 async function pcdMotivoSalvar(id) {
-  const ordem = Number(document.getElementById('pm-ordem-' + id).value);
-  if (!Number.isInteger(ordem)) { toast('A ordem é um número inteiro.'); return; }
-  try { await api('pcp/producao/motivos?id=' + id, { method: 'PUT', body: { nome: document.getElementById('pm-nome-' + id).value.trim(), ordem } }); toast('Motivo salvo.'); await pcdMotivos(); } catch (e) { toast('Erro: ' + e.message); }
+  const txtOrdem = document.getElementById('pm-ordem-' + id).value.trim();
+  if (txtOrdem && !/^\d+$/.test(txtOrdem)) { toast('A ordem é um número inteiro (ex.: 10, 20, 30).'); return; }
+  const corpo = { nome: document.getElementById('pm-nome-' + id).value.trim() };
+  if (txtOrdem) corpo.ordem = Number(txtOrdem); // vazio = a ordem fica como está
+  try { await api('pcp/producao/motivos?id=' + id, { method: 'PUT', body: corpo }); PCD.editMotivos.delete(String(id)); toast('Motivo salvo.'); await pcdMotivos(); } catch (e) { toast('Erro: ' + e.message); }
 }
+// [20] o que foi digitado noutra linha não some quando UMA linha é salva (a tabela é redesenhada)
+function pcdEditMotivo(id, campo, valor) { const k = String(id); const ed = PCD.editMotivos.get(k) || {}; ed[campo] = valor; PCD.editMotivos.set(k, ed); }
 async function pcdMotivoAtivar(id, ativo) {
   try { await api('pcp/producao/motivos?id=' + id, { method: 'PUT', body: { ativo } }); await pcdMotivos(); } catch (e) { toast('Erro: ' + e.message); }
 }
@@ -211,21 +217,21 @@ function pintarMateriaisEstrutura(manterFoco) {
       <input type="text" id="mat-busca" placeholder="Filtrar por nome ou estrutura…" value="${esc(PCD.filtroMat)}" oninput="pcdFiltrarMateriais(this.value)" style="margin-left:auto;width:230px;font-size:11px"></div>
     <div style="font-size:11px;color:var(--text3);margin:4px 0 10px">A mudança vale para <b>todas as estruturas</b> que usam o material. <b>Instalação</b> = não desce para a produção: só é separado quando o pedido (ou a parte) sai para instalar. “Automático” segue as palavras dos Parâmetros da produção (${esc((m.palavras || []).join(', '))}).</div>
     <table><thead><tr><th>Componente</th><th style="width:150px">Destino</th><th style="width:70px">Un.</th><th style="width:130px">Código</th><th style="width:120px">Onde</th>${pode ? '<th style="width:70px"></th>' : ''}</tr></thead>
-    <tbody>${comps.map((c, i) => `<tr>
-      <td><b>${esc(c.nome)}</b>${c.misto ? ' <span class="st st-atencao" style="font-size:9px" title="o destino está diferente entre as estruturas — salvar aqui unifica">misto</span>' : ''}</td>
-      <td>${pode ? `<select id="mt-dest-${i}" style="font-size:11px"><option value="producao" ${c.destino === 'producao' ? 'selected' : ''}>Produção</option><option value="instalacao" ${c.destino === 'instalacao' ? 'selected' : ''}>Instalação</option></select>` : (c.destino === 'instalacao' ? 'Instalação' : 'Produção')}${!c.do_cadastro ? ' <span style="font-size:9px;color:var(--text3)" title="o cadastro não diz: vale a regra das palavras">auto</span>' : ''}</td>
-      <td>${pode ? `<input type="text" id="mt-un-${i}" value="${esc(c.un || '')}" maxlength="8" style="width:54px;font-size:11px">` : esc(c.un || '')}</td>
-      <td>${pode ? `<input type="text" id="mt-sku-${i}" value="${esc(c.sku || '')}" maxlength="64" style="width:112px;font-size:11px;font-family:monospace">` : esc(c.sku || '—')}</td>
-      <td>${onde(c)}</td>${pode ? `<td><button class="btn btn-outline" style="font-size:10px;padding:3px 8px" onclick="pcdSalvarComponente(${i})">Salvar</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="6" style="color:var(--text3);font-size:12px">Nenhum componente com este filtro.</td></tr>'}</tbody></table>
+    <tbody>${comps.map((c, i) => { const ed = PCD.editMat.comps.get(c.nome) || {}; const dest = ed.destino !== undefined ? ed.destino : c.destino; const sujo = Object.keys(ed).length > 0; return `<tr${sujo ? ' style="background:rgba(198,183,132,.16)"' : ''}>
+      <td><b>${esc(c.nome)}</b>${c.misto ? ' <span class="st st-atencao" style="font-size:9px" title="o destino está diferente entre as estruturas — salvar aqui unifica">misto</span>' : ''}${sujo ? ' <span class="st st-atencao" style="font-size:9px">por salvar</span>' : ''}</td>
+      <td>${pode ? `<select id="mt-dest-${i}" onchange="pcdEditMat('comps', ${i}, 'destino', this.value)" style="font-size:11px"><option value="producao" ${dest === 'producao' ? 'selected' : ''}>Produção</option><option value="instalacao" ${dest === 'instalacao' ? 'selected' : ''}>Instalação</option></select>` : (c.destino === 'instalacao' ? 'Instalação' : 'Produção')}${!c.do_cadastro ? ' <span style="font-size:9px;color:var(--text3)" title="o cadastro não diz: vale a regra das palavras">auto</span>' : ''}</td>
+      <td>${pode ? `<input type="text" id="mt-un-${i}" value="${esc(ed.un !== undefined ? ed.un : (c.un || ''))}" oninput="pcdEditMat('comps', ${i}, 'un', this.value)" maxlength="12" ${c.un_varios ? `placeholder="vários" title="hoje: ${esc(c.un_varios.join(' / '))} — deixe vazio para não mexer"` : ''} style="width:54px;font-size:11px">` : esc(c.un_varios ? c.un_varios.join(' / ') : (c.un || ''))}</td>
+      <td>${pode ? `<input type="text" id="mt-sku-${i}" value="${esc(ed.sku !== undefined ? ed.sku : (c.sku || ''))}" oninput="pcdEditMat('comps', ${i}, 'sku', this.value)" maxlength="64" ${c.sku_varios ? `placeholder="vários" title="hoje: ${esc(c.sku_varios.join(' / '))} — deixe vazio para não mexer"` : ''} style="width:112px;font-size:11px;font-family:monospace">` : esc(c.sku_varios ? c.sku_varios.join(' / ') : (c.sku || '—'))}</td>
+      <td>${onde(c)}</td>${pode ? `<td><button class="btn btn-outline" style="font-size:10px;padding:3px 8px" onclick="pcdSalvarComponente(${i})">Salvar</button></td>` : ''}</tr>`; }).join('') || '<tr><td colspan="6" style="color:var(--text3);font-size:12px">Nenhum componente com este filtro.</td></tr>'}</tbody></table>
     <h3 style="font-size:13px;margin:16px 0 4px">Cortes de barra — de que material (perfil) sai cada um</h3>
     <div style="font-size:11px;color:var(--text3);margin-bottom:8px">Cortes de <b>nomes diferentes</b> que saem do <b>mesmo perfil</b> devem ter o mesmo “material da barra”: aí dividem a barra no plano de corte (ex.: “Rolete da Base Duo” e “Tubo Rolete Duo”). Vazio = o nome do corte.</div>
     <table><thead><tr><th>Corte (como está nas estruturas)</th><th style="width:260px">Material da barra</th><th style="width:90px">Barra</th><th style="width:120px">Onde</th>${pode ? '<th style="width:70px"></th>' : ''}</tr></thead>
-    <tbody>${perfis.map((c, i) => `<tr>
-      <td><b>${esc(c.corte)}</b>${c.misto ? ' <span class="st st-atencao" style="font-size:9px" title="o material está diferente entre as estruturas — salvar aqui unifica">misto</span>' : ''}</td>
-      <td>${pode ? `<input type="text" id="mp-perfil-${i}" value="${esc(c.perfil || '')}" maxlength="120" list="mat-perfis" style="width:240px;font-size:11px">` : esc(c.perfil || c.corte)}</td>
+    <tbody>${perfis.map((c, i) => { const ed = PCD.editMat.perfis.get(c.corte) || {}; const sujo = Object.keys(ed).length > 0; return `<tr${sujo ? ' style="background:rgba(198,183,132,.16)"' : ''}>
+      <td><b>${esc(c.corte)}</b>${c.misto ? ' <span class="st st-atencao" style="font-size:9px" title="o material está diferente entre as estruturas — escolha um e salve para unificar">misto</span>' : ''}${sujo ? ' <span class="st st-atencao" style="font-size:9px">por salvar</span>' : ''}</td>
+      <td>${pode ? `<input type="text" id="mp-perfil-${i}" value="${esc(ed.perfil !== undefined ? ed.perfil : (c.perfil || ''))}" oninput="pcdEditMat('perfis', ${i}, 'perfil', this.value)" maxlength="120" list="mat-perfis" ${c.perfil_varios ? `placeholder="vários — escolha um" title="hoje: ${esc(c.perfil_varios.join(' / '))}"` : ''} style="width:240px;font-size:11px">` : esc(c.perfil_varios ? c.perfil_varios.join(' / ') : (c.perfil || c.corte))}</td>
       <td style="font-size:11px">${(c.barras || []).length ? (c.barras || []).map((b) => `${pcdNum(b)} m`).join(' / ') : '—'}${(c.barras || []).length > 1 ? ' <span class="st st-atencao" style="font-size:9px" title="comprimentos de barra diferentes entre as estruturas">difere</span>' : ''}</td>
-      <td>${onde(c)}</td>${pode ? `<td><button class="btn btn-outline" style="font-size:10px;padding:3px 8px" onclick="pcdSalvarPerfil(${i})">Salvar</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="5" style="color:var(--text3);font-size:12px">Nenhum corte de barra com este filtro.</td></tr>'}</tbody></table>
-    <datalist id="mat-perfis">${[...new Set(m.perfis.map((c) => c.perfil).filter(Boolean))].map((x) => `<option value="${esc(x)}">`).join('')}</datalist></div>`;
+      <td>${onde(c)}</td>${pode ? `<td><button class="btn btn-outline" style="font-size:10px;padding:3px 8px" onclick="pcdSalvarPerfil(${i})">Salvar</button></td>` : ''}</tr>`; }).join('') || '<tr><td colspan="5" style="color:var(--text3);font-size:12px">Nenhum corte de barra com este filtro.</td></tr>'}</tbody></table>
+    <datalist id="mat-perfis">${[...new Set(m.perfis.flatMap((c) => (c.perfil_varios || [c.perfil])).filter(Boolean))].map((x) => `<option value="${esc(x)}">`).join('')}</datalist></div>`;
   el.innerHTML = html;
   PCD.matVisiveis = { comps, perfis };
   if (manterFoco) { const b = document.getElementById('mat-busca'); if (b) { b.focus(); b.setSelectionRange(b.value.length, b.value.length); } }
@@ -238,17 +244,36 @@ async function pcdRecarregarEstruturas(r, msg) {
   pintarMateriaisEstrutura();
   toast(`${msg} — ${r.estruturas_alteradas} estrutura(s) alterada(s).`);
 }
+// [20] cada campo mexido fica guardado pelo NOME do material: salvar uma linha (ou filtrar) redesenha a tabela
+// e as outras linhas continuam com o que foi digitado, marcadas "por salvar"
+function pcdEditMat(qual, i, campo, valor) {
+  const c = (PCD.matVisiveis[qual] || [])[i]; if (!c) return;
+  const chave = qual === 'comps' ? c.nome : c.corte;
+  const ed = PCD.editMat[qual].get(chave) || {};
+  ed[campo] = valor;
+  PCD.editMat[qual].set(chave, ed);
+}
 async function pcdSalvarComponente(i) {
   const c = PCD.matVisiveis.comps[i]; if (!c) return;
+  // o DESTINO do select vai sempre (clicar em Salvar confirma o que está escolhido — é assim que se unifica um
+  // "misto"); a UNIDADE e o CÓDIGO só vão quando foram MEXIDOS — senão o que está em cada Estrutura fica como está
+  const corpo = { tipo: 'componente', nome: c.nome, destino: document.getElementById('mt-dest-' + i).value };
+  const un = document.getElementById('mt-un-' + i).value.trim(); const sku = document.getElementById('mt-sku-' + i).value.trim();
+  if (un !== (c.un_varios ? '' : (c.un || ''))) corpo.un = un;
+  if (sku !== (c.sku || '')) corpo.sku = sku;
   try {
-    const r = await api('pcp/estrutura/materiais', { method: 'PUT', body: { tipo: 'componente', nome: c.nome, destino: document.getElementById('mt-dest-' + i).value, un: document.getElementById('mt-un-' + i).value.trim(), sku: document.getElementById('mt-sku-' + i).value.trim() } });
+    const r = await api('pcp/estrutura/materiais', { method: 'PUT', body: corpo });
+    PCD.editMat.comps.delete(c.nome);
     await pcdRecarregarEstruturas(r, `“${c.nome}” salvo`);
   } catch (e) { toast('Erro: ' + e.message); }
 }
 async function pcdSalvarPerfil(i) {
   const c = PCD.matVisiveis.perfis[i]; if (!c) return;
+  const perfil = document.getElementById('mp-perfil-' + i).value.trim();
+  if (!perfil && c.perfil_varios) { toast(`Escolha o material da barra de “${c.corte}” (hoje está diferente entre as estruturas: ${c.perfil_varios.join(' / ')}).`); return; }
   try {
-    const r = await api('pcp/estrutura/materiais', { method: 'PUT', body: { tipo: 'perfil', nome: c.corte, perfil: document.getElementById('mp-perfil-' + i).value.trim() } });
+    const r = await api('pcp/estrutura/materiais', { method: 'PUT', body: { tipo: 'perfil', nome: c.corte, perfil } });
+    PCD.editMat.perfis.delete(c.corte);
     await pcdRecarregarEstruturas(r, `Material da barra de “${c.corte}” salvo`);
   } catch (e) { toast('Erro: ' + e.message); }
 }

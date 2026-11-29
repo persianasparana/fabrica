@@ -687,8 +687,8 @@ r.put('/producao/motivos', requireAdmin, requireCsrf, ah(async (req, res) => {
   const d = req.body || {};
   const nome = d.nome !== undefined ? String(d.nome || '').trim() : null;
   if (nome !== null && (!nome || nome.length > 120)) throw new HttpError(422, 'Informe o motivo (até 120 caracteres)');
-  const ordem = d.ordem !== undefined ? Number(d.ordem) : null;
-  if (ordem !== null && !Number.isInteger(ordem)) throw new HttpError(422, 'Ordem inválida');
+  const ordem = d.ordem !== undefined && d.ordem !== null && String(d.ordem).trim() !== '' ? Number(d.ordem) : null;
+  if (d.ordem !== undefined && (ordem === null || !Number.isInteger(ordem) || ordem < 0 || ordem > 100000)) throw new HttpError(422, 'Ordem inválida — use um número inteiro (0 a 100000)');
   const ativo = d.ativo === true || d.ativo === false ? d.ativo : null;
   try {
     const out = await q(
@@ -719,6 +719,23 @@ r.put('/producao/cfg', requireAdmin, requireCsrf, ah(async (req, res) => {
     },
   };
   if (d.fonte_cortes !== undefined && !['estrutura', 'nucleo'].includes(d.fonte_cortes)) throw new HttpError(422, 'fonte_cortes deve ser "estrutura" ou "nucleo"');
+  if (d.sequencia_de_corte !== undefined && !['partes', 'pedido'].includes(d.sequencia_de_corte)) throw new HttpError(422, 'sequencia_de_corte deve ser "partes" ou "pedido"');
+  // número fora da faixa NÃO vira o padrão em silêncio: recusa dizendo o campo
+  const faixa = (valor, nome, min, max) => {
+    if (valor === undefined) return;
+    const n = typeof valor === 'number' ? valor : Number(String(valor == null ? '' : valor).trim().replace(',', '.'));
+    if (valor === null || valor === '' || !Number.isFinite(n) || n < min || n > max) throw new HttpError(422, `${nome}: informe um número de ${String(min).replace('.', ',')} a ${String(max).replace('.', ',')}`);
+  };
+  const dc = (d.consumo && typeof d.consumo === 'object') ? d.consumo : {};
+  const dt = (dc.tolerancia_pct && typeof dc.tolerancia_pct === 'object') ? dc.tolerancia_pct : {};
+  const ds = (dc.sobra_minima && typeof dc.sobra_minima === 'object') ? dc.sobra_minima : {};
+  faixa(d.tolerancia_cm, 'Diferença tolerada na conferência (cm)', 0, 5);
+  faixa(d.serra_mm, 'Perda da serra por corte (mm)', 0, 20);
+  faixa(dt.tecido, 'Tolerância do tecido (%)', 0, 100);
+  faixa(dt.perfil, 'Tolerância dos perfis (%)', 0, 100);
+  faixa(dt.componente, 'Tolerância dos componentes (%)', 0, 100);
+  faixa(ds.tecido_m, 'Sobra mínima do tecido (m)', 0, 50);
+  faixa(ds.perfil_cm, 'Sobra mínima do perfil (cm)', 0, 600);
   const novo = producaoCfg(junto);
   await q(`INSERT INTO pcp_config (chave, valor) VALUES ('producao_cfg', $1) ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor`, [JSON.stringify(novo)]);
   await audit(req.session.user.id, 'pcp', 'producao.cfg', { entityType: 'pcp_config', entityId: 0 });

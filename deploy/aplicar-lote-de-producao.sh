@@ -166,6 +166,26 @@ grep -q "producao-cadastros.js?v=20261129a" pcp/public/index.html \
   || { echo "ERRO: index.html nao carrega o producao-cadastros.js"; exit 1; }
 grep -q "function epCarregarApoio" pcp/public/assets/js/app.js \
   || { echo "ERRO: app.js sem o editor da Estrutura com destino / material da barra / variantes"; exit 1; }
+grep -q "export const QTD_MAX_DO_CORTE = 500;" server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem o teto da quantidade por formula (uma formula ruim derrubava o servidor)"; exit 1; }
+grep -q "barras_sem_cor_palavras" server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem o parametro dos perfis sem cor"; exit 1; }
+grep -q "de_outra_versao" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js nao separa o lancamento feito noutra versao do plano"; exit 1; }
+grep -q "const deParte = comuns.filter" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js nao enxerga a peca que troca de parte (emitido x agora)"; exit 1; }
+grep -q "nao_comparavel" server/src/producao-emissao.js \
+  || { echo "ERRO: producao-emissao.js compara o plano de agora mesmo com o Nucleo sem responder"; exit 1; }
+grep -q "const estaCortada = (p) =>" server/src/producao.js \
+  || { echo "ERRO: producao.js nao libera a montagem pelo roteiro da peca"; exit 1; }
+grep -q "const FOLGA = 1e-6;" server/src/producao.js \
+  || { echo "ERRO: producao.js sem o encaixe das barras a prova de ponto flutuante"; exit 1; }
+grep -q "un_varios" server/src/estrutura-peca.js \
+  || { echo "ERRO: a revisao em massa ainda devolve unidade/codigo juntados"; exit 1; }
+grep -q "function pcdEditMat" pcp/public/assets/js/producao-cadastros.js \
+  || { echo "ERRO: producao-cadastros.js perde o que foi editado noutra linha ao salvar"; exit 1; }
+grep -q "estado.imprimindo = true;" pcp/public/assets/js/producao.js \
+  || { echo "ERRO: producao.js (pagina) sem a trava do duplo clique na impressao"; exit 1; }
 grep -q "test/estrutura-peca.test.mjs test/producao-estrutura.test.mjs test/plano-emitido.test.mjs" server/package.json \
   || { echo "ERRO: npm test nao roda os testes desta entrega"; exit 1; }
 echo "== commit da entrega confirmado =="
@@ -307,4 +327,4 @@ echo "       unifique o nome na mesma tela; d) tolerancias, perda da serra e mot
 echo " 8. Pecas SEM Estrutura do PCP (a Visao geral lista) saem pelo plano de corte do Nucleo, com aviso. Para elas"
 echo "    entrarem pela Estrutura: cadastre a Estrutura e ligue a variante do Nucleo no editor."
 
-registrar_deploy "lote de producao" "LOTE DE PRODUCAO (29/11; par do Nucleo v14.103 — pedido do cliente com o 2026/1348: cruzar os cortes com as formulas de desconto do PCP, separar producao x instalacao, planejado x consumido, tudo parametrizavel; lote = separacao > corte do tecido > corte dos perfis > montagem por parte > entrega, sincronizado): producao.html com oito documentos (Visao geral com o sincronismo por parte, S Separacao de materiais, 1 Corte do tecido, 2 Corte dos perfis, 3 Montagem, 4 Entrega e instalacao, Planejado x consumido, Lista de compra); cortes pela ESTRUTURA DO PRODUTO do PCP conferidos medida a medida com o Nucleo (estrutura-peca.js; no 1348, 2.100 medidas iguais), regra do desconto escrita no documento; RODADAS do corte por parte na ordem de entrega e montagem liberada pelo corte (setores de corte); separacao producao x instalacao pelo destino do componente; PLANO EMITIDO por versao (1a impressao emite; reemissao com motivo) e PLANEJADO x CONSUMIDO com tolerancia e motivo de desvio + relatorio/CSV; cadastro: editor da Estrutura (destino, material da barra, variantes do Nucleo), revisao em massa, Parametros da producao, permissao 'consumo'. Boot: pcp_produtos.variantes_nucleo, pcp_pedido_info.ordem_partes/sequencia_corte, pcp_producao_emissoes, pcp_motivos_desvio, pcp_consumo_real, pcp_config.producao_cfg e, uma vez, a altura do tecido sheer nas Estruturas (2 x altura + folga). /healthz passa a dizer a versao. npm test 97. Nao muda preco" "fabrica-server"
+registrar_deploy "lote de producao" "LOTE DE PRODUCAO (29/11; par do Nucleo v14.103 — pedido do cliente com o 2026/1348: cruzar os cortes com as formulas de desconto do PCP, separar producao x instalacao, planejado x consumido, tudo parametrizavel; lote = separacao > corte do tecido > corte dos perfis > montagem por parte > entrega, sincronizado): producao.html com oito documentos (Visao geral com o sincronismo por parte, S Separacao de materiais, 1 Corte do tecido, 2 Corte dos perfis, 3 Montagem, 4 Entrega e instalacao, Planejado x consumido, Lista de compra); cortes pela ESTRUTURA DO PRODUTO do PCP conferidos medida a medida com o Nucleo (estrutura-peca.js; no 1348, 2.100 medidas iguais), regra do desconto escrita no documento; RODADAS do corte por parte na ordem de entrega e montagem liberada pelo corte (setores de corte); separacao producao x instalacao pelo destino do componente; PLANO EMITIDO por versao (1a impressao emite; reemissao com motivo) e PLANEJADO x CONSUMIDO com tolerancia e motivo de desvio + relatorio/CSV; cadastro: editor da Estrutura (destino, material da barra, variantes do Nucleo), revisao em massa, Parametros da producao, permissao 'consumo'. Boot: pcp_produtos.variantes_nucleo, pcp_pedido_info.ordem_partes/sequencia_corte, pcp_producao_emissoes, pcp_motivos_desvio, pcp_consumo_real, pcp_config.producao_cfg e, uma vez, a altura do tecido sheer nas Estruturas (2 x altura + folga). /healthz passa a dizer a versao. Revisao independente antes do deploy: 24 apontamentos corrigidos. npm test 108. Nao muda preco" "fabrica-server"

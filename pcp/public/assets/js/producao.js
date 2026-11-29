@@ -139,7 +139,7 @@
     const via = !reg || !reg.vezes ? '<dd>ainda não impresso</dd>'
       : reg.vezes === 1 ? '<dd>1ª via</dd>' : `<dd class="reimp">REIMPRESSÃO · ${reg.vezes}ª via</dd>`;
     const etapas = doc.etapa
-      ? `<div class="etapas">${ETAPAS.map((e, i) => `${i ? '<span class="seta"></span>' : ''}<span class="e${e.k === doc.k ? ' atual' : ''}"><i>${esc(e.etapa)}</i>${esc(e.curto)}</span>`).join('')}</div>`
+      ? `<div class="etapas">${ETAPAS.map((e, i) => `${i ? '<span class="seta"></span>' : ''}<span class="e${e.k === doc.k ? ' atual' : ''}"><i>${esc(e.etapa)}</i><span class="rot" data-abrev="${esc(String(e.curto).slice(0, 4))}.">${esc(e.curto)}</span></span>`).join('')}</div>`
       : `<div class="tb-tipo">${esc(doc.tipo)}</div>`;
     return `<header class="tb">
       <div class="tb-logo"><img src="assets/brand/logos/logo-preto.png" alt="Persianas Paraná"></div>
@@ -214,9 +214,11 @@
     }
     return out.join(', ');
   }
-  const partesNaOrdem = () => {
+  // `previa`: só a Visão geral mostra a ordem que está sendo editada (▲▼) e ainda NÃO foi gravada; os documentos
+  // e o seletor de parte usam sempre a ordem do plano (a gravada) — senão a Montagem saía numa ordem que não é a do corte
+  const partesNaOrdem = (previa = false) => {
     const p = (estado.d && estado.d.partes) || [];
-    if (!estado.ordem) return p;
+    if (!previa || !estado.ordem) return p;
     return [...p].sort((a, b) => estado.ordem.indexOf(a.parte) - estado.ordem.indexOf(b.parte));
   };
   const sit = (classe, texto) => `<span class="sit${classe ? ` ${classe}` : ''}">${esc(texto)}</span>`;
@@ -247,6 +249,11 @@
         <div class="pn-c"><b>Ainda não emitido.</b> A primeira impressão emite a versão 1; se preferir, emita agora (os documentos passam a mostrar o plano parado).</div>
         <div class="pn-a">${botao('emitir', 'Emitir o plano agora', 'btn-red')}</div></div>`;
     }
+    if (e.ao_vivo && !e.diferencas) {
+      return `<div class="painel no-print"><div class="pn-t">Plano de agora × plano emitido</div>
+        <div class="pn-c"><b>NÃO DEU PARA COMPARAR AGORA.</b> ${esc(e.nao_comparavel || 'O plano de agora está incompleto.')}</div>
+        <div class="pn-a">${botao('ver-agora', 'Tentar de novo')}${botao('ver-emitido', `Voltar ao plano emitido (versão ${e.versao})`)}</div></div>`;
+    }
     if (e.ao_vivo) {
       const dif = e.diferencas || { iguais: true, itens: [] };
       const corpo = dif.iguais
@@ -273,7 +280,8 @@
       ? 'As medidas de corte dos perfis saem da <b>Estrutura do Produto do PCP</b> (as fórmulas de desconto do cadastro) e cada uma é <b>conferida com o plano de corte do Núcleo de Produtos</b>.'
       : 'As medidas de corte saem do <b>plano de corte do Núcleo de Produtos</b>; a Estrutura do Produto do PCP confere.';
     const tudoIgual = !c.divergencias.length && !c.sem_estrutura.length && !c.estrutura_do_item_difere.length;
-    const tipo = { medida: 'MEDIDA DIFERENTE', quantidade: 'QUANTIDADE DIFERENTE', so_estrutura: 'Só no PCP', so_nucleo: 'Só no Núcleo', texto: 'Núcleo sem medida (só texto)' };
+    const tipo = { medida: 'MEDIDA DIFERENTE', quantidade: 'QUANTIDADE DIFERENTE', corte_so_nucleo: 'CORTE SÓ NO NÚCLEO (fora deste plano)', so_estrutura: 'Só no PCP', so_nucleo: 'Só no Núcleo', texto: 'Núcleo sem medida (só texto)' };
+    const GRAVES = ['medida', 'quantidade', 'corte_so_nucleo'];
     const linhaDiv = (x) => {
       const ex = x.exemplo;
       const nomes = [x.estrutura, x.plano && x.plano !== x.estrutura ? x.plano : null].filter(Boolean);
@@ -282,8 +290,8 @@
         <td class="sec2">${ex ? `${esc(ex.peca || '')} (${cm(ex.largura_cm)} × ${cm(ex.altura_cm)})${ex.pcp_cm != null || ex.nucleo_cm != null ? `: PCP ${ex.pcp_cm != null ? cm(ex.pcp_cm) : '—'} · Núcleo ${ex.nucleo_cm != null ? cm(ex.nucleo_cm) : '—'}` : ''}` : ''}</td></tr>`;
     };
     const cabDiv = '<thead><tr><th style="width:112px">O que</th><th style="width:170px">Estrutura do PCP</th><th style="width:120px">Corte</th><th>Pelo PCP</th><th>Pelo Núcleo</th><th class="n" style="width:74px">Diferença</th><th class="n" style="width:48px">Peças</th><th style="width:170px">Exemplo</th></tr></thead>';
-    const graves = c.divergencias.filter((x) => x.tipo === 'medida' || x.tipo === 'quantidade');
-    const leves = c.divergencias.filter((x) => x.tipo !== 'medida' && x.tipo !== 'quantidade');
+    const graves = c.divergencias.filter((x) => GRAVES.includes(x.tipo));
+    const leves = c.divergencias.filter((x) => !GRAVES.includes(x.tipo));
     const div = `${graves.length ? `<h2 class="h3">Diferenças que mudam o corte — decidir qual vale</h2>
       <table class="conf">${cabDiv}<tbody>${graves.map(linhaDiv).join('')}</tbody></table>
       <div class="nota">Divergência nunca é resolvida em silêncio: este pedido usa as medidas ${c.fonte === 'estrutura' ? 'da <b>Estrutura do PCP</b>' : 'do <b>Núcleo</b>'} (Parâmetros da produção → fonte dos cortes). Acerte a fórmula na Estrutura do Produto (PCP) ou o padrão de corte no Núcleo, e emita o plano de novo.</div>` : ''}
@@ -307,7 +315,7 @@
   function docPartes() {
     const d = estado.d;
     const setores = d.setores || [];
-    const partes = partesNaOrdem();
+    const partes = partesNaOrdem(true);
     const prog = (feitas, total, emCurso) => `<div class="pg"><span class="v">${feitas}<small> / ${total}</small></span><div class="trilho"><span style="width:${pct(feitas, total)}%"></span></div></div>${emCurso > 0 ? `<div class="sec2">+ ${emCurso} em curso</div>` : ''}`;
     const iniciou = (a) => a.embaladas > 0 || a.setores.some((s) => s.iniciadas > 0);
     const situacao = (a) => {
@@ -946,7 +954,17 @@
 
   // ── PLANEJADO × CONSUMIDO — o apontamento do que foi gasto de verdade ────────────────────────
   // "12,5" e "1.234,5" (vírgula decimal) ou "12.5" (ponto decimal, sem vírgula); vazio = null; lixo = NaN
-  const lerNumero = (v) => { const t = String(v == null ? '' : v).trim(); if (!t) return null; const n = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t); return Number.isFinite(n) ? n : NaN; };
+  // "1.250" (mil duzentos e cinquenta ou 1,25?) é ambíguo = inválido — a MESMA regra do servidor (`plano-emitido.js numero`)
+  const lerNumero = (v) => {
+    const t = String(v == null ? '' : v).replace(/\s/g, '');
+    if (!t) return null;
+    if (/^\d+$/.test(t)) return Number(t);
+    if (/^\d+,\d+$/.test(t)) return Number(t.replace(',', '.'));
+    if (/^\d{1,3}(\.\d{3})+,\d+$/.test(t)) return Number(t.replace(/\./g, '').replace(',', '.'));
+    if (/^\d{1,3}(\.\d{3})+$/.test(t)) return NaN;
+    if (/^\d+\.\d+$/.test(t)) return Number(t);
+    return NaN;
+  };
   const paraOCampo = (v) => (v == null || v === '' ? '' : String(v).replace('.', ','));
   const casasDe = (un) => (un === 'm' ? 2 : (un === 'barra' || un === 'un' ? 0 : 2));
   const unTxt = (un, n) => (un === 'barra' ? (Number(n) === 1 ? 'barra' : 'barras') : un);
@@ -954,10 +972,10 @@
   function desvioDaLinha(l, consumidoTxt, motivoTxt) {
     const c = lerNumero(consumidoTxt);
     if (c == null) return { html: '<span class="sec2">pendente</span>', classe: 'pendente' };
-    if (Number.isNaN(c) || c < 0) return { html: `${sit('andando', 'número inválido')}`, classe: 'fora' };
+    if (Number.isNaN(c) || c < 0) return { html: `${sit('andando', 'número inválido')}<div class="sec2">use vírgula nos decimais, sem ponto de milhar (1250 ou 12,5)</div>`, classe: 'fora' };
     const dv = Math.round((c - l.planejado) * 1000) / 1000;
     const p = l.planejado > 0 ? Math.round((dv / l.planejado) * 1000) / 10 : (c > 0 ? 100 : 0);
-    const fora = Math.abs(p) > Number(l.tolerancia_pct || 0) + 1e-9 && Math.abs(dv) > 1e-9;
+    const fora = Math.abs(dv) > (l.planejado > 0 ? (l.planejado * Number(l.tolerancia_pct || 0)) / 100 : 0) + 1e-9;
     const sinal = (x) => (x > 0 ? '+' : (x < 0 ? '−' : ''));
     const texto = `${sinal(dv)}${num(Math.abs(dv), casasDe(l.unidade))} <span class="sec2">(${sinal(p)}${num(Math.abs(p), 1)}%)</span>`;
     const semMotivo = fora && (estado.consumo.parametros || {}).exigir_motivo !== false && !String(motivoTxt || '').trim();
@@ -976,7 +994,7 @@
     const m = valorDoCampo(l, 'motivo_id');
     const campo = (nome, largura) => `<input type="text" inputmode="decimal" data-campo="${nome}" value="${esc(valorDoCampo(l, nome))}" style="width:${largura}px" autocomplete="off">`;
     return `<tr data-ap="${esc(k)}" class="${estado.sujo.has(k) ? 'sujo ' : ''}${dv.classe}">
-      <td><b>${esc(l.descricao)}</b>${detalhe ? `<div class="sec2">${detalhe}</div>` : ''}</td>
+      <td><b>${esc(l.descricao)}</b>${detalhe ? `<div class="sec2">${detalhe}</div>` : ''}${l.de_outra_versao ? `<div class="difere">Lançado na versão ${l.de_outra_versao.versao} do plano: ${num(l.de_outra_versao.consumido, casasDe(l.unidade))} ${esc(unTxt(l.unidade, l.de_outra_versao.consumido))} (o planejado era ${num(l.de_outra_versao.planejado, casasDe(l.unidade))})${l.de_outra_versao.por ? ` · ${esc(l.de_outra_versao.por)}` : ''}. Esta linha MUDOU na reemissão — confira e lance de novo.</div>` : ''}</td>
       <td class="n forte">${num(l.planejado, casasDe(l.unidade))} <small>${esc(unTxt(l.unidade, l.planejado))}</small></td>
       <td class="n">${campo('consumido', 66)}</td>
       <td class="n">${campo('sobra', 58)}</td>
@@ -984,11 +1002,14 @@
       <td><select data-campo="motivo_id"><option value=""></option>${motivos.map((x) => `<option value="${x.id}"${String(x.id) === String(m) ? ' selected' : ''}>${esc(x.nome)}</option>`).join('')}</select></td>
       <td><input type="text" data-campo="obs" maxlength="300" value="${esc(valorDoCampo(l, 'obs'))}" style="width:100%" autocomplete="off"></td>
       <td class="sec2 quem">${l.por ? `${esc(l.por)}<br>${esc(quando(l.quando))}` : ''}</td>
-      <td class="no-print c" style="white-space:nowrap"><button class="mini" data-acao="ap-igual" title="O consumido foi igual ao planejado">= plano</button>${l.situacao !== 'pendente' ? ' <button class="mini" data-acao="ap-desfazer" title="Apagar este lançamento (volta a pendente)">desfazer</button>' : ''}</td></tr>`;
+      <td class="no-print c" style="white-space:nowrap"><button class="mini" data-acao="ap-igual" title="O consumido foi igual ao planejado">= plano</button>${l.situacao !== 'pendente' || l.de_outra_versao ? ` <button class="mini" data-acao="ap-desfazer" title="Apagar este lançamento (volta a pendente)">${l.de_outra_versao ? 'apagar o antigo' : 'desfazer'}</button>` : ''}</td></tr>`;
   }
   function docConsumo() {
     const d = estado.d; const c = estado.consumo;
-    if (!c) return `${bloco()}${faixaDoPlano()}<div class="nota" style="padding:30px;text-align:center">Carregando o planejado × consumido…</div>`;
+    if (!c) {
+      if (estado.msgConsumo && estado.msgConsumo.erro) return `${bloco()}${faixaDoPlano()}<div class="nt atencao"><span class="sinal">NÃO CARREGOU</span><div>Não consegui carregar o planejado × consumido: ${esc(estado.msgConsumo.texto)}<div class="no-print" style="margin-top:6px"><button class="btn" data-acao="consumo-recarregar" style="padding:5px 12px;font-size:11.5px">Tentar de novo</button></div></div></div>`;
+      return `${bloco()}${faixaDoPlano()}<div class="nota" style="padding:30px;text-align:center">Carregando o planejado × consumido…</div>`;
+    }
     const T = c.totais || {}; const par = c.parametros || {}; const tol = par.tolerancia_pct || {};
     const motivos = c.motivos || [];
     const tolDaEtapa = { tecido: tol.tecido, perfis: tol.perfil, producao: tol.componente, instalacao: tol.componente };
@@ -1016,6 +1037,7 @@
     const msg = estado.msgConsumo ? `<div class="nt ${estado.msgConsumo.erro ? 'atencao' : 'instr'} no-print"><span class="sinal">${estado.msgConsumo.erro ? 'NÃO GRAVOU' : 'GRAVADO'}</span><div>${esc(estado.msgConsumo.texto)}</div></div>` : '';
     return `${bloco()}
       ${faixaDoPlano()}
+      ${T.de_outra_versao ? `<div class="nt atencao"><span class="sinal">CONFIRA</span><div><b>${T.de_outra_versao} lançamento(s) foram feitos numa versão anterior do plano</b> e a linha deles mudou na reemissão (o rolo ou o perfil não é mais o mesmo). Estão marcados abaixo, como pendentes: confira e lance de novo — ou apague o antigo.</div></div>` : ''}
       ${c.emitido ? '' : '<div class="nt atencao no-print"><span class="sinal">ATENÇÃO</span><div>O plano deste pedido <b>ainda não foi emitido</b>. O primeiro lançamento emite a <b>versão 1</b>: é contra ela, parada, que o consumido é comparado.</div></div>'}
       <div class="kpis">
         ${kpi('Linhas lançadas', `${T.apontadas || 0}<small> / ${T.linhas || 0}</small>`, `${T.pendentes || 0} pendente(s)`)}
@@ -1101,12 +1123,20 @@
     return linhas.length ? `<div class="nt atencao no-print" id="aviso-impressao"><span class="sinal">JÁ IMPRESSO</span><div>${linhas.join('<br>')}<br>Imprimir de novo fica registrado como REIMPRESSÃO e sai escrito na via.</div></div>` : '';
   }
   async function imprimirERegistrar() {
+    if (estado.imprimindo) return; // duplo clique: uma via só
     // o plano de AGORA (não emitido) não é documento de bancada: reemita primeiro
     if (estado.d.emissao && estado.d.emissao.ao_vivo) {
       estado.recado = 'Este é o plano de AGORA, que não foi emitido. Para imprimir, reemita o plano (Visão geral) ou volte ao plano emitido.';
       render(); window.scrollTo(0, 0);
       return;
     }
+    // ordem de entrega mexida (▲▼) e não gravada: o papel sairia numa ordem que não é a do plano
+    if (estado.ordem) {
+      estado.recado = 'A nova ORDEM DE ENTREGA das partes ainda não foi gravada. Grave ou cancele (Visão geral) antes de imprimir.';
+      render(); window.scrollTo(0, 0);
+      return;
+    }
+    estado.imprimindo = true;
     try {
       const r = await api('pcp/pedido/producao/impressao', { method: 'POST', body: { pedido: estado.pedido, doc: estado.doc, parte: DOC(estado.doc).porParte ? (estado.parte || null) : null } });
       // a 1ª impressão EMITE o plano (versão 1): recarrega para o papel já sair com a versão e o plano parado
@@ -1116,9 +1146,11 @@
       // sem registro o documento sai do mesmo jeito — a produção não para por causa do log
       estado.recado = `Não consegui registrar a impressão (${e.message}) — o documento foi impresso SEM registro.`;
     }
-    estado.emissao = agora();
-    render(); // a via, a versão do plano e a hora da emissão saem no papel
-    window.print();
+    try {
+      estado.emissao = agora();
+      render(); // a via, a versão do plano e a hora da emissão saem no papel
+      window.print();
+    } finally { estado.imprimindo = false; }
   }
 
   // ── o que muda o PLANO (por partes, sequência, ordem das partes): grava e mostra o efeito ──
@@ -1129,7 +1161,7 @@
     render();
   }
   const moverNaOrdem = (parte, delta) => {
-    const ordem = estado.ordem ? [...estado.ordem] : partesNaOrdem().map((p) => p.parte);
+    const ordem = estado.ordem ? [...estado.ordem] : partesNaOrdem(true).map((p) => p.parte);
     const i = ordem.indexOf(parte); const j = i + delta;
     if (i < 0 || j < 0 || j >= ordem.length) return;
     [ordem[i], ordem[j]] = [ordem[j], ordem[i]];
@@ -1174,17 +1206,25 @@
       lancamentos.push({ etapa: l.etapa, chave: l.chave, consumido: Number.isNaN(consumido) ? 'x' : consumido, sobra: Number.isNaN(sobra) ? 'x' : sobra, motivo_id: v('motivo_id') || null, obs: v('obs') || null });
     }
     if (!lancamentos.length) { estado.sujo.clear(); render(); return; }
+    if (estado.gravando) return; // um envio por vez (duplo clique)
+    estado.gravando = true;
+    // o retrato do que foi ENVIADO: só sai do "por gravar" a linha que continua como foi enviada — o que o
+    // operador digitou enquanto a resposta não chegava fica na tela, por gravar
+    const enviado = new Map([...estado.sujo].map(([k, ed]) => [k, JSON.stringify(ed)]));
+    let gravou = false; let eraEmitido = true;
     try {
-      const eraEmitido = !!estado.consumo.emitido;
+      eraEmitido = !!estado.consumo.emitido;
       const r = await api('pcp/pedido/producao/consumo', { method: 'PUT', body: { pedido: estado.pedido, lancamentos } });
       guardarConsumo(r);
-      estado.sujo.clear();
-      estado.msgConsumo = { texto: `${r.gravados} lançamento(s) gravado(s).` };
-      if (!eraEmitido) await carregar(); // o 1º apontamento emitiu o plano
+      for (const [k, antes] of enviado) if (estado.sujo.has(k) && JSON.stringify(estado.sujo.get(k)) === antes) estado.sujo.delete(k);
+      estado.msgConsumo = { texto: `${r.gravados} lançamento(s) gravado(s).${estado.sujo.size ? ` Ainda há ${estado.sujo.size} linha(s) por gravar (digitadas durante a gravação).` : ''}` };
+      gravou = true;
     } catch (e) {
       estado.msgConsumo = { erro: true, texto: e.message };
-    }
+    } finally { estado.gravando = false; }
     render();
+    // o 1º apontamento emitiu o plano: recarrega os documentos (uma falha AQUI não desfaz o que foi gravado)
+    if (gravou && !eraEmitido) { try { await carregar(); render(); } catch (e) { /* o quadro já está gravado e na tela */ } }
   }
   function guardarConsumo(c) {
     estado.consumo = c;
@@ -1202,9 +1242,11 @@
     render();
   }
 
+  // emitir / reemitir: um clique = uma emissão (o duplo clique disputava a "versão 1")
+  const umaVez = async (fn) => { if (estado.emitindo) return; estado.emitindo = true; try { await comErro(fn); } finally { estado.emitindo = false; } };
   const ACOES = {
-    emitir: () => comErro(async () => { await api('pcp/pedido/producao/emitir', { method: 'POST', body: { pedido: estado.pedido } }); await carregar(); render(); }),
-    reemitir: () => comErro(async () => {
+    emitir: () => umaVez(async () => { await api('pcp/pedido/producao/emitir', { method: 'POST', body: { pedido: estado.pedido } }); await carregar(); render(); }),
+    reemitir: () => umaVez(async () => {
       const motivo = ($('#in-motivo') || {}).value || '';
       if (!motivo.trim()) throw new Error('Escreva o motivo da reemissão (fica registrado na versão nova do plano).');
       await api('pcp/pedido/producao/emitir', { method: 'POST', body: { pedido: estado.pedido, motivo } });
@@ -1224,6 +1266,7 @@
       pintarBarraDoConsumo();
     },
     'ap-gravar': () => gravarConsumo(),
+    'consumo-recarregar': () => { estado.msgConsumo = null; irPara('consumo'); },
     'ap-descartar': () => { estado.sujo.clear(); estado.msgConsumo = null; render(); },
     'ap-desfazer': (el) => comErro(async () => { const tr = el.closest('tr[data-ap]'); if (tr) await desfazerConsumo(tr.getAttribute('data-ap')); }),
     'ap-desfazer-orfao': (el) => comErro(async () => { const tr = el.closest('tr[data-orfao]'); if (tr) await desfazerConsumo(tr.getAttribute('data-orfao')); }),

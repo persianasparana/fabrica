@@ -52,6 +52,13 @@ export async function producaoDoPedidoEmitida(pedido, { aoVivo = false } = {}) {
   if (!emitida) return { ...(await producaoDoPedido(codigo)), emissao: null };
   if (aoVivo) {
     const agora = await producaoDoPedido(codigo);
+    // sem a lista de materiais (ou sem o plano por peça, quando há peça sem Estrutura) o plano de agora está pela
+    // metade: comparar diria que o tecido "sumiu" e que todas as peças trocaram de rolo — não se compara
+    const f = agora.fontes || {};
+    const faltaPlano = !f.plano && Number(f.estruturas || 0) < (agora.pecas || []).filter((p) => !p.so_tecido).length;
+    if (!f.lista || faltaPlano) {
+      return { ...agora, emissao: cabecalho(emitida, { ao_vivo: true, diferencas: null, nao_comparavel: `O Núcleo de Produtos não respondeu ${!f.lista ? 'a lista de materiais' : 'o plano de corte por peça'} agora — o plano calculado está incompleto e NÃO dá para comparar com o emitido. Tente de novo em instantes; o plano emitido (versão ${Number(emitida.versao)}) continua valendo.` }) };
+    }
     return { ...agora, emissao: cabecalho(emitida, { ao_vivo: true, diferencas: diferencasDoPlano(emitida.plano, agora) }) };
   }
   const { itens, pecas, setores } = await filaDoPedido(codigo);
@@ -158,7 +165,7 @@ export async function consumoDoPedido(pedido) {
     if (!existe.length) throw new HttpError(404, 'Pedido não encontrado na fila do PCP');
     plano = retratoDoPlano(await producaoDoPedido(codigo));
   }
-  const quadro = compararConsumo(linhasPlanejadas(plano), apontamentos, cfg);
+  const quadro = compararConsumo(linhasPlanejadas(plano), apontamentos, cfg, { versao: emitida ? Number(emitida.versao) : null });
   return {
     pedido: codigo,
     emitido: !!emitida,
@@ -235,7 +242,13 @@ export async function desfazerApontamento(pedido, etapa, chave) {
  * (data do lançamento), por pedido · etapa · unidade e por motivo.
  */
 export async function relatorioDeConsumo({ de = null, ate = null } = {}) {
-  const data = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
+  // só data que EXISTE (2026-02-30 passava na forma e estourava no banco)
+  const data = (v) => {
+    const t = String(v || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(t)) return null;
+    const d = new Date(`${t}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === t ? t : null;
+  };
   const d1 = data(de); const d2 = data(ate);
   const { rows } = await q(
     `SELECT c.pedido, c.etapa, c.unidade, c.descricao, c.planejado, c.consumido, c.sobra, c.obs, m.nome AS motivo,
@@ -274,7 +287,8 @@ export async function relatorioDeConsumo({ de = null, ate = null } = {}) {
 /** O relatório em CSV (BOM, `;`, vírgula decimal — abre direto no Excel em português). */
 export function relatorioDeConsumoCsv(rel) {
   const num = (v) => (v == null ? '' : String(v).replace('.', ','));
-  const cel = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+  // texto que começa com = + - @ (ou TAB/CR) viraria FÓRMULA na planilha: ganha um apóstrofo na frente
+  const cel = (v) => { const t = String(v == null ? '' : v); return `"${(/^[=+\-@\t\r]/.test(t) ? `'${t}` : t).replace(/"/g, '""')}"`; };
   const linhas = [['Pedido', 'Etapa', 'Material', 'Unidade', 'Planejado', 'Consumido', 'Desvio', 'Sobra que voltou', 'Motivo', 'Observação', 'Lançado por', 'Quando'].map(cel).join(';')];
   for (const l of rel.linhas || []) {
     linhas.push([l.pedido, l.etapa, l.descricao, l.unidade, num(l.planejado), num(l.consumido), num(l.planejado != null ? Math.round((l.consumido - l.planejado) * 1000) / 1000 : null), num(l.sobra), l.motivo, l.obs, l.por, l.quando]

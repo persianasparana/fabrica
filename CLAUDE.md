@@ -128,7 +128,7 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
   sem banco), `atualizar-horizontais.js`.
 - `server/test/carga.test.mjs`, `nucleo-spec.test.mjs`, `lista-materiais.test.mjs`, `ambiente.test.mjs`,
   `producao.test.mjs`, `estrutura-peca.test.mjs`, `producao-estrutura.test.mjs` e `plano-emitido.test.mjs` — as
-  suítes sem banco (`npm test`, 97 casos);
+  suítes sem banco (`npm test`, 108 casos);
   `npm run check` = `node --check` nos módulos principais.
 - `pcp/public/assets/js/` — `app.js` (fila/editar pedido/estrutura), `comercial.js`
   (análise/liberação), `ordem-corte-plano.js` (FFD/desenho/CSV), `ficha-producao.js`,
@@ -270,7 +270,28 @@ havia plano parado nem apontamento do consumido.
   padrão dos documentos de produção (seção de 27/11); o bloco de identificação diz o **plano** (versão) e a **via**;
   cada documento de corte fecha a rodada com "FIM DA RODADA n — … a montagem da PARTE x pode começar"; campos **REAL** no papel
   (puxado do rolo, sobra, barras usadas) para o apontamento.
-- Testes sem banco: `npm test` = **97** (os 59 de antes + `estrutura-peca`, `producao-estrutura`, `plano-emitido`).
+- Testes sem banco: `npm test` = **108** (os 59 de antes + `estrutura-peca`, `producao-estrutura`, `plano-emitido`).
+- **Revisão independente antes do deploy (29/11 — 3 revisores, 24 apontamentos, todos tratados).** O que ficou de
+  REGRA (não desfazer): (1) **quantidade por fórmula** que não dá número, ou acima do teto (`QTD_MAX_DO_CORTE` 500 /
+  `QTD_MAX_DO_COMPONENTE` 10.000), é ERRO da peça — nunca um laço (derrubava o servidor inteiro); (2) **emitido ×
+  agora** compara também a PARTE, o CÔMODO, a especificação impressa (cor do perfil, acionamento, acabamento,
+  detalhes, observação, estrutura) e os materiais POR PARTE; a `assinaturaDaFila` leva cor do perfil, observação e
+  todos os atributos; (3) **lançamento de outra versão**: se a linha mudou na reemissão (o "rolo 1" é outro rolo), ela
+  volta a PENDENTE com `de_outra_versao` — não é comparada com o planejado novo; (4) a `chave` das linhas planejadas é
+  ÚNICA (linhas na mesma chave somam); (5) a tolerância é decidida pela QUANTIDADE (o % arredondado é só para
+  mostrar) — servidor e tela com a mesma conta; (6) o número digitado: `12,5`, `12.5`, `1.234,5`; `1.250` é ambíguo
+  = recusado (tela e servidor); (7) "conferir com o plano de agora" com o Núcleo sem responder NÃO compara
+  (`nao_comparavel`); (8) **montagem liberada** pelos setores de corte DO ROTEIRO da peça (`filaDoPedido` carrega o
+  roteiro; desconhecido = todos), ou quando ela já seguiu adiante/embalou; setor de corte pelo nome = a PALAVRA
+  "corte(s)" ("Cortina" não); (9) conferência PCP × Núcleo: o MESMO nome casa primeiro; corte com medida que só o
+  Núcleo descreve = `corte_so_nucleo`, GRAVE, com aviso impresso (não está no plano de barras); Estrutura sem
+  componentes = aviso; `divergentes` = peças distintas; (10) `encaixarBarras` com folga e arredondamento (igual à
+  conta exata; o MESMO ajuste está no Núcleo v14.103 — as duas contas seguem iguais); (11) revisão em massa: a lista
+  nunca devolve valores juntados (`un_varios`/`sku_varios`/`perfil_varios`), a tela só manda o que foi MEXIDO e
+  guarda o que está por salvar (`PCD.editMat`, `PCD.editMotivos`); (12) parâmetro fora da faixa = 422 com o campo;
+  (13) na página: a ordem ▲▼ não gravada só aparece na Visão geral e bloqueia a impressão; o que é digitado durante
+  a gravação fica por gravar; imprimir/gravar/emitir têm trava de duplo clique; erro ao carregar o quadro aparece com
+  "Tentar de novo"; o CSV neutraliza texto que começa com = + - @; a trilha das etapas cabe no A4.
 - **Depende de**: **Núcleo v14.103** ANTES (o script daqui sonda e aborta; `PULAR_SONDAS=1` sobe assim mesmo). Sem
   ele a Soft lisa sem trilho plus acha a Estrutura "com Trilho Plus". Logística e Comercial: sem deploy (nenhuma
   chave da integração mudou). Migration no boot; não muda preço.
@@ -280,7 +301,8 @@ havia plano parado nem apontamento do consumido.
   uma vez no plano; soma dos rolos/barras das rodadas = total; nenhuma peça cortada depois da rodada que libera a
   parte; pedido = soma das partes na separação; chaves do apontamento únicas) + cenário de duas cores de perfil; e2e
   API **65**; Playwright: fluxos **41**, cadastro **31**, pós-deploy **13** (plano do papel → conferir → reemitir),
-  injeção de HTML **22** (nenhum texto vira tag); papel A4 do 1348 — Visão geral 3 · Separação 9 · Corte do tecido 22
+  injeção de HTML **22** (nenhum texto vira tag), pontos da revisão **13** (duplo clique, ordem pendente, gravação
+  concorrente, erro de carga, Núcleo fora, revisão em massa, faixa dos parâmetros); papel A4 do 1348 — Visão geral 3 · Separação 9 · Corte do tecido 22
   · Corte dos perfis 21 · Montagem 33 · Entrega 25 · Consumo 14 · Compra 2 folhas. **Deploy ensaiado inteiro** no
   `/var/www` simulado, partindo do estado de produção de 28/11: Fábrica ANTES do Núcleo → para na sonda (rc=1, linha
   FALHOU); Núcleo v14.103 → rc=0 (boot cria tudo, as 8 fórmulas do sheer corrigidas, o 1348 emitido no modo

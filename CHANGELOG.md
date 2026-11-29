@@ -37,9 +37,23 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 - Revisão das contas antes do deploy: invariantes em 132 pedidos × 2 modos (0 violação); em pedido com duas cores
   de perfil o tubo natural era separado por cor (barras a mais) → parâmetro "perfis sem cor" (padrão "natural");
   consumido só com espaços não conta mais como zero.
+- **Revisão independente (3 revisores, 24 apontamentos — todos tratados antes do deploy)**: fórmula de quantidade
+  com divisão por zero derrubava o servidor (agora é erro na peça, com teto); "plano igual" quando a peça trocava
+  de parte, de cômodo, de cor de perfil ou de atributo (a comparação e a assinatura da fila passam a ver); o
+  lançamento do consumo feito numa versão anterior do plano era comparado com o rolo errado depois da reemissão
+  (volta a pendente, mostrando o antigo); chave de linha repetida (um apontamento valia por duas linhas);
+  tolerância decidida pelo % arredondado (2501 sobre 2500 passava com 0 %); "1.250" virava 1,25; CSV com fórmula;
+  "conferir com o plano de agora" com o Núcleo fora listava diferenças falsas; a montagem nunca era liberada para
+  peça que não passa por todos os setores de corte (agora pelo roteiro dela); a conferência PCP × Núcleo casava
+  um nome parecido antes do mesmo nome; corte que só o Núcleo descreve sumia em silêncio (agora é divergência
+  grave, com aviso no papel); "Cortina" contava como setor de corte; barra a mais por erro de ponto flutuante (o
+  mesmo ajuste foi para o Núcleo v14.103); a revisão em massa gravava unidade/código juntados ("un / pc") em
+  todas as Estruturas e perdia o que estava digitado noutra linha; ordem de entrega não gravada vazava para o
+  papel; o digitado durante a gravação sumia; duplo clique imprimia duas vias; parâmetro fora da faixa virava o
+  padrão em silêncio; cabeçalho das etapas não cabia no A4.
 - Migration: no boot (`variantes_nucleo`, `ordem_partes`, `sequencia_corte`, `pcp_producao_emissoes`,
   `pcp_motivos_desvio`, `pcp_consumo_real`, `pcp_config.producao_cfg`). `/healthz` passa a dizer a `versao`.
-  `npm test` = 97. Deploy: `aplicar-lote-de-producao.sh` (ensaiado nos quatro caminhos). **Depende do Núcleo
+  `npm test` = 108. Deploy: `aplicar-lote-de-producao.sh` (ensaiado nos quatro caminhos). **Depende do Núcleo
   v14.103 ANTES** (a Soft lisa sem trilho plus sai pela variante certa). Logística e Comercial: sem deploy.
 
 ## 27/11/2026 — a Necessidade de materiais não soma o tubo duas vezes (em produção desde 28/11/2026 03:53)

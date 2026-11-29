@@ -225,22 +225,32 @@ test('nomeEVezes lê o "(×2)" do rótulo do corte', () => {
 });
 
 // ── barras ─────────────────────────────────────────────────────────────────────
-/** a conta de barras do Núcleo (`motor.empacotarBarras`), copiada para servir de referência */
+/** a conta de barras do Núcleo (`motor.empacotarBarras`, v14.103 — com a folga do ponto flutuante), copiada para servir de referência */
 function barrasDoNucleo(cortes, barraCm) {
   const a = barraCm || 600;
   const lista = (cortes || []).map(Number).filter((x) => x > 0);
   const sobras = [];
+  const FOLGA_BARRA = 1e-6; const r4 = (v) => Math.round(v * 1e4) / 1e4;
   lista.filter((l) => l <= a).sort((x, y) => y - x).forEach((l) => {
-    const i = sobras.findIndex((s) => s >= l);
-    if (i >= 0) sobras[i] -= l; else sobras.push(a - l);
+    const i = sobras.findIndex((s) => s >= l - FOLGA_BARRA);
+    if (i >= 0) sobras[i] = r4(Math.max(0, sobras[i] - l)); else sobras.push(r4(a - l));
   });
   lista.filter((l) => l > a).forEach((l) => {
     let resto = l;
-    while (resto > a) { sobras.push(0); resto -= a; }
-    const i = sobras.findIndex((s) => s >= resto);
-    if (i >= 0) sobras[i] -= resto; else sobras.push(a - resto);
+    while (resto > a) { sobras.push(0); resto = r4(resto - a); }
+    const i = sobras.findIndex((s) => s >= resto - FOLGA_BARRA);
+    if (i >= 0) sobras[i] = r4(Math.max(0, sobras[i] - resto)); else sobras.push(r4(a - resto));
   });
   return { nBarras: sobras.length, sobraCm: sobras.reduce((s, x) => s + x, 0), metrosCm: lista.reduce((s, x) => s + x, 0) };
+}
+/** a MESMA conta em décimos de cm inteiros (sem ponto flutuante): é a resposta certa */
+function barrasExatas(cortes, barraCm) {
+  const A = Math.round(barraCm * 10);
+  const l = cortes.map((x) => Math.round(x * 10)).filter((x) => x > 0);
+  const sob = [];
+  l.filter((x) => x <= A).sort((x, y) => y - x).forEach((x) => { const i = sob.findIndex((q) => q >= x); if (i >= 0) sob[i] -= x; else sob.push(A - x); });
+  l.filter((x) => x > A).forEach((x) => { let r = x; while (r > A) { sob.push(0); r -= A; } const i = sob.findIndex((q) => q >= r); if (i >= 0) sob[i] -= r; else sob.push(A - r); });
+  return sob.length;
 }
 
 test('encaixarBarras: do maior para o menor, na primeira barra em que cabe', () => {
@@ -260,6 +270,14 @@ test('encaixarBarras: corte maior que a barra ocupa barras inteiras (emenda) e o
   assert.equal(e.barras[0].sobra_cm, 50);
 });
 
+test('encaixarBarras: cortes que FECHAM a barra exatamente não abrem uma barra a mais (ponto flutuante)', () => {
+  // 180,1 + 180,1 + 179,8 + 60 = 600,0: a sobra em ponto flutuante virava 59,99999999999997 e o corte de 60 ia para outra barra
+  const e = encaixarBarras([{ cm: 180.1 }, { cm: 180.1 }, { cm: 179.8 }, { cm: 60 }], 600);
+  assert.equal(e.n_barras, 1); assert.equal(e.sobra_cm, 0);
+  // com a perda da serra a conta também fecha: 3 × (199,7 + 0,3) = 600 → cabem os três
+  assert.equal(encaixarBarras([{ cm: 199.7 }, { cm: 199.7 }, { cm: 199.7 }], 600, { serraCm: 0.3 }).n_barras, 1);
+});
+
 test('encaixarBarras: barra inválida vale 6 m; lista vazia não quebra', () => {
   assert.equal(encaixarBarras([{ cm: 350 }, { cm: 350 }], 0).n_barras, 2);
   assert.deepEqual(encaixarBarras([], 600), { barras: [], n_barras: 0, sobra_cm: 0, metros_cm: 0 });
@@ -277,6 +295,7 @@ test('encaixarBarras conta as MESMAS barras que o Núcleo (é ele que diz quanta
     const meu = encaixarBarras(cortes.map((cm, i) => ({ cm, id: i })), barra);
     const ref = barrasDoNucleo(cortes, barra);
     assert.equal(meu.n_barras, ref.nBarras, `caso ${caso}: barras`);
+    assert.equal(meu.n_barras, barrasExatas(cortes, barra), `caso ${caso}: barras × a conta exata (sem ponto flutuante)`);
     assert.ok(Math.abs(meu.sobra_cm - ref.sobraCm) < 0.2, `caso ${caso}: sobra`);
     // nenhum corte se perde e nenhuma barra passa do comprimento
     const noPlano = meu.barras.reduce((s, b) => s + b.cortes.reduce((t, c) => t + (c.cm_na_barra != null ? c.cm_na_barra : c.cm), 0), 0);

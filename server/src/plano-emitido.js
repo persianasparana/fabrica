@@ -39,7 +39,7 @@ export function retratoDoPlano(doc) {
 
 /**
  * A FILA em resumo, para saber SEM recalcular se o pedido mudou depois da emissão (peça nova ou tirada,
- * medida, coleção, cor, acabamento, estrutura, parte/cômodo). Cadastro do Núcleo ou do PCP que mudou não
+ * medida, coleção, cor do tecido e do perfil, acionamento, atributos da venda, observação, estrutura, parte/cômodo). Cadastro do Núcleo ou do PCP que mudou não
  * aparece aqui — para isso, "Conferir com o plano de agora" recalcula.
  */
 export function assinaturaDaFila(itens, pecas) {
@@ -51,6 +51,8 @@ export function assinaturaDaFila(itens, pecas) {
       Number(pc.id), Number(pc.item_id), pc.largura != null ? Number(pc.largura) : null, pc.altura != null ? Number(pc.altura) : null,
       JSON.stringify(pc.medidas || null), it.produto_id != null ? Number(it.produto_id) : null, txt(it.produto_sku), txt(it.produto),
       txt(it.colecao), txt(it.cor_tecido), txt(it.acionamento), txt(atributos.acabamento), txt(it.grupo_pedido), txt(it.ambiente),
+      // o que a Montagem e o Corte dos perfis IMPRIMEM da peça: cor do perfil, lado do comando e demais atributos, observação
+      txt(it.cor_perfil), txt(it.observacoes), JSON.stringify(Object.keys(atributos).sort().map((k) => [k, atributos[k]])),
     ];
   });
   return { pecas: linhas.length, hash: crypto.createHash('sha1').update(JSON.stringify(linhas)).digest('hex') };
@@ -77,7 +79,7 @@ export function aplicarAndamento(retrato, { pecas = [], setores = [], cfg = null
     // a MESMA conta do documento calculado na hora (`producao.js`), com as etapas de agora
     const daParte = ids.map((id) => porId.get(Number(id))).filter(Boolean).map((p) => {
       const v = viva.get(Number(p.id));
-      return { embalada: p.embalada, guardada: p.guardada, etapas: v && Array.isArray(v.etapas) ? v.etapas : [] };
+      return { embalada: p.embalada, guardada: p.guardada, etapas: v && Array.isArray(v.etapas) ? v.etapas : [], roteiro: v && Array.isArray(v.roteiro) ? v.roteiro : [] };
     });
     parte.andamento = andamentoDasPecas(daParte, setores, { setoresCorte: cfg ? cfg.setores_de_corte : null });
   }
@@ -99,6 +101,8 @@ const cortesDe = (p) => JSON.stringify([
 ]);
 const tecidoDe = (p) => JSON.stringify([p.tecido && p.tecido.corte_largura_cm, p.tecido && p.tecido.corte_altura_cm]);
 const lugarDe = (p) => JSON.stringify([p.tecido && p.tecido.rolo_m, p.tecido && p.tecido.rolo_n, p.tecido && p.tecido.faixa_n, !!(p.tecido && p.tecido.deitada)]);
+const especDe = (p) => JSON.stringify([p.cor_perfil || null, p.acionamento || null, p.acabamento || null, p.observacoes || null, p.colecao || null, p.cor || null,
+  p.detalhes || [], p.estrutura ? p.estrutura.id : null, p.so_tecido === true]);
 const etq = (p) => p.etiqueta || `item ${p.item_seq != null ? p.item_seq : '?'} #${p.numero != null ? p.numero : '?'}`;
 
 /**
@@ -115,6 +119,11 @@ export function diferencasDoPlano(emitido, agora) {
   const comCorte = comuns.filter((id) => cortesDe(A.get(id)) !== cortesDe(B.get(id)));
   const comTecido = comuns.filter((id) => tecidoDe(A.get(id)) !== tecidoDe(B.get(id)));
   const deLugar = comuns.filter((id) => lugarDe(A.get(id)) !== lugarDe(B.get(id)));
+  // a PARTE e o CÔMODO da peça (de quem é cada coisa: montagem, separação e entrega seguem isso) e o que o
+  // documento imprime dela (cor do perfil, acionamento, acabamento, lado do comando, observação, estrutura)
+  const deParte = comuns.filter((id) => txt(A.get(id).parte) !== txt(B.get(id).parte));
+  const deComodo = comuns.filter((id) => txt(A.get(id).comodo) !== txt(B.get(id).comodo));
+  const comEspec = comuns.filter((id) => especDe(A.get(id)) !== especDe(B.get(id)));
   const itens = [];
   const lista = (ids, mapa) => { const n = ids.slice(0, 6).map((id) => etq(mapa.get(id))).join(', '); return ids.length > 6 ? `${n}… (+${ids.length - 6})` : n; };
   if (novas.length) itens.push(`${novas.length} peça(s) NOVA(S) no pedido: ${lista(novas, B)}.`);
@@ -123,11 +132,16 @@ export function diferencasDoPlano(emitido, agora) {
   if (comCorte.length) itens.push(`${comCorte.length} peça(s) com corte de perfil diferente: ${lista(comCorte, B)}.`);
   if (comTecido.length) itens.push(`${comTecido.length} peça(s) com corte de tecido diferente: ${lista(comTecido, B)}.`);
   if (deLugar.length) itens.push(`${deLugar.length} peça(s) mudaram de rolo ou de faixa no plano do tecido.`);
+  if (deParte.length) itens.push(`${deParte.length} peça(s) mudaram de PARTE: ${lista(deParte, B)}.`);
+  if (deComodo.length) itens.push(`${deComodo.length} peça(s) com o CÔMODO alterado: ${lista(deComodo, B)}.`);
+  if (comEspec.length) itens.push(`${comEspec.length} peça(s) com a ESPECIFICAÇÃO alterada (cor do perfil, acionamento, acabamento, detalhes, observação ou estrutura): ${lista(comEspec, B)}.`);
   // a sequência do corte e a ordem de prioridade das partes (mudam a numeração dos rolos e das barras)
   const seq = (d) => ((d && d.sequencia) === 'partes' ? 'por rodadas de parte' : 'o pedido inteiro');
   if (emitido && agora && (emitido.sequencia || 'pedido') !== (agora.sequencia || 'pedido')) itens.push(`A sequência do corte mudou: ${seq(emitido)} → ${seq(agora)}.`);
   const ordem = (d) => ((d && d.partes) || []).map((x) => x.parte);
   const OA = ordem(emitido); const OB = ordem(agora);
+  const partesNovas = OB.filter((x) => !OA.includes(x)); const partesTiradas = OA.filter((x) => !OB.includes(x));
+  if (partesNovas.length || partesTiradas.length) itens.push(`As partes do pedido mudaram${partesTiradas.length ? ` — saiu: ${partesTiradas.join(', ')}` : ''}${partesNovas.length ? ` — entrou: ${partesNovas.join(', ')}` : ''}.`);
   if (OA.length > 1 && OA.length === OB.length && OA.every((x) => OB.includes(x)) && OA.join('|') !== OB.join('|')) itens.push(`A ordem de prioridade das partes mudou: ${OA.join(' › ')} → ${OB.join(' › ')}.`);
   // tecido por largura
   const larguras = (d) => new Map(((d && d.tecido) || []).flatMap((t) => (t.larguras || []).map((l) => [`${t.colecao || ''} · ${t.cor || ''} · ${nBR(l.largura_rolo)} m`, l])));
@@ -162,9 +176,17 @@ export function diferencasDoPlano(emitido, agora) {
     }
   }
   if (materiais > 8) itens.push(`… e mais ${materiais - 8} material(is) com quantidade diferente.`);
+  // os materiais POR PARTE (a caixa de componentes e o material de instalação de cada parte — são as linhas do
+  // planejado × consumido): o total do pedido pode ficar igual e a peça ter trocado de parte
+  const porParte = (d) => new Map(linhasPlanejadas(d).filter((l) => l.etapa === 'producao' || l.etapa === 'instalacao').map((l) => [`${l.etapa}|${l.chave}`, l.planejado]));
+  const QA = porParte(emitido); const QB = porParte(agora);
+  let linhasDeParte = 0;
+  for (const k of new Set([...QA.keys(), ...QB.keys()])) if ((QA.get(k) || 0) !== (QB.get(k) || 0)) linhasDeParte += 1;
+  if (linhasDeParte) itens.push(`Materiais POR PARTE: ${linhasDeParte} linha(s) de componente ou de material de instalação com quantidade diferente (a separação e o planejado × consumido de cada parte mudam).`);
   const resumo = {
     pecas_novas: novas.length, pecas_tiradas: tiradas.length, com_medida: comMedida.length, com_corte: comCorte.length,
     com_tecido: comTecido.length, de_rolo_ou_faixa: deLugar.length, materiais,
+    de_parte: deParte.length, de_comodo: deComodo.length, com_especificacao: comEspec.length, materiais_por_parte: linhasDeParte,
   };
   return { iguais: itens.length === 0, resumo, itens };
 }
@@ -224,16 +246,32 @@ export function linhasPlanejadas(doc) {
       }
     }
   }
-  return out;
+  // a chave é o que liga o apontamento à linha: duas linhas que caem na MESMA chave (a cor escrita "Bege" num item
+  // e "BEGE" noutro; a mesma coleção com caixa diferente) viram UMA, com o planejado somado
+  const juntas = new Map();
+  for (const l of out) {
+    const k = `${l.etapa}|${l.chave}`;
+    const g = juntas.get(k);
+    if (!g) { juntas.set(k, l); continue; }
+    g.planejado = l.unidade === 'barra' ? Number(g.planejado) + Number(l.planejado) : r3(Number(g.planejado) + Number(l.planejado));
+    g.detalhe = { ...(g.detalhe || {}), linhas_juntas: ((g.detalhe && g.detalhe.linhas_juntas) || 1) + 1, pecas: (Number(g.detalhe && g.detalhe.pecas) || 0) + (Number(l.detalhe && l.detalhe.pecas) || 0) };
+  }
+  return [...juntas.values()];
 }
 
 // ── O APONTAMENTO ──────────────────────────────────────────────────────────────────────────────
-const numero = (v) => {
+export const numero = (v) => {
   if (v == null) return null;
-  const t = String(v).replace(/\s/g, '');
-  if (t === '') return null;   // vazio ou só espaços = não informado (não é zero)
-  const n = Number(t.replace(',', '.'));
-  return Number.isFinite(n) ? n : NaN;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : NaN;
+  if (typeof v !== 'string') return NaN;               // booleano, lista, objeto: não é número
+  const t = v.replace(/\s/g, '');
+  if (t === '') return null;                            // vazio ou só espaços = não informado (não é zero)
+  if (/^\d+$/.test(t)) return Number(t);
+  if (/^\d+,\d+$/.test(t)) return Number(t.replace(',', '.'));                                   // 12,5
+  if (/^\d{1,3}(\.\d{3})+,\d+$/.test(t)) return Number(t.replace(/\./g, '').replace(',', '.')); // 1.234,5
+  if (/^\d{1,3}(\.\d{3})+$/.test(t)) return NaN;      // "1.250": mil duzentos e cinquenta ou 1,25? — ambíguo, recusa
+  if (/^\d+\.\d+$/.test(t)) return Number(t);         // 12.5 (ponto decimal)
+  return NaN;                                           // "0x1C", "1e3", "10 m", texto
 };
 
 /**
@@ -246,12 +284,13 @@ export function validarApontamento(entrada, linha, cfg = PRODUCAO_CFG_PADRAO) {
   if (!linha) throw new Error('Esta linha não está no plano emitido do pedido — recarregue a tela');
   const consumido = numero(e.consumido);
   if (consumido == null) throw new Error(`Informe o consumido de "${linha.descricao}"`);
-  if (Number.isNaN(consumido) || consumido < 0) throw new Error(`Consumido inválido em "${linha.descricao}" — use um número (0 ou mais)`);
+  if (Number.isNaN(consumido) || consumido < 0) throw new Error(`Consumido inválido em "${linha.descricao}" — use um número com vírgula nos decimais e sem ponto de milhar (ex.: 1250 ou 12,5)`);
   if (consumido > 1e6) throw new Error(`Consumido alto demais em "${linha.descricao}"`);
   if (linha.unidade === 'barra' && !Number.isInteger(consumido)) throw new Error(`"${linha.descricao}": o consumido é em BARRAS inteiras (a sobra que voltou vai no campo ao lado)`);
   const sobra = numero(e.sobra);
   if (Number.isNaN(sobra) || (sobra != null && sobra < 0)) throw new Error(`Sobra inválida em "${linha.descricao}"`);
-  const motivoId = e.motivo_id === '' || e.motivo_id == null ? null : Number(e.motivo_id);
+  const mid = e.motivo_id;
+  const motivoId = mid === '' || mid == null ? null : ((typeof mid === 'number' || (typeof mid === 'string' && /^\d+$/.test(mid.trim()))) ? Number(mid) : NaN);
   if (motivoId != null && !(Number.isInteger(motivoId) && motivoId > 0)) throw new Error('Motivo inválido');
   const obs = txt(e.obs).slice(0, 500) || null;
   const comp = compararLinha(linha, { consumido, sobra, motivo_id: motivoId, obs }, cfg);
@@ -268,7 +307,9 @@ export function compararLinha(linha, ap, cfg = PRODUCAO_CFG_PADRAO) {
   const consumido = Number(ap.consumido) || 0;
   const desvio = r3(consumido - planejado);
   const pct = planejado > 0 ? Math.round((desvio / planejado) * 1000) / 10 : (consumido > 0 ? 100 : 0);
-  const fora = Math.abs(pct) > tol + 1e-9 && Math.abs(desvio) > 1e-9;
+  // decidido pela quantidade: com o % arredondado a 1 casa, 2501 sobre 2500 (0,04 %) passava com tolerância 0
+  const limite = planejado > 0 ? (planejado * tol) / 100 : 0;
+  const fora = Math.abs(desvio) > limite + 1e-9;
   const situacao = !fora ? 'ok' : (desvio > 0 ? 'acima' : 'abaixo');
   // sobra que não chega à medida mínima não volta ao estoque: é perda (só informa)
   const min = linha.etapa === 'tecido' ? Number((consumo.sobra_minima || {}).tecido_m) || 0 : 0;
@@ -286,13 +327,27 @@ export function compararLinha(linha, ap, cfg = PRODUCAO_CFG_PADRAO) {
  * @param apontamentos  linhas de `pcp_consumo_real`: [{ etapa, chave, consumido, sobra, motivo_id, motivo?, obs, por_nome, quando, descricao, unidade, planejado }]
  * @returns { etapas: [{ etapa, nome, unidade(s), linhas[], totais }], totais, orfaos[] }
  */
-export function compararConsumo(linhas, apontamentos, cfg = PRODUCAO_CFG_PADRAO) {
+export function compararConsumo(linhas, apontamentos, cfg = PRODUCAO_CFG_PADRAO, { versao = null } = {}) {
   const ap = new Map((apontamentos || []).map((a) => [`${a.etapa}|${a.chave}`, a]));
   const usados = new Set();
   const etapas = ETAPAS.map((etapa) => {
     const daEtapa = (linhas || []).filter((l) => l.etapa === etapa).map((l) => {
       const a = ap.get(`${l.etapa}|${l.chave}`) || null;
       if (a) usados.add(`${l.etapa}|${l.chave}`);
+      // lançado numa versão ANTERIOR do plano, e esta linha mudou na reemissão (o "rolo 1" de agora é outro rolo,
+      // o perfil tem outro nº de barras): não se compara com o planejado de agora — a linha volta a PENDENTE e
+      // mostra o que foi lançado, para conferir e lançar de novo (lançar corrige o registro antigo)
+      if (a && versao != null && a.versao_plano != null && Number(a.versao_plano) !== Number(versao)
+        && a.planejado != null && Math.abs(Number(a.planejado) - Number(l.planejado)) > 0.0005) {
+        return {
+          ...l, consumido: null, sobra: null, motivo_id: null, motivo: null, obs: null, por: null, quando: null,
+          ...compararLinha(l, null, cfg),
+          de_outra_versao: {
+            versao: Number(a.versao_plano), planejado: Number(a.planejado), consumido: Number(a.consumido), sobra: a.sobra != null ? Number(a.sobra) : null,
+            motivo: a.motivo || null, obs: a.obs || null, por: a.por_nome || null, quando: a.quando || null,
+          },
+        };
+      }
       const c = compararLinha(l, a, cfg);
       return {
         ...l,
@@ -328,6 +383,7 @@ export function compararConsumo(linhas, apontamentos, cfg = PRODUCAO_CFG_PADRAO)
         apontadas: daEtapa.filter((l) => l.situacao !== 'pendente').length,
         pendentes: daEtapa.filter((l) => l.situacao === 'pendente').length,
         fora_da_tolerancia: daEtapa.filter((l) => l.situacao === 'acima' || l.situacao === 'abaixo').length,
+        de_outra_versao: daEtapa.filter((l) => l.de_outra_versao).length,
         sem_motivo: daEtapa.filter((l) => l.exige_motivo).length,
       },
     };
@@ -335,7 +391,7 @@ export function compararConsumo(linhas, apontamentos, cfg = PRODUCAO_CFG_PADRAO)
   const soma = (k) => etapas.reduce((s, e) => s + e.totais[k], 0);
   return {
     etapas,
-    totais: { linhas: soma('linhas'), apontadas: soma('apontadas'), pendentes: soma('pendentes'), fora_da_tolerancia: soma('fora_da_tolerancia'), sem_motivo: soma('sem_motivo') },
+    totais: { linhas: soma('linhas'), apontadas: soma('apontadas'), pendentes: soma('pendentes'), fora_da_tolerancia: soma('fora_da_tolerancia'), sem_motivo: soma('sem_motivo'), de_outra_versao: soma('de_outra_versao') },
     // lançamentos de uma linha que não está mais no plano (o plano foi reemitido e a linha mudou)
     orfaos: (apontamentos || []).filter((a) => !usados.has(`${a.etapa}|${a.chave}`)).map((a) => ({
       etapa: a.etapa, chave: a.chave, descricao: a.descricao || a.chave, unidade: a.unidade || '', planejado: a.planejado != null ? Number(a.planejado) : null,
