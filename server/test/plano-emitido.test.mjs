@@ -297,3 +297,38 @@ test('CSV do relatório: texto que começa com = + - @ não vira fórmula na pla
   assert.ok(linha.includes(`"'+motivo"`) && linha.includes(`"'-2 m no começo do rolo"`) && linha.includes(`"'@joao"`), linha);
   assert.ok(linha.includes(';30;28,5;-1,5;1,5;'), `os números (inclusive o desvio negativo) seguem como números: ${linha}`);
 });
+
+test('linhas planejadas RESUMIDAS POR PEDIDO: tecido por coleção × cor × largura, perfil por perfil, componente no pedido inteiro', () => {
+  const plano = retratoDoPlano(doc());
+  const det = linhasPlanejadas(plano);
+  const res = linhasPlanejadas(plano, { nivel: 'pedido' });
+  const de = (ls, etapa) => ls.filter((l) => l.etapa === etapa);
+  // tecido: os dois rolos da largura viram UMA linha, com os metros da largura
+  assert.deepEqual(de(res, 'tecido').map((l) => [l.chave, l.grupo, l.descricao, l.unidade, l.planejado]), [
+    ['tecido|sheer x|off|2.9|pedido', 'Tecido', 'SHEER X · OFF — rolo de 2,90 m de largura', 'm', 6.25],
+  ]);
+  assert.equal(de(res, 'tecido')[0].detalhe.rolos, 2);
+  assert.equal(Math.round(de(det, 'tecido').reduce((s, l) => s + l.planejado, 0) * 100) / 100, 6.25, 'a soma dos rolos = a linha do pedido');
+  // perfis: já eram por pedido — iguais nos dois níveis
+  assert.deepEqual(de(res, 'perfis'), de(det, 'perfis'));
+  // componentes e material de instalação: a soma das partes, uma linha por item
+  const comando = de(res, 'producao').filter((l) => l.descricao === 'Comando Mini');
+  assert.deepEqual(comando.map((l) => [l.chave, l.grupo, l.planejado]), [['producao|pedido|comando mini|un', 'Componentes da produção', 4]]);
+  assert.deepEqual(de(res, 'instalacao').map((l) => [l.grupo, l.descricao, l.planejado]), [['Material de instalação', 'Garra p/ Bandô Vision', 14]]);
+  for (const etapa of ['producao', 'instalacao']) {
+    const soma = (ls) => Math.round(ls.reduce((s, l) => s + Number(l.planejado), 0) * 1000) / 1000;
+    assert.equal(soma(de(res, etapa)), soma(de(det, etapa)), `${etapa}: o total do pedido = a soma das partes`);
+  }
+  assert.ok(res.length < det.length, 'o quadro por pedido é mais curto que o detalhado');
+  assert.equal(new Set(res.map((l) => `${l.etapa}|${l.chave}`)).size, res.length, 'a chave identifica a linha');
+  // o quadro e a validação funcionam igual no nível resumido
+  const q = compararConsumo(res, [{ etapa: 'tecido', chave: 'tecido|sheer x|off|2.9|pedido', consumido: 6.5, sobra: null, motivo_id: 3, motivo: 'Erro de corte', obs: null, versao_plano: 1 }], producaoCfg({}));
+  const lt = q.etapas.find((e) => e.etapa === 'tecido').linhas[0];
+  assert.equal(lt.desvio, 0.25); assert.equal(lt.situacao, 'acima');
+});
+
+test('parâmetro do nível do planejado × consumido: "pedido" é o padrão; valor estranho volta ao padrão', () => {
+  assert.equal(producaoCfg({}).consumo.nivel, 'pedido');
+  assert.equal(producaoCfg({ consumo: { nivel: 'detalhado' } }).consumo.nivel, 'detalhado');
+  assert.equal(producaoCfg({ consumo: { nivel: 'x' } }).consumo.nivel, 'pedido');
+});

@@ -122,6 +122,8 @@ tr { break-inside: avoid; }
 .amostra.peca { background: var(--peca); }
 .amostra.sobra { background: repeating-linear-gradient(135deg, #fff 0 3px, #B9B9B4 3px 4.2px); }
 .amostra.ponta { background: #fff; border-style: dashed; border-color: var(--linha); }
+.amostra.margem { background: #8E8E89; }
+.amostra.pontarolo { background: #55554F; }
 tr.grupo th { background: var(--cinza); font-size: 12px; text-transform: none; letter-spacing: 0; }
 tr.grupo th .rot { font-size: 9px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--texto3); margin-right: 6px; }
 tr.grupo th .sec2 { font-weight: 500; }
@@ -149,6 +151,26 @@ tr.grupo, tr.item { break-after: avoid; }
 .dz-p { font: 700 9.5px 'Manrope', Arial, sans-serif; fill: #1D1D1B; }
 .dz-s { font: 600 9.5px 'Manrope', Arial, sans-serif; fill: #6F6F69; }
 .dz-r { font: 600 8.5px 'Manrope', Arial, sans-serif; fill: #6F6F69; }
+.dz-e { font: 800 8px 'Manrope', Arial, sans-serif; fill: #1D1D1B; letter-spacing: .06em; }
+/* corte do tecido: o que é largura e o que é altura, por extenso; o que se puxa (corte + margem) */
+th .th2 { display: block; font-size: 8px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--texto2); }
+.rolo td.px .px2 { font-size: 9.5px; font-weight: 600; color: var(--texto2); line-height: 1.25; margin-top: 2px; white-space: nowrap; }
+.ler { display: flex; gap: 14px; align-items: center; border: 1.2px solid var(--preto); border-radius: 3px; padding: 8px 12px; margin: 8px 0; break-inside: avoid; background: #fff; }
+.ler-dz { flex: 0 0 250px; }
+.ler-dz svg { display: block; width: 100%; height: auto; overflow: visible; }
+.ler-tx { flex: 1; min-width: 0; font-size: 11.5px; }
+.ler-tx .sinal { font-weight: 800; letter-spacing: .06em; font-size: 11px; }
+.ler-tx ul { margin: 3px 0 0 16px; padding: 0; }
+.ler-tx li { margin-bottom: 3px; }
+.ler-tx ul.semponto { margin-left: 0; }
+/* o quadro de papel "cortou a mais que o plano?" (só na impressão) */
+.anot { border: 1.2px solid var(--preto); margin-top: 14px; break-inside: avoid; }
+.anot-t { background: var(--cinza); padding: 5px 10px; font-weight: 800; font-size: 12px; letter-spacing: .03em; border-bottom: 1px solid var(--preto); }
+.anot-s { padding: 5px 10px 2px; font-size: 11px; }
+.anot table { margin: 4px 0 0; }
+.anot table th, .anot table td { border-left: none; border-right: none; }
+tr.branco td { height: 27px; }
+.so-print-bloco { display: none; }
 
 /* ── a BARRA de perfil: os cortes na ordem, em escala ──────────────────────── */
 .barras { border: 1.2px solid var(--preto); border-top: none; }
@@ -170,6 +192,10 @@ tr.grupo, tr.item { break-after: avoid; }
 .seg.estreito b { font-size: 10px; }
 .seg.sobra { background: repeating-linear-gradient(135deg, #fff 0 4px, #B9B9B4 4px 5.4px); }
 .seg.sobra b { font-size: 9.5px; font-weight: 700; color: var(--texto2); background: #fff; padding: 0 3px; }
+/* a ponta da barra que não se aproveita: sempre no fim da barra */
+.seg.ponta { background: #55554F; margin-left: auto; border-right: none; border-left: 1.3px solid var(--preto); min-width: 3px; }
+.b-lin > .bs { flex-direction: column; align-items: flex-end; justify-content: center; }
+.b-lin > .bs .ret { font-size: 8.5px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--texto2); }
 .b-obs { font-size: 10.5px; color: var(--texto2); margin-top: 3px; }
 .b-obs .etq { font-size: 10.5px; }
 .uso { display: inline-block; width: 70px; height: 8px; border: 1px solid var(--preto); vertical-align: middle; margin-right: 6px; background: #fff; }
@@ -279,6 +305,7 @@ details.conf-mais summary { cursor: pointer; font-size: 11.5px; font-weight: 700
   .fim { display: none; }
   .sub .g { font-size: 12px; }
   th.so-print, td.so-print { display: table-cell; }
+  .so-print-bloco { display: block; }
   /* a identificação nunca é cortada no papel: o campo quebra a linha */
   .tb-campos > div { padding: 3px 7px 4px; }
   .tb-campos dd { font-size: 10px; white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.15; }
@@ -293,6 +320,11 @@ details.conf-mais summary { cursor: pointer; font-size: 11.5px; font-weight: 700
   /* o apontamento no papel: os campos viram o próprio texto (vazio = espaço para escrever) */
   .ap input, .ap select { border: none; background: transparent; padding: 0; font-size: 10.5px; -webkit-appearance: none; appearance: none; }
   .ap tr.sujo td:first-child { border-left-width: 1px; border-left-color: var(--linha); }
+  /* o quadro por pedido cabe em poucas folhas: a situação na mesma linha da diferença e o "lançado por" miúdo */
+  .ap td, .ap th { padding-top: 2px; padding-bottom: 2px; }
+  .ap td.dv > div { display: inline; margin-left: 4px; }
+  .ap td.dv .sit { padding: 0 5px; font-size: 8.5px; }
+  .ap td.quem { font-size: 8px; line-height: 1.15; }
   .painel .pn-t { background: #fff; color: var(--preto); border-right: 1.2px solid var(--preto); }
 }
 </style>
@@ -314,6 +346,6 @@ details.conf-mais summary { cursor: pointer; font-size: 11.5px; font-weight: 700
   </div>
 </div>
 <script src="assets/vendor/qrcode.js" defer></script>
-<script src="assets/js/producao.js?v=20261129a" defer></script>
+<script src="assets/js/producao.js?v=20261129b" defer></script>
 </body>
 </html>

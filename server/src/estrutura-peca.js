@@ -55,6 +55,10 @@ export const PRODUCAO_CFG_PADRAO = Object.freeze({
   // no cadastro e, se nenhum estiver marcado, os de nome "Corte…"
   setores_de_corte: [],
   consumo: {
+    // o NÍVEL do planejado × consumido: 'pedido' = RESUMIDO, uma linha por material no pedido inteiro (tecido por
+    // coleção × cor × largura do rolo, perfil por perfil, componente por componente) — o PCP lança o que os
+    // funcionários informam, em geral só o que passou do planejado; 'detalhado' = rolo a rolo e parte a parte
+    nivel: 'pedido',
     // desvio (%) entre o planejado e o consumido a partir do qual o apontamento pede o MOTIVO
     tolerancia_pct: { tecido: 3, perfil: 3, componente: 0 },
     // a sobra só "volta ao estoque" a partir desta medida; menor que isso é perda
@@ -69,6 +73,8 @@ const num = (v, padrao, { min = -Infinity, max = Infinity } = {}) => {
 };
 
 /** Lê (e saneia) a configuração gravada; chave ausente ou inválida = o padrão do código. */
+export const NIVEIS_DO_CONSUMO = ['pedido', 'detalhado'];
+
 export function producaoCfg(bruto) {
   let o = bruto;
   if (typeof o === 'string') { try { o = JSON.parse(o); } catch { o = null; } }
@@ -105,6 +111,7 @@ export function producaoCfg(bruto) {
         perfil_cm: num(sob.perfil_cm, p.consumo.sobra_minima.perfil_cm, { min: 0, max: 600 }),
       },
       exigir_motivo: c.exigir_motivo === undefined ? p.consumo.exigir_motivo : c.exigir_motivo === true,
+      nivel: NIVEIS_DO_CONSUMO.includes(c.nivel) ? c.nivel : p.consumo.nivel,
     },
   };
 }

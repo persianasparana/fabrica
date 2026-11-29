@@ -540,16 +540,25 @@
     }
     return d ? `<path d="${d}" stroke="#B9B9B4" stroke-width="0.9" fill="none"/>` : '';
   }
-  /** o rolo desenhado: as faixas na ordem, em escala no comprimento; dentro da faixa, as peças lado a lado */
+  /**
+   * O rolo desenhado como o cortador o vê na mesa: o ROLO à esquerda, o tecido puxado para a direita. A horizontal
+   * é o COMPRIMENTO do rolo (onde fica a ALTURA de corte da peça); a vertical é a LARGURA do rolo (onde fica a
+   * LARGURA de corte). As faixas na ordem, em escala no comprimento; dentro da faixa, as peças lado a lado.
+   */
   function desenhoDoRolo(l, r) {
-    const W = 760; const topo = 15; const H = 78; const pe = 15;
+    const X0 = 56; const W = 704; const topo = 15; const H = 78; const pe = 26;
     const usado = r.faixas.reduce((s, f) => s + f.comprimento_m, 0);
-    const total = Math.max(Number(l.metros_rolo) || 0, usado) || 1;
+    const doRolo = Number(l.metros_rolo) || 0;
+    const util = Number(l.metros_uteis) > 0 && Number(l.metros_uteis) < doRolo ? Number(l.metros_uteis) : doRolo;
+    const total = Math.max(doRolo, usado) || 1;
     const sx = W / total;
     const larguraCm = Number(l.largura_rolo) * 100 || 1;
     const f2 = (v) => (Math.round(v * 100) / 100);
     const out = [];
-    let x = 0;
+    // o rolo, e a largura dele (a vertical do desenho)
+    out.push(`<rect x="5" y="${topo - 3}" width="19" height="${H + 6}" rx="9" fill="#E9E9E4" stroke="#1D1D1B" stroke-width="1.1"/><text transform="translate(18 ${topo + H / 2}) rotate(-90)" text-anchor="middle" class="dz-e">ROLO</text>`);
+    out.push(`<path d="M41 ${topo}V${topo + H}M38 ${topo + 5}L41 ${topo}L44 ${topo + 5}M38 ${topo + H - 5}L41 ${topo + H}L44 ${topo + H - 5}" stroke="#1D1D1B" stroke-width="0.9" fill="none"/><text transform="translate(36 ${topo + H / 2}) rotate(-90)" text-anchor="middle" class="dz-e">LARGURA ${num(l.largura_rolo)} m</text>`);
+    let x = X0;
     for (const f of r.faixas) {
       const w = f.comprimento_m * sx;
       // o fundo hachurado é o que sobra da faixa (lateral do rolo e fim da faixa)
@@ -563,28 +572,37 @@
         const wp = aoLongo ? Math.min(w, (Number(aoLongo) / 100) * sx) : w;
         if (h <= 0) continue;
         out.push(`<rect x="${f2(x)}" y="${f2(y)}" width="${f2(wp)}" height="${f2(h)}" fill="#F6F1E1" stroke="#1D1D1B" stroke-width="0.8"/>`);
-        const rot = t && t.corte_largura_cm != null ? cm(t.deitada ? t.corte_altura_cm : t.corte_largura_cm) : '';
-        if (rot && wp >= rot.length * 5.6 + 4 && h >= 11) out.push(`<text x="${f2(x + wp / 2)}" y="${f2(y + h / 2 + 3.4)}" text-anchor="middle" class="dz-p">${rot}</text>`);
+        // dentro da peça: L (largura de corte) × A (altura de corte); sem espaço, só a largura
+        const lc = t && t.corte_largura_cm != null ? cm(t.corte_largura_cm) : ''; const ac = t && t.corte_altura_cm != null ? cm(t.corte_altura_cm) : '';
+        const longo = lc && ac ? `L ${lc} × A ${ac}` : ''; const curto = lc ? `L ${lc}` : '';
+        const rot = h < 11 ? '' : (longo && wp >= longo.length * 5.3 + 6 ? longo : (curto && wp >= curto.length * 5.6 + 4 ? curto : ''));
+        if (rot) out.push(`<text x="${f2(x + wp / 2)}" y="${f2(y + h / 2 + 3.4)}" text-anchor="middle" class="dz-p">${rot}</text>`);
         y += h;
       }
+      // a MARGEM no fim da faixa (esquadro e, no tecido com faixas, o que se perde para bater as faixas)
+      const margem = f.corte_m != null ? Math.max(0, f.comprimento_m - f.corte_m) : 0;
+      if (margem > 0) { const wm = Math.max(2, margem * sx); out.push(`<rect x="${f2(x + w - wm)}" y="${topo}" width="${f2(wm)}" height="${H}" fill="#8E8E89" stroke="none"/>`); }
       out.push(`<rect x="${f2(x)}" y="${topo}" width="${f2(w)}" height="${H}" fill="none" stroke="#1D1D1B" stroke-width="1.1"/>`);
-      const curto = String(f.n); const longo = `${f.n} · ${num(f.comprimento_m)} m`;
-      const rotF = w >= longo.length * 5.9 + 4 ? longo : (w >= curto.length * 6.2 + 2 ? curto : '');
+      const curtoF = String(f.n); const medioF = `${f.n} · ${num(f.comprimento_m)} m`; const longoF = `Faixa ${f.n} · puxar ${num(f.comprimento_m)} m`;
+      const rotF = w >= longoF.length * 5.7 + 4 ? longoF : (w >= medioF.length * 5.9 + 4 ? medioF : (w >= curtoF.length * 6.2 + 2 ? curtoF : ''));
       if (rotF) out.push(`<text x="${f2(x + w / 2)}" y="${topo - 4}" text-anchor="middle" class="dz-f">${rotF}</text>`);
       x += w;
     }
-    // a ponta que sobra no rolo
-    if (W - x > 1) {
-      out.push(`<rect x="${f2(x)}" y="${topo}" width="${f2(W - x)}" height="${H}" fill="#fff" stroke="#8E8E89" stroke-width="1" stroke-dasharray="4 3"/>`);
-      if (W - x >= 74) out.push(`<text x="${f2(x + (W - x) / 2)}" y="${topo + H / 2 + 3.4}" text-anchor="middle" class="dz-s">sobra ${num(total - usado)} m</text>`);
+    // o que sobra no rolo (volta ao estoque) e a PONTA que não se aproveita
+    const fimUtil = X0 + Math.max(util, usado) * sx;
+    if (fimUtil - x > 1) {
+      out.push(`<rect x="${f2(x)}" y="${topo}" width="${f2(fimUtil - x)}" height="${H}" fill="#fff" stroke="#8E8E89" stroke-width="1" stroke-dasharray="4 3"/>`);
+      if (fimUtil - x >= 74) out.push(`<text x="${f2(x + (fimUtil - x) / 2)}" y="${topo + H / 2 + 3.4}" text-anchor="middle" class="dz-s">sobra ${num(Math.max(0, util - usado))} m</text>`);
     }
-    // régua do comprimento
+    if (X0 + W - fimUtil > 0.8) out.push(`<rect x="${f2(fimUtil)}" y="${topo}" width="${f2(X0 + W - fimUtil)}" height="${H}" fill="#55554F" stroke="#1D1D1B" stroke-width="0.8"/>`);
+    // régua do comprimento, e o sentido
     const passo = total <= 12 ? 1 : (total <= 35 ? 5 : 10);
     for (let m = 0; m <= total + 0.001; m += passo) {
-      const px = f2(m * sx);
+      const px = f2(X0 + m * sx);
       out.push(`<line x1="${px}" y1="${topo + H}" x2="${px}" y2="${topo + H + 4}" stroke="#6F6F69" stroke-width="1"/><text x="${px}" y="${topo + H + 13}" text-anchor="${m === 0 ? 'start' : (m >= total - 0.001 ? 'end' : 'middle')}" class="dz-r">${m} m</text>`);
     }
-    return `<svg viewBox="0 0 ${W} ${topo + H + pe}" role="img" aria-label="Desenho do rolo${r.n != null ? ` ${r.n}` : ''}: ${r.faixas.length} faixa(s)">${out.join('')}</svg>`;
+    out.push(`<path d="M${X0} ${topo + H + 21}h30m-5 -3l5 3l-5 3" stroke="#1D1D1B" stroke-width="1.1" fill="none"/><text x="${X0 + 37}" y="${topo + H + 24}" class="dz-e">PUXAR NESTA DIREÇÃO — é o comprimento do rolo (a ALTURA de corte das peças)</text>`);
+    return `<svg viewBox="0 0 ${X0 + W} ${topo + H + pe}" role="img" aria-label="Desenho do rolo${r.n != null ? ` ${r.n}` : ''}: ${r.faixas.length} faixa(s); o comprimento do rolo é a horizontal e a largura do rolo é a vertical">${out.join('')}</svg>`;
   }
   function linhasDaFaixa(f) {
     const n = f.pecas.length || 1;
@@ -599,15 +617,15 @@
       const cf = (t && t.conf) || {};
       const difere = (situacao, v) => (situacao && situacao !== 'igual' && v != null ? `<div class="difere">PCP: ${cm(v)}</div>` : '');
       return `<tr>
-        ${i === 0 ? `<td class="fx" rowspan="${n}">${f.n}</td><td class="px" rowspan="${n}">${num(f.comprimento_m)} m</td>` : ''}
+        ${i === 0 ? `<td class="fx" rowspan="${n}">${f.n}</td><td class="px" rowspan="${n}">${num(f.comprimento_m)} m${f.corte_m != null ? `<div class="px2" title="corte da faixa + margem (esquadro${f.faixas_cm ? ' + faixas' : ''})">corte ${num(f.corte_m)} + ${num(f.comprimento_m - f.corte_m)}</div>` : ''}</td>` : ''}
         <td>${p ? idDaPeca(p) : `<span class="etq">peça ${esc(ref.id)}</span>`}</td>
         <td class="n forte">${cm(larg)}${difere(cf.largura, cf.pcp_largura_cm)}</td>
         <td class="n forte">${cm(alt)}${difere(cf.altura, cf.pcp_altura_cm)}</td>
-        <td><div class="onde">${pb(parte)}<span>${esc(comodo || '')}${deitada ? ' <span class="sit">deitada</span>' : ''}</span></div></td>
+        <td><div class="onde">${pb(parte)}<span>${esc(comodo || '')}${deitada ? ' <span class="sit">deitada: a largura vai no comprimento do rolo</span>' : ''}</span></div></td>
         <td class="c"><span class="cx"></span></td></tr>`;
     }).join('');
   }
-  /** como a medida de corte do tecido foi calculada, em palavras (uma linha por regra diferente no pedido) */
+  /** como a medida de corte do tecido foi calculada, em palavras (uma frase por regra diferente no pedido) */
   function regrasDoTecido() {
     const regras = new Map();
     for (const p of estado.d.pecas || []) {
@@ -619,9 +637,42 @@
     }
     const lista = [...regras.values()].filter((r) => r.largura || r.altura).sort((a, b) => b.pecas - a.pecas);
     if (!lista.length) return '';
-    const frase = (r) => `<b>largura de corte</b> = ${esc(r.largura || '—')} &nbsp;·&nbsp; <b>altura de corte</b> = ${esc(r.altura || '—')}${r.sheer ? ' <span class="sec2">(tecido sheer: a altura dobra)</span>' : ''}${r.panos ? ` <span class="sec2">(${r.panos} panos por peça)</span>` : ''}`;
-    const ex = (r) => { const p = r.exemplo; const t = p.tecido; return t.corte_largura_cm != null && t.corte_altura_cm != null ? ` <span class="sec2">— ex.: peça de ${cm(p.largura_cm)} × ${cm(p.altura_cm)} cm corta ${cm(t.corte_largura_cm)} × ${cm(t.corte_altura_cm)} cm</span>` : ''; };
-    return `<div class="nt instr"><span class="sinal">A MEDIDA</span><div>${lista.length === 1 ? `${frase(lista[0])}${ex(lista[0])}` : `<ul class="semponto">${lista.slice(0, 6).map((r) => `<li>${frase(r)} <span class="sec2">· ${r.pecas} peça(s)</span></li>`).join('')}</ul>`}<div class="sec2">A largura e a altura de cada linha já são as de <b>corte</b>, em cm — não é preciso descontar nada.</div></div></div>`;
+    const frase = (r) => `largura de corte = ${esc(r.largura || '—')} &nbsp;·&nbsp; altura de corte = ${esc(r.altura || '—')}${r.sheer ? ' <span class="sec2">(tecido sheer: a altura dobra)</span>' : ''}${r.panos ? ` <span class="sec2">(${r.panos} panos por peça)</span>` : ''}`;
+    const ex = (r) => { const p = r.exemplo; const t = p.tecido; return t.corte_largura_cm != null && t.corte_altura_cm != null ? ` <span class="sec2">— ex.: peça de ${cm(p.largura_cm)} × ${cm(p.altura_cm)} cm corta L ${cm(t.corte_largura_cm)} × A ${cm(t.corte_altura_cm)} cm</span>` : ''; };
+    return lista.length === 1 ? `${frase(lista[0])}${ex(lista[0])}` : `<ul class="semponto">${lista.slice(0, 6).map((r) => `<li>${frase(r)} <span class="sec2">· ${r.pecas} peça(s)</span></li>`).join('')}</ul>`;
+  }
+  /** COMO LER o plano: o sentido do rolo, o que é LARGURA e o que é ALTURA, a regra da medida e as margens que entraram */
+  function comoLerOTecido() {
+    const d = estado.d; const fg = d.folgas || {};
+    const larguras = d.tecido.flatMap((t) => t.larguras);
+    const faixas = larguras.flatMap((l) => l.rolos.flatMap((r) => r.faixas));
+    const esq = faixas.find((f) => f.esquadro_cm); const fxs = faixas.find((f) => f.faixas_cm);
+    const comUtil = larguras.filter((l) => l.metros_uteis && l.metros_rolo);
+    const temDeitada = (d.pecas || []).some((p) => p.tecido && p.tecido.deitada);
+    const esquema = `<svg viewBox="0 0 250 112" role="img" aria-label="Esquema: o rolo à esquerda, o tecido puxado para a direita; a altura de corte da peça fica no comprimento do rolo e a largura de corte fica na largura do rolo">
+      <rect x="5" y="24" width="18" height="60" rx="8.5" fill="#E9E9E4" stroke="#1D1D1B" stroke-width="1.1"/><text transform="translate(17.5 54) rotate(-90)" text-anchor="middle" class="dz-e">ROLO</text>
+      <rect x="29" y="24" width="210" height="60" fill="#fff" stroke="#8E8E89" stroke-width="1" stroke-dasharray="4 3"/>
+      <rect x="29" y="24" width="124" height="60" fill="#fff" stroke="none"/>${hachura(29, 24, 124, 60)}
+      <rect x="29" y="24" width="124" height="36" fill="#F6F1E1" stroke="#1D1D1B" stroke-width="0.9"/><rect x="29" y="60" width="100" height="18" fill="#F6F1E1" stroke="#1D1D1B" stroke-width="0.9"/>
+      <rect x="29" y="24" width="124" height="60" fill="none" stroke="#1D1D1B" stroke-width="1.2"/>
+      <path d="M29 15h124M34 12l-5 3l5 3M148 12l5 3l-5 3" stroke="#1D1D1B" stroke-width="1" fill="none"/><text x="91" y="10" text-anchor="middle" class="dz-f">ALTURA de corte</text>
+      <path d="M161 24v36M158 29l3 -5l3 5M158 55l3 5l3 -5" stroke="#1D1D1B" stroke-width="1" fill="none"/><text x="168" y="40" class="dz-f">LARGURA</text><text x="168" y="51" class="dz-f">de corte</text>
+      <text x="91" y="45" text-anchor="middle" class="dz-p">peça 1</text><text x="79" y="72.5" text-anchor="middle" class="dz-p">peça 2</text>
+      <text x="29" y="100" class="dz-e">UMA FAIXA = o que se puxa do rolo</text><path d="M29 106h56m-5 -3l5 3l-5 3" stroke="#1D1D1B" stroke-width="1" fill="none"/><text x="90" y="109" class="dz-e">puxar</text>
+    </svg>`;
+    const itens = [
+      '<b>ALTURA de corte</b> fica no <b>comprimento do rolo</b> — é o que se puxa. <b>LARGURA de corte</b> fica <b>atravessada</b>, na largura do rolo. No desenho de cada rolo: <b>L</b> = largura · <b>A</b> = altura, em cm.',
+    ];
+    const regras = regrasDoTecido();
+    if (regras) itens.push(`<b>As medidas já são as de corte</b> — não desconte nada: ${regras}`);
+    if (esq || fxs) {
+      itens.push(`<b>Puxar do rolo</b> = a altura de corte da peça mais alta da faixa${esq ? ` <b>+ ${cm(esq.esquadro_cm)} cm de esquadro</b>` : ''}${fxs ? ` <b>+ ${cm(fxs.faixas_cm)} cm para bater as faixas</b> (tecido com faixas)` : ''}. Na coluna “Puxar do rolo” vem o total e, embaixo, a conta: <b>corte + margem</b>. Puxe, corte atravessado e esquadreje: a peça fica na altura de corte da linha.`);
+    } else {
+      itens.push('<b>Puxar do rolo</b> = a altura de corte da peça mais alta da faixa. <span class="sec2">Este plano não tem margem de esquadro: se a fábrica usa, ela se cadastra no Motor de cálculo (Regras gerais → Margens de produção).</span>');
+    }
+    if (comUtil.length) itens.push(`Rolo de ${num(comUtil[0].metros_rolo)} m: <b>${num(comUtil[0].metros_uteis)} m úteis</b> — ${cm(fg.rolo_ponta_cm)} cm de ponta não se aproveitam.`);
+    if (temDeitada) itens.push('Peça marcada <b>DEITADA</b> é cortada virada: a LARGURA dela vai no comprimento do rolo.');
+    return `<div class="ler"><div class="ler-dz">${esquema}</div><div class="ler-tx"><span class="sinal">COMO LER</span><ul>${itens.map((x) => `<li>${x}</li>`).join('')}</ul></div></div>`;
   }
   function docTecido() {
     const d = estado.d;
@@ -638,15 +689,19 @@
     const doPedido = larguras.length <= 2 ? kpi('Tecido do pedido', totRolos != null ? `${totRolos}<small> rolo(s)</small>` : `${num(totMetros)}<small> m</small>`, `${num(totMetros)} m no plano · ${d.resumo.pecas} peça(s)`)
       + (totPontas != null ? kpi('Sobra nas pontas dos rolos', `${num(totPontas)}<small> m</small>`, 'volta ao estoque') : '') : '';
     const cartoes = porLargura + doPedido;
-    const cabDaTabela = `<thead><tr><th class="c">Faixa</th><th class="n">Puxar do rolo</th><th style="width:100px">Etiqueta</th><th class="n" style="width:84px">Largura (cm)</th><th class="n" style="width:84px">Altura (cm)</th><th>${temPartes() ? 'Parte · cômodo' : 'Ambiente'}</th><th class="c" style="width:46px">Feito</th></tr></thead>`;
+    const cabDaTabela = `<thead><tr><th class="c">Faixa</th><th class="n">Puxar do rolo</th><th style="width:100px">Etiqueta</th><th class="n" style="width:98px">Largura de corte<span class="th2">atravessada no rolo · cm</span></th><th class="n" style="width:98px">Altura de corte<span class="th2">no comprimento do rolo · cm</span></th><th>${temPartes() ? 'Parte · cômodo' : 'Ambiente'}</th><th class="c" style="width:46px">Feito</th></tr></thead>`;
+    // o REAL rolo a rolo só no nível detalhado; no resumido (por pedido) a bancada anota no fim só o que saiu do plano
+    const detalhado = d.consumo_nivel === 'detalhado';
     const cartaoDoRolo = (l, r) => `<section class="rolo">
         <div class="rolo-cab"><span class="g">${r.n != null ? `ROLO ${r.n} <span class="sec2" style="font-weight:600">de ${l.n_rolos != null ? l.n_rolos : l.rolos.length}</span>` : 'FAIXAS'}</span>
-          <span class="d">largura ${num(l.largura_rolo)} m · ${r.faixas.length} faixa(s) · usar ${num(r.usado_m != null ? r.usado_m : r.faixas.reduce((n, f) => n + f.comprimento_m, 0))} m${temPartes() && (r.partes || []).length ? ` · peças de ${r.partes.map((x) => pb(x.parte)).join(' ')}` : ''}</span>
+          <span class="d">largura ${num(l.largura_rolo)} m · ${r.faixas.length} faixa(s) · puxar ao todo ${num(r.usado_m != null ? r.usado_m : r.faixas.reduce((n, f) => n + f.comprimento_m, 0))} m${temPartes() && (r.partes || []).length ? ` · peças de ${r.partes.map((x) => pb(x.parte)).join(' ')}` : ''}</span>
           <span class="dir">${r.excede ? 'FAIXA MAIOR QUE O ROLO' : (r.ponta_m != null ? `sobra no rolo ${num(r.ponta_m)} m` : '')}</span></div>
         <div class="rolo-dz">${desenhoDoRolo(l, r)}</div>
         <table>${cabDaTabela}<tbody>${r.faixas.map(linhasDaFaixa).join('')}</tbody></table>
-        <div class="rolo-real"><b>REAL</b>${real('puxado do rolo (m)', 64)}${real('sobra que voltou ao estoque (m)', 64)}${real('visto', 60)}</div>
+        ${detalhado ? `<div class="rolo-real"><b>REAL</b>${real('puxado do rolo (m)', 64)}${real('sobra que voltou ao estoque (m)', 64)}${real('visto', 60)}</div>` : ''}
       </section>`;
+    const quadroDoReal = detalhado ? '' : `<div class="anot so-print-bloco"><div class="anot-t">CORTOU A MAIS (OU A MENOS) QUE O PLANO?</div><div class="anot-s">Anote aqui <b>só o que saiu diferente</b> e avise o PCP — é o que entra no planejado × consumido do pedido. Tudo igual ao plano: não precisa anotar.</div>
+      <table><thead><tr><th style="width:170px">Tecido · largura do rolo</th><th class="n" style="width:150px">Metros a mais ( + ) ou a menos ( − )</th><th>O que aconteceu</th></tr></thead><tbody>${'<tr class="branco"><td></td><td></td><td></td></tr>'.repeat(3)}</tbody></table></div>`;
     const notaDoRolo = (l) => (l.metros_rolo_origem === 'padrao' ? `<div class="nota">O tamanho do rolo (${num(l.metros_rolo, 0)} m) é o padrão geral: os metros por rolo desta largura não estão cadastrados no Núcleo de Produtos (Cadastros → Tecidos (coleções)). Se o rolo comprado tiver outro tamanho, cadastre e emita o plano de novo.</div>` : '');
     const semTamanho = larguras.filter(({ l }) => l.metros_rolo_origem === 'padrao');
     const notaDosRolos = semTamanho.length ? `<div class="nota">O tamanho do rolo (${num(semTamanho[0].l.metros_rolo, 0)} m) é o <b>padrão geral</b> na(s) largura(s) de ${semTamanho.map(({ l }) => `${num(l.largura_rolo)} m`).join(' e ')}: os metros por rolo não estão cadastrados no Núcleo de Produtos (Cadastros → Tecidos (coleções)). Se o rolo comprado tiver outro tamanho, cadastre e emita o plano de novo.</div>` : '';
@@ -697,16 +752,18 @@
       <div class="kpis">${cartoes}</div>
       ${comoFazer([
     rodadas.length ? '<b>Siga as rodadas na ordem.</b> Cada rodada tem os rolos que liberam uma parte para a montagem; dentro dela, <b>uma largura de rolo por vez</b>.' : '<b>Uma largura de rolo por vez.</b> Monte o rolo indicado e siga os rolos e as faixas na ordem.',
-    '<b>Puxe do rolo</b> o comprimento da faixa e corte as peças dela lado a lado, na largura e na altura da linha.',
+    '<b>Puxe do rolo</b> a medida da coluna “Puxar do rolo” e corte atravessado. Separe as peças da faixa pela <b>largura de corte</b> e acerte cada uma na <b>altura de corte</b>.',
     `<b>Cole a etiqueta</b> na peça cortada, marque “feito” e separe ${temPartes() ? 'pela <b>parte</b> (o número no quadro) — a montagem é por parte' : 'para a montagem'}.`,
-    'Ao terminar o rolo, anote o <b>REAL</b>: quanto foi puxado e a sobra que voltou ao estoque — é o que alimenta o planejado × consumido.',
+    detalhado ? 'Ao terminar o rolo, anote o <b>REAL</b>: quanto foi puxado e a sobra que voltou ao estoque — é o que alimenta o planejado × consumido.'
+      : 'Cortou <b>a mais (ou a menos)</b> que o plano? Anote no quadro do fim deste documento e avise o PCP. Igual ao plano: não precisa anotar.',
   ])}
-      ${regrasDoTecido()}
-      <div class="legenda"><span class="rot">Desenho</span><span><span class="amostra peca"></span>peça (o número é a largura de corte, em cm)</span><span><span class="amostra sobra"></span>sobra da faixa</span><span><span class="amostra ponta"></span>ponta do rolo</span></div>
+      ${comoLerOTecido()}
+      <div class="legenda"><span class="rot">Desenho</span><span><span class="amostra peca"></span>peça</span><span><span class="amostra sobra"></span>sobra da faixa</span>${larguras.some(({ l }) => l.rolos.some((r) => r.faixas.some((f) => f.corte_m != null))) ? '<span><span class="amostra margem"></span>margem da faixa (esquadro, faixas)</span>' : ''}<span><span class="amostra ponta"></span>sobra no rolo (volta ao estoque)</span>${larguras.some(({ l }) => l.metros_uteis) ? '<span><span class="amostra pontarolo"></span>ponta do rolo (não se aproveita)</span>' : ''}</div>
       ${rodadas.length ? notaDosRolos : ''}
       ${legendaDasPartes()}
       ${blocos}
       ${blocoFora}
+      ${quadroDoReal}
       ${visto(['Cortado por', 'Data', 'Conferido por', 'Visto'])}
       ${fim()}`;
   }
@@ -735,12 +792,15 @@
       return `<div class="seg estreito" style="width:${larg.toFixed(3)}%">${px >= medida.length * 5.9 ? `<b>${medida}</b>` : ''}</div>`;
     }).join('');
     const sobra = (Number(b.sobra_cm) / barraCm) * 100;
-    const rotSobra = `sobra ${cm(b.sobra_cm)}`;
+    const rotSobra = `${b.retalho ? 'retalho' : 'sobra'} ${cm(b.sobra_cm)}`;
     const segSobra = sobra > 0.3 ? `<div class="seg sobra" style="width:${sobra.toFixed(3)}%">${(sobra / 100) * BARRA_NO_PAPEL >= rotSobra.length * 5.4 + 12 ? `<b>${rotSobra}</b>` : ''}</div>` : '';
+    // a PONTA da barra que não se aproveita (margem de produção): fica no fim da barra, escura
+    const pontaCm = Number(x.barra_util_m) > 0 ? Math.max(0, barraCm - Number(x.barra_util_m) * 100) : 0;
+    const segPonta = pontaCm > 0 ? `<div class="seg ponta" style="width:${Math.max(0.5, (pontaCm / barraCm) * 100).toFixed(3)}%" title="ponta que não se aproveita"></div>` : '';
     return `<div class="b-lin">
       <div class="bn">${b.n}</div>
-      <div class="bd"><div class="bar">${segs}${segSobra}</div>${curtos.length ? `<div class="b-obs">cortes curtos, na ordem: ${curtos.join(' &nbsp;·&nbsp; ')}</div>` : ''}</div>
-      <div class="bs">${cm(b.sobra_cm)}</div>
+      <div class="bd"><div class="bar">${segs}${segSobra}${segPonta}</div>${curtos.length ? `<div class="b-obs">cortes curtos, na ordem: ${curtos.join(' &nbsp;·&nbsp; ')}</div>` : ''}</div>
+      <div class="bs">${cm(b.sobra_cm)}${b.retalho ? '<span class="ret">retalho</span>' : ''}</div>
       <div class="bx"><span class="cx"></span></div>
     </div>`;
   }
@@ -756,7 +816,14 @@
     const totMetros = d.perfis.reduce((s, x) => s + x.metros, 0);
     const totBarraM = d.perfis.reduce((s, x) => s + x.n_barras * x.barra_m, 0);
     const uso = (x) => pct(x.metros, x.n_barras * x.barra_m);
-    const resumo = d.perfis.map((x) => `<tr><td><b>${esc(x.perfil)}</b><div class="sec2">${regraDoPerfil(x)}</div></td><td class="n">${x.cortes}</td><td class="n">${num(x.metros)} m</td><td class="n forte">${x.n_barras} × ${num(x.barra_m)} m</td><td class="n">${num(x.sobra_m)} m</td><td><span class="uso"><span style="width:${uso(x)}%"></span></span>${uso(x)}%</td><td class="so-print"></td><td class="so-print"></td></tr>`).join('');
+    const detalhado = d.consumo_nivel === 'detalhado';
+    const fg = d.folgas || {};
+    const pontaBarra = Number(fg.barra_ponta_cm) || 0; const serra = Number(fg.serra_mm) || 0; const sobraMin = Number(fg.sobra_minima_perfil_cm) || 0;
+    const temRetalho = d.perfis.some((x) => x.barras.some((b) => b.retalho));
+    const resumo = d.perfis.map((x) => `<tr><td><b>${esc(x.perfil)}</b><div class="sec2">${regraDoPerfil(x)}</div></td><td class="n">${x.cortes}</td><td class="n">${num(x.metros)} m</td><td class="n forte">${x.n_barras} × ${num(x.barra_m)} m</td><td class="n">${num(x.sobra_m)} m</td><td><span class="uso"><span style="width:${uso(x)}%"></span></span>${uso(x)}%</td><td class="so-print"></td>${detalhado ? '<td class="so-print"></td>' : ''}</tr>`).join('');
+    const notaDaBarra = (pontaBarra > 0 || serra > 0)
+      ? `<div class="nt instr"><span class="sinal">A BARRA</span><div>${pontaBarra > 0 ? `<b>${cm(pontaBarra)} cm de ponta não se aproveitam</b> em cada barra (barra de 6,00 m = ${num(6 - pontaBarra / 100)} m úteis) — é a parte escura no fim do desenho.` : ''}${serra > 0 ? ` A serra tira <b>${num(serra, 1)} mm</b> a cada corte — já está na conta.` : ''}${sobraMin > 0 ? ` Sobra de <b>${cm(sobraMin)} cm ou mais</b> volta ao estoque; menor que isso é <b>retalho</b>.` : ''}</div></div>`
+      : `<div class="nota no-print">Este plano conta a barra inteira: não há margem de <b>ponta da barra</b> nem de <b>serra</b> cadastrada. Se a fábrica descarta a ponta, cadastre no Motor de cálculo (Regras gerais → Margens de produção) e emita o plano de novo.</div>`;
     const cabDasBarras = `<div class="b-cab"><div>Barra</div><div>Cortes na ordem, em cm · etiqueta${temPartes() ? ' · parte' : ''}</div><div style="text-align:right">Sobra (cm)</div><div style="text-align:center">Feito</div></div>`;
     const rodadas = rodadasDoCorte();
     let blocos;
@@ -799,15 +866,17 @@
       ${comoFazer([
     rodadas.length ? '<b>Siga as rodadas na ordem</b>, junto com o corte do tecido: cada rodada tem as barras que liberam uma parte. Dentro dela, <b>um perfil por vez</b>.' : '<b>Um perfil por vez.</b> Cada linha é uma barra: corte da esquerda para a direita, do maior para o menor.',
     `Cada linha é uma <b>barra</b>: corte da esquerda para a direita. <b>Marque a etiqueta</b> da peça no corte${temPartes() ? ' e separe pela <b>parte</b> (o número no quadro), junto com o tecido' : ''}.`,
-    'Marque “feito” na barra. A <b>sobra</b> hachurada volta ao estoque.',
-    'No fim, anote o <b>REAL</b> de cada perfil no resumo: as barras que saíram do estoque e as sobras guardadas.',
+    `Marque “feito” na barra. ${sobraMin > 0 ? `Sobra de <b>${cm(sobraMin)} cm ou mais</b> volta ao estoque; menor é retalho.` : 'A <b>sobra</b> hachurada volta ao estoque.'}`,
+    detalhado ? 'No fim, anote o <b>REAL</b> de cada perfil no resumo: as barras que saíram do estoque e as sobras guardadas.'
+      : 'Usou barra <b>a mais (ou a menos)</b> que o plano? Anote o <b>REAL</b> na linha do perfil, no resumo, e avise o PCP. Igual ao plano: não precisa anotar.',
   ])}
+      ${notaDaBarra}
       <div class="nt instr"><span class="sinal">A MEDIDA</span><div>${fonte} A medida de cada corte já é a <b>final</b>, em cm — não é preciso descontar nada; a regra de cada perfil está no resumo abaixo.</div></div>
       <h2>Resumo por perfil</h2>
-      <table><thead><tr><th>Perfil · como a medida é calculada</th><th class="n">Cortes</th><th class="n">Metros</th><th class="n">Barras</th><th class="n">Sobra</th><th style="width:132px">Aproveitamento</th><th class="so-print" style="width:74px">REAL barras usadas</th><th class="so-print" style="width:74px">REAL sobras guardadas</th></tr></thead><tbody>${resumo}</tbody>
-        <tfoot><tr><th>Total</th><th class="n">${totCortes}</th><th class="n">${num(totMetros)} m</th><th class="n">${totBarras} barra(s)</th><th class="n">${num(totBarraM - totMetros)} m</th><th><span class="uso"><span style="width:${pct(totMetros, totBarraM)}%"></span></span>${pct(totMetros, totBarraM)}%</th><th class="so-print"></th><th class="so-print"></th></tr></tfoot></table>
+      <table><thead><tr><th>Perfil · como a medida é calculada</th><th class="n">Cortes</th><th class="n">Metros</th><th class="n">Barras</th><th class="n">Sobra</th><th style="width:132px">Aproveitamento</th><th class="so-print" style="width:${detalhado ? 74 : 110}px">${detalhado ? 'REAL barras usadas' : 'REAL: barras usadas (só se diferente)'}</th>${detalhado ? '<th class="so-print" style="width:74px">REAL sobras guardadas</th>' : ''}</tr></thead><tbody>${resumo}</tbody>
+        <tfoot><tr><th>Total</th><th class="n">${totCortes}</th><th class="n">${num(totMetros)} m</th><th class="n">${totBarras} barra(s)</th><th class="n">${num(totBarraM - totMetros)} m</th><th><span class="uso"><span style="width:${pct(totMetros, totBarraM)}%"></span></span>${pct(totMetros, totBarraM)}%</th><th class="so-print"></th>${detalhado ? '<th class="so-print"></th>' : ''}</tr></tfoot></table>
       ${semCadastro.length ? `<div class="nota">Barra de 6,00 m = padrão geral em ${semCadastro.map((x) => esc(x.perfil)).join(', ')}: o comprimento da barra não está no campo “Barra (m)” do corte na Estrutura do Produto (PCP) nem no cadastro do Núcleo. Se a barra comprada tiver outro tamanho, cadastre e emita o plano de novo.</div>` : ''}
-      <div class="legenda"><span class="rot">Desenho</span><span><span class="amostra peca"></span>corte: a medida em cm e, embaixo, a etiqueta da peça</span><span><span class="amostra sobra"></span>sobra da barra</span></div>
+      <div class="legenda"><span class="rot">Desenho</span><span><span class="amostra peca"></span>corte: a medida em cm e, embaixo, a etiqueta da peça</span><span><span class="amostra sobra"></span>sobra da barra${temRetalho ? ' (ou retalho, quando pequena)' : ''}</span>${pontaBarra > 0 ? '<span><span class="amostra pontarolo"></span>ponta da barra (não se aproveita)</span>' : ''}</div>
       ${legendaDasPartes()}
       ${blocos}
       ${formulas}
@@ -844,7 +913,7 @@
       const cortes = p.cortes.map((c) => `<span class="corte">${esc(c.comp)}${c.qtd > 1 ? ` (${c.qtd}×)` : ''} <b>${c.cm != null ? cm(c.cm) : esc(c.formula || '')}</b>${c.conf && c.conf !== 'igual' && c.nucleo_cm != null ? ` <span class="difere">Núcleo: ${cm(c.nucleo_cm)}</span>` : ''}</span>`);
       for (const m of p.medidas || []) cortes.push(`<span class="corte">${esc(m.comp)}${m.qtd > 1 ? ` (${qtd(m.qtd)}×)` : ''} <b>${m.medida != null ? `${num(m.medida, m.unidade === 'cm' ? 1 : 2)} ${esc(m.unidade || '')}` : esc(m.formula || m.erro || '')}</b></span>`);
       if (t.corte_largura_cm != null || t.corte_altura_cm != null) {
-        cortes.push(`<span class="corte">Tecido${t.panos > 1 ? ` (${t.panos} panos)` : ''} <b>${cm(t.corte_largura_cm)} × ${cm(t.corte_altura_cm)}</b>${t.rolo_m ? ` <span class="sec2">(rolo de ${num(t.rolo_m)} m${t.rolo_n != null ? ` · rolo ${t.rolo_n}` : ''}${t.faixa_n != null ? ` · faixa ${t.faixa_n}` : ''})</span>` : ''}</span>`);
+        cortes.push(`<span class="corte">Tecido${t.panos > 1 ? ` (${t.panos} panos)` : ''} <b>L ${cm(t.corte_largura_cm)} × A ${cm(t.corte_altura_cm)}</b>${t.rolo_m ? ` <span class="sec2">(rolo de ${num(t.rolo_m)} m${t.rolo_n != null ? ` · rolo ${t.rolo_n}` : ''}${t.faixa_n != null ? ` · faixa ${t.faixa_n}` : ''})</span>` : ''}</span>`);
       }
       const comando = (p.detalhes || []).filter((x) => x.rotulo === 'Comando').map((x) => `<span class="corte">Comando <b>${esc(x.texto)}</b></span>`);
       return `<tr>
@@ -981,6 +1050,15 @@
     const semMotivo = fora && (estado.consumo.parametros || {}).exigir_motivo !== false && !String(motivoTxt || '').trim();
     return { html: `${texto}<div>${fora ? sit('andando', dv > 0 ? 'ACIMA' : 'ABAIXO') : sit('pronta', 'OK')}${semMotivo ? ' <span class="difere">falta o motivo</span>' : ''}</div>`, classe: fora ? 'fora' : 'ok' };
   }
+  /** nível do quadro: resumido por pedido (padrão) ou detalhado (rolo a rolo, parte a parte) */
+  const consumoResumido = () => ((estado.consumo && estado.consumo.parametros) || {}).nivel !== 'detalhado';
+  /** "a mais ( + ) ou a menos ( − )" que corresponde ao usado que está no campo: '' = não informado */
+  const diferencaTxt = (l, consumidoTxt) => {
+    const c = lerNumero(consumidoTxt);
+    if (c == null || Number.isNaN(c)) return '';
+    const dv = Math.round((c - Number(l.planejado)) * 1000) / 1000;
+    return dv === 0 ? '0' : `${dv > 0 ? '+' : '−'}${String(Math.abs(dv)).replace('.', ',')}`;
+  };
   const valorDoCampo = (l, campo) => {
     const ed = estado.sujo.get(`${l.etapa}|${l.chave}`);
     return ed && ed[campo] !== undefined ? ed[campo] : (campo === 'motivo_id' ? (l.motivo_id != null ? String(l.motivo_id) : '') : (campo === 'obs' ? (l.obs || '') : paraOCampo(l[campo])));
@@ -988,16 +1066,19 @@
   function linhaDoConsumo(l, motivos) {
     const k = `${l.etapa}|${l.chave}`;
     const dt = l.detalhe || {};
-    const detalhe = l.etapa === 'tecido' ? (dt.rolo != null ? `${dt.faixas} faixa(s) · ${dt.pecas} peça(s) · sobra prevista no rolo ${num(dt.ponta_m)} m` : `${dt.pecas != null ? `${dt.pecas} peça(s) fora do plano` : ''}`)
-      : (l.etapa === 'perfis' ? `${dt.cortes} corte(s) · ${num(dt.metros)} m cortados · sobra prevista ${num(dt.sobra_m)} m` : `${dt.pecas != null ? `${dt.pecas} peça(s)` : ''}${dt.origem === 'nucleo' ? ' · pela receita do Núcleo' : ''}`);
+    const resumido = consumoResumido();
+    const detalhe = l.etapa === 'tecido' ? (dt.rolo != null ? `${dt.faixas} faixa(s) · ${dt.pecas} peça(s) · sobra prevista no rolo ${num(dt.ponta_m)} m`
+      : (dt.faixas != null ? `${dt.rolos != null ? `${dt.rolos} rolo(s)${dt.metros_rolo ? ` de ${num(dt.metros_rolo, 0)} m` : ''} · ` : ''}${dt.faixas} faixa(s) · ${dt.pecas} peça(s)` : `${dt.pecas != null ? `${dt.pecas} peça(s) fora do plano` : ''}`))
+      : (l.etapa === 'perfis' ? (resumido ? `${dt.cortes} corte(s) · ${num(dt.metros)} m` : `${dt.cortes} corte(s) · ${num(dt.metros)} m cortados · sobra prevista ${num(dt.sobra_m)} m`) : `${dt.pecas != null ? `${dt.pecas} peça(s)` : ''}${dt.linhas_juntas > 1 ? ` · em ${dt.linhas_juntas} partes` : ''}${dt.origem === 'nucleo' ? ' · pela receita do Núcleo' : ''}`);
     const dv = desvioDaLinha(l, valorDoCampo(l, 'consumido'), valorDoCampo(l, 'motivo_id'));
     const m = valorDoCampo(l, 'motivo_id');
     const campo = (nome, largura) => `<input type="text" inputmode="decimal" data-campo="${nome}" value="${esc(valorDoCampo(l, nome))}" style="width:${largura}px" autocomplete="off">`;
     return `<tr data-ap="${esc(k)}" class="${estado.sujo.has(k) ? 'sujo ' : ''}${dv.classe}">
       <td><b>${esc(l.descricao)}</b>${detalhe ? `<div class="sec2">${detalhe}</div>` : ''}${l.de_outra_versao ? `<div class="difere">Lançado na versão ${l.de_outra_versao.versao} do plano: ${num(l.de_outra_versao.consumido, casasDe(l.unidade))} ${esc(unTxt(l.unidade, l.de_outra_versao.consumido))} (o planejado era ${num(l.de_outra_versao.planejado, casasDe(l.unidade))})${l.de_outra_versao.por ? ` · ${esc(l.de_outra_versao.por)}` : ''}. Esta linha MUDOU na reemissão — confira e lance de novo.</div>` : ''}</td>
       <td class="n forte">${num(l.planejado, casasDe(l.unidade))} <small>${esc(unTxt(l.unidade, l.planejado))}</small></td>
+      ${resumido ? `<td class="n"><input type="text" data-campo="delta" value="${esc(diferencaTxt(l, valorDoCampo(l, 'consumido')))}" style="width:74px" autocomplete="off" placeholder="+ ou −" aria-label="A mais ou a menos que o planejado"></td>` : ''}
       <td class="n">${campo('consumido', 66)}</td>
-      <td class="n">${campo('sobra', 58)}</td>
+      ${resumido ? '' : `<td class="n">${campo('sobra', 58)}</td>`}
       <td class="n dv">${dv.html}</td>
       <td><select data-campo="motivo_id"><option value=""></option>${motivos.map((x) => `<option value="${x.id}"${String(x.id) === String(m) ? ' selected' : ''}>${esc(x.nome)}</option>`).join('')}</select></td>
       <td><input type="text" data-campo="obs" maxlength="300" value="${esc(valorDoCampo(l, 'obs'))}" style="width:100%" autocomplete="off"></td>
@@ -1013,7 +1094,13 @@
     const T = c.totais || {}; const par = c.parametros || {}; const tol = par.tolerancia_pct || {};
     const motivos = c.motivos || [];
     const tolDaEtapa = { tecido: tol.tecido, perfis: tol.perfil, producao: tol.componente, instalacao: tol.componente };
-    const oQueLancar = {
+    const resumido = consumoResumido();
+    const oQueLancar = resumido ? {
+      tecido: 'Por tecido e largura de rolo, no pedido inteiro: os metros realmente cortados. Cortou a mais que o plano? Digite só a diferença em “a mais”.',
+      perfis: 'Por perfil, no pedido inteiro: as barras que saíram do estoque (número inteiro).',
+      producao: 'Por componente, no pedido inteiro: o que foi usado de verdade na montagem.',
+      instalacao: 'Por material, no pedido inteiro: o que foi usado na obra.',
+    } : {
       tecido: 'Por ROLO: os metros realmente puxados do rolo; em "sobra", o que voltou ao estoque.',
       perfis: 'Por PERFIL: as barras que saíram do estoque (número inteiro); em "sobra", as sobras guardadas (cm, somadas).',
       producao: `Por componente${temPartes() ? ', parte a parte' : ''}: o que foi usado de verdade na montagem; em "sobra", o que voltou da caixa.`,
@@ -1026,7 +1113,7 @@
       const tot = (e.unidades || []).map((u) => `planejado ${num(u.planejado, casasDe(u.unidade))} ${esc(unTxt(u.unidade, u.planejado))}${u.planejado_apontado > 0 ? ` · nas lançadas: ${num(u.consumido, casasDe(u.unidade))} de ${num(u.planejado_apontado, casasDe(u.unidade))}${u.desvio_pct != null ? ` (${u.desvio > 0 ? '+' : (u.desvio < 0 ? '−' : '')}${num(Math.abs(u.desvio_pct), 1)}%)` : ''}` : ''}`).join(' · ');
       return `<div class="sec"><span class="g">${esc(String(e.nome).toUpperCase())}</span><span class="d">${e.totais.apontadas} de ${e.totais.linhas} lançada(s) · tolerância ${num(tolDaEtapa[e.etapa] || 0, 1)}%</span><span class="dir">${tot}</span></div>
         <div class="nota">${oQueLancar[e.etapa] || ''} <button class="mini no-print" data-acao="ap-igual-etapa" data-etapa="${esc(e.etapa)}">Preencher as pendentes desta etapa = plano</button></div>
-        <table class="ap"><thead><tr><th>Material</th><th class="n" style="width:104px">Planejado</th><th class="n" style="width:84px">Consumido</th><th class="n" style="width:74px">Sobra que voltou</th><th class="n" style="width:104px">Desvio</th><th style="width:170px">Motivo do desvio</th><th>Observação</th><th style="width:86px">Lançado por</th><th class="no-print" style="width:118px"></th></tr></thead>
+        <table class="ap"><thead><tr><th${resumido ? ' style="width:36%"' : ''}>Material</th><th class="n" style="width:104px">Planejado</th>${resumido ? '<th class="n" style="width:92px">A mais ( + ) ou a menos ( − )</th><th class="n" style="width:84px">Usado de fato</th>' : '<th class="n" style="width:84px">Consumido</th><th class="n" style="width:74px">Sobra que voltou</th>'}<th class="n" style="width:104px">${resumido ? 'Diferença' : 'Desvio'}</th><th style="width:170px">Motivo${resumido ? '' : ' do desvio'}</th><th>Observação</th><th style="width:86px">Lançado por</th><th class="no-print" style="width:118px"></th></tr></thead>
         <tbody>${corpo}</tbody></table>`;
     }).join('');
     const orfaos = (c.orfaos || []).length ? `<h2>Lançamentos de linhas que saíram do plano</h2>
@@ -1043,14 +1130,20 @@
         ${kpi('Linhas lançadas', `${T.apontadas || 0}<small> / ${T.linhas || 0}</small>`, `${T.pendentes || 0} pendente(s)`)}
         ${kpi('Fora da tolerância', T.fora_da_tolerancia || 0, 'consumido acima ou abaixo do planejado')}
         ${kpi('Sem o motivo', T.sem_motivo || 0, par.exigir_motivo === false ? 'o motivo não é obrigatório' : 'fora da tolerância exige o motivo')}
-        ${tecido ? kpi('Tecido (rolos lançados)', tecido.planejado_apontado > 0 ? `${num(tecido.consumido)}<small> m de ${num(tecido.planejado_apontado)} m</small>` : `${num(tecido.planejado)}<small> m planejados</small>`, tecido.desvio_pct != null ? `desvio ${tecido.desvio > 0 ? '+' : (tecido.desvio < 0 ? '−' : '')}${num(Math.abs(tecido.desvio_pct), 1)}% · sobra devolvida ${num(tecido.sobra)} m` : 'nenhum rolo lançado') : kpi('Plano', c.emissao ? `v${c.emissao.versao}` : '—', c.emissao ? quando(c.emissao.quando) : 'não emitido')}
+        ${tecido ? kpi(resumido ? 'Tecido do pedido' : 'Tecido (rolos lançados)', tecido.planejado_apontado > 0 ? `${num(tecido.consumido)}<small> m de ${num(tecido.planejado_apontado)} m</small>` : `${num(tecido.planejado)}<small> m planejados</small>`, tecido.desvio_pct != null ? `desvio ${tecido.desvio > 0 ? '+' : (tecido.desvio < 0 ? '−' : '')}${num(Math.abs(tecido.desvio_pct), 1)}% · sobra devolvida ${num(tecido.sobra)} m` : (resumido ? 'nada lançado ainda' : 'nenhum rolo lançado')) : kpi('Plano', c.emissao ? `v${c.emissao.versao}` : '—', c.emissao ? quando(c.emissao.quando) : 'não emitido')}
       </div>
-      ${comoFazer([
+      <div${resumido ? ' class="no-print"' : ''}>${comoFazer(resumido ? [
+    'Este quadro é <b>do pedido inteiro</b>: uma linha por material. <b>Planejado</b> é o plano emitido.',
+    'A produção avisa o PCP <b>do que saiu diferente</b> do plano (o tecido cortado a mais, a barra a mais, o componente que faltou). Digite a diferença em <b>a mais ( + ) ou a menos ( − )</b> — ou o total em <b>usado de fato</b>.',
+    'O resto saiu como planejado? Use <b>“O que não foi informado saiu conforme o plano”</b> e grave. Lançar de novo <b>corrige</b> o lançamento anterior.',
+    `Diferença além da tolerância (tecido ${num(tol.tecido || 0, 1)}% · perfil ${num(tol.perfil || 0, 1)}% · componente ${num(tol.componente || 0, 1)}%) pede o <b>motivo</b>.`,
+  ] : [
     '<b>Planejado</b> é o plano emitido do pedido. <b>Consumido</b> é o que saiu do estoque de verdade — copie os campos “REAL” anotados nos documentos de corte, de montagem e de entrega.',
     'Foi igual ao plano? Use <b>= plano</b> na linha (ou o botão da etapa). Lançar de novo <b>corrige</b> o lançamento anterior.',
     `Desvio além da tolerância (tecido ${num(tol.tecido || 0, 1)}% · perfil ${num(tol.perfil || 0, 1)}% · componente ${num(tol.componente || 0, 1)}%) pede o <b>motivo</b>. Sobra de tecido menor que ${num((par.sobra_minima || {}).tecido_m || 0)} m não volta ao estoque: é perda.`,
-  ])}
+  ])}</div>
       ${msg}
+      ${resumido && (T.pendentes || 0) > 0 ? '<div class="no-print" style="margin:6px 0"><button class="btn" data-acao="ap-igual-tudo">O que não foi informado saiu conforme o plano</button> <span class="sec2">preenche as linhas em branco com o planejado — depois é só gravar</span></div>' : ''}
       <div class="ap-barra no-print" id="ap-barra"><span id="ap-pend">${estado.sujo.size ? `<b>${estado.sujo.size}</b> lançamento(s) por gravar` : 'Nenhuma alteração por gravar'}</span><button class="btn btn-red" data-acao="ap-gravar"${estado.sujo.size ? '' : ' disabled'}>Gravar os lançamentos</button><button class="btn" data-acao="ap-descartar"${estado.sujo.size ? '' : ' disabled'}>Descartar</button><a class="btn" href="index.html#consumo" target="_blank" rel="noopener">Relatório do período</a></div>
       ${etapas || atencao('Este pedido não tem linhas planejadas (o Núcleo de Produtos não respondeu o plano).')}
       ${orfaos}
@@ -1192,6 +1285,7 @@
     ed.consumido = paraOCampo(l.planejado);
     estado.sujo.set(k, ed);
     const campo = tr.querySelector('input[data-campo="consumido"]'); if (campo) campo.value = ed.consumido;
+    const dif = tr.querySelector('input[data-campo="delta"]'); if (dif) dif.value = '0';
     pintarLinhaDoConsumo(tr);
   }
   async function gravarConsumo() {
@@ -1263,6 +1357,10 @@
     'ap-igual-etapa': (el) => {
       const etapa = el.getAttribute('data-etapa');
       document.querySelectorAll('tr[data-ap]').forEach((tr) => { const l = linhaDoConsumoPorChave(tr.getAttribute('data-ap')); if (l && l.etapa === etapa && l.situacao === 'pendente' && !String(valorDoCampo(l, 'consumido')).trim()) preencherIgualAoPlano(tr); });
+      pintarBarraDoConsumo();
+    },
+    'ap-igual-tudo': () => {
+      document.querySelectorAll('tr[data-ap]').forEach((tr) => { const l = linhaDoConsumoPorChave(tr.getAttribute('data-ap')); if (l && l.situacao === 'pendente' && !String(valorDoCampo(l, 'consumido')).trim()) preencherIgualAoPlano(tr); });
       pintarBarraDoConsumo();
     },
     'ap-gravar': () => gravarConsumo(),
@@ -1339,7 +1437,22 @@
     if (!tr || !campo) return;
     const k = tr.getAttribute('data-ap');
     const ed = estado.sujo.get(k) || {};
-    ed[campo] = ev.target.value;
+    if (campo === 'delta') {
+      // "a mais ( + ) ou a menos ( − )": o usado de fato = o planejado + a diferença digitada
+      const l = linhaDoConsumoPorChave(k);
+      const txtDif = String(ev.target.value).trim().replace(/\u2212/g, '-');
+      const corpo = txtDif.replace(/^[+-]/, '');
+      const n = corpo === '' ? null : lerNumero(corpo);
+      const usado = tr.querySelector('input[data-campo="consumido"]');
+      if (!l) return;
+      if (txtDif === '') ed.consumido = '';
+      else if (n != null && !Number.isNaN(n)) ed.consumido = paraOCampo(Math.max(0, Math.round((Number(l.planejado) + (/^-/.test(txtDif) ? -n : n)) * 1000) / 1000));
+      else return; // ainda digitando ("+", "3,")
+      if (usado) usado.value = ed.consumido;
+    } else {
+      ed[campo] = ev.target.value;
+      if (campo === 'consumido') { const l = linhaDoConsumoPorChave(k); const dif = tr.querySelector('input[data-campo="delta"]'); if (l && dif) dif.value = diferencaTxt(l, ev.target.value); }
+    }
     estado.sujo.set(k, ed);
     pintarLinhaDoConsumo(tr);
     pintarBarraDoConsumo();

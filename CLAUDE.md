@@ -31,8 +31,10 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
 - **PENDENTE DE DEPLOY: LOTE DE PRODUÇÃO** (29/11/2026 — `deploy/aplicar-lote-de-producao.sh`; seção "Estado
   (29/11/2026)" abaixo): cortes pela Estrutura do Produto do PCP conferidos com o Núcleo, separação de materiais
   produção × instalação, corte em rodadas por parte, montagem liberada pelo corte, plano EMITIDO e planejado ×
-  consumido — tudo por cadastro e parâmetro. Provedor ANTES: **Núcleo v14.103**
-  (`aplicar-v14-103-corte-sem-trilho-plus.sh`). Migration no boot; não muda preço.
+  consumido — tudo por cadastro e parâmetro. **2ª parte (mesmo dia):** margens de produção lidas do Núcleo (ponta da
+  barra, serra, ponta do rolo, esquadro, faixas do sheer), corte do tecido redesenhado e previsto × usado RESUMIDO por
+  pedido. Provedor ANTES: **Núcleo v14.104** (`aplicar-v14-104-margens-producao.sh` — cumulativo, leva a v14.103).
+  Migration no boot; não muda preço.
 - **Em produção** (`/var/www/fabrica`, branch `claude/unified-server-status-7633oz`): tudo até o
   **P3 do planejamento de produção**, publicado em **10/11/2026** pelo `deploy/aplicar-planejamento-p3.sh`
   (cobre P0–P2) — commit `44bde24` (linha em `deploy/REGISTRO-DEPLOYS.md`). As seções "Estado"
@@ -121,14 +123,15 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
   `completar-ambiente.js` (completam as peças JÁ NA FILA relendo o pedido no Comercial — o segundo relê o AMBIENTE:
   o cômodo escrito na peça e o grupo do pedido, 27/11), `conferir-lista-materiais.js`
   (sondas dos provedores + resumo da lista de um pedido; `--producao` = resumo dos documentos; `--lote` = cadastro,
-  parâmetros e o lote de um pedido; `--sonda-sem-trilho-plus` = Núcleo v14.103), `emitir-planos.js` (emite no modo
+  parâmetros e o lote de um pedido; `--sonda-sem-trilho-plus` = Núcleo v14.103; `--sonda-margens` = Núcleo v14.104 e
+  as margens de produção em vigor), `emitir-planos.js` (emite no modo
   compatível o plano dos pedidos que já tinham documento impresso — o deploy do lote roda uma vez) e utilitários
   da Estrutura: `preencher-barras.js`, `reparar-keys.js`, `preencher-medidas.js`,
   `preencher-componentes.js`, `seed-tipos.js`, `validar-cortes.js` (motor de corte × planilhas,
   sem banco), `atualizar-horizontais.js`.
 - `server/test/carga.test.mjs`, `nucleo-spec.test.mjs`, `lista-materiais.test.mjs`, `ambiente.test.mjs`,
   `producao.test.mjs`, `estrutura-peca.test.mjs`, `producao-estrutura.test.mjs` e `plano-emitido.test.mjs` — as
-  suítes sem banco (`npm test`, 108 casos);
+  suítes sem banco (`npm test`, 115 casos);
   `npm run check` = `node --check` nos módulos principais.
 - `pcp/public/assets/js/` — `app.js` (fila/editar pedido/estrutura), `comercial.js`
   (análise/liberação), `ordem-corte-plano.js` (FFD/desenho/CSV), `ficha-producao.js`,
@@ -184,7 +187,73 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (29/11/2026) — PENDENTE DE DEPLOY (`aplicar-lote-de-producao.sh`; Núcleo v14.103 ANTES): **LOTE DE PRODUÇÃO — cortes pela Estrutura do PCP, separação produção × instalação, rodadas por parte, plano emitido e planejado × consumido**
+## Estado (29/11/2026, 2ª parte) — PENDENTE DE DEPLOY (no MESMO `aplicar-lote-de-producao.sh`; Núcleo v14.104 ANTES): **MARGENS DE PRODUÇÃO · CORTE DO TECIDO LEGÍVEL · PREVISTO × USADO POR PEDIDO**
+Retorno do cliente (29/11), depois de ver as folhas do lote do 2026/1348: *"Tem algum lugar onde eu possa colocar o
+parâmetro de «margem» no corte de perfil? Pois vi ali no plano de corte uma sobra de 0,2 cm, isso é impossível. Pois as
+pontas geralmente têm defeitos. Outra coisa, o previsto versus o usado tem que ser mais resumido, precisa ser geral por
+pedido. Veja, o tecido que será usado nesse pedido é somente dois, da mesma coleção e de larguras diferentes; o PCP deverá
+informar, com base no que os funcionários informarem, o corte superior ao planejado. (…) nos parâmetros termos um local
+centralizado dessas margens de produção. No plano de corte dos tecidos ficou confuso, pois não ficou visível a orientação
+do tecido. Fora a margem de esquadrejamento (…) ficar mais claro o que é altura e o que é largura (…) tecidos com faixas
+(…) Hoje a ficha de produção é o pedido com todas as informações daquela peça, [com] um plano de corte com as medidas com
+desconto grampeado. Bem simples. Precisamos ter o cuidado de, ao adicionar informações nas fichas, sejam claras e não
+confusas."* **Apurado:** o plano de barras fechava 5 × 120,0 cm numa barra de 600 (40 barras do 1348 com menos de 1 cm de
+sobra); o previsto × usado saía rolo a rolo e parte a parte (121 linhas, 14 folhas); o desenho do rolo não dizia o sentido
+nem o que era largura e altura.
+- **MARGENS DE PRODUÇÃO — o dono é o Núcleo** (v14.104: Regras gerais → **Margens de produção**; `produtos/CLAUDE.md` §
+  v14.104): ponta da barra, serra, ponta do rolo, esquadro de cada faixa e "bater as faixas" do sheer (+ as folgas de
+  altura por tubo e de largura, que já existiam). Um lugar só porque a MESMA conta roda nos dois lados (lista de
+  materiais/compra/custo no Núcleo; plano de barras e documentos aqui). O PCP só LÊ:
+  - `producao.js folgasDoLote(dados, conf)` → `folgas` no lote: o eco `parametros.folgas_producao` da lista de materiais
+    (`fonte: 'nucleo'`); Núcleo anterior = `fonte: 'pcp'`, só a `serra_mm` antiga dos parâmetros do PCP;
+  - `encaixarBarras(cortes, barraCm, { serraCm, pontaCm })`: o que cabe é a barra **menos a ponta**; devolve `util_cm`,
+    `ponta_cm`. Em `perfis[]`: `barra_util_m`, `sobra_guardar_m`; em cada barra `retalho` (sobra > 0 e menor que
+    `consumo.sobra_minima.perfil_cm`). A comparação "barras do PCP × da lista" volta a valer (as duas contas usam a mesma
+    ponta e a mesma serra);
+  - tecido: cada faixa traz `comprimento_m` (o que se PUXA) e, quando há margem, `corte_m`, `esquadro_cm`, `faixas_cm`; a
+    largura traz `metros_uteis` (o rolo menos a ponta). A medida de corte da PEÇA não muda com as margens;
+  - `plano-emitido.js diferencasDoPlano`: frase "As margens de produção mudaram: ponta da barra 5,0 → 0,0 cm · …" (plano
+    emitido antes das margens = sem margem);
+  - tela **PCP → Planejado × consumido → Parâmetros**: cartão **"Margens de produção — cadastradas no Motor de cálculo"**
+    (somente leitura, `#pc-margens`; `GET /api/pcp/producao/cfg` devolve `folgas_nucleo` via `produtos-client
+    buscarMargensProducao` → `GET /catalogo/margens-producao`); o campo "Perda da serra" **saiu** da tela (a chave
+    `serra_mm` continua no cfg só como reserva para o Núcleo anterior).
+- **CORTE DO TECIDO redesenhado** (`assets/js/producao.js desenhoDoRolo`, `linhasDaFaixa`, `comoLerOTecido`): o desenho
+  tem o **ROLO à esquerda**, a cota **"LARGURA 2,20 m"** na vertical, a seta **"PUXAR NESTA DIREÇÃO — é o comprimento do
+  rolo (a ALTURA de corte das peças)"**, as faixas como "Faixa n · puxar x m", cada peça com **"L 121,0 × A 621,0"**, a
+  margem da faixa em cinza no fim dela e a ponta do rolo escura; a tabela diz **"Largura de corte — atravessada no rolo ·
+  cm"** e **"Altura de corte — no comprimento do rolo · cm"**; a coluna **Puxar do rolo** traz o total e a conta ("corte
+  7,36 + 0,18"). No começo do documento, o quadro **COMO LER** (esquema + o que é altura/largura + a regra da medida, com
+  a folga do tubo + o que se puxa + o rolo útil). No fim (só no papel), o quadro **"CORTOU A MAIS (OU A MENOS) QUE O
+  PLANO?"**. No Corte dos perfis: a ponta escura em cada barra, "retalho" na sobra pequena e a nota **A BARRA**. Na
+  Montagem, o tecido sai "L … × A …".
+- **PREVISTO × USADO RESUMIDO POR PEDIDO** — parâmetro `consumo.nivel` (`'pedido'` = padrão | `'detalhado'`;
+  `estrutura-peca.js NIVEIS_DO_CONSUMO`; tela Parâmetros → "Nível do quadro"; `PUT /producao/cfg` valida):
+  `linhasPlanejadas(doc, { nivel })` — no nível `pedido`: TECIDO uma linha por coleção × cor × **largura do rolo** (chave
+  `tecido|…|pedido`), PERFIS como antes, COMPONENTES e INSTALAÇÃO somados no pedido (chave `producao|pedido|…`). No 1348:
+  **23 linhas** (2 de tecido · 8 perfis · 11 componentes · 2 de instalação), **2 folhas** (eram 121 linhas / 14 folhas).
+  Na tela: coluna **"A mais ( + ) ou a menos ( − )"** (digitar "+3,5" preenche o "Usado de fato"; digitar o usado mostra a
+  diferença), botão **"O que não foi informado saiu conforme o plano"**, sem a coluna "sobra que voltou". O lote leva
+  `consumo_nivel`: no resumido os documentos de corte não trazem o "REAL" rolo a rolo. Trocar o nível não perde
+  lançamento (o do outro nível aparece como "fora das linhas" e volta quando o nível volta). O nível detalhado é o de
+  antes, intacto (as provas antigas passam nele).
+- Testes sem banco: `npm test` = **115**. Provas na réplica (Núcleo v14.104 real, roteiros no scratchpad da sessão):
+  e2e API das margens e do nível **33** (1348 sem margem = o plano de sempre, 958,38 m / 33 rolos / 288 barras; com
+  ponta 5 cm · serra 3 mm · ponta do rolo 30 cm · esquadro 10 cm · faixas 8 cm → 980,62 m / 34 rolos / 299 barras, toda
+  faixa = corte + 18 cm, nenhum rolo acima de 29,70 m, barras do PCP = as da lista do Núcleo, medida de corte de nenhuma
+  peça muda; plano emitido não muda quando a margem muda — "conferir com o plano de agora" acusa); Playwright das telas
+  novas **28**; e as provas antigas no nível detalhado (e2e 64 + a da serra, que virou do Núcleo · fluxos 41 · cadastro
+  32 · XSS 22); papel A4 do 1348 com as margens: tecido 26 · perfis 23 · consumo **2** folhas, nada fora da folha.
+- ⚠ **Para quem for mexer:** (a) margem de produção NÃO se cadastra no PCP — entra no Núcleo (`folgas.js`) e chega pelo
+  eco; se mexe em barra, as duas contas (`motor.empacotarBarras` lá, `encaixarBarras` aqui) mudam juntas; (b) linha nova
+  do previsto × usado: pense nos DOIS níveis (`linhasPlanejadas`), e a `chave` do nível resumido não leva parte nem rolo;
+  (c) informação nova em documento da bancada: uma linha, por extenso, e de preferência no quadro COMO LER/COMO FAZER — o
+  cliente pediu fichas "claras e não confusas"; confira no papel (`BARRA_NO_PAPEL`, folhas A4).
+- ⚠ **Pendências (decisão/dado do cliente):** os VALORES das margens (chegam em zero — o deploy diz); levar a perda do
+  tecido ao PREÇO (números em `produtos/CLAUDE.md` § v14.104); o passo da faixa por coleção (hoje a perda do sheer é um
+  valor fixo por faixa); a Ficha de Produção e o Plano de corte por peça continuam no layout antigo.
+
+## Estado (29/11/2026) — PENDENTE DE DEPLOY (`aplicar-lote-de-producao.sh`; Núcleo v14.104 ANTES — leva a v14.103): **LOTE DE PRODUÇÃO — cortes pela Estrutura do PCP, separação produção × instalação, rodadas por parte, plano emitido e planejado × consumido**
 Pedido do cliente (29/11), com o pedido 2026/1348 (Neodent — 350 peças, 8 partes): *"Revise tudo para que funcione
 corretamente antes de eu aplicar o deploy (...) Preciso contabilizar corretamente os consumos, cruze com as fórmulas
 de desconto de corte que tínhamos no PCP pois com isso iremos gerar as ordens de produção corretamente (...) o mais
@@ -224,7 +293,7 @@ havia plano parado nem apontamento do consumido.
     — muda a ordem. Rodada sem nada a cortar nem liberar não aparece (a tela numera em sequência). Sequência
     `'pedido'` = o pedido inteiro, uma largura de rolo / um perfil por vez (o pedido do cliente de 27/11): padrão da
     fábrica (`sequencia_de_corte`) ou por pedido (`pcp_pedido_info.sequencia_corte`).
-  - **PERFIS**: `encaixarBarras` (first-fit do maior para o menor; `serra_mm` por corte); `barras_por_cor` separa as
+  - **PERFIS**: `encaixarBarras` (first-fit do maior para o menor; a ponta da barra e a serra vêm do Núcleo — 2ª parte); `barras_por_cor` separa as
     barras por cor de perfil quando o pedido tem duas cores ou mais (o nome do perfil leva a cor), menos os perfis
     SEM COR (`barras_sem_cor_palavras`, padrão "natural" — o tubo de alumínio natural serve a qualquer cor).
   - **SEPARAÇÃO**: `producao` = o que desce para a fábrica (por parte: a caixa de componentes); `instalacao` = só
@@ -270,7 +339,8 @@ havia plano parado nem apontamento do consumido.
   padrão dos documentos de produção (seção de 27/11); o bloco de identificação diz o **plano** (versão) e a **via**;
   cada documento de corte fecha a rodada com "FIM DA RODADA n — … a montagem da PARTE x pode começar"; campos **REAL** no papel
   (puxado do rolo, sobra, barras usadas) para o apontamento.
-- Testes sem banco: `npm test` = **108** (os 59 de antes + `estrutura-peca`, `producao-estrutura`, `plano-emitido`).
+- Testes sem banco: `npm test` = **115** (os 59 de antes + `estrutura-peca`, `producao-estrutura`, `plano-emitido` +
+  as margens e o nível do previsto × usado, da 2ª parte).
 - **Revisão independente antes do deploy (29/11 — 3 revisores, 24 apontamentos, todos tratados).** O que ficou de
   REGRA (não desfazer): (1) **quantidade por fórmula** que não dá número, ou acima do teto (`QTD_MAX_DO_CORTE` 500 /
   `QTD_MAX_DO_COMPONENTE` 10.000), é ERRO da peça — nunca um laço (derrubava o servidor inteiro); (2) **emitido ×
@@ -292,7 +362,8 @@ havia plano parado nem apontamento do consumido.
   (13) na página: a ordem ▲▼ não gravada só aparece na Visão geral e bloqueia a impressão; o que é digitado durante
   a gravação fica por gravar; imprimir/gravar/emitir têm trava de duplo clique; erro ao carregar o quadro aparece com
   "Tentar de novo"; o CSV neutraliza texto que começa com = + - @; a trilha das etapas cabe no A4.
-- **Depende de**: **Núcleo v14.103** ANTES (o script daqui sonda e aborta; `PULAR_SONDAS=1` sobe assim mesmo). Sem
+- **Depende de**: **Núcleo v14.104** ANTES (cumulativo: leva a v14.103; o script daqui sonda as duas coisas e aborta;
+  `PULAR_SONDAS=1` sobe assim mesmo). Sem a v14.104 os documentos saem sem as margens de produção; sem a v14.103, sem
   ele a Soft lisa sem trilho plus acha a Estrutura "com Trilho Plus". Logística e Comercial: sem deploy (nenhuma
   chave da integração mudou). Migration no boot; não muda preço.
 - **Provado na réplica** (Núcleo v14.103 real): cruzamento do 1348 — 350 peças / 2.100 medidas iguais; 958,38 m em

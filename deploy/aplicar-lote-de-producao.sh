@@ -52,8 +52,28 @@
 #   UMA vez, a altura do tecido SHEER nas Estruturas ("A + folga" → "2*A + folga", só na fórmula que ainda é a
 #   do cadastro original — fórmula editada no PCP fica). Não muda preço (o PCP não calcula preço).
 #
+# 2ª PARTE (29/11/2026, depois de o cliente ver as folhas do 2026/1348): "Tem algum lugar onde eu possa colocar o
+#   parâmetro de «margem» no corte de perfil? Vi ali uma sobra de 0,2 cm, isso é impossível, as pontas geralmente têm
+#   defeitos. (…) o previsto versus o usado tem que ser mais resumido, precisa ser geral por pedido (…) um local
+#   centralizado dessas margens de produção. No plano de corte dos tecidos ficou confuso, não ficou visível a
+#   orientação do tecido, a margem de esquadrejamento (…) o que é altura e o que é largura (…) tecido com faixas (…)
+#   ao adicionar informações nas fichas, sejam claras e não confusas."
+#   · MARGENS DE PRODUÇÃO: o dono é o Núcleo (v14.104: Regras gerais → Margens de produção). O plano de barras do
+#     lote usa a MESMA ponta de barra e a MESMA serra da lista de materiais (a ponta escura no fim de cada barra; sobra
+#     abaixo do mínimo aproveitável sai como RETALHO); o tecido vem com o que se PUXA de cada faixa (corte + esquadro +
+#     faixas do sheer) e o rolo útil. A tela de Parâmetros do PCP mostra as margens (somente leitura); a "perda da
+#     serra" saiu do PCP;
+#   · CORTE DO TECIDO redesenhado: o rolo à esquerda, a direção de puxar, a largura do rolo, cada peça com "L × A", as
+#     colunas "Largura de corte — atravessada no rolo" e "Altura de corte — no comprimento do rolo", o quadro COMO
+#     LER (com a regra da medida e as margens) e, no fim, o quadro "cortou a mais que o plano?";
+#   · PREVISTO × USADO RESUMIDO POR PEDIDO (parâmetro "Nível do quadro"; padrão: resumido): tecido por coleção × cor ×
+#     largura do rolo, perfil por perfil, componente e material de instalação no pedido inteiro; o PCP digita a
+#     diferença ("a mais / a menos") que a produção informar e o resto "saiu conforme o plano". 2 folhas no 1348
+#     (eram 14). O nível detalhado (rolo a rolo, parte a parte) continua disponível.
+#
 # ⚠ ORDEM (provedor antes do consumidor — docs/PROTOCOLO-FEDERACAO.md, regra 2):
-#   1º NÚCLEO v14.103  cd /var/www/produtos && git pull --ff-only origin main && bash deploy/aplicar-v14-103-corte-sem-trilho-plus.sh
+#   1º NÚCLEO v14.104  cd /var/www/produtos && git pull --ff-only origin main && bash deploy/aplicar-v14-104-margens-producao.sh
+#      (cumulativo: leva junto a v14.103 — a peça sem trilho plus no plano de corte)
 #   2º este script.
 #   O script SONDA o Núcleo e ABORTA dizendo o que aplicar antes. Com o Núcleo anterior a Soft lisa SEM trilho
 #   plus acharia a Estrutura "com Trilho Plus" (um corte e componentes que a peça não leva). Para subir assim
@@ -144,8 +164,35 @@ grep -q "p.trilho_plus = spec.nucleoTrilhoPlus" server/src/ordem-corte-nucleo.js
   || { echo "ERRO: ordem-corte-nucleo.js nao manda ao Nucleo o trilho plus da venda"; exit 1; }
 grep -q "sonda-sem-trilho-plus" server/bin/conferir-lista-materiais.js \
   || { echo "ERRO: conferir-lista-materiais.js sem a sonda do Nucleo v14.103"; exit 1; }
-grep -q "export const VERSAO = '2026.11.29';" server/src/server.js \
-  || { echo "ERRO: server.js sem a versao 2026.11.29 no /healthz"; exit 1; }
+grep -q "export const VERSAO = '2026.11.29b';" server/src/server.js \
+  || { echo "ERRO: server.js sem a versao 2026.11.29b no /healthz — rode git pull antes"; exit 1; }
+# ── 2a parte: margens de producao, corte do tecido redesenhado, previsto x usado por pedido
+grep -q "export function folgasDoLote(dados, conf)" server/src/producao.js \
+  || { echo "ERRO: producao.js nao le as margens de producao do Nucleo"; exit 1; }
+grep -q "serraCm: folgas.serra_mm / 10, pontaCm: folgas.barra_ponta_cm" server/src/producao.js \
+  || { echo "ERRO: o plano de barras nao usa a ponta da barra e a serra"; exit 1; }
+grep -q "faixa.corte_m = r2(sh.corte);" server/src/producao.js \
+  || { echo "ERRO: a faixa do tecido nao traz o corte e a margem"; exit 1; }
+grep -q "nivel: NIVEIS_DO_CONSUMO.includes(c.nivel)" server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem o parametro do nivel do previsto x usado"; exit 1; }
+grep -q "const resumido = nivel === 'pedido';" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js sem as linhas planejadas resumidas por pedido"; exit 1; }
+grep -q "As margens de produção mudaram:" server/src/plano-emitido.js \
+  || { echo "ERRO: a comparacao emitido x agora nao acusa mudanca nas margens de producao"; exit 1; }
+grep -q "export async function buscarMargensProducao()" server/src/produtos-client.js \
+  || { echo "ERRO: produtos-client.js nao le as margens de producao do Nucleo"; exit 1; }
+grep -q "folgas_nucleo: folgasNucleo" server/src/routes/pcp.js \
+  || { echo "ERRO: a rota dos parametros nao devolve as margens do Nucleo"; exit 1; }
+grep -q "function comoLerOTecido()" pcp/public/assets/js/producao.js \
+  || { echo "ERRO: o documento de corte do tecido nao tem o quadro COMO LER"; exit 1; }
+grep -q 'data-campo="delta"' pcp/public/assets/js/producao.js \
+  || { echo "ERRO: o previsto x usado nao tem o campo da diferenca (a mais / a menos)"; exit 1; }
+grep -q 'id="pc-margens"' pcp/public/assets/js/producao-cadastros.js && grep -q 'id="pc-nivel"' pcp/public/assets/js/producao-cadastros.js \
+  || { echo "ERRO: a tela de Parametros do PCP nao mostra as margens de producao / o nivel do quadro"; exit 1; }
+grep -q "producao.js?v=20261129b" pcp/public/producao.html && grep -q "producao-cadastros.js?v=20261129b" pcp/public/index.html \
+  || { echo "ERRO: as paginas nao versionam os scripts em 20261129b (o navegador ficaria com o script antigo)"; exit 1; }
+grep -q "sonda-margens" server/bin/conferir-lista-materiais.js \
+  || { echo "ERRO: conferir-lista-materiais.js sem a sonda das margens (Nucleo v14.104)"; exit 1; }
 grep -q "function docSeparacao" pcp/public/assets/js/producao.js \
   || { echo "ERRO: producao.js (pagina) sem o documento Separacao de materiais"; exit 1; }
 grep -q "function docEntrega" pcp/public/assets/js/producao.js \
@@ -158,12 +205,8 @@ grep -q "function renderConsumoPagina" pcp/public/assets/js/producao-cadastros.j
   || { echo "ERRO: producao-cadastros.js sem a aba Planejado x consumido"; exit 1; }
 grep -q "function pcdSalvarParametros" pcp/public/assets/js/producao-cadastros.js \
   || { echo "ERRO: producao-cadastros.js sem os Parametros da producao"; exit 1; }
-grep -q "assets/js/producao.js?v=20261129a" pcp/public/producao.html \
-  || { echo "ERRO: producao.html nao aponta para o producao.js desta entrega"; exit 1; }
 grep -q 'data-page="consumo"' pcp/public/index.html \
   || { echo "ERRO: index.html sem a aba Planejado x consumido"; exit 1; }
-grep -q "producao-cadastros.js?v=20261129a" pcp/public/index.html \
-  || { echo "ERRO: index.html nao carrega o producao-cadastros.js"; exit 1; }
 grep -q "function epCarregarApoio" pcp/public/assets/js/app.js \
   || { echo "ERRO: app.js sem o editor da Estrutura com destino / material da barra / variantes"; exit 1; }
 grep -q "export const QTD_MAX_DO_CORTE = 500;" server/src/estrutura-peca.js \
@@ -201,7 +244,28 @@ node --check server/src/routes/admin.js
   || { echo "ERRO: os testes sem banco falharam:"; tail -40 /tmp/fabrica-testes-lote.log; exit 1; }
 echo "== testes sem banco OK ($(grep -E '^# pass' /tmp/fabrica-testes-lote.log | grep -o '[0-9]*' | head -1) testes) =="
 
-# ── sonda do PROVEDOR (com a configuracao do proprio fabrica-server; nada e gravado)
+# ── sondas do PROVEDOR (com a configuracao do proprio fabrica-server; nada e gravado)
+echo "== sonda: Nucleo v14.104 (margens de producao: ponta da barra, serra, ponta do rolo, esquadro, faixas do sheer) =="
+set +e
+( cd server && node bin/conferir-lista-materiais.js --sonda-margens )
+SONDA_M=$?
+set -e
+case "$SONDA_M" in
+  0) echo "== margens de producao: o PCP le do Nucleo ==" ;;
+  5) echo "AVISO: nao deu para sondar as margens no Nucleo (motivo acima) — o deploy segue; confira depois com:"
+     echo "       cd /var/www/fabrica/server && node bin/conferir-lista-materiais.js --sonda-margens" ;;
+  3)
+     if [ "${PULAR_SONDAS:-0}" = "1" ]; then
+       echo "AVISO: PULAR_SONDAS=1 — subindo com o Nucleo ANTERIOR a v14.104 (acima). Os documentos saem SEM as margens"
+       echo "       de producao (a barra e o rolo contados inteiros, como antes) ate o Nucleo v14.104 entrar."
+     else
+       echo "ERRO: Nucleo anterior a v14.104 (acima) — aplique-o ANTES e rode este script de novo:"
+       echo "      cd /var/www/produtos && git pull --ff-only origin main && bash deploy/aplicar-v14-104-margens-producao.sh"
+       echo "      (para subir assim mesmo: PULAR_SONDAS=1 bash deploy/aplicar-lote-de-producao.sh)"
+       exit 1
+     fi ;;
+  *) echo "ERRO: a sonda das margens falhou (saida $SONDA_M) — veja a mensagem acima"; exit 1 ;;
+esac
 echo "== sonda: Nucleo v14.103 (no plano de corte, a peca de rolo SEM trilho plus nao corta 'Trilho Plus') =="
 set +e
 ( cd server && node bin/conferir-lista-materiais.js --sonda-sem-trilho-plus )
@@ -246,8 +310,8 @@ echo "== health OK =="
 #    responde 401 sem sessao, exista ou nao, entao rota nova nao serve de sonda)
 NO_AR="$(curl -s http://127.0.0.1:3020/healthz || true)"
 case "$NO_AR" in
-  *'"versao":"2026.11.29"'*) echo "== processo no ar e o desta entrega (healthz: versao 2026.11.29) ==" ;;
-  *) echo "ERRO: o /healthz nao diz a versao 2026.11.29 (respondeu: ${NO_AR:-nada}) — o processo no ar e o ANTIGO."
+  *'"versao":"2026.11.29b"'*) echo "== processo no ar e o desta entrega (healthz: versao 2026.11.29b) ==" ;;
+  *) echo "ERRO: o /healthz nao diz a versao 2026.11.29b (respondeu: ${NO_AR:-nada}) — o processo no ar e o ANTIGO."
      echo "      Tente: pm2 delete fabrica-server && cd /var/www/fabrica/server && pm2 start src/server.js --name fabrica-server && pm2 save"
      exit 1 ;;
 esac
@@ -313,9 +377,20 @@ echo "    MONTAGEM de uma parte so e liberada quando o corte dela terminou. Pref
 echo "    rolo / um perfil por vez? Troque na Visao geral (so deste pedido) ou nos Parametros (padrao da fabrica)."
 echo " 5. SEPARACAO: o documento S diz o que DESCE para a producao em cada rodada (rolos, barras, a caixa de componentes"
 echo "    de cada parte). O material de INSTALACAO nao desce: sai no documento 4, separado so na entrega da parte."
-echo " 6. PLANEJADO x CONSUMIDO: aba do lote (apontar por rolo, perfil, componente e material de instalacao; '= plano'"
-echo "    preenche o planejado). Fora da tolerancia pede o MOTIVO. Relatorio por periodo e CSV em PCP > Planejado x"
-echo "    consumido. Quem aponta precisa da permissao 'Planejado x consumido' (Usuarios)."
+echo " 6. PLANEJADO x CONSUMIDO: aba do lote, RESUMIDO POR PEDIDO — uma linha por material (o tecido por colecao, cor e"
+echo "    largura do rolo; o perfil por perfil; o componente no pedido inteiro). A producao avisa o que saiu diferente:"
+echo "    o PCP digita a diferenca em 'a mais ( + ) ou a menos ( - )' e usa 'O que nao foi informado saiu conforme o"
+echo "    plano' para o resto. Fora da tolerancia pede o MOTIVO. Quer rolo a rolo e parte a parte? Parametros > 'Nivel do"
+echo "    quadro' > Detalhado. Relatorio por periodo e CSV em PCP > Planejado x consumido. Quem aponta precisa da"
+echo "    permissao 'Planejado x consumido' (Usuarios)."
+echo " 6b. MARGENS DE PRODUCAO (a sobra de 0,2 cm na barra): cadastre no MOTOR DE CALCULO > Regras gerais > Margens de"
+echo "    producao — a ponta da barra que nao se aproveita, a serra, a ponta do rolo, o esquadro de cada faixa e o que"
+echo "    se perde para bater as faixas do tecido sheer. Chegam em ZERO (a sonda acima diz os valores em vigor). O PCP"
+echo "    so LE: PCP > Planejado x consumido > Parametros mostra todas. Depois de preencher, o plano de agora ja sai com"
+echo "    elas; pedido com plano JA EMITIDO: 'Conferir com o plano de agora' > 'Reemitir'."
+echo " 6c. CORTE DO TECIDO: o desenho tem o ROLO a esquerda e a direcao de puxar; cada peca diz L (largura de corte,"
+echo "    atravessada no rolo) x A (altura de corte, no comprimento do rolo); a coluna 'Puxar do rolo' traz o total e a"
+echo "    conta (corte + margem). O quadro COMO LER, no comeco do documento, explica — mostre a bancada."
 echo " 7. CADASTRO (uma vez, vale para todos os pedidos) — PCP > Planejado x consumido > Parametros:"
 echo "    a) SETORES DE CORTE: marque quais setores cortam tecido e perfil (a conferencia acima diz os que o sistema"
 echo "       reconheceu pelo nome) — e por eles que a montagem sabe que o corte da parte terminou;"
@@ -323,8 +398,8 @@ echo "    b) PRODUCAO x INSTALACAO: PCP > Estrutura do Produto > 'Materiais das 
 echo "       destino. O sistema so sugere 'instalacao' para garra, parafuso e bucha; TODO o resto nasce como 'producao'"
 echo "       (suportes inclusive). Revise a lista e corrija em massa — vale para todas as Estruturas de uma vez;"
 echo "    c) MATERIAL DA BARRA: o mesmo perfil com dois nomes em Estruturas diferentes vira duas filas de barras —"
-echo "       unifique o nome na mesma tela; d) tolerancias, perda da serra e motivos de desvio."
+echo "       unifique o nome na mesma tela; d) tolerancias, sobra minima que volta ao estoque e motivos de desvio."
 echo " 8. Pecas SEM Estrutura do PCP (a Visao geral lista) saem pelo plano de corte do Nucleo, com aviso. Para elas"
 echo "    entrarem pela Estrutura: cadastre a Estrutura e ligue a variante do Nucleo no editor."
 
-registrar_deploy "lote de producao" "LOTE DE PRODUCAO (29/11; par do Nucleo v14.103 — pedido do cliente com o 2026/1348: cruzar os cortes com as formulas de desconto do PCP, separar producao x instalacao, planejado x consumido, tudo parametrizavel; lote = separacao > corte do tecido > corte dos perfis > montagem por parte > entrega, sincronizado): producao.html com oito documentos (Visao geral com o sincronismo por parte, S Separacao de materiais, 1 Corte do tecido, 2 Corte dos perfis, 3 Montagem, 4 Entrega e instalacao, Planejado x consumido, Lista de compra); cortes pela ESTRUTURA DO PRODUTO do PCP conferidos medida a medida com o Nucleo (estrutura-peca.js; no 1348, 2.100 medidas iguais), regra do desconto escrita no documento; RODADAS do corte por parte na ordem de entrega e montagem liberada pelo corte (setores de corte); separacao producao x instalacao pelo destino do componente; PLANO EMITIDO por versao (1a impressao emite; reemissao com motivo) e PLANEJADO x CONSUMIDO com tolerancia e motivo de desvio + relatorio/CSV; cadastro: editor da Estrutura (destino, material da barra, variantes do Nucleo), revisao em massa, Parametros da producao, permissao 'consumo'. Boot: pcp_produtos.variantes_nucleo, pcp_pedido_info.ordem_partes/sequencia_corte, pcp_producao_emissoes, pcp_motivos_desvio, pcp_consumo_real, pcp_config.producao_cfg e, uma vez, a altura do tecido sheer nas Estruturas (2 x altura + folga). /healthz passa a dizer a versao. Revisao independente antes do deploy: 24 apontamentos corrigidos. npm test 108. Nao muda preco" "fabrica-server"
+registrar_deploy "lote de producao" "LOTE DE PRODUCAO (29/11; par do Nucleo v14.104 — com as MARGENS DE PRODUCAO lidas do Nucleo [ponta da barra, serra, ponta do rolo, esquadro, faixas do sheer], o corte do tecido redesenhado [sentido do rolo, L x A, o que se puxa] e o PREVISTO x USADO RESUMIDO POR PEDIDO — pedido do cliente com o 2026/1348: cruzar os cortes com as formulas de desconto do PCP, separar producao x instalacao, planejado x consumido, tudo parametrizavel; lote = separacao > corte do tecido > corte dos perfis > montagem por parte > entrega, sincronizado): producao.html com oito documentos (Visao geral com o sincronismo por parte, S Separacao de materiais, 1 Corte do tecido, 2 Corte dos perfis, 3 Montagem, 4 Entrega e instalacao, Planejado x consumido, Lista de compra); cortes pela ESTRUTURA DO PRODUTO do PCP conferidos medida a medida com o Nucleo (estrutura-peca.js; no 1348, 2.100 medidas iguais), regra do desconto escrita no documento; RODADAS do corte por parte na ordem de entrega e montagem liberada pelo corte (setores de corte); separacao producao x instalacao pelo destino do componente; PLANO EMITIDO por versao (1a impressao emite; reemissao com motivo) e PLANEJADO x CONSUMIDO com tolerancia e motivo de desvio + relatorio/CSV; cadastro: editor da Estrutura (destino, material da barra, variantes do Nucleo), revisao em massa, Parametros da producao, permissao 'consumo'. Boot: pcp_produtos.variantes_nucleo, pcp_pedido_info.ordem_partes/sequencia_corte, pcp_producao_emissoes, pcp_motivos_desvio, pcp_consumo_real, pcp_config.producao_cfg e, uma vez, a altura do tecido sheer nas Estruturas (2 x altura + folga). /healthz passa a dizer a versao. Revisao independente antes do deploy: 24 apontamentos corrigidos. npm test 108. Nao muda preco" "fabrica-server"

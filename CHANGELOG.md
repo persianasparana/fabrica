@@ -7,6 +7,25 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 29/11/2026 (2ª parte) — margens de produção, corte do tecido legível e previsto × usado por pedido (PENDENTE DE DEPLOY — mesmo script do lote)
+- Retorno do cliente ao ver as folhas do 2026/1348: a sobra de 0,2 cm na barra é impossível (as pontas têm defeito);
+  o previsto × usado tem de ser resumido, geral por pedido; um lugar centralizado para as margens de produção; no
+  plano de corte do tecido não dava para ver a orientação, o esquadro, nem o que é altura e o que é largura; fichas
+  claras, não confusas.
+- **Margens de produção** (ponta da barra, serra, ponta do rolo, esquadro de cada faixa, faixas do sheer): cadastradas
+  no **Motor de cálculo** (Núcleo v14.104 → Regras gerais → Margens de produção) e LIDAS pelo PCP — o plano de barras
+  desconta a ponta e a serra (a ponta aparece escura no fim da barra; sobra pequena sai como "retalho"), o tecido vem
+  com o que se puxa de cada faixa e o rolo útil. A tela de Parâmetros do PCP mostra as margens; a "perda da serra"
+  saiu dela.
+- **Corte do tecido**: o rolo à esquerda, a direção de puxar, a largura do rolo, cada peça com "L × A", colunas
+  "Largura de corte — atravessada no rolo" e "Altura de corte — no comprimento do rolo", "Puxar do rolo" com a conta
+  (corte + margem), o quadro COMO LER e, no fim, "cortou a mais que o plano?".
+- **Previsto × usado resumido por pedido** (parâmetro "Nível do quadro"; o detalhado continua): tecido por coleção ×
+  cor × largura do rolo, perfil por perfil, componente no pedido inteiro — 23 linhas e 2 folhas no 1348 (eram 121 e
+  14). O PCP digita a diferença ("a mais / a menos") e o resto "saiu conforme o plano".
+- Muda preço? Não. Migration: no boot (nada novo). Deploy: `aplicar-lote-de-producao.sh`, com o **Núcleo v14.104
+  ANTES** (`aplicar-v14-104-margens-producao.sh`, que leva a v14.103). Testes sem banco: 115.
+
 ## 29/11/2026 — LOTE DE PRODUÇÃO: cortes pela Estrutura do PCP, separação produção × instalação, rodadas por parte, plano emitido e planejado × consumido (PENDENTE DE DEPLOY)
 - Pedido do cliente com o pedido 2026/1348 (Neodent, 350 peças em 8 partes): cruzar os cortes com as fórmulas de
   desconto do PCP para gerar as ordens de produção certas, o mais didático possível; separar o material da

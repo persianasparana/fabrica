@@ -43,6 +43,12 @@
  *     está ligada no painel. Saída: 0 = pronto · 3 = Núcleo anterior à v14.103 · 5 = não deu
  *     para sondar.
  *
+ *   node bin/conferir-lista-materiais.js --sonda-margens
+ *     Sonda o Núcleo de Produtos v14.104 (29/11/2026 — MARGENS DE PRODUÇÃO: ponta da barra, serra,
+ *     ponta do rolo, esquadro da faixa e faixas do sheer, cadastradas no Núcleo e lidas pelo PCP):
+ *     confere a versão, a rota de leitura e imprime os valores em vigor. Saída: 0 = pronto ·
+ *     3 = Núcleo anterior à v14.104 · 5 = não deu para sondar.
+ *
  *   node bin/conferir-lista-materiais.js --producao [--pedido PED-AAAA/NNNN]
  *     Resumo dos documentos da PRODUÇÃO POR ETAPAS de um pedido (padrão: o pedido aberto
  *     com mais peças): se é por partes, o tecido por largura de rolo (metros e rolos), as
@@ -62,7 +68,7 @@
 import 'dotenv/config';
 import { pool, q } from '../src/db.js';
 import { chamar, configurado as comercialConfigurado } from '../src/comercial-client.js';
-import { buscarListaMateriais, listaMateriaisHabilitado, erroListaMateriais, buscarPlanoCorte, planoCorteHabilitado } from '../src/produtos-client.js';
+import { buscarListaMateriais, listaMateriaisHabilitado, erroListaMateriais, buscarPlanoCorte, planoCorteHabilitado, buscarMargensProducao } from '../src/produtos-client.js';
 import { listaMateriaisDosPedidos } from '../src/lista-materiais.js';
 
 const args = process.argv.slice(2);
@@ -205,6 +211,27 @@ async function versaoDoNucleo() {
   } catch (e) { return { base, erro: `Núcleo inacessível em ${base} (${e.message})` }; }
 }
 
+/**
+ * MARGENS DE PRODUÇÃO — Núcleo v14.104 (29/11/2026): a ponta da barra, a serra, a ponta do rolo, o esquadro da
+ * faixa e as faixas do sheer ficam no Núcleo (Regras gerais → Margens de produção) e o PCP as LÊ. Confere a
+ * versão e a rota de leitura, e diz os valores em vigor. Saída: 0 = pronto · 3 = Núcleo anterior · 5 = não deu.
+ */
+async function sondarMargens() {
+  if (!planoCorteHabilitado()) return { rc: 5, msg: 'Núcleo: PRODUTOS_SERVICE_KEY ausente em server/.env — nada a sondar' };
+  const v = await versaoDoNucleo();
+  if (v.erro) return { rc: 5, msg: v.erro };
+  const tem = v.maior > 14 || (v.maior === 14 && v.menor >= 104); // comparação NUMÉRICA (14.104 vem depois de 14.99)
+  if (!tem) return { rc: 3, msg: `Núcleo ANTERIOR à v14.104: está na ${v.versao} — as margens de produção (ponta da barra, serra, ponta do rolo, esquadro, faixas do sheer) ainda não existem lá. No Núcleo: cd /var/www/produtos && git pull --ff-only origin main && bash deploy/aplicar-v14-104-margens-producao.sh` };
+  const m = await buscarMargensProducao();
+  if (!m) return { rc: 3, msg: `Núcleo na ${v.versao}, mas GET /catalogo/margens-producao não respondeu — o processo no ar pode ser o antigo (pm2 restart produtos-api)` };
+  const br = (x) => String(x == null ? '—' : x).replace('.', ',');
+  const zeradas = !['barra_ponta_cm', 'serra_mm', 'rolo_ponta_cm', 'faixa_esquadro_cm', 'sheer_faixas_cm'].some((k) => Number(m[k]) > 0);
+  return {
+    rc: 0,
+    msg: `Núcleo v${v.versao} — margens de produção: ponta da barra ${br(m.barra_ponta_cm)} cm · serra ${br(m.serra_mm)} mm · ponta do rolo ${br(m.rolo_ponta_cm)} cm · esquadro da faixa ${br(m.faixa_esquadro_cm)} cm · faixas do sheer ${br(m.sheer_faixas_cm)} cm${zeradas ? ' — TODAS EM ZERO: o plano conta a barra e o rolo inteiros até serem preenchidas (Motor de cálculo → Regras gerais → Margens de produção)' : ''}`,
+  };
+}
+
 async function sondarSemTrilhoPlus() {
   if (!planoCorteHabilitado()) return { rc: 5, msg: 'Núcleo: PRODUTOS_SERVICE_KEY ausente em server/.env — o plano de corte pelo Núcleo está desligado; nada a sondar' };
   const v = await versaoDoNucleo();
@@ -293,7 +320,11 @@ async function resumoDoLote(pedidoPedido) {
 
 let rc = 0;
 try {
-  if (args.includes('--sonda-sem-trilho-plus')) {
+  if (args.includes('--sonda-margens')) {
+    const n = await sondarMargens();
+    console.log(`  ${n.rc === 0 ? '✓' : n.rc === 5 ? '?' : '✗'} ${n.msg}`);
+    rc = n.rc;
+  } else if (args.includes('--sonda-sem-trilho-plus')) {
     const n = await sondarSemTrilhoPlus();
     console.log(`  ${n.rc === 0 ? '✓' : n.rc === 5 ? '?' : '✗'} ${n.msg}`);
     rc = n.rc;

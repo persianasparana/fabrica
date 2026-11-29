@@ -143,6 +143,12 @@ export function diferencasDoPlano(emitido, agora) {
   const partesNovas = OB.filter((x) => !OA.includes(x)); const partesTiradas = OA.filter((x) => !OB.includes(x));
   if (partesNovas.length || partesTiradas.length) itens.push(`As partes do pedido mudaram${partesTiradas.length ? ` — saiu: ${partesTiradas.join(', ')}` : ''}${partesNovas.length ? ` — entrou: ${partesNovas.join(', ')}` : ''}.`);
   if (OA.length > 1 && OA.length === OB.length && OA.every((x) => OB.includes(x)) && OA.join('|') !== OB.join('|')) itens.push(`A ordem de prioridade das partes mudou: ${OA.join(' › ')} → ${OB.join(' › ')}.`);
+  // as MARGENS DE PRODUÇÃO (ponta da barra, serra, ponta do rolo, esquadro, faixas do sheer): mudaram no Núcleo
+  // depois da emissão? Plano emitido antes das margens existirem conta como "sem margem"
+  const FOLGAS = [['barra_ponta_cm', 'ponta da barra', 'cm'], ['serra_mm', 'serra', 'mm'], ['rolo_ponta_cm', 'ponta do rolo', 'cm'], ['faixa_esquadro_cm', 'esquadro da faixa', 'cm'], ['sheer_faixas_cm', 'faixas do sheer', 'cm']];
+  const fA = (emitido && emitido.folgas) || {}; const fB = (agora && agora.folgas) || {};
+  const folgasMudaram = FOLGAS.filter(([k]) => (Number(fA[k]) || 0) !== (Number(fB[k]) || 0)).map(([k, nome, un]) => `${nome} ${nBR(Number(fA[k]) || 0, 1)} → ${nBR(Number(fB[k]) || 0, 1)} ${un}`);
+  if (folgasMudaram.length) itens.push(`As margens de produção mudaram: ${folgasMudaram.join(' · ')}.`);
   // tecido por largura
   const larguras = (d) => new Map(((d && d.tecido) || []).flatMap((t) => (t.larguras || []).map((l) => [`${t.colecao || ''} · ${t.cor || ''} · ${nBR(l.largura_rolo)} m`, l])));
   const LA = larguras(emitido); const LB = larguras(agora);
@@ -201,13 +207,27 @@ export function diferencasDoPlano(emitido, agora) {
  *   instalacao → o material de instalação de cada PARTE (separado só quando a parte sai para instalar).
  * @returns [{ etapa, chave, grupo, descricao, unidade, planejado, detalhe }]
  */
-export function linhasPlanejadas(doc) {
+export function linhasPlanejadas(doc, { nivel = 'detalhado' } = {}) {
   const out = [];
   const d = doc || {};
+  // RESUMIDO POR PEDIDO (pedido do cliente, 29/11/2026: "o previsto versus o usado tem que ser mais resumido,
+  // precisa ser geral por pedido — o tecido deste pedido é somente dois, da mesma coleção e de larguras
+  // diferentes"): uma linha por material no pedido inteiro. 'detalhado' = rolo a rolo e parte a parte.
+  const resumido = nivel === 'pedido';
   for (const t of d.tecido || []) {
     for (const l of t.larguras || []) {
       const base = `${chaveMaterial(t.colecao)}|${chaveMaterial(t.cor)}|${Number(l.largura_rolo)}`;
       const rotulo = [t.colecao, t.cor].filter(Boolean).join(' · ');
+      if (resumido) {
+        const nRolos = l.n_rolos != null ? Number(l.n_rolos) : null;
+        out.push({
+          etapa: 'tecido', chave: `tecido|${base}|pedido`, grupo: 'Tecido',
+          descricao: `${rotulo} — rolo de ${nBR(l.largura_rolo)} m de largura`,
+          unidade: 'm', planejado: r2(l.metros),
+          detalhe: { colecao: t.colecao || null, cor: t.cor || null, largura_rolo: Number(l.largura_rolo), rolos: nRolos, metros_rolo: Number(l.metros_rolo) || null, faixas: Number(l.faixas) || 0, pecas: Number(l.pecas) || 0 },
+        });
+        continue;
+      }
       const grupo = `Rolo de ${nBR(l.largura_rolo)} m — ${rotulo}`;
       for (const r of l.rolos || []) {
         const pecas = (r.faixas || []).reduce((s, f) => s + (f.pecas || []).length, 0);
@@ -223,8 +243,10 @@ export function linhasPlanejadas(doc) {
   for (const t of (d.compra && d.compra.tecido_fora_do_plano) || []) {
     out.push({
       etapa: 'tecido', chave: `tecido-fora|${chaveMaterial(t.colecao)}|${chaveMaterial(t.cor)}|${Number(t.largura_rolo) || ''}`,
-      grupo: 'Peças fora do plano de corte (cada uma no seu rolo)',
-      descricao: `${[t.colecao, t.cor].filter(Boolean).join(' · ')}${t.largura_rolo ? ` · rolo de ${nBR(t.largura_rolo)} m` : ''}`,
+      grupo: resumido ? 'Tecido' : 'Peças fora do plano de corte (cada uma no seu rolo)',
+      descricao: resumido
+        ? `${[t.colecao, t.cor].filter(Boolean).join(' · ')}${t.largura_rolo ? ` — rolo de ${nBR(t.largura_rolo)} m de largura` : ''} (peças fora do plano de corte)`
+        : `${[t.colecao, t.cor].filter(Boolean).join(' · ')}${t.largura_rolo ? ` · rolo de ${nBR(t.largura_rolo)} m` : ''}`,
       unidade: 'm', planejado: r2(t.metros), detalhe: { colecao: t.colecao || null, cor: t.cor || null, largura_rolo: Number(t.largura_rolo) || null, pecas: t.pecas },
     });
   }
@@ -238,7 +260,13 @@ export function linhasPlanejadas(doc) {
   for (const parte of d.partes || []) {
     for (const destino of ['producao', 'instalacao']) {
       for (const m of ((parte.separacao || {})[destino] || [])) {
-        out.push({
+        out.push(resumido ? {
+          // no pedido inteiro: a soma das partes (as linhas de mesma chave são somadas logo abaixo)
+          etapa: destino, chave: `${destino}|pedido|${chaveMaterial(m.nome)}|${txt(m.un)}`,
+          grupo: destino === 'producao' ? 'Componentes da produção' : 'Material de instalação',
+          descricao: m.nome, unidade: txt(m.un) || 'un', planejado: r3(m.qtd),
+          detalhe: { pecas: m.pecas, sku: m.sku || null, origem: m.origem || null },
+        } : {
           etapa: destino, chave: `${destino}|${txt(parte.parte)}|${chaveMaterial(m.nome)}|${txt(m.un)}`, grupo: txt(parte.parte),
           descricao: m.nome, unidade: txt(m.un) || 'un', planejado: r3(m.qtd),
           detalhe: { parte: txt(parte.parte), pecas: m.pecas, sku: m.sku || null, origem: m.origem || null },

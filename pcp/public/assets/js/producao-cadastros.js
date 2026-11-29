@@ -92,10 +92,32 @@ async function pcdParametros() {
   const r = await api('pcp/producao/cfg');
   PCD.cfg = r.cfg; PCD.padrao = r.padrao;
   const c = r.cfg; const k = c.consumo;
+  // MARGENS DE PRODUÇÃO: o dono é o Motor de cálculo (Núcleo de Produtos) — aqui só se LEEM, para ficar tudo à vista
+  const fn = r.folgas_nucleo || null;
+  const brn = (v, casas = 1) => (v == null || !Number.isFinite(Number(v)) ? '—' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: casas }));
+  const linhaM = (rot, valor, obs) => `<tr><td style="padding:4px 10px 4px 0">${rot}</td><td style="padding:4px 10px;text-align:right;font-weight:700;white-space:nowrap">${valor}</td><td style="padding:4px 0;font-size:11px;color:var(--text3)">${obs}</td></tr>`;
+  const semValor = (v) => !(Number(v) > 0);
+  const cartaoMargens = fn ? `<div class="card" id="pc-margens"><h3 style="font-size:13px;margin-bottom:4px">Margens de produção <span style="font-weight:500;color:var(--text3)">— cadastradas no Motor de cálculo</span></h3>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:8px">As folgas e perdas do corte ficam <b>num lugar só</b>: no Motor de cálculo (Núcleo de Produtos) → <b>Regras gerais → Margens de produção</b>. O plano de corte, a compra e o planejado × consumido usam estes números. Mudou lá? O plano já emitido não muda sozinho: confira “com o plano de agora” e reemita.</div>
+      <table style="border-collapse:collapse;font-size:12px;width:100%;max-width:760px">
+        <tr><th colspan="3" style="text-align:left;font-size:10px;letter-spacing:.06em;color:var(--text3);padding:2px 0">PERFIS (BARRAS)</th></tr>
+        ${linhaM('Barra padrão', `${brn(fn.barra_padrao_m, 2)} m`, 'cada perfil pode ter a sua (campo “Barra (m)” do corte, na Estrutura do Produto)')}
+        ${linhaM('Ponta da barra que não se aproveita', `${brn(fn.barra_ponta_cm)} cm`, semValor(fn.barra_ponta_cm) ? '<b style="color:var(--amber)">sem margem: o plano conta a barra inteira</b>' : `a barra padrão tem ${brn(Number(fn.barra_padrao_m) - Number(fn.barra_ponta_cm) / 100, 3)} m úteis`)}
+        ${linhaM('Espessura da serra', `${brn(fn.serra_mm)} mm`, semValor(fn.serra_mm) ? 'sem perda de serra na conta' : 'gasta a cada corte')}
+        <tr><th colspan="3" style="text-align:left;font-size:10px;letter-spacing:.06em;color:var(--text3);padding:8px 0 2px">TECIDO (ROLOS)</th></tr>
+        ${linhaM('Metros por rolo — padrão', `${brn(fn.rolo_padrao_m, 2)} m`, 'vale para a largura sem o “m por rolo” no cadastro de tecidos')}
+        ${linhaM('Ponta do rolo que não se aproveita', `${brn(fn.rolo_ponta_cm)} cm`, semValor(fn.rolo_ponta_cm) ? '<b style="color:var(--amber)">sem margem: o plano enche o rolo até o fim</b>' : 'o plano enche cada rolo só até o rolo menos a ponta')}
+        ${linhaM('Esquadro — a mais em cada faixa puxada', `${brn(fn.faixa_esquadro_cm)} cm`, semValor(fn.faixa_esquadro_cm) ? '<b style="color:var(--amber)">sem margem de esquadro</b>' : 'entra no “puxar do rolo” de cada faixa')}
+        ${linhaM('Tecido com faixas (sheer) — para bater as faixas', `${brn(fn.sheer_faixas_cm)} cm`, semValor(fn.sheer_faixas_cm) ? 'sem perda para bater as faixas' : 'a mais em cada faixa de tecido sheer')}
+        ${linhaM('Folga da ALTURA do tecido, por tubo', Object.entries(fn.altura_por_tubo_cm || {}).map(([d, v]) => `${d} mm: ${brn(v)}`).join(' · ') || '—', 'cm somados à altura da peça (sheer: 2 × altura + folga) — esta entra no preço')}
+        ${linhaM('Folga da LARGURA do tecido', `lisas ${brn(fn.largura_lisa_cm)} cm · sheer ${brn(fn.largura_sheer_cm)} cm`, 'o que cada peça reserva na largura do rolo')}
+      </table></div>`
+    : `<div class="card" id="pc-margens"><h3 style="font-size:13px;margin-bottom:4px">Margens de produção</h3><div style="font-size:11px;color:var(--amber)">Não consegui ler as margens de produção no Motor de cálculo (Núcleo de Produtos fora do ar, ou anterior à v14.104). Elas se cadastram lá, em <b>Regras gerais → Margens de produção</b>.</div></div>`;
   const campo = (id, rot, valor, dica, extra) => `<div class="form-group"><label>${rot}</label><input type="text" id="${id}" value="${esc(String(valor).replace('.', ','))}" ${extra || ''} style="max-width:140px"><div style="font-size:10px;color:var(--text3);margin-top:2px">${dica}</div></div>`;
   const marcados = new Set((c.setores_de_corte || []).map(Number));
   const automatico = SETORES.filter((s) => s.ordem_corte).length ? SETORES.filter((s) => s.ordem_corte).map((s) => s.nome) : SETORES.filter((s) => /(^|[^a-z])cort/.test(String(s.nome).toLowerCase())).map((s) => s.nome);
   el.innerHTML = `
+    ${cartaoMargens}
     <div class="card"><h3 style="font-size:13px;margin-bottom:4px">Cortes</h3>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 24px">
         <div class="form-group"><label>De onde saem as medidas de corte dos perfis</label>
@@ -105,7 +127,6 @@ async function pcdParametros() {
           <select id="pc-sequencia"><option value="partes" ${c.sequencia_de_corte === 'partes' ? 'selected' : ''}>Por rodadas de parte — fecha cada parte o quanto antes</option><option value="pedido" ${c.sequencia_de_corte === 'pedido' ? 'selected' : ''}>Pedido inteiro — uma largura de rolo / um perfil por vez</option></select>
           <div style="font-size:10px;color:var(--text3);margin-top:2px">O consumo é o MESMO; muda a ordem. Cada pedido pode ter a sua (Lote de produção → Visão geral).</div></div>
         ${campo('pc-tol-cm', 'Diferença tolerada na conferência (cm)', c.tolerancia_cm, 'Até este valor, a medida do PCP e a do Núcleo contam como iguais.')}
-        ${campo('pc-serra', 'Perda da serra por corte (mm)', c.serra_mm, '0 = não conta. Com valor, cada corte de perfil ocupa a medida + a serra na barra.')}
         <div class="form-group"><label style="display:flex;gap:8px;align-items:center;text-transform:none"><input type="checkbox" id="pc-cor" ${c.barras_por_cor ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--red)"> Cada cor de perfil tem as suas barras</label>
           <div style="font-size:10px;color:var(--text3);margin-top:2px">Pedido com perfil branco e preto: os cortes não dividem a mesma barra.</div></div>
         <div class="form-group"><label>Perfis SEM COR (não são separados por cor)</label>
@@ -120,6 +141,9 @@ async function pcdParametros() {
         <input type="text" id="pc-palavras" value="${esc((c.instalacao_palavras || []).join(', '))}" placeholder="garra, parafuso, bucha">
         <div style="font-size:10px;color:var(--text3);margin-top:2px">Separadas por vírgula. É só o padrão: o que vale é o <b>destino</b> de cada componente na Estrutura do Produto (ou na revisão em massa, na aba Estrutura do Produto). O material de instalação não desce para a produção: só é separado quando o pedido — ou a parte — sai para instalar.</div></div></div>
     <div class="card"><h3 style="font-size:13px;margin-bottom:4px">Planejado × consumido</h3>
+      <div class="form-group" style="max-width:640px"><label>Nível do quadro</label>
+        <select id="pc-nivel"><option value="pedido" ${k.nivel !== 'detalhado' ? 'selected' : ''}>Resumido — por pedido (uma linha por material)</option><option value="detalhado" ${k.nivel === 'detalhado' ? 'selected' : ''}>Detalhado — rolo a rolo e parte a parte</option></select>
+        <div style="font-size:10px;color:var(--text3);margin-top:2px"><b>Resumido</b>: o tecido por coleção, cor e largura do rolo; o perfil por perfil; o componente no pedido inteiro. O PCP lança o que a produção informar — em geral, só o que passou do planejado. <b>Detalhado</b>: uma linha por rolo e por parte, com o “REAL” em cada rolo do documento de corte.</div></div>
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px 24px">
         ${campo('pc-tol-tecido', 'Tolerância do tecido (%)', k.tolerancia_pct.tecido, 'Desvio além disso pede o motivo.')}
         ${campo('pc-tol-perfil', 'Tolerância dos perfis (%)', k.tolerancia_pct.perfil, 'Em barras inteiras.')}
@@ -137,7 +161,7 @@ async function pcdSalvarParametros() {
     corpo = {
       fonte_cortes: document.getElementById('pc-fonte').value,
       sequencia_de_corte: document.getElementById('pc-sequencia').value,
-      tolerancia_cm: n('pc-tol-cm'), serra_mm: n('pc-serra'),
+      tolerancia_cm: n('pc-tol-cm'),
       barras_por_cor: document.getElementById('pc-cor').checked,
       barras_sem_cor_palavras: document.getElementById('pc-sem-cor').value.split(',').map((x) => x.trim()).filter(Boolean),
       setores_de_corte: [...document.querySelectorAll('.pc-setor:checked')].map((x) => Number(x.value)),
@@ -146,6 +170,7 @@ async function pcdSalvarParametros() {
         tolerancia_pct: { tecido: n('pc-tol-tecido'), perfil: n('pc-tol-perfil'), componente: n('pc-tol-comp') },
         sobra_minima: { tecido_m: n('pc-sobra-tecido'), perfil_cm: n('pc-sobra-perfil') },
         exigir_motivo: document.getElementById('pc-motivo').checked,
+        nivel: document.getElementById('pc-nivel').value,
       },
     };
   } catch (e) { toast(e.message); return; }

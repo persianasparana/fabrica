@@ -86,6 +86,27 @@ export async function buscarVariantesCorte() {
   }
 }
 
+/**
+ * MARGENS DE PRODUÇÃO (Núcleo v14.104: Regras gerais → Margens de produção) — a ponta da barra, a serra, a
+ * ponta do rolo, o esquadro da faixa, as faixas do sheer e as folgas de altura/largura do tecido. O PCP só LÊ
+ * (a tela de Parâmetros mostra de onde vem cada número; edita-se no painel do Núcleo). Sem cache: é uma tela
+ * de cadastro. `null` = Núcleo fora do ar ou anterior à v14.104.
+ */
+export async function buscarMargensProducao() {
+  if (!chave()) return null;
+  try {
+    const resp = await fetch(`${base()}/catalogo/margens-producao`, {
+      headers: { 'X-Service-Key': chave() },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!resp.ok) return null;
+    const j = await resp.json();
+    return j && j.data && typeof j.data === 'object' ? j.data : null;
+  } catch {
+    return null;
+  }
+}
+
 // ─── Lista de materiais de produção (v14.88 do Núcleo) — P0 do planejamento ─
 // Habilitada quando a chave de serviço existe; PRODUTOS_LISTA_MATERIAIS_ENABLED=0
 // desliga sem tirar a chave (kill switch).

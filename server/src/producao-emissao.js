@@ -165,7 +165,8 @@ export async function consumoDoPedido(pedido) {
     if (!existe.length) throw new HttpError(404, 'Pedido não encontrado na fila do PCP');
     plano = retratoDoPlano(await producaoDoPedido(codigo));
   }
-  const quadro = compararConsumo(linhasPlanejadas(plano), apontamentos, cfg, { versao: emitida ? Number(emitida.versao) : null });
+  // o NÍVEL do quadro é parâmetro: resumido por pedido (padrão) ou detalhado (rolo a rolo, parte a parte)
+  const quadro = compararConsumo(linhasPlanejadas(plano, { nivel: cfg.consumo.nivel }), apontamentos, cfg, { versao: emitida ? Number(emitida.versao) : null });
   return {
     pedido: codigo,
     emitido: !!emitida,
@@ -193,7 +194,7 @@ export async function apontarConsumo(pedido, lancamentos, { userId = null, userN
     emitida = await emissaoAtual(codigo, { comPlano: true });
   }
   const cfg = await carregarProducaoCfg();
-  const linhas = new Map(linhasPlanejadas(emitida.plano).map((l) => [`${l.etapa}|${l.chave}`, l]));
+  const linhas = new Map(linhasPlanejadas(emitida.plano, { nivel: cfg.consumo.nivel }).map((l) => [`${l.etapa}|${l.chave}`, l]));
   const motivos = new Set((await motivosDeDesvio()).map((m) => m.id));
   const prontos = [];
   for (const e of lista) {

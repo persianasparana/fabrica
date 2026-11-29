@@ -125,20 +125,27 @@ export function nomeEVezes(comp) {
  * Os cortes de UM perfil nas barras — First-Fit do maior para o menor, a MESMA conta do Núcleo
  * (`motor.empacotarBarras`: é ela que diz quantas barras comprar), agora guardando o que sai de cada
  * barra. Corte maior que a barra ocupa barras inteiras (`emenda`) e o resto entra na primeira que couber.
+ *
+ * MARGENS DE PRODUÇÃO (29/11/2026 — relato do cliente: "uma sobra de 0,2 cm, isso é impossível, as pontas
+ * geralmente têm defeitos"): `pontaCm` = a ponta da barra que não se aproveita (o que cabe é a barra menos a
+ * ponta) e `serraCm` = a espessura do disco, gasta a cada corte. As duas vêm do Núcleo (v14.104: Regras gerais
+ * → Margens de produção), que faz a mesma conta na lista de materiais. Zero = a barra inteira, como antes.
  * @param cortes [{ cm, ...o que identificar a peça }]   @param barraCm comprimento da barra, em cm
- * @returns { barras: [{ n, cortes: [...], usado_cm, sobra_cm }], n_barras, sobra_cm, metros_cm }
+ * @returns { barras: [{ n, cortes: [...], usado_cm, sobra_cm }], n_barras, sobra_cm, metros_cm, util_cm, ponta_cm }
+ *   `sobra_cm` é a sobra APROVEITÁVEL (já sem a ponta); `usado_cm` inclui o que a serra comeu.
  */
-export function encaixarBarras(cortes, barraCm, { serraCm = 0 } = {}) {
-  const a = Number(barraCm) > 0 ? Number(barraCm) : 600;
-  // PERDA DA SERRA (parâmetro; 0 = como sempre): cada corte tira da barra a medida da peça + a espessura do
-  // disco. Sem isso o plano "fecha" barras com sobra zero que, na serra, não dão todas as peças.
+export function encaixarBarras(cortes, barraCm, { serraCm = 0, pontaCm = 0 } = {}) {
+  // as medidas têm 1 casa: a sobra é arredondada a cada corte e a comparação tem folga — sem isso 180,1 + 180,1 +
+  // 179,8 + 60 (= 600,0) "não cabia" numa barra de 600 e o plano pedia uma barra a mais
+  const FOLGA = 1e-6; const r4 = (v) => Math.round(v * 1e4) / 1e4;
+  const bruta = Number(barraCm) > 0 ? Number(barraCm) : 600;
+  const ponta = Number(pontaCm) > 0 && Number(pontaCm) < bruta ? Number(pontaCm) : 0;
+  const a = ponta > 0 ? r4(bruta - ponta) : bruta;
+  // PERDA DA SERRA (0 = como sempre): cada corte tira da barra a medida da peça + a espessura do disco.
   const k = Number(serraCm) > 0 ? Number(serraCm) : 0;
   const lista = (cortes || []).filter((c) => Number(c && c.cm) > 0);
   const barras = []; // { sobra, cortes: [] }
   const nova = () => { const b = { sobra: a, cortes: [] }; barras.push(b); return b; };
-  // as medidas têm 1 casa: a sobra é arredondada a cada corte e a comparação tem folga — sem isso 180,1 + 180,1 +
-  // 179,8 + 60 (= 600,0) "não cabia" numa barra de 600 e o plano pedia uma barra a mais
-  const FOLGA = 1e-6; const r4 = (v) => Math.round(v * 1e4) / 1e4;
   const porTamanho = lista.filter((c) => Number(c.cm) <= a).sort((x, y) => Number(y.cm) - Number(x.cm));
   for (const c of porTamanho) {
     const l = Number(c.cm);
@@ -148,9 +155,9 @@ export function encaixarBarras(cortes, barraCm, { serraCm = 0 } = {}) {
   }
   for (const c of lista.filter((x) => Number(x.cm) > a)) {
     let resto = Number(c.cm); let parte = 1;
-    while (resto > a) { const b = nova(); b.sobra = 0; b.cortes.push({ ...c, cm_na_barra: a, emenda: parte }); resto -= a; parte += 1; }
+    while (resto > a) { const b = nova(); b.sobra = 0; b.cortes.push({ ...c, cm_na_barra: a, emenda: parte }); resto = r4(resto - a); parte += 1; }
     const b = barras.find((x) => x.sobra >= resto - FOLGA) || nova();
-    b.sobra = r4(Math.max(0, b.sobra - resto)); b.cortes.push({ ...c, cm_na_barra: r1(resto), emenda: parte });
+    b.sobra = r4(Math.max(0, b.sobra - resto - k)); b.cortes.push({ ...c, cm_na_barra: r1(resto), emenda: parte });
   }
   const saida = barras.map((b, i) => ({ n: i + 1, cortes: b.cortes, usado_cm: r1(a - b.sobra), sobra_cm: r1(b.sobra) }));
   return {
@@ -158,6 +165,33 @@ export function encaixarBarras(cortes, barraCm, { serraCm = 0 } = {}) {
     n_barras: saida.length,
     sobra_cm: r1(barras.reduce((s, b) => s + b.sobra, 0)),
     metros_cm: r1(lista.reduce((s, c) => s + Number(c.cm), 0)),
+    util_cm: r1(a),
+    ponta_cm: r1(ponta),
+  };
+}
+
+/**
+ * As MARGENS DE PRODUÇÃO do lote: o eco do Núcleo (`parametros.folgas_producao` da lista de materiais, v14.104)
+ * ou, com o Núcleo anterior, só a serra dos parâmetros do PCP.
+ * @returns { fonte: 'nucleo' | 'pcp', barra_ponta_cm, serra_mm, rolo_ponta_cm, faixa_esquadro_cm, sheer_faixas_cm,
+ *            altura_por_tubo_cm{}, largura_lisa_cm, largura_sheer_cm }
+ */
+export function folgasDoLote(dados, conf) {
+  const eco = (dados && dados.parametros && dados.parametros.folgas_producao) || null;
+  const n = (v) => (Number(v) > 0 ? Number(v) : 0);
+  if (!eco || typeof eco !== 'object') {
+    return {
+      fonte: 'pcp', barra_ponta_cm: 0, serra_mm: n(conf && conf.serra_mm), rolo_ponta_cm: 0, faixa_esquadro_cm: 0, sheer_faixas_cm: 0,
+      altura_por_tubo_cm: {}, largura_lisa_cm: null, largura_sheer_cm: null,
+    };
+  }
+  return {
+    fonte: 'nucleo',
+    barra_ponta_cm: n(eco.barra_ponta_cm), serra_mm: n(eco.serra_mm), rolo_ponta_cm: n(eco.rolo_ponta_cm),
+    faixa_esquadro_cm: n(eco.faixa_esquadro_cm), sheer_faixas_cm: n(eco.sheer_faixas_cm),
+    altura_por_tubo_cm: (eco.altura_por_tubo_cm && typeof eco.altura_por_tubo_cm === 'object') ? eco.altura_por_tubo_cm : {},
+    largura_lisa_cm: eco.largura_lisa_cm != null ? Number(eco.largura_lisa_cm) : null,
+    largura_sheer_cm: eco.largura_sheer_cm != null ? Number(eco.largura_sheer_cm) : null,
   };
 }
 
@@ -415,6 +449,12 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   for (const amb of (plano && plano.ambientes) || []) for (const p of amb.pecas || []) planoPorPeca.set(Number(p.peca_id), p);
   const dados = (lista && lista.data) || null;
   const listaPorRef = new Map(((dados && dados.pecas) || []).map((p) => [String(p.ref), p]));
+  // MARGENS DE PRODUÇÃO — o dono é o Núcleo de Produtos (v14.104: Regras gerais → Margens de produção): o plano
+  // de consumo do tecido já vem com elas (esquadro da faixa, faixas do sheer, ponta do rolo) e as barras deste
+  // lote usam a MESMA ponta e a MESMA serra da lista de materiais. Núcleo anterior (sem o eco): só a serra do PCP.
+  const folgas = folgasDoLote(dados, conf);
+  // a sobra de barra que ainda volta ao estoque (parâmetro do PCP); menor que isso é retalho
+  folgas.sobra_minima_perfil_cm = Number(conf.consumo && conf.consumo.sobra_minima && conf.consumo.sobra_minima.perfil_cm) || 0;
 
   // ── as peças, com a mesma identificação em todos os documentos
   const pecasOrd = [...pecas].sort((a, b) => Number(a.item_id) - Number(b.item_id) || Number(a.numero) - Number(b.numero) || Number(a.id) - Number(b.id));
@@ -607,7 +647,15 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
             ? { id: reg.id }
             : { id: Number(pecaId) || null, parte: txt(sp.ambiente) || null, comodo: txt(sp.ambiente_peca) || null, corte_altura_cm: altPlano, reservado_cm: resv, deitada: !!sp.rotacionado });
         }
-        grupos.get(nRolo).push({ n: seq, comprimento_m: r2(sh.comprimento), pecas: pecasDaFaixa });
+        // `comprimento_m` é o que se PUXA do rolo; com as margens de produção ligadas no Núcleo ele é o corte
+        // da faixa (a peça mais alta) + o esquadro + (no tecido com faixas) o que se perde para bater as faixas
+        const faixa = { n: seq, comprimento_m: r2(sh.comprimento), pecas: pecasDaFaixa };
+        if (sh.corte != null && Number(sh.corte) < Number(sh.comprimento)) {
+          faixa.corte_m = r2(sh.corte);
+          if (Number(sh.esquadro) > 0) faixa.esquadro_cm = r1(Number(sh.esquadro) * 100);
+          if (Number(sh.casar_faixas) > 0) faixa.faixas_cm = r1(Number(sh.casar_faixas) * 100);
+        }
+        grupos.get(nRolo).push(faixa);
       }
       const rolos = [...grupos.entries()].sort((x, y) => x[0] - y[0]).map(([n, faixas]) => {
         const b = temRolos ? (rolo.bobinas.find((x) => Number(x.n) === n) || {}) : {};
@@ -629,6 +677,8 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
         n_rolos: temRolos ? rolo.bobinas.reduce((s, b) => s + (Number(b.bobinas) || 1), 0) : (res.bobinas != null ? Number(res.bobinas) : null),
         metros_rolo: Number(rolo.metros_bobina || res.metros_bobina) || null,
         metros_rolo_origem: rolo.metros_bobina_origem || res.metros_bobina_origem || null,
+        // o que CABE no rolo: os metros do rolo menos a ponta que não se aproveita (só quando há a margem)
+        ...(Number(rolo.metros_uteis || res.metros_uteis) > 0 ? { metros_uteis: r2(Number(rolo.metros_uteis || res.metros_uteis)) } : {}),
         ponta_m: res.ponta_m != null ? r2(res.ponta_m) : null,
         comodos: [...(res.ambientes || [])],
         rolos,
@@ -713,11 +763,14 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       g.origens.add(c.origem || 'nucleo');
     }
   }
+  const sobraMinimaCm = Number(conf.consumo && conf.consumo.sobra_minima && conf.consumo.sobra_minima.perfil_cm) || 0;
   const perfis = [...porPerfil.values()].filter((g) => g.cortes.length).map((g) => {
     const doNucleo = barraDoNucleo.get(chaveComp(g.material)) || null;
     // o comprimento da barra: o do corte na Estrutura do PCP; senão o do cadastro do Núcleo; senão 6 m
     const barraM = g.barra_m || (doNucleo && Number(doNucleo.barra_m) > 0 ? Number(doNucleo.barra_m) : 6);
-    const e = encaixarBarras(g.cortes, barraM * 100, { serraCm: (Number(conf.serra_mm) || 0) / 10 });
+    const e = encaixarBarras(g.cortes, barraM * 100, { serraCm: folgas.serra_mm / 10, pontaCm: folgas.barra_ponta_cm });
+    // sobra pequena demais para voltar ao estoque = RETALHO (o mínimo aproveitável é parâmetro do PCP)
+    for (const b of e.barras) b.retalho = b.sobra_cm > 0 && b.sobra_cm < sobraMinimaCm;
     // a RODADA da barra = a menor parte que ela tem; num pedido por partes as barras saem nessa ordem
     for (const b of e.barras) b.rodada = Math.min(...b.cortes.map((c) => rodadaDe((registro.get(Number(c.id)) || {}).parte)), prioridade.length || 1);
     if (porRodadas) { e.barras.sort((a, b) => a.rodada - b.rodada || a.n - b.n); e.barras.forEach((b, i) => { b.n = i + 1; }); }
@@ -734,6 +787,9 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       metros: r2(e.metros_cm / 100),
       n_barras: e.n_barras,
       sobra_m: r2(e.sobra_cm / 100),
+      // o que cabe em cada barra (a barra menos a ponta que não se aproveita) e a sobra que dá para guardar
+      barra_util_m: r2(e.util_cm / 100),
+      sobra_guardar_m: r2(e.barras.filter((b) => !b.retalho).reduce((n, b) => n + b.sobra_cm, 0) / 100),
       barras_na_lista: doNucleo && doNucleo.barras != null ? Number(doNucleo.barras) : null,
       barras: e.barras,
       ...(g.barras_m.size > 1 ? { barras_diferentes: [...g.barras_m].sort((a, b) => a - b) } : {}),
@@ -742,7 +798,8 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   for (const x of perfis.filter((y) => y.barras_diferentes)) avisar(`O perfil "${x.perfil}" está com comprimentos de barra diferentes nas Estruturas do PCP (${x.barras_diferentes.map((m) => `${String(m).replace('.', ',')} m`).join(' e ')}): o plano de barras usou ${String(x.barra_m).replace('.', ',')} m. Acerte o campo "Barra (m)" na Estrutura do Produto.`, ['perfis', 'compra']);
   // a comparação com as barras da lista de materiais do Núcleo só faz sentido quando TODO o corte veio do Núcleo
   // (com a Estrutura do PCP os nomes e as quantidades são os do PCP — quem compara é a conferência, abaixo)
-  const soNucleo = todas.every((p) => p.fonte_cortes !== 'estrutura') && !porCor && !(Number(conf.serra_mm) > 0);
+  // (e as duas contas usam a mesma ponta e a mesma serra — só não quando a serra é a do PCP, com o Núcleo anterior)
+  const soNucleo = todas.every((p) => p.fonte_cortes !== 'estrutura') && !porCor && !(folgas.fonte === 'pcp' && folgas.serra_mm > 0);
   const diverge = soNucleo ? perfis.filter((x) => x.barras_na_lista != null && x.barras_na_lista !== x.n_barras) : [];
   if (diverge.length) avisar(`O plano de barras deste documento difere da lista de materiais em ${diverge.map((x) => `${x.perfil} (${x.n_barras} × ${x.barras_na_lista})`).join(', ')} — as peças do plano de corte e as da lista não resolveram a mesma estrutura.`, ['perfis', 'compra']);
 
@@ -962,6 +1019,11 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     tecido_fora_do_plano: foraDoPlano.map((p) => p.id),
     perfis,
     itens_por_formula: [...porFormula.values()],
+    // as margens de produção que entraram neste plano (de onde vieram e quanto)
+    folgas,
+    // o nível do planejado × consumido deste plano: 'pedido' (resumido) ou 'detalhado' — os documentos de
+    // corte só trazem o "REAL" rolo a rolo no detalhado
+    consumo_nivel: (conf.consumo && conf.consumo.nivel) || 'pedido',
     partes,
     compra,
     // o que separar no pedido inteiro, por destino, e o kit de cada estrutura

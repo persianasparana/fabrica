@@ -39,7 +39,7 @@ import {
 import {
   PRODUCAO_CFG_PADRAO, producaoCfg, materiaisDasEstruturas, validarMudancaEmMassa, aplicarMudancaEmMassa,
 } from '../estrutura-peca.js';
-import { buscarVariantesCorte } from '../produtos-client.js';
+import { buscarVariantesCorte, buscarMargensProducao } from '../produtos-client.js';
 import { linhaDoSku, semEstruturaLocal } from '../nucleo-spec.js';
 import { roteiroDaLinha } from '../roteiro.js';
 // P2 do planejamento (06/11/2026): carga por setor (capacidade × fila sequenciada)
@@ -704,7 +704,12 @@ r.put('/producao/motivos', requireAdmin, requireCsrf, ah(async (req, res) => {
 }));
 
 // PARÂMETROS da produção (fonte dos cortes, tolerâncias, palavras do material de instalação)
-r.get('/producao/cfg', ah(async (req, res) => { res.json({ cfg: await carregarProducaoCfg(), padrao: PRODUCAO_CFG_PADRAO }); }));
+// `folgas_nucleo` = as margens de produção em vigor no Núcleo de Produtos (somente leitura aqui; null = Núcleo
+// fora do ar ou anterior à v14.104) — a tela de Parâmetros mostra junto, para ficar tudo à vista num lugar
+r.get('/producao/cfg', ah(async (req, res) => {
+  const [cfg, folgasNucleo] = await Promise.all([carregarProducaoCfg(), buscarMargensProducao()]);
+  res.json({ cfg, padrao: PRODUCAO_CFG_PADRAO, folgas_nucleo: folgasNucleo });
+}));
 r.put('/producao/cfg', requireAdmin, requireCsrf, ah(async (req, res) => {
   const d = req.body || {};
   if (typeof d !== 'object' || Array.isArray(d)) throw new HttpError(422, 'Envie os parâmetros como objeto');
@@ -720,6 +725,7 @@ r.put('/producao/cfg', requireAdmin, requireCsrf, ah(async (req, res) => {
   };
   if (d.fonte_cortes !== undefined && !['estrutura', 'nucleo'].includes(d.fonte_cortes)) throw new HttpError(422, 'fonte_cortes deve ser "estrutura" ou "nucleo"');
   if (d.sequencia_de_corte !== undefined && !['partes', 'pedido'].includes(d.sequencia_de_corte)) throw new HttpError(422, 'sequencia_de_corte deve ser "partes" ou "pedido"');
+  if (d.consumo && d.consumo.nivel !== undefined && !['pedido', 'detalhado'].includes(d.consumo.nivel)) throw new HttpError(422, 'O nível do planejado × consumido deve ser "pedido" (resumido) ou "detalhado" (rolo a rolo e parte a parte)');
   // número fora da faixa NÃO vira o padrão em silêncio: recusa dizendo o campo
   const faixa = (valor, nome, min, max) => {
     if (valor === undefined) return;

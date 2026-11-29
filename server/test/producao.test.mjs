@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import {
   ordenarNomes, SEM_PARTE, PEDIDO_INTEIRO, parteDoItem, comodoDoItem, pedidoPorPartes, resumoDasPartes,
   nomeEVezes, encaixarBarras, compraEmRolos, montarProducao,
+  folgasDoLote,
 } from '../src/producao.js';
 
 // ── fixtures ───────────────────────────────────────────────────────────────────
@@ -280,7 +281,7 @@ test('encaixarBarras: cortes que FECHAM a barra exatamente não abrem uma barra 
 
 test('encaixarBarras: barra inválida vale 6 m; lista vazia não quebra', () => {
   assert.equal(encaixarBarras([{ cm: 350 }, { cm: 350 }], 0).n_barras, 2);
-  assert.deepEqual(encaixarBarras([], 600), { barras: [], n_barras: 0, sobra_cm: 0, metros_cm: 0 });
+  assert.deepEqual(encaixarBarras([], 600), { barras: [], n_barras: 0, sobra_cm: 0, metros_cm: 0, util_cm: 600, ponta_cm: 0 });
   assert.equal(encaixarBarras(null, 600).n_barras, 0);
 });
 
@@ -511,4 +512,94 @@ test('peça do plano do tecido que não está mais na fila não derruba o docume
   const d = montar({ lista: l });
   const faixa = d.tecido[0].larguras[1].rolos[0].faixas[0];
   assert.deepEqual(faixa.pecas, [{ id: 102 }, { id: 999, parte: 'PARTE 9', comodo: 'Copa', corte_altura_cm: 120, reservado_cm: 50, deitada: true }]);
+});
+
+// ── MARGENS DE PRODUÇÃO (29/11/2026) ─────────────────────────────────────────────────────────────────────
+/** a conta exata, em inteiros (centésimos de cm), com a ponta da barra e a serra */
+function barrasExatasComMargens(cortes, barraCm, pontaCm, serraMm) {
+  const B = Math.round(barraCm * 100); const P = Math.round(pontaCm * 100); const K = Math.round(serraMm * 10);
+  const A = P > 0 && P < B ? B - P : B;
+  const ls = cortes.map((c) => Math.round(c * 100)).filter((x) => x > 0);
+  const sob = [];
+  ls.filter((l) => l <= A).sort((x, y) => y - x).forEach((l) => { const i = sob.findIndex((x) => x >= l); if (i >= 0) sob[i] = Math.max(0, sob[i] - l - K); else sob.push(Math.max(0, A - l - K)); });
+  ls.filter((l) => l > A).forEach((l) => { let r = l; while (r > A) { sob.push(0); r -= A; } const i = sob.findIndex((x) => x >= r); if (i >= 0) sob[i] = Math.max(0, sob[i] - r - K); else sob.push(Math.max(0, A - r - K)); });
+  return { n: sob.length, sobra: sob.reduce((t, x) => t + x, 0) / 100 };
+}
+
+test('margens: a PONTA da barra não se aproveita — 5 × 120,0 já não fecham uma barra de 600 com sobra zero', () => {
+  const cinco = Array.from({ length: 5 }, (_, i) => ({ cm: 120, id: i }));
+  const sem = encaixarBarras(cinco, 600);
+  assert.equal(sem.n_barras, 1); assert.equal(sem.sobra_cm, 0); assert.equal(sem.util_cm, 600);
+  const com = encaixarBarras(cinco, 600, { pontaCm: 5 });
+  assert.equal(com.n_barras, 2); assert.equal(com.util_cm, 595); assert.equal(com.ponta_cm, 5);
+  assert.deepEqual(com.barras.map((b) => [b.cortes.length, b.usado_cm, b.sobra_cm]), [[4, 480, 115], [1, 120, 475]]);
+  // a serra: cada corte gasta a peça + o disco; o último corte da barra cabe se a peça couber
+  assert.equal(encaixarBarras(cinco, 600, { serraCm: 0.3 }).n_barras, 2);
+  assert.equal(encaixarBarras([119.7, 119.7, 119.7, 119.7, 120].map((cm) => ({ cm })), 600, { serraCm: 0.3 }).n_barras, 1);
+  // ponta maior ou igual à barra é ignorada (não zera a barra)
+  assert.equal(encaixarBarras(cinco, 600, { pontaCm: 600 }).util_cm, 600);
+});
+
+test('margens: com ponta e serra, as barras são as da conta exata em inteiros (e as do Núcleo v14.104)', () => {
+  let semente = 14104;
+  const prox = () => { semente = (semente * 1103515245 + 12345) % 2147483648; return semente / 2147483648; };
+  for (let caso = 0; caso < 400; caso += 1) {
+    const barra = [580, 600, 300][caso % 3];
+    const ponta = [0, 2.5, 5, 10, 30][Math.floor(prox() * 5)];
+    const serra = [0, 2, 3, 4.5][Math.floor(prox() * 4)];
+    const cortes = Array.from({ length: 1 + Math.floor(prox() * 30) }, () => Math.round((20 + prox() * 320) * 10) / 10);
+    const e = encaixarBarras(cortes.map((cm) => ({ cm })), barra, { pontaCm: ponta, serraCm: serra / 10 });
+    const x = barrasExatasComMargens(cortes, barra, ponta, serra);
+    assert.equal(e.n_barras, x.n, `caso ${caso}: barras`);
+    assert.ok(Math.abs(e.sobra_cm - Math.round(x.sobra * 10) / 10) <= 0.11, `caso ${caso}: sobra ${e.sobra_cm} × ${x.sobra}`);
+    assert.equal(e.barras.reduce((n, b) => n + b.cortes.length, 0) >= cortes.length, true);
+  }
+});
+
+const ECO = { barra_ponta_cm: 5, serra_mm: 3, rolo_ponta_cm: 30, faixa_esquadro_cm: 10, sheer_faixas_cm: 8, altura_por_tubo_cm: { 32: 15 }, largura_lisa_cm: 2, largura_sheer_cm: 2 };
+const listaComMargens = () => {
+  const l = lista();
+  l.data.parametros = { folgas_producao: ECO };
+  const pt = l.data.plano_tecido[0];
+  // o Núcleo manda a faixa com o que se PUXA (comprimento) e o corte; o rolo com os metros úteis
+  for (const r of pt.rolos) { r.metros_uteis = r.metros_bobina - 0.3; for (const sh of r.shelves) { sh.corte = sh.comprimento; sh.comprimento = Math.round((sh.comprimento + 0.18) * 100) / 100; sh.esquadro = 0.1; sh.casar_faixas = 0.08; } }
+  return l;
+};
+
+test('margens: o lote lê as margens do Núcleo (eco da lista de materiais) e diz de onde vieram', () => {
+  assert.deepEqual(folgasDoLote(null, { serra_mm: 3 }), { fonte: 'pcp', barra_ponta_cm: 0, serra_mm: 3, rolo_ponta_cm: 0, faixa_esquadro_cm: 0, sheer_faixas_cm: 0, altura_por_tubo_cm: {}, largura_lisa_cm: null, largura_sheer_cm: null });
+  const f = folgasDoLote({ parametros: { folgas_producao: ECO } }, { serra_mm: 9 });
+  assert.equal(f.fonte, 'nucleo'); assert.equal(f.serra_mm, 3, 'com o eco do Núcleo, a serra do PCP não vale'); assert.equal(f.barra_ponta_cm, 5);
+  const d = montar({ lista: listaComMargens() });
+  assert.equal(d.folgas.fonte, 'nucleo'); assert.equal(d.folgas.faixa_esquadro_cm, 10);
+  assert.equal(montar().folgas.fonte, 'pcp', 'Núcleo anterior (sem o eco): margens do PCP');
+  assert.equal(JSON.stringify(Object.keys(d)).match(/custo|preco|valor|venda|markup|margem/i), null, 'nenhuma chave com nome de dinheiro');
+});
+
+test('margens: a faixa do tecido diz o que se PUXA, o corte, o esquadro e as faixas do sheer; o rolo, os metros úteis', () => {
+  const d = montar({ lista: listaComMargens() });
+  const l22 = d.tecido[0].larguras.find((x) => x.largura_rolo === 2.2);
+  const f = l22.rolos[0].faixas[0];
+  assert.deepEqual([f.comprimento_m, f.corte_m, f.esquadro_cm, f.faixas_cm], [2.33, 2.15, 10, 8]);
+  assert.equal(l22.metros_uteis, 2.7);
+  // sem as margens (como hoje) a faixa não ganha chave nenhuma
+  const f0 = montar().tecido[0].larguras.find((x) => x.largura_rolo === 2.2).rolos[0].faixas[0];
+  assert.deepEqual(Object.keys(f0).sort(), ['comprimento_m', 'n', 'pecas', 'rodada']);
+  // a medida de corte da peça não muda com a margem
+  assert.equal(pecaDe(d, 100).tecido.corte_altura_cm, pecaDe(montar(), 100).tecido.corte_altura_cm);
+});
+
+test('margens: o plano de barras usa a ponta e a serra; sobra menor que o mínimo aproveitável é retalho', () => {
+  const sem = montar();
+  const com = montar({ lista: listaComMargens() });
+  for (const x of com.perfis) {
+    const antes = sem.perfis.find((y) => y.perfil === x.perfil);
+    assert.equal(x.barra_util_m, Math.round((x.barra_m - 0.05) * 100) / 100, `${x.perfil}: a barra útil é a barra menos 5 cm`);
+    assert.ok(x.n_barras >= antes.n_barras && x.metros === antes.metros, `${x.perfil}: os cortes são os mesmos; nunca menos barras`);
+    for (const b of x.barras) {
+      assert.ok(b.usado_cm + b.sobra_cm <= x.barra_util_m * 100 + 0.11, `${x.perfil} barra ${b.n}: cortes + sobra cabem na barra útil`);
+      assert.equal(b.retalho, b.sobra_cm > 0 && b.sobra_cm < 50, `${x.perfil} barra ${b.n}: retalho = sobra abaixo de 50 cm`);
+    }
+    assert.ok(x.sobra_guardar_m <= x.sobra_m + 0.001);
+  }
 });

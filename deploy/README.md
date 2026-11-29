@@ -22,7 +22,7 @@ na peça + plano de corte rolo a rolo** (27/11/2026 — `aplicar-comodo-da-peca.
 em produção desde 27/11/2026 12:49 — e a **produção por etapas** (27/11/2026 — `aplicar-producao-por-etapas.sh`;
 exige o Núcleo v14.101 ANTES) — em produção desde 27/11/2026 19:14 — e a **Necessidade sem o tubo em dobro**
 (27/11/2026 — `aplicar-necessidade-sem-tubo-dobrado.sh`) — em produção desde 28/11/2026 03:53. **Pendente:** o
-**lote de produção** (29/11/2026 — `aplicar-lote-de-producao.sh`; exige o Núcleo v14.103 ANTES).
+**lote de produção** (29/11/2026 — `aplicar-lote-de-producao.sh`; exige o Núcleo v14.104 ANTES — cumulativo, leva a v14.103).
 
 ## Arquivos
 
