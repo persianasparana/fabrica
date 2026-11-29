@@ -244,6 +244,10 @@ nem o que era largura e altura.
   peça muda; plano emitido não muda quando a margem muda — "conferir com o plano de agora" acusa); Playwright das telas
   novas **28**; e as provas antigas no nível detalhado (e2e 64 + a da serra, que virou do Núcleo · fluxos 41 · cadastro
   32 · XSS 22); papel A4 do 1348 com as margens: tecido 26 · perfis 23 · consumo **2** folhas, nada fora da folha.
+- **Deploy ensaiado inteiro** no `/var/www` simulado, partindo do estado de produção de 28/11: Fábrica ANTES do Núcleo →
+  para na sonda das margens (rc=1, linha FALHOU, o processo antigo segue no ar); Núcleo v14.104 → rc=0; Fábrica → rc=0
+  (`/healthz` versão `2026.11.29b`, nível "pedido", margens lidas do Núcleo — em zero, o 1348 com as mesmas 288 barras e
+  958,38 m); reexecução → REAPLICADO.
 - ⚠ **Para quem for mexer:** (a) margem de produção NÃO se cadastra no PCP — entra no Núcleo (`folgas.js`) e chega pelo
   eco; se mexe em barra, as duas contas (`motor.empacotarBarras` lá, `encaixarBarras` aqui) mudam juntas; (b) linha nova
   do previsto × usado: pense nos DOIS níveis (`linhasPlanejadas`), e a `chave` do nível resumido não leva parte nem rolo;
