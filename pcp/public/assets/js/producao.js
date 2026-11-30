@@ -259,7 +259,7 @@
       const corpo = dif.iguais
         ? `<b>O plano de agora é IGUAL ao emitido</b> (versão ${e.versao}). Nada a reemitir.`
         : `<b>O plano de agora DIFERE do emitido</b> (versão ${e.versao}, de ${esc(quando(e.quando))}):<ul>${dif.itens.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>
-           Reemitir cria a <b>versão ${e.versao + 1}</b>: os documentos já impressos ficam <b>desatualizados</b> — recolha-os da bancada e imprima de novo.`;
+           Reemitir cria a <b>versão ${e.versao + 1}</b>: os documentos já impressos ficam <b>desatualizados</b> — recolha-os da bancada e imprima de novo.${d.etiquetas && d.etiquetas.vezes ? ' As <b>etiquetas</b> deste pedido já foram impressas: se a ordem do corte mudar, a pilha deixa de seguir as linhas — a Visão geral avisa, e é só reimprimir.' : ''}`;
       return `<div class="painel no-print"><div class="pn-t">Plano de agora × plano emitido</div>
         <div class="pn-c">${corpo}</div>
         <div class="pn-a">${dif.iguais ? '' : `${motivo}${botao('reemitir', `Reemitir como versão ${e.versao + 1}`, 'btn-red')}`}${botao('ver-emitido', `Voltar ao plano emitido (versão ${e.versao})`)}</div></div>`;
@@ -361,6 +361,19 @@
       consumo: 'O que o plano previa × o que foi gasto de verdade: rolo a rolo, perfil a perfil, componente a componente — com o motivo do desvio.',
       compra: 'O que o pedido consome: tecido em rolos, perfis em barras, componentes.',
     };
+    // as ETIQUETAS: saem na ordem das linhas do documento que cada setor segue; aqui, em que sequência cada
+    // setor já imprimiu e se essa ordem ainda é a do plano (reemitir o plano pode mudar a ordem do corte)
+    const etq = d.etiquetas || null;
+    const linkEtiquetas = `index.html?etiquetas=${encodeURIComponent(estado.pedido)}`;
+    const impressaoDasEtiquetas = () => {
+      if (!etq || !etq.vezes) return '<span class="sec2">ainda não impressas</span>';
+      const setoresEtq = (etq.setores || []).map((x) => `${esc(x.setor)}: ${x.nome ? esc(x.nome.toLowerCase()) : 'ordem dos itens'}${x.versao != null ? ` (plano v${x.versao})` : ''}${x.em_dia === false ? ' — <b>FORA DA ORDEM do plano</b>' : ''}`);
+      return `<b>impressas ${etq.vezes}×</b> · última em ${esc(quando(etq.ultima))}${etq.por ? ` · ${esc(etq.por)}` : ''}${setoresEtq.length ? `<br><span class="sec2">${setoresEtq.join('<br>')}</span>` : ''}`;
+    };
+    const foraDeOrdem = etq && etq.desatualizadas ? (etq.setores || []).filter((x) => x.em_dia === false) : [];
+    const avisoDasEtiquetas = foraDeOrdem.length
+      ? atencao(`<b>ETIQUETAS FORA DA ORDEM DO PLANO.</b> As etiquetas de ${foraDeOrdem.map((x) => `<b>${esc(x.setor)}</b>${x.versao != null ? ` (impressas na ordem da versão ${x.versao})` : ''}`).join(', ')} foram impressas numa sequência que <b>não é mais a deste plano</b> — a ordem do corte mudou depois. Reimprima as etiquetas (PCP → Etiquetas) antes de entregar os documentos à bancada, ou avise que a pilha não segue mais as linhas.`)
+      : '';
     const t = d.tecido || [];
     const pp = d.por_partes || { ativo: temPartes(), automatico: temPartes(), forcado: null };
     const escolha = pp.forcado == null ? 'auto' : (pp.forcado ? 'sim' : 'nao');
@@ -399,6 +412,7 @@
     return `${bloco()}
       ${faixaDoPlano()}
       ${avisos(d.avisos)}
+      ${avisoDasEtiquetas}
       <div class="kpis">
         ${kpi('Peças', d.resumo.pecas, `${d.resumo.itens} item(ns)${temPartes() ? ` · ${d.resumo.partes} parte(s)` : ''}`)}
         ${cortadasTotal != null ? kpi('Cortadas', `${cortadasTotal}<small> / ${d.resumo.pecas}</small>`, `${pct(cortadasTotal, d.resumo.pecas)}% do pedido`) : kpi('Na expedição (gaveta)', `${d.resumo.guardadas}<small> / ${d.resumo.pecas}</small>`, `${pct(d.resumo.guardadas, d.resumo.pecas)}% do pedido`)}
@@ -426,7 +440,9 @@
         <thead><tr><th class="c" style="width:46px">Etapa</th><th style="width:132px">Documento</th><th>O que traz</th><th style="width:140px">Para quem</th><th style="width:170px">Impressão</th><th class="no-print" style="width:70px"></th></tr></thead>
         <tbody>${['separacao', 'tecido', 'perfis', 'montagem', 'entrega', 'consumo', 'compra'].map((k) => { const x = DOC(k); return `<tr>
           <td class="c forte">${x.etapa || '—'}</td><td><b>${esc(x.aba)}</b></td><td>${esc(oQue[k])}</td><td>${esc(paraQuem[k])}</td><td class="st">${impressao(k)}</td>
-          <td class="no-print c"><button class="btn" style="padding:4px 10px;font-size:11px" data-doc="${k}">Abrir</button></td></tr>`; }).join('')}</tbody>
+          <td class="no-print c"><button class="btn" style="padding:4px 10px;font-size:11px" data-doc="${k}">Abrir</button></td></tr>`; }).join('')}
+          <tr id="linha-etiquetas"><td class="c forte">—</td><td><b>Etiquetas</b></td><td>Uma etiqueta por peça, impressa <b>na mesma ordem das linhas</b> do documento que o setor segue: corte do tecido (rolo → faixa → peça), montagem (parte → cômodo → peça). A bancada pega a próxima etiqueta da pilha a cada peça.</td><td>PCP · todos os setores</td><td class="st">${impressaoDasEtiquetas()}</td>
+          <td class="no-print c"><a class="btn" style="padding:4px 10px;font-size:11px" href="${linkEtiquetas}" target="_blank" rel="noopener">Abrir</a></td></tr></tbody>
       </table>
       ${t.length ? `<h2>Tecido do pedido</h2>
       <table><thead><tr><th>Coleção</th><th>Cor</th><th class="n">Largura do rolo</th><th class="n">Metros no plano</th><th class="n">Rolos</th><th class="n">Peças</th></tr></thead>
@@ -753,7 +769,7 @@
       ${comoFazer([
     rodadas.length ? '<b>Siga as rodadas na ordem.</b> Cada rodada tem os rolos que liberam uma parte para a montagem; dentro dela, <b>uma largura de rolo por vez</b>.' : '<b>Uma largura de rolo por vez.</b> Monte o rolo indicado e siga os rolos e as faixas na ordem.',
     '<b>Puxe do rolo</b> a medida da coluna “Puxar do rolo” e corte atravessado. Separe as peças da faixa pela <b>largura de corte</b> e acerte cada uma na <b>altura de corte</b>.',
-    `<b>Cole a etiqueta</b> na peça cortada, marque “feito” e separe ${temPartes() ? 'pela <b>parte</b> (o número no quadro) — a montagem é por parte' : 'para a montagem'}.`,
+    `<b>Cole a etiqueta</b> na peça cortada — as etiquetas do corte são impressas <b>na mesma ordem das linhas</b> deste documento —, marque “feito” e separe ${temPartes() ? 'pela <b>parte</b> (o número no quadro) — a montagem é por parte' : 'para a montagem'}.`,
     detalhado ? 'Ao terminar o rolo, anote o <b>REAL</b>: quanto foi puxado e a sobra que voltou ao estoque — é o que alimenta o planejado × consumido.'
       : 'Cortou <b>a mais (ou a menos)</b> que o plano? Anote no quadro do fim deste documento e avise o PCP. Igual ao plano: não precisa anotar.',
   ])}

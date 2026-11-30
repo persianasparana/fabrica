@@ -1,0 +1,230 @@
+/**
+ * A SEQUÊNCIA DO PLANO (29/11/2026) — sem banco, sem rede.
+ * Pedido do cliente: "é importante na impressão da etiqueta seguir a sequência do plano". A etiqueta de cada
+ * setor sai na ordem das linhas do documento que o setor segue: corte do tecido (rodada → largura → rolo →
+ * faixa → peça), corte dos perfis (barra a barra), montagem (parte → cômodo → peça).
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { montarProducao } from '../src/producao.js';
+import { producaoCfg, PRODUCAO_CFG_PADRAO } from '../src/estrutura-peca.js';
+import { DE_PARA_VARIANTE } from '../src/db.js';
+import { retratoDoPlano } from '../src/plano-emitido.js';
+import {
+  SEQUENCIAS_DE_ETIQUETA, NOME_DA_SEQUENCIA, COMO_DA_SEQUENCIA, rodadasDoPlano, sequenciasDoPlano, ondeNoPlano,
+  assinaturaDaSequencia, sequenciaAutomaticaDoSetor, sequenciaDoSetor, ordenarPelaSequencia,
+} from '../src/sequencia-plano.js';
+
+const SEED = JSON.parse(fs.readFileSync(new URL('../data/estrutura-produtos.json', import.meta.url), 'utf8')).produtos;
+const VARIANTE = new Map(DE_PARA_VARIANTE);
+const ESTRUTURAS = SEED.map((p, i) => ({ id: i + 1, ...p, ativo: true, variantes_nucleo: VARIANTE.has(p.chave) ? [VARIANTE.get(p.chave)] : [] }));
+const SETORES = [{ id: 1, nome: 'Corte', ordem: 10, ordem_corte: true }, { id: 2, nome: 'Montagem', ordem: 20 }, { id: 3, nome: 'Embalagem', ordem: 30 }];
+const LINHAS = (L, H) => [['Bandô Vision', 'L', -0.6], ['Tubo 32mm', 'L', -2.8], ['Base Sheer', 'L', -2.8], ['Tubo rolete', 'L', -3.2], ['Tecido largura', 'L', -3], ['Tecido altura', '2H', 15]]
+  .map(([comp, base, delta]) => ({ comp, medida: Math.round(((base === 'L' ? L : 2 * H) + delta) * 10) / 10, base, delta }));
+
+/**
+ * 8 peças em 3 partes. O plano do tecido MISTURA as partes nos rolos (é o que o aproveitamento faz):
+ *   rolo de 2,20 m — 1º rolo do plano: faixa com as peças 6 (PARTE 3) e 3 (PARTE 2)
+ *                    2º rolo do plano: faixa com as peças 2 (PARTE 1) e 5 (PARTE 3)
+ *   rolo de 2,90 m — faixa com as peças 4 (PARTE 2) e 1 (PARTE 1)
+ *   peça 7 (PARTE 2): tem tecido mas não entra no plano de rolos (cortar à parte)
+ *   peça 8 (PARTE 1): cortina — sem plano de corte de rolô, sem perfil
+ */
+function fila() {
+  const def = [
+    { id: 1, item: 10, parte: 'PARTE 1', comodo: 'Sala', L: 100, A: 150 },
+    { id: 2, item: 10, parte: 'PARTE 1', comodo: 'Sala', L: 100, A: 150 },
+    { id: 3, item: 11, parte: 'PARTE 2', comodo: 'Quarto', L: 150, A: 100 },
+    { id: 4, item: 11, parte: 'PARTE 2', comodo: 'Quarto', L: 150, A: 100 },
+    { id: 5, item: 12, parte: 'PARTE 3', comodo: 'Copa', L: 80, A: 120 },
+    { id: 6, item: 12, parte: 'PARTE 3', comodo: 'Copa', L: 80, A: 120 },
+    { id: 7, item: 13, parte: 'PARTE 2', comodo: 'Quarto', L: 90, A: 110 },
+    { id: 8, item: 14, parte: 'PARTE 1', comodo: 'Sala', L: 200, A: 260, cortina: true },
+  ];
+  const itens = [...new Map(def.map((p) => [p.item, {
+    id: p.item, produto: p.cortina ? 'Cortina de Tecido' : 'Cortina Rolô', produto_sku: p.cortina ? 'cortina' : 'soft_sheer', colecao: 'SHEER X', cor_tecido: 'OFF',
+    cor_perfil: 'Branco', acionamento: 'Manual', ambiente: p.comodo, grupo_pedido: p.parte, atributos: {},
+  }])).values()];
+  const numero = new Map();
+  const pecas = def.map((p) => { numero.set(p.item, (numero.get(p.item) || 0) + 1); return { id: p.id, item_id: p.item, numero: numero.get(p.item), cod_barras: `PP${p.item}-${numero.get(p.item)}`, largura: p.L, altura: p.A, conclusao: null, gaveta_id: null, etapas: [] }; });
+  const peloId = (id) => def.find((p) => p.id === id);
+  const faixa = (bobina, ids, metros) => ({ bobina, comprimento: metros, pecas: ids.map((id) => ({ ref: `${peloId(id).item}:${id}`, largura: (peloId(id).L + 2) / 100, altura: (2 * peloId(id).A + 15) / 100, ambiente: peloId(id).parte, rotacionado: false })) });
+  const comRolo = def.filter((p) => !p.cortina);
+  const plano = { ambientes: [{ ambiente: 'x', pecas: comRolo.map((p) => ({ peca_id: p.id, produto_nome: 'Rolô Soft Sheer', variante: 'soft_sheer_bando', tubo_efetivo: 32, modo: 'manual', plano: { nome: 'Soft Sheer — Bandô', linhas: LINHAS(p.L, p.A) }, aviso: null })) }] };
+  const lista = {
+    data: {
+      pecas: def.map((p) => (p.cortina
+        ? { ref: `${p.item}:${p.id}`, ok: true, produto_sku: 'cortina', so_tecido: false, materiais: [] }
+        : { ref: `${p.item}:${p.id}`, ok: true, variante: 'soft_sheer_bando', produto_sku: 'soft_sheer', modo: 'manual', so_tecido: false, materiais: [] })),
+      perfis: [],
+      plano_tecido: [{
+        pedido: 'PED-1', colecao: 'SHEER X', cor: 'OFF', pecas: 6, ambientes: [], ambientes_parecidos: [],
+        larguras: [
+          { largura_rolo: 2.9, tecido_sku: 't2', comprimento: 3.15, pecas: 2, ambientes: [], metros_bobina: 30, metros_bobina_origem: 'cadastro', bobinas: 1, ponta_m: 26.85 },
+          { largura_rolo: 2.2, tecido_sku: 't1', comprimento: 5.3, pecas: 4, ambientes: [], metros_bobina: 30, metros_bobina_origem: 'cadastro', bobinas: 2, ponta_m: 50 },
+        ],
+        rolos: [
+          { largura_rolo: 2.9, metros_bobina: 30, metros_bobina_origem: 'cadastro', bobinas: [{ n: 1, faixas: 1, metros: 3.15, ponta: 26.85 }], shelves: [faixa(1, [4, 1], 3.15)] },
+          { largura_rolo: 2.2, metros_bobina: 30, metros_bobina_origem: 'cadastro', bobinas: [{ n: 1, faixas: 1, metros: 2.55, ponta: 27.45 }, { n: 2, faixas: 1, metros: 3.15, ponta: 26.85 }], shelves: [faixa(1, [6, 3], 2.55), faixa(2, [2, 5], 3.15)] },
+        ],
+      }],
+    },
+    avisos: [],
+  };
+  return { pedido: 'PED-1', itens, pecas, plano, lista, setores: SETORES, estruturas: ESTRUTURAS, porPartes: true };
+}
+const doc = (extra) => montarProducao({ ...fila(), ...(extra || {}) });
+const ids = (lista) => lista.map((x) => x.id);
+
+test('corte do tecido em RODADAS: rodada → largura do rolo → rolo → faixa → peça; fora do plano no fim da rodada; sem tecido no fim', () => {
+  const d = doc();
+  assert.equal(d.sequencia, 'partes');
+  const s = sequenciasDoPlano(d);
+  // rodada 1 (PARTE 1): o rolo de 2,20 m que tem a peça 2 e o de 2,90 m que tem a peça 1; rodada 2 (PARTE 2): o
+  // rolo de 2,20 m que tem a peça 3, e a peça 7 (fora dos rolos, da PARTE 2); a PARTE 3 já saiu toda nas anteriores
+  assert.deepEqual(ids(s.tecido), [2, 5, 4, 1, 6, 3, 7, 8]);
+  assert.equal(s.total, 8);
+  assert.deepEqual(s.tem, { tecido: true, perfis: true, montagem: true });
+  // o rolo "1" é o primeiro a cortar (o 2º do plano do Núcleo): a posição impressa é a do documento
+  const p2 = s.tecido[0]; const p6 = s.tecido[4];
+  assert.deepEqual([p2.rolo_m, p2.rolo_n, p2.faixa_n], [2.2, 1, 1]);
+  assert.deepEqual([p6.rolo_m, p6.rolo_n, p6.faixa_n], [2.2, 2, 2]);
+  assert.equal(ondeNoPlano('tecido', p2), '2,20 m · rolo 1 · faixa 1');
+  assert.equal(ondeNoPlano('tecido', s.tecido[2]), '2,90 m · rolo 1 · faixa 1');
+  assert.equal(s.tecido[6].fora, true);
+  assert.match(ondeNoPlano('tecido', s.tecido[6]), /fora dos rolos/);
+  assert.equal(s.tecido[7].sem_posicao, true);
+  assert.equal(ondeNoPlano('tecido', s.tecido[7]), '');
+  // a posição da sequência é a MESMA que o plano gravou em cada peça (o que a Montagem imprime ao lado do tecido)
+  for (const x of s.tecido.filter((y) => !y.fora && !y.sem_posicao)) {
+    const p = d.pecas.find((y) => y.id === x.id);
+    assert.deepEqual([x.rolo_m, x.rolo_n, x.faixa_n], [p.tecido.rolo_m, p.tecido.rolo_n, p.tecido.faixa_n], `peça ${x.id}`);
+  }
+});
+
+test('a ordem de entrega das partes muda as rodadas — e a sequência das etiquetas acompanha', () => {
+  const s = sequenciasDoPlano(doc({ ordemPartes: ['PARTE 3', 'PARTE 1', 'PARTE 2'] }));
+  // rodada 1 (PARTE 3): os dois rolos de 2,20 m têm peça dela; rodada 2 (PARTE 1): o de 2,90 m; rodada 3 (PARTE 2): só a peça 7
+  assert.deepEqual(ids(s.tecido), [6, 3, 2, 5, 4, 1, 7, 8]);
+  assert.deepEqual(ids(s.montagem), [5, 6, 1, 2, 8, 3, 4, 7]);
+});
+
+test('pedido cortado INTEIRO (sem rodadas): largura → rolo → faixa → peça, na ordem do plano; fora do plano no fim', () => {
+  const d = doc({ cfg: producaoCfg({ sequencia_de_corte: 'pedido' }) });
+  assert.equal(d.sequencia, 'pedido');
+  assert.deepEqual(rodadasDoPlano(d), []);
+  assert.deepEqual(ids(sequenciasDoPlano(d).tecido), [6, 3, 2, 5, 4, 1, 7, 8]);
+});
+
+test('montagem: parte → cômodo → peça, na ordem de entrega; toda peça uma vez', () => {
+  const s = sequenciasDoPlano(doc());
+  assert.deepEqual(ids(s.montagem), [1, 2, 8, 3, 4, 7, 5, 6]);
+  assert.equal(ondeNoPlano('montagem', s.montagem[0]), 'PARTE 1 · Sala');
+  assert.deepEqual(ids(s.pedido), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.equal(ondeNoPlano('pedido', s.pedido[1]), 'item 1 · peça 2');
+  // pedido que não é por partes: a "parte" é o pedido inteiro — a posição diz só o cômodo
+  const um = sequenciasDoPlano(doc({ porPartes: false }));
+  assert.equal(ondeNoPlano('montagem', um.montagem[0]), 'Sala');
+});
+
+test('corte dos perfis: a peça entra na 1ª barra em que aparece, na ordem do documento (rodada → perfil → barra)', () => {
+  const d = doc();
+  const s = sequenciasDoPlano(d);
+  // a definição, refeita aqui à parte: percorre o documento e anota a 1ª barra de cada peça
+  const esperado = []; const vistos = new Set();
+  for (const r of rodadasDoPlano(d).filter((x) => (x.perfis || []).length)) {
+    for (const y of r.perfis) {
+      const x = d.perfis.find((z) => z.perfil === y.perfil);
+      for (const b of x.barras.filter((z) => z.rodada === r.n)) for (const c of b.cortes) if (!vistos.has(c.id)) { vistos.add(c.id); esperado.push(c.id); }
+    }
+  }
+  assert.ok(esperado.length === 7, 'as 7 peças de rolô têm corte de perfil');
+  assert.deepEqual(ids(s.perfis).slice(0, 7), esperado);
+  assert.deepEqual(ids(s.perfis).slice(7), [8], 'a cortina (sem perfil) vai para o fim');
+  assert.equal(s.perfis[7].sem_posicao, true);
+  assert.match(ondeNoPlano('perfis', s.perfis[0]), / · barra \d+$/);
+  // toda lista traz cada peça UMA vez
+  for (const k of ['tecido', 'perfis', 'montagem', 'pedido']) assert.deepEqual([...ids(s[k])].sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8], k);
+});
+
+test('vale igual no plano EMITIDO (o retrato) — e sem plano de tecido tudo cai na ordem dos itens', () => {
+  const d = doc();
+  assert.deepEqual(sequenciasDoPlano(retratoDoPlano(d)), sequenciasDoPlano(d));
+  const sem = sequenciasDoPlano(doc({ lista: null, plano: null }));
+  // sem o Núcleo não há plano de tecido nem variante para achar a Estrutura do PCP: só a montagem tem ordem própria
+  assert.deepEqual(sem.tem, { tecido: false, perfis: false, montagem: true });
+  assert.deepEqual(ids(sem.tecido), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(ids(sem.perfis), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.ok(sem.tecido.every((x) => x.sem_posicao));
+  assert.deepEqual(sequenciasDoPlano(null), { tecido: [], perfis: [], montagem: [], pedido: [], total: 0, tem: { tecido: false, perfis: false, montagem: false } });
+});
+
+test('a assinatura da sequência muda quando a ordem muda — e só então', () => {
+  const a = sequenciasDoPlano(doc());
+  const b = sequenciasDoPlano(doc({ ordemPartes: ['PARTE 3', 'PARTE 1', 'PARTE 2'] }));
+  assert.equal(assinaturaDaSequencia(a.tecido), assinaturaDaSequencia(sequenciasDoPlano(doc()).tecido));
+  assert.notEqual(assinaturaDaSequencia(a.tecido), assinaturaDaSequencia(b.tecido));
+  assert.notEqual(assinaturaDaSequencia(a.montagem), assinaturaDaSequencia(b.montagem));
+  assert.equal(assinaturaDaSequencia(a.pedido), assinaturaDaSequencia(b.pedido));
+  assert.match(assinaturaDaSequencia(a.tecido), /^[0-9a-f]{12}$/);
+});
+
+test('qual documento cada setor segue: a escolha da hora › o parâmetro › o automático', () => {
+  assert.deepEqual(SEQUENCIAS_DE_ETIQUETA, ['tecido', 'perfis', 'montagem', 'pedido']);
+  for (const k of SEQUENCIAS_DE_ETIQUETA) { assert.ok(NOME_DA_SEQUENCIA[k]); assert.ok(COMO_DA_SEQUENCIA[k]); }
+  // automático pelo NOME e por ser setor de corte
+  const auto = (nome, corte = []) => sequenciaAutomaticaDoSetor({ id: 9, nome }, corte);
+  assert.equal(auto('Corte de Tecido'), 'tecido');
+  assert.equal(auto('Mesa de telas'), 'tecido');
+  assert.equal(auto('Corte de Perfil'), 'perfis');
+  assert.equal(auto('Serra'), 'perfis');
+  assert.equal(auto('Alumínio'), 'perfis');
+  assert.equal(auto('Corte', [9]), 'tecido');
+  assert.equal(auto('Preparação', [9]), 'tecido', 'setor de corte pelo parâmetro, sem a palavra no nome');
+  assert.equal(auto('Montagem'), 'montagem');
+  assert.equal(auto('Embalagem'), 'montagem');
+  assert.equal(auto('Cortina'), 'montagem', '"Cortina" não é "corte" nem "tecido"');
+  assert.equal(auto('Perfilados especiais'), 'montagem', 'só a PALAVRA perfil conta');
+  // na fábrica do teste: Corte (marcado "imprime ordem de corte") → tecido; os outros → montagem
+  const cfg = producaoCfg(null);
+  const de = (id, extra) => sequenciaDoSetor(SETORES.find((s) => s.id === id), { cfg, setores: SETORES, ...(extra || {}) });
+  assert.deepEqual(de(1), { tipo: 'tecido', origem: 'automatico' });
+  assert.deepEqual(de(2), { tipo: 'montagem', origem: 'automatico' });
+  // o parâmetro do setor vence o automático; a escolha da hora vence o parâmetro
+  const comPar = producaoCfg({ etiquetas: { setores: { 2: 'tecido', 3: 'pedido' } } });
+  assert.deepEqual(sequenciaDoSetor(SETORES[1], { cfg: comPar, setores: SETORES }), { tipo: 'tecido', origem: 'parametro' });
+  assert.deepEqual(sequenciaDoSetor(SETORES[2], { cfg: comPar, setores: SETORES }), { tipo: 'pedido', origem: 'parametro' });
+  assert.deepEqual(sequenciaDoSetor(SETORES[1], { cfg: comPar, setores: SETORES, escolha: 'perfis' }), { tipo: 'perfis', origem: 'escolha' });
+  assert.deepEqual(sequenciaDoSetor(SETORES[1], { cfg: comPar, setores: SETORES, escolha: 'qualquer' }), { tipo: 'tecido', origem: 'parametro' }, 'escolha inválida não vale');
+  // a fábrica que quer a ordem dos itens em tudo
+  const itens = producaoCfg({ etiquetas: { sequencia: 'pedido', setores: { 1: 'tecido' } } });
+  assert.deepEqual(sequenciaDoSetor(SETORES[0], { cfg: itens, setores: SETORES }), { tipo: 'pedido', origem: 'parametro' });
+  assert.deepEqual(sequenciaDoSetor(SETORES[0], { cfg: itens, setores: SETORES, escolha: 'tecido' }), { tipo: 'tecido', origem: 'escolha' });
+  // o setor de corte escolhido nos Parâmetros da produção também conta
+  const corteNoPar = producaoCfg({ setores_de_corte: [3] });
+  assert.deepEqual(sequenciaDoSetor(SETORES[2], { cfg: corteNoPar, setores: SETORES }), { tipo: 'tecido', origem: 'automatico' });
+  assert.deepEqual(sequenciaDoSetor(SETORES[0], { cfg: corteNoPar, setores: SETORES }), { tipo: 'montagem', origem: 'automatico' }, 'com o parâmetro, só os setores dele são de corte');
+});
+
+test('o parâmetro das etiquetas: padrão, saneamento e o que não se perde', () => {
+  assert.deepEqual(PRODUCAO_CFG_PADRAO.etiquetas, { sequencia: 'plano', setores: {} });
+  assert.deepEqual(producaoCfg(null).etiquetas, { sequencia: 'plano', setores: {} });
+  assert.deepEqual(producaoCfg({ etiquetas: 'x' }).etiquetas, { sequencia: 'plano', setores: {} });
+  assert.deepEqual(producaoCfg({ etiquetas: { sequencia: 'pedido', setores: { 1: 'tecido', 2: 'xx', abc: 'perfis', '03': 'montagem', '-1': 'tecido' } } }).etiquetas,
+    { sequencia: 'pedido', setores: { 1: 'tecido', 3: 'montagem' } });
+  // os demais parâmetros não mudam por causa deste
+  const c = producaoCfg({ etiquetas: { setores: { 1: 'perfis' } }, consumo: { nivel: 'detalhado' } });
+  assert.equal(c.consumo.nivel, 'detalhado');
+  assert.equal(c.fonte_cortes, 'estrutura');
+});
+
+test('ordenar pela sequência: estável; o que não está no plano vai para o fim, na ordem em que veio', () => {
+  const etiquetas = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((id) => ({ peca_id: id, codigo: `PP${id}` }));
+  const s = sequenciasDoPlano(doc());
+  assert.deepEqual(ordenarPelaSequencia(etiquetas, s.tecido).map((e) => e.peca_id), [2, 5, 4, 1, 6, 3, 7, 8, 9, 10]);
+  assert.deepEqual(ordenarPelaSequencia(etiquetas, []).map((e) => e.peca_id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.deepEqual(ordenarPelaSequencia([{ id: 3 }, { id: 2 }], [{ id: 2 }, { id: 3 }], (x) => x.id).map((x) => x.id), [2, 3]);
+  // um subconjunto (reimpressão de algumas peças) mantém a ordem relativa do plano
+  assert.deepEqual(ordenarPelaSequencia(etiquetas.filter((e) => [1, 2, 3].includes(e.peca_id)), s.tecido).map((e) => e.peca_id), [2, 1, 3]);
+});

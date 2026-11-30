@@ -54,6 +54,12 @@ export const PRODUCAO_CFG_PADRAO = Object.freeze({
   // as peças dela passaram por todos eles. Vazio = automático: os setores marcados "imprime ordem de corte"
   // no cadastro e, se nenhum estiver marcado, os de nome "Corte…"
   setores_de_corte: [],
+  // ETIQUETAS — a ordem em que as etiquetas de cada setor saem da impressora: 'plano' = na sequência do documento
+  // do lote que o setor segue (corte do tecido: rolo → faixa → peça · corte dos perfis: barra a barra · montagem:
+  // parte → cômodo → peça); 'pedido' = a ordem dos itens do pedido (como era até 29/11/2026).
+  // `setores` = o documento de cada setor (id do setor → 'tecido' | 'perfis' | 'montagem' | 'pedido'); setor fora
+  // da lista = automático (`sequencia-plano.js sequenciaAutomaticaDoSetor`)
+  etiquetas: { sequencia: 'plano', setores: {} },
   consumo: {
     // o NÍVEL do planejado × consumido: 'pedido' = RESUMIDO, uma linha por material no pedido inteiro (tecido por
     // coleção × cor × largura do rolo, perfil por perfil, componente por componente) — o PCP lança o que os
@@ -74,6 +80,10 @@ const num = (v, padrao, { min = -Infinity, max = Infinity } = {}) => {
 
 /** Lê (e saneia) a configuração gravada; chave ausente ou inválida = o padrão do código. */
 export const NIVEIS_DO_CONSUMO = ['pedido', 'detalhado'];
+/** a ordem das etiquetas: 'plano' (a do documento que o setor segue) ou 'pedido' (a dos itens) */
+export const ORDENS_DAS_ETIQUETAS = ['plano', 'pedido'];
+/** o documento que um setor pode seguir (a MESMA lista de `sequencia-plano.js SEQUENCIAS_DE_ETIQUETA`) */
+export const DOCUMENTOS_DO_SETOR = ['tecido', 'perfis', 'montagem', 'pedido'];
 
 export function producaoCfg(bruto) {
   let o = bruto;
@@ -83,6 +93,13 @@ export function producaoCfg(bruto) {
   const c = (o.consumo && typeof o.consumo === 'object') ? o.consumo : {};
   const tol = (c.tolerancia_pct && typeof c.tolerancia_pct === 'object') ? c.tolerancia_pct : {};
   const sob = (c.sobra_minima && typeof c.sobra_minima === 'object') ? c.sobra_minima : {};
+  const et = (o.etiquetas && typeof o.etiquetas === 'object' && !Array.isArray(o.etiquetas)) ? o.etiquetas : {};
+  const etSetores = {};
+  if (et.setores && typeof et.setores === 'object' && !Array.isArray(et.setores)) {
+    for (const [id, doc] of Object.entries(et.setores).slice(0, 60)) {
+      if (Number.isInteger(Number(id)) && Number(id) > 0 && DOCUMENTOS_DO_SETOR.includes(doc)) etSetores[String(Number(id))] = doc;
+    }
+  }
   const palavras = Array.isArray(o.instalacao_palavras)
     ? [...new Set(o.instalacao_palavras.map((x) => semAcento(x)).filter(Boolean))].slice(0, 60)
     : [...p.instalacao_palavras];
@@ -100,6 +117,7 @@ export function producaoCfg(bruto) {
     setores_de_corte: Array.isArray(o.setores_de_corte)
       ? [...new Set(o.setores_de_corte.map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 30)
       : [...p.setores_de_corte],
+    etiquetas: { sequencia: ORDENS_DAS_ETIQUETAS.includes(et.sequencia) ? et.sequencia : p.etiquetas.sequencia, setores: etSetores },
     consumo: {
       tolerancia_pct: {
         tecido: num(tol.tecido, p.consumo.tolerancia_pct.tecido, { min: 0, max: 100 }),

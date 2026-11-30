@@ -38,7 +38,11 @@ import {
 } from '../producao-emissao.js';
 import {
   PRODUCAO_CFG_PADRAO, producaoCfg, materiaisDasEstruturas, validarMudancaEmMassa, aplicarMudancaEmMassa,
+  ORDENS_DAS_ETIQUETAS, DOCUMENTOS_DO_SETOR,
 } from '../estrutura-peca.js';
+// 29/11/2026 — as etiquetas saem na sequência do plano de produção (o documento que cada setor segue)
+import { sequenciaDoSetor } from '../sequencia-plano.js';
+import { etiquetasImpressas, OPCOES_DE_SEQUENCIA } from '../etiquetas-sequencia.js';
 import { buscarVariantesCorte, buscarMargensProducao } from '../produtos-client.js';
 import { linhaDoSku, semEstruturaLocal } from '../nucleo-spec.js';
 import { roteiroDaLinha } from '../roteiro.js';
@@ -602,7 +606,9 @@ r.get(
     if (!pedido) throw new HttpError(400, 'Parâmetro "pedido" obrigatório');
     // pedido EMITIDO: os documentos mostram o retrato da emissão (com o andamento de agora); `ao_vivo=1`
     // recalcula e diz o que mudou em relação ao emitido. Pedido não emitido: o cálculo de agora.
-    res.json(await producaoDoPedidoEmitida(pedido, { aoVivo: String(req.query.ao_vivo || '') === '1' }));
+    const doc = await producaoDoPedidoEmitida(pedido, { aoVivo: String(req.query.ao_vivo || '') === '1' });
+    // as ETIQUETAS do pedido: em que sequência cada setor imprimiu e se essa ordem ainda é a deste plano
+    res.json({ ...doc, etiquetas: await etiquetasImpressas(pedido, doc).catch(() => null) });
   })
 );
 
@@ -706,9 +712,24 @@ r.put('/producao/motivos', requireAdmin, requireCsrf, ah(async (req, res) => {
 // PARÂMETROS da produção (fonte dos cortes, tolerâncias, palavras do material de instalação)
 // `folgas_nucleo` = as margens de produção em vigor no Núcleo de Produtos (somente leitura aqui; null = Núcleo
 // fora do ar ou anterior à v14.104) — a tela de Parâmetros mostra junto, para ficar tudo à vista num lugar
+// `etiquetas_setores` = o documento do lote que as etiquetas de cada setor seguem (o que vale agora e o que o
+// automático escolheria) e `sequencias` = as opções — a tela de Parâmetros monta o cartão das etiquetas com isto
 r.get('/producao/cfg', ah(async (req, res) => {
-  const [cfg, folgasNucleo] = await Promise.all([carregarProducaoCfg(), buscarMargensProducao()]);
-  res.json({ cfg, padrao: PRODUCAO_CFG_PADRAO, folgas_nucleo: folgasNucleo });
+  const [cfg, folgasNucleo, setores] = await Promise.all([
+    carregarProducaoCfg(), buscarMargensProducao(),
+    q('SELECT id, nome, ordem, ordem_corte FROM pcp_setores WHERE ativo = TRUE ORDER BY ordem, id').then((x) => x.rows),
+  ]);
+  const semEscolha = { ...cfg, etiquetas: { sequencia: 'plano', setores: {} } };
+  res.json({
+    cfg, padrao: PRODUCAO_CFG_PADRAO, folgas_nucleo: folgasNucleo,
+    sequencias: OPCOES_DE_SEQUENCIA,
+    etiquetas_setores: setores.map((s) => ({
+      id: Number(s.id), nome: s.nome,
+      automatico: sequenciaDoSetor(s, { cfg: semEscolha, setores }).tipo,
+      escolhido: cfg.etiquetas.setores[String(s.id)] || null,
+      ...sequenciaDoSetor(s, { cfg, setores }),
+    })),
+  });
 }));
 r.put('/producao/cfg', requireAdmin, requireCsrf, ah(async (req, res) => {
   const d = req.body || {};
@@ -722,7 +743,22 @@ r.put('/producao/cfg', requireAdmin, requireCsrf, ah(async (req, res) => {
       tolerancia_pct: { ...atual.consumo.tolerancia_pct, ...((d.consumo && d.consumo.tolerancia_pct) || {}) },
       sobra_minima: { ...atual.consumo.sobra_minima, ...((d.consumo && d.consumo.sobra_minima) || {}) },
     },
+    // etiquetas: a ordem geral e o documento de cada setor — a lista de setores que vem SUBSTITUI a gravada
+    // (setor sem documento = automático); sem a chave, nada muda
+    etiquetas: { ...atual.etiquetas, ...((d.etiquetas && typeof d.etiquetas === 'object' && !Array.isArray(d.etiquetas)) ? d.etiquetas : {}) },
   };
+  if (d.etiquetas !== undefined) {
+    const e = d.etiquetas;
+    if (!e || typeof e !== 'object' || Array.isArray(e)) throw new HttpError(422, 'etiquetas: envie { sequencia, setores }');
+    if (e.sequencia !== undefined && !ORDENS_DAS_ETIQUETAS.includes(e.sequencia)) throw new HttpError(422, 'A ordem das etiquetas deve ser "plano" (a sequência do plano de produção) ou "pedido" (a ordem dos itens do pedido)');
+    if (e.setores !== undefined) {
+      if (!e.setores || typeof e.setores !== 'object' || Array.isArray(e.setores)) throw new HttpError(422, 'etiquetas.setores: envie { idDoSetor: documento }');
+      for (const [id, doc] of Object.entries(e.setores)) {
+        if (doc === null || doc === '') continue; // vazio = automático
+        if (!DOCUMENTOS_DO_SETOR.includes(doc)) throw new HttpError(422, `Etiquetas do setor ${id}: escolha um de ${DOCUMENTOS_DO_SETOR.join(', ')} (vazio = automático)`);
+      }
+    }
+  }
   if (d.fonte_cortes !== undefined && !['estrutura', 'nucleo'].includes(d.fonte_cortes)) throw new HttpError(422, 'fonte_cortes deve ser "estrutura" ou "nucleo"');
   if (d.sequencia_de_corte !== undefined && !['partes', 'pedido'].includes(d.sequencia_de_corte)) throw new HttpError(422, 'sequencia_de_corte deve ser "partes" ou "pedido"');
   if (d.consumo && d.consumo.nivel !== undefined && !['pedido', 'detalhado'].includes(d.consumo.nivel)) throw new HttpError(422, 'O nível do planejado × consumido deve ser "pedido" (resumido) ou "detalhado" (rolo a rolo e parte a parte)');

@@ -50,6 +50,8 @@ function renderManual() {
   ${S('🏷 Etiquetas', `Etiquetas próprias, uma por peça, com o ${b('mesmo código em todos os setores')} (número de série da peça).
     ${ol(
       'Digite o(s) pedido(s) e Pré-visualizar: os grupos aparecem por setor, cada um com seu modelo.',
+      `${b('Sequência das etiquetas')}: as etiquetas de cada setor saem ${b('na mesma ordem das linhas do documento que o setor segue')} no Lote de produção — corte do tecido (rolo → faixa → peça), corte dos perfis (barra a barra) ou montagem (parte → cômodo → peça). A bancada pega a próxima etiqueta da pilha a cada peça. Sob cada etiqueta da prévia aparece a posição (“1ª · 2,20 m · rolo 1 · faixa 1”) e, embaixo, “Saem nesta ordem”. Dá para trocar a sequência de um setor só nesta impressão; o padrão de cada setor fica em Planejado × consumido → Parâmetros → Etiquetas.`,
+      'A ordem vem do plano de produção EMITIDO (o mesmo do papel). Pedido ainda não emitido: imprimir as etiquetas emite o plano (versão 1). Pedido que já teve o Plano de corte por peça (o antigo) impresso continua na ordem dos itens — a tela avisa. Se o plano for reemitido em outra ordem depois, a Visão geral do lote avisa: reimprima as etiquetas.',
       `${b('Imprimir tudo')} abre uma janela por formato (ex.: 100×24 mm na Argox — escolha a impressora térmica no diálogo, sem margens). Peças antigas sem código ganham um na primeira impressão.`,
       'Reimpressão avulsa: botão ↻ em cima da etiqueta na prévia. Todo print fica no histórico.'
     )}

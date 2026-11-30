@@ -7,6 +7,21 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 30/11/2026 — etiquetas na sequência do plano (PENDENTE DE DEPLOY — mesmo script do lote)
+- Pedido do cliente: "é importante na impressão da etiqueta seguir a sequência do plano". As etiquetas saíam na ordem dos
+  itens do pedido; no lote o corte segue o aproveitamento (rolo → faixa → peça) e a bancada teria de procurar cada uma.
+- **Cada setor imprime na ordem das linhas do documento que segue**: corte do tecido (rodada → largura → rolo → faixa →
+  peça), corte dos perfis (barra a barra) ou montagem (parte → cômodo → peça). Automático pelo setor (setor de corte →
+  corte do tecido; os demais → montagem), parametrizável por setor (Parâmetros → Etiquetas) e trocável só numa impressão.
+- O plano é o emitido (o do papel); imprimir as etiquetas do pedido emite a versão 1 quando ele ainda não foi emitido.
+  Pedido que já teve o Plano de corte por peça (antigo) impresso continua na ordem dos itens — a etiqueta acompanha o
+  papel que está na bancada.
+- A aba Etiquetas mostra a sequência de cada setor, a posição de cada peça no plano ("2,20 m · rolo 1 · faixa 1") e a
+  ordem de saída; a Visão geral do lote lista as etiquetas entre os documentos e avisa quando o plano mudou de ordem
+  depois da impressão. Campos opcionais de etiqueta: sequência (nº/total) e rolo · faixa.
+- Muda preço? Não. Migration: no boot (`pcp_etiqueta_log.detalhe`). Deploy: `aplicar-lote-de-producao.sh` (o mesmo; o
+  Núcleo v14.104 antes). Testes sem banco: 125.
+
 ## 29/11/2026 (2ª parte) — margens de produção, corte do tecido legível e previsto × usado por pedido (PENDENTE DE DEPLOY — mesmo script do lote)
 - Retorno do cliente ao ver as folhas do 2026/1348: a sobra de 0,2 cm na barra é impossível (as pontas têm defeito);
   o previsto × usado tem de ser resumido, geral por pedido; um lugar centralizado para as margens de produção; no

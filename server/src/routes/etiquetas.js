@@ -5,10 +5,18 @@
  *   POST /modelos                      cria modelo                  (admin, CSRF)
  *   PUT  /modelos?id=N                 atualiza modelo              (admin, CSRF)
  *   DELETE /modelos?id=N               desativa modelo              (admin, CSRF)
- *   GET  /dados?pedidos=a,b[&setores=1,2]   prévia (sem registrar)
- *   POST /imprimir { pedidos:[], setor_ids?, peca_ids? }   gera códigos
+ *   GET  /dados?pedidos=a,b[&setores=1,2][&seq=1:tecido,2:montagem]   prévia (sem registrar)
+ *   POST /imprimir { pedidos:[], setor_ids?, peca_ids?, sequencias?: { [setorId]: tipo } }   gera códigos
  *        faltantes + registra log + devolve os dados de impressão (CSRF)
- *   GET  /log?pedido=x                 histórico recente
+ *   GET  /log?pedido=x                 histórico recente (com a sequência em que cada impressão saiu)
+ *
+ * 29/11/2026 — as etiquetas de cada setor saem NA SEQUÊNCIA DO PLANO de produção (o documento que o setor
+ * segue: corte do tecido, corte dos perfis ou montagem). `seq` / `sequencias` = a escolha feita na hora, por
+ * setor; sem ela vale o parâmetro da produção (`producao_cfg.etiquetas`) e, sem ele, o automático. A impressão
+ * do pedido emite o plano (versão 1) quando ele ainda não foi emitido — como a 1ª impressão de qualquer
+ * documento do lote. Pedido não emitido que já teve o Plano de corte por peça (antigo) impresso segue na ordem
+ * dos itens — a etiqueta acompanha o papel que está na bancada. Regra: `sequencia-plano.js`; banco e plano:
+ * `etiquetas-sequencia.js`.
  */
 import { Router } from 'express';
 import { requireAuth, requireAdmin, requireCsrf, requirePerm, audit } from '../auth.js';
@@ -17,6 +25,7 @@ import { ah, HttpError } from '../util.js';
 import {
   CAMPOS_ETIQUETA, dadosEtiquetas, gerarCodigosFaltantes, modelosAtivos, registrarImpressao,
 } from '../etiquetas.js';
+import { ordenarEtiquetasPeloPlano, lerEscolhas, resumoDaSequencia } from '../etiquetas-sequencia.js';
 
 const r = Router();
 r.use(requireAuth);
@@ -139,7 +148,9 @@ r.get('/dados', requirePerm('etiquetas', 'ver'), ah(async (req, res) => {
   const pedidos = parseLista(req.query.pedidos || req.query.pedido);
   if (!pedidos.length) throw new HttpError(422, 'Informe ?pedidos=');
   const setorIds = req.query.setores ? parseLista(req.query.setores).map(Number) : null;
-  res.json(await dadosEtiquetas(pedidos, { setorIds }));
+  // a prévia mostra a sequência do plano (o emitido; sem emissão, o calculado agora) — não emite nem registra nada
+  const { detalhe: _d, ...dados } = await ordenarEtiquetasPeloPlano(await dadosEtiquetas(pedidos, { setorIds }), { escolhas: lerEscolhas(req.query.seq) });
+  res.json(dados);
 }));
 
 r.post('/imprimir', requirePerm('etiquetas', 'editar'), requireCsrf, ah(async (req, res) => {
@@ -163,14 +174,21 @@ r.post('/imprimir', requirePerm('etiquetas', 'editar'), requireCsrf, ah(async (r
     gerados += rowCount;
   }
 
-  const dados = await dadosEtiquetas(pedidos, { setorIds, pecaIds });
+  // peça AVULSA (reimpressão): segue o plano emitido se houver, mas não calcula nem emite plano nenhum.
+  // Pedido inteiro: na sequência do plano — e, se ele ainda não foi emitido, é emitido agora (versão 1)
+  const avulsa = !!(pecaIds && pecaIds.length);
+  const { detalhe, ...dados } = await ordenarEtiquetasPeloPlano(await dadosEtiquetas(pedidos, { setorIds, pecaIds }), {
+    escolhas: lerEscolhas(req.body?.sequencias), emitir: !avulsa, soEmitido: avulsa,
+    userId: req.session.user.id, userNome: req.session.user.full_name,
+  });
   const pecasUnicas = new Map();
   for (const g of dados.grupos) for (const e of g.etiquetas) pecasUnicas.set(e.peca_id, e);
   const { reimpressao } = await registrarImpressao(
     dados.pedidos.length ? dados.pedidos : [...new Set([...pecasUnicas.values()].map((e) => e.pedido))],
     [...pecasUnicas.values()],
-    { setorIds, userId: req.session.user.id, userNome: req.session.user.full_name }
+    { setorIds, userId: req.session.user.id, userNome: req.session.user.full_name, detalhe: detalhe ? { ...detalhe, completo: !avulsa } : null }
   );
+  for (const pl of dados.planos || []) if (pl.emitiu) await audit(req.session.user.id, 'pcp', `producao.emitir.v${pl.versao}`, { entityType: 'pcp_pedido', entityId: pl.pedido });
   await audit(req.session.user.id, 'pcp', 'etiqueta.imprimir', { entityType: 'pcp_etiqueta' });
   res.json({ ...dados, reimpressao, codigos_gerados: gerados });
 }));
@@ -178,7 +196,7 @@ r.post('/imprimir', requirePerm('etiquetas', 'editar'), requireCsrf, ah(async (r
 r.get('/log', requirePerm('etiquetas', 'ver'), ah(async (req, res) => {
   const pedido = String(req.query.pedido || '').trim();
   const { rows } = await q(
-    `SELECT id, pedido, pedidos, setor_id, modelo_id, tipo, por_nome,
+    `SELECT id, pedido, pedidos, setor_id, modelo_id, tipo, por_nome, detalhe,
             jsonb_array_length(pecas) AS qtd_pecas,
             to_char(created_at, 'YYYY-MM-DD HH24:MI') AS quando
      FROM pcp_etiqueta_log l
@@ -186,7 +204,10 @@ r.get('/log', requirePerm('etiquetas', 'ver'), ah(async (req, res) => {
      ORDER BY created_at DESC LIMIT 100`,
     pedido ? [pedido] : []
   );
-  res.json({ data: rows });
+  // em que SEQUÊNCIA saiu, em palavras: "Corte: corte do tecido · Montagem: montagem e embalagem (plano v2)"
+  const { rows: setores } = await q('SELECT id, nome FROM pcp_setores');
+  const nome = new Map(setores.map((s) => [Number(s.id), s.nome]));
+  res.json({ data: rows.map(({ detalhe, ...l }) => ({ ...l, sequencia: resumoDaSequencia(detalhe, nome) })) });
 }));
 
 export default r;

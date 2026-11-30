@@ -114,6 +114,23 @@ async function pcdParametros() {
       </table></div>`
     : `<div class="card" id="pc-margens"><h3 style="font-size:13px;margin-bottom:4px">Margens de produção</h3><div style="font-size:11px;color:var(--amber)">Não consegui ler as margens de produção no Motor de cálculo (Núcleo de Produtos fora do ar, ou anterior à v14.104). Elas se cadastram lá, em <b>Regras gerais → Margens de produção</b>.</div></div>`;
   const campo = (id, rot, valor, dica, extra) => `<div class="form-group"><label>${rot}</label><input type="text" id="${id}" value="${esc(String(valor).replace('.', ','))}" ${extra || ''} style="max-width:140px"><div style="font-size:10px;color:var(--text3);margin-top:2px">${dica}</div></div>`;
+  // ETIQUETAS: em que ordem saem — a do documento do lote que cada setor segue (29/11/2026)
+  const et = c.etiquetas || { sequencia: 'plano', setores: {} };
+  const seqs = r.sequencias || [];
+  const nomeSeq = (tipo) => { const o = seqs.find((x) => x.tipo === tipo); return o ? `${o.nome} — ${o.como}` : tipo; };
+  const cartaoEtiquetas = `<div class="card" id="pc-etiquetas"><h3 style="font-size:13px;margin-bottom:4px">Etiquetas — a sequência de impressão</h3>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:8px">As etiquetas de cada setor saem <b>na mesma ordem das linhas do documento que o setor segue</b> no lote de produção — a bancada pega a próxima etiqueta da pilha a cada peça, sem procurar. Na aba <b>Etiquetas</b> dá para trocar a sequência só de uma impressão.</div>
+      <div class="form-group" style="max-width:640px"><label>Ordem das etiquetas</label>
+        <select id="pc-etq-ordem"><option value="plano" ${et.sequencia !== 'pedido' ? 'selected' : ''}>Na sequência do plano de produção — o documento de cada setor</option><option value="pedido" ${et.sequencia === 'pedido' ? 'selected' : ''}>Na ordem dos itens do pedido (como era antes)</option></select></div>
+      <table style="border-collapse:collapse;font-size:12px;width:100%;max-width:760px">
+        <thead><tr><th style="text-align:left;padding:4px 10px 4px 0">Setor</th><th style="text-align:left;padding:4px 0">O documento que as etiquetas do setor seguem</th></tr></thead>
+        <tbody>${(r.etiquetas_setores || []).map((x) => `<tr><td style="padding:4px 10px 4px 0;font-weight:700">${esc(x.nome)}</td>
+          <td style="padding:4px 0"><select class="pc-etq-setor" data-setor="${x.id}" style="font-size:12px;max-width:440px">
+            <option value="" ${!x.escolhido ? 'selected' : ''}>Automático: ${esc(nomeSeq(x.automatico))}</option>
+            ${seqs.map((o) => `<option value="${esc(o.tipo)}" ${x.escolhido === o.tipo ? 'selected' : ''}>${esc(o.nome)} — ${esc(o.como)}</option>`).join('')}
+          </select></td></tr>`).join('') || '<tr><td colspan="2" style="color:var(--text3)">Cadastre os setores primeiro.</td></tr>'}</tbody>
+      </table>
+      <div style="font-size:10px;color:var(--text3);margin-top:6px"><b>Automático</b>: setor de corte → corte do tecido (é onde a etiqueta é colada); setor com “perfil”, “alumínio” ou “serra” no nome → corte dos perfis; os demais → montagem (parte → cômodo → peça). No corte dos perfis a peça entra na primeira barra em que aparece. Pedido sem plano de produção: a ordem dos itens, com aviso.</div></div>`;
   const marcados = new Set((c.setores_de_corte || []).map(Number));
   const automatico = SETORES.filter((s) => s.ordem_corte).length ? SETORES.filter((s) => s.ordem_corte).map((s) => s.nome) : SETORES.filter((s) => /(^|[^a-z])cort/.test(String(s.nome).toLowerCase())).map((s) => s.nome);
   el.innerHTML = `
@@ -136,6 +153,7 @@ async function pcdParametros() {
     <div class="card"><h3 style="font-size:13px;margin-bottom:4px">Setores que contam como CORTE</h3>
       <div style="font-size:11px;color:var(--text3);margin-bottom:8px">A montagem de uma parte só fica <b>liberada</b> quando todas as peças dela têm a etapa concluída em <b>todos</b> estes setores (corte do tecido e dos perfis). Sem nenhum marcado vale o automático: ${automatico.length ? `<b>${esc(automatico.join(', '))}</b>` : '<b style="color:var(--amber)">nenhum setor identificado — marque abaixo</b>'}.</div>
       <div style="display:flex;flex-wrap:wrap;gap:8px">${SETORES.map((s) => `<label style="display:flex;align-items:center;gap:5px;font-size:12px;border:1px solid var(--border);border-radius:6px;padding:5px 9px;cursor:pointer"><input type="checkbox" class="pc-setor" value="${s.id}" ${marcados.has(Number(s.id)) ? 'checked' : ''} style="accent-color:var(--red)"> ${esc(s.nome)}</label>`).join('') || '<span style="font-size:11px;color:var(--text3)">Cadastre os setores primeiro.</span>'}</div></div>
+    ${cartaoEtiquetas}
     <div class="card"><h3 style="font-size:13px;margin-bottom:4px">Produção × instalação</h3>
       <div class="form-group"><label>Palavras que marcam um componente como de INSTALAÇÃO quando o cadastro não diz</label>
         <input type="text" id="pc-palavras" value="${esc((c.instalacao_palavras || []).join(', '))}" placeholder="garra, parafuso, bucha">
@@ -166,6 +184,11 @@ async function pcdSalvarParametros() {
       barras_sem_cor_palavras: document.getElementById('pc-sem-cor').value.split(',').map((x) => x.trim()).filter(Boolean),
       setores_de_corte: [...document.querySelectorAll('.pc-setor:checked')].map((x) => Number(x.value)),
       instalacao_palavras: document.getElementById('pc-palavras').value.split(',').map((x) => x.trim()).filter(Boolean),
+      // etiquetas: a ordem geral e o documento de cada setor (vazio = automático)
+      etiquetas: {
+        sequencia: document.getElementById('pc-etq-ordem').value,
+        setores: Object.fromEntries([...document.querySelectorAll('.pc-etq-setor')].map((x) => [x.dataset.setor, x.value || null])),
+      },
       consumo: {
         tolerancia_pct: { tecido: n('pc-tol-tecido'), perfil: n('pc-tol-perfil'), componente: n('pc-tol-comp') },
         sobra_minima: { tecido_m: n('pc-sobra-tecido'), perfil_cm: n('pc-sobra-perfil') },

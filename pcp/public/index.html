@@ -11,15 +11,15 @@
 <link rel="stylesheet" href="assets/css/style.css">
 <script src="assets/vendor/qrcode.js" defer></script>
 <script src="assets/js/ordem-corte-plano.js" defer></script>
-<script src="assets/js/app.js" defer></script>
+<script src="assets/js/app.js?v=20261129c" defer></script>
 <script src="assets/js/comercial.js" defer></script>
-<script src="assets/js/etiquetas.js" defer></script>
+<script src="assets/js/etiquetas.js?v=20261129c" defer></script>
 <script src="assets/js/regras-estrutura.js" defer></script>
 <script src="assets/js/expedicao.js" defer></script>
-<script src="assets/js/manual.js?v=20261129b" defer></script>
+<script src="assets/js/manual.js?v=20261129c" defer></script>
 <script src="assets/js/carga.js" defer></script>
 <script src="assets/js/necessidade.js" defer></script>
-<script src="assets/js/producao-cadastros.js?v=20261129b" defer></script>
+<script src="assets/js/producao-cadastros.js?v=20261129c" defer></script>
 </head>
 <div id="app">
 
@@ -517,7 +517,7 @@
           </div>
           <button class="btn btn-black" onclick="etqPreview()">🔍 Pré-visualizar</button>
         </div>
-        <div style="font-size:10px;color:var(--text3);margin-top:8px">Uma etiqueta por peça, agrupadas por setor — cada setor usa o SEU modelo (parametrizável abaixo, pelo admin). O código da peça (PP…) é o mesmo em todas as etiquetas dela, como um número de série; peças antigas sem código ganham um na primeira impressão.</div>
+        <div style="font-size:10px;color:var(--text3);margin-top:8px">Uma etiqueta por peça, agrupadas por setor — cada setor usa o SEU modelo (parametrizável abaixo, pelo admin) e sai <b>na sequência do plano de produção</b>: a ordem das linhas do documento que o setor segue (corte do tecido: rolo → faixa → peça · montagem: parte → cômodo → peça). O código da peça (PP…) é o mesmo em todas as etiquetas dela, como um número de série; peças antigas sem código ganham um na primeira impressão.</div>
       </div>
       <div id="etq-avisos"></div>
       <div id="etq-conteudo">

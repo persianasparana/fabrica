@@ -71,6 +71,21 @@
 #     diferença ("a mais / a menos") que a produção informar e o resto "saiu conforme o plano". 2 folhas no 1348
 #     (eram 14). O nível detalhado (rolo a rolo, parte a parte) continua disponível.
 #
+# 3ª PARTE (30/11/2026): "É importante na impressão da etiqueta seguir a sequência do plano."
+#   Apurado: as etiquetas saíam na ordem dos ITENS do pedido (a ordem do plano de corte antigo, peça a peça); no lote
+#   o corte segue o aproveitamento (rolo → faixa → peça) e a bancada teria de procurar cada etiqueta.
+#   · ETIQUETAS NA SEQUÊNCIA DO PLANO: as etiquetas de cada setor saem na ordem das linhas do documento que o setor
+#     segue — corte do tecido (rodada → largura → rolo → faixa → peça), corte dos perfis (barra a barra) ou montagem
+#     (parte → cômodo → peça). Automático: setor de corte → corte do tecido; nome com "perfil"/"alumínio"/"serra" →
+#     perfis; os demais → montagem. Parametrizável por setor (Parâmetros → Etiquetas) e trocável só numa impressão;
+#   · o plano é o EMITIDO (o do papel); a impressão das etiquetas do pedido emite a versão 1 quando ele ainda não foi
+#     emitido, como a 1ª impressão de qualquer documento do lote;
+#   · a etiqueta segue O PAPEL QUE ESTÁ NA BANCADA: pedido não emitido que já teve o Plano de corte por peça (antigo)
+#     impresso continua na ordem dos itens — nada muda nos pedidos que estão em produção hoje;
+#   · a Visão geral do lote lista as etiquetas entre os documentos e AVISA quando o plano mudou de ordem depois da
+#     impressão (reemissão) — é só reimprimir. Campos opcionais de etiqueta: sequência (nº/total) e rolo · faixa.
+#   Migration no boot: pcp_etiqueta_log.detalhe (em que sequência cada impressão saiu). Não depende do Núcleo.
+#
 # ⚠ ORDEM (provedor antes do consumidor — docs/PROTOCOLO-FEDERACAO.md, regra 2):
 #   1º NÚCLEO v14.104  cd /var/www/produtos && git pull --ff-only origin main && bash deploy/aplicar-v14-104-margens-producao.sh
 #      (cumulativo: leva junto a v14.103 — a peça sem trilho plus no plano de corte)
@@ -164,8 +179,8 @@ grep -q "p.trilho_plus = spec.nucleoTrilhoPlus" server/src/ordem-corte-nucleo.js
   || { echo "ERRO: ordem-corte-nucleo.js nao manda ao Nucleo o trilho plus da venda"; exit 1; }
 grep -q "sonda-sem-trilho-plus" server/bin/conferir-lista-materiais.js \
   || { echo "ERRO: conferir-lista-materiais.js sem a sonda do Nucleo v14.103"; exit 1; }
-grep -q "export const VERSAO = '2026.11.29b';" server/src/server.js \
-  || { echo "ERRO: server.js sem a versao 2026.11.29b no /healthz — rode git pull antes"; exit 1; }
+grep -q "export const VERSAO = '2026.11.29c';" server/src/server.js \
+  || { echo "ERRO: server.js sem a versao 2026.11.29c no /healthz — rode git pull antes"; exit 1; }
 # ── 2a parte: margens de producao, corte do tecido redesenhado, previsto x usado por pedido
 grep -q "export function folgasDoLote(dados, conf)" server/src/producao.js \
   || { echo "ERRO: producao.js nao le as margens de producao do Nucleo"; exit 1; }
@@ -189,8 +204,40 @@ grep -q 'data-campo="delta"' pcp/public/assets/js/producao.js \
   || { echo "ERRO: o previsto x usado nao tem o campo da diferenca (a mais / a menos)"; exit 1; }
 grep -q 'id="pc-margens"' pcp/public/assets/js/producao-cadastros.js && grep -q 'id="pc-nivel"' pcp/public/assets/js/producao-cadastros.js \
   || { echo "ERRO: a tela de Parametros do PCP nao mostra as margens de producao / o nivel do quadro"; exit 1; }
-grep -q "producao.js?v=20261129b" pcp/public/producao.html && grep -q "producao-cadastros.js?v=20261129b" pcp/public/index.html \
-  || { echo "ERRO: as paginas nao versionam os scripts em 20261129b (o navegador ficaria com o script antigo)"; exit 1; }
+grep -q "producao.js?v=20261129c" pcp/public/producao.html && grep -q "producao-cadastros.js?v=20261129c" pcp/public/index.html \
+  || { echo "ERRO: as paginas nao versionam os scripts em 20261129c (o navegador ficaria com o script antigo)"; exit 1; }
+# ── 3a parte: etiquetas na sequencia do plano
+[ -f server/src/sequencia-plano.js ] || { echo "ERRO: server/src/sequencia-plano.js ausente — rode git pull antes"; exit 1; }
+[ -f server/src/etiquetas-sequencia.js ] || { echo "ERRO: server/src/etiquetas-sequencia.js ausente — rode git pull antes"; exit 1; }
+[ -f server/test/sequencia-plano.test.mjs ] || { echo "ERRO: server/test/sequencia-plano.test.mjs ausente — rode git pull antes"; exit 1; }
+grep -q "export function sequenciasDoPlano(doc)" server/src/sequencia-plano.js \
+  || { echo "ERRO: sequencia-plano.js sem a ordem das pecas em cada documento do lote"; exit 1; }
+grep -q "export function sequenciaDoSetor(setor," server/src/sequencia-plano.js \
+  || { echo "ERRO: sequencia-plano.js sem a regra do documento que cada setor segue"; exit 1; }
+grep -q "export async function ordenarEtiquetasPeloPlano(dados," server/src/etiquetas-sequencia.js \
+  || { echo "ERRO: etiquetas-sequencia.js nao ordena as etiquetas pelo plano"; exit 1; }
+grep -q "papel_antigo: { quando: antigo.ultima || null }" server/src/etiquetas-sequencia.js \
+  || { echo "ERRO: etiquetas-sequencia.js nao protege o pedido que segue o plano de corte antigo (ordem dos itens)"; exit 1; }
+grep -q "ordenarEtiquetasPeloPlano(await dadosEtiquetas(pedidos, { setorIds, pecaIds })" server/src/routes/etiquetas.js \
+  || { echo "ERRO: a impressao das etiquetas nao passa pela sequencia do plano"; exit 1; }
+grep -q "ADD COLUMN IF NOT EXISTS detalhe JSONB" server/src/db.js \
+  || { echo "ERRO: db.js sem a coluna pcp_etiqueta_log.detalhe"; exit 1; }
+grep -q "etiquetas: { sequencia: 'plano', setores: {} }," server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem o parametro da sequencia das etiquetas"; exit 1; }
+grep -q "etiquetas: await etiquetasImpressas(pedido, doc)" server/src/routes/pcp.js \
+  || { echo "ERRO: a rota do lote nao diz em que sequencia as etiquetas foram impressas"; exit 1; }
+grep -q "function etqMudarSequencia(setorId, tipo)" pcp/public/assets/js/etiquetas.js \
+  || { echo "ERRO: a aba Etiquetas nao mostra a sequencia de cada setor"; exit 1; }
+grep -q 'id="pc-etiquetas"' pcp/public/assets/js/producao-cadastros.js \
+  || { echo "ERRO: a tela de Parametros nao tem o cartao das etiquetas"; exit 1; }
+grep -q 'id="linha-etiquetas"' pcp/public/assets/js/producao.js \
+  || { echo "ERRO: a Visao geral do lote nao lista as etiquetas"; exit 1; }
+grep -q "typeof etqAbrirPedido === 'function'" pcp/public/assets/js/app.js \
+  || { echo "ERRO: app.js sem o atalho index.html?etiquetas="; exit 1; }
+grep -q "etiquetas.js?v=20261129c" pcp/public/index.html && grep -q "app.js?v=20261129c" pcp/public/index.html \
+  || { echo "ERRO: index.html nao versiona etiquetas.js / app.js em 20261129c"; exit 1; }
+grep -q "test/sequencia-plano.test.mjs" server/package.json \
+  || { echo "ERRO: npm test nao roda o teste da sequencia do plano"; exit 1; }
 grep -q "sonda-margens" server/bin/conferir-lista-materiais.js \
   || { echo "ERRO: conferir-lista-materiais.js sem a sonda das margens (Nucleo v14.104)"; exit 1; }
 grep -q "function docSeparacao" pcp/public/assets/js/producao.js \
@@ -310,8 +357,8 @@ echo "== health OK =="
 #    responde 401 sem sessao, exista ou nao, entao rota nova nao serve de sonda)
 NO_AR="$(curl -s http://127.0.0.1:3020/healthz || true)"
 case "$NO_AR" in
-  *'"versao":"2026.11.29b"'*) echo "== processo no ar e o desta entrega (healthz: versao 2026.11.29b) ==" ;;
-  *) echo "ERRO: o /healthz nao diz a versao 2026.11.29b (respondeu: ${NO_AR:-nada}) — o processo no ar e o ANTIGO."
+  *'"versao":"2026.11.29c"'*) echo "== processo no ar e o desta entrega (healthz: versao 2026.11.29c) ==" ;;
+  *) echo "ERRO: o /healthz nao diz a versao 2026.11.29c (respondeu: ${NO_AR:-nada}) — o processo no ar e o ANTIGO."
      echo "      Tente: pm2 delete fabrica-server && cd /var/www/fabrica/server && pm2 start src/server.js --name fabrica-server && pm2 save"
      exit 1 ;;
 esac
@@ -321,11 +368,15 @@ CRIADOS="$(sudo -u postgres psql fabrica_db -At -P pager=off -c "SELECT (SELECT 
 [ "$CRIADOS" = "8" ] || { echo "ERRO: o boot nao criou tudo (achei ${CRIADOS:-?} de 8: 3 colunas, 3 tabelas, 2 chaves de configuracao) — veja: pm2 logs fabrica-server --lines 40"; exit 1; }
 echo "== banco: colunas, tabelas e parametros desta entrega criados no boot =="
 
-for ARQ in pcp/producao.html pcp/assets/js/producao.js pcp/assets/js/producao-cadastros.js; do
+COL_ETQ="$(sudo -u postgres psql fabrica_db -At -P pager=off -c "SELECT count(*) FROM information_schema.columns WHERE table_name = 'pcp_etiqueta_log' AND column_name = 'detalhe'" 2>/dev/null || true)"
+[ "$COL_ETQ" = "1" ] || { echo "ERRO: o boot nao criou pcp_etiqueta_log.detalhe (achei ${COL_ETQ:-?}) — veja: pm2 logs fabrica-server --lines 40"; exit 1; }
+echo "== banco: pcp_etiqueta_log.detalhe criada no boot (a sequencia em que cada impressao de etiquetas saiu) =="
+
+for ARQ in pcp/producao.html pcp/assets/js/producao.js pcp/assets/js/producao-cadastros.js pcp/assets/js/etiquetas.js; do
   HTTP="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3020/$ARQ" || true)"
   [ "$HTTP" = "200" ] || { echo "ERRO: /$ARQ respondeu HTTP ${HTTP:-?} (esperado 200)"; exit 1; }
 done
-echo "== paginas no ar (producao.html + producao.js + producao-cadastros.js) =="
+echo "== paginas no ar (producao.html + producao.js + producao-cadastros.js + etiquetas.js) =="
 
 # ── a correcao UNICA da altura do tecido sheer nas Estruturas (decisao do cliente de 27/11: 2 x altura + folga)
 SHEER_DEPOIS="$(sudo -u postgres psql fabrica_db -At -P pager=off -c "$SQL_SHEER" 2>/dev/null || true)"
@@ -391,6 +442,13 @@ echo "    elas; pedido com plano JA EMITIDO: 'Conferir com o plano de agora' > '
 echo " 6c. CORTE DO TECIDO: o desenho tem o ROLO a esquerda e a direcao de puxar; cada peca diz L (largura de corte,"
 echo "    atravessada no rolo) x A (altura de corte, no comprimento do rolo); a coluna 'Puxar do rolo' traz o total e a"
 echo "    conta (corte + margem). O quadro COMO LER, no comeco do documento, explica — mostre a bancada."
+echo " 6d. ETIQUETAS NA SEQUENCIA DO PLANO: na aba Etiquetas, as etiquetas de cada setor saem na ordem das linhas do"
+echo "    documento que o setor segue (corte do tecido: rolo > faixa > peca · montagem: parte > comodo > peca) — a"
+echo "    bancada pega a proxima etiqueta da pilha. A conferencia acima diz o documento de cada setor: se o setor que"
+echo "    corta o tecido NAO ficou com 'corte do tecido', acerte em PCP > Planejado x consumido > Parametros > Etiquetas."
+echo "    Imprimir as etiquetas do pedido EMITE o plano (versao 1), como a 1a impressao de um documento do lote. Pedido"
+echo "    que ja teve o Plano de corte por peca (o antigo) impresso continua na ordem dos itens — a tela avisa e deixa"
+echo "    escolher. Se o plano for reemitido em outra ordem, a Visao geral do lote avisa: reimprima as etiquetas."
 echo " 7. CADASTRO (uma vez, vale para todos os pedidos) — PCP > Planejado x consumido > Parametros:"
 echo "    a) SETORES DE CORTE: marque quais setores cortam tecido e perfil (a conferencia acima diz os que o sistema"
 echo "       reconheceu pelo nome) — e por eles que a montagem sabe que o corte da parte terminou;"
@@ -402,4 +460,4 @@ echo "       unifique o nome na mesma tela; d) tolerancias, sobra minima que vol
 echo " 8. Pecas SEM Estrutura do PCP (a Visao geral lista) saem pelo plano de corte do Nucleo, com aviso. Para elas"
 echo "    entrarem pela Estrutura: cadastre a Estrutura e ligue a variante do Nucleo no editor."
 
-registrar_deploy "lote de producao" "LOTE DE PRODUCAO (29/11; par do Nucleo v14.104 — com as MARGENS DE PRODUCAO lidas do Nucleo [ponta da barra, serra, ponta do rolo, esquadro, faixas do sheer], o corte do tecido redesenhado [sentido do rolo, L x A, o que se puxa] e o PREVISTO x USADO RESUMIDO POR PEDIDO — pedido do cliente com o 2026/1348: cruzar os cortes com as formulas de desconto do PCP, separar producao x instalacao, planejado x consumido, tudo parametrizavel; lote = separacao > corte do tecido > corte dos perfis > montagem por parte > entrega, sincronizado): producao.html com oito documentos (Visao geral com o sincronismo por parte, S Separacao de materiais, 1 Corte do tecido, 2 Corte dos perfis, 3 Montagem, 4 Entrega e instalacao, Planejado x consumido, Lista de compra); cortes pela ESTRUTURA DO PRODUTO do PCP conferidos medida a medida com o Nucleo (estrutura-peca.js; no 1348, 2.100 medidas iguais), regra do desconto escrita no documento; RODADAS do corte por parte na ordem de entrega e montagem liberada pelo corte (setores de corte); separacao producao x instalacao pelo destino do componente; PLANO EMITIDO por versao (1a impressao emite; reemissao com motivo) e PLANEJADO x CONSUMIDO com tolerancia e motivo de desvio + relatorio/CSV; cadastro: editor da Estrutura (destino, material da barra, variantes do Nucleo), revisao em massa, Parametros da producao, permissao 'consumo'. Boot: pcp_produtos.variantes_nucleo, pcp_pedido_info.ordem_partes/sequencia_corte, pcp_producao_emissoes, pcp_motivos_desvio, pcp_consumo_real, pcp_config.producao_cfg e, uma vez, a altura do tecido sheer nas Estruturas (2 x altura + folga). /healthz passa a dizer a versao. Revisao independente antes do deploy: 24 apontamentos corrigidos. npm test 108. Nao muda preco" "fabrica-server"
+registrar_deploy "lote de producao" "LOTE DE PRODUCAO (29/11; par do Nucleo v14.104 — com as MARGENS DE PRODUCAO lidas do Nucleo [ponta da barra, serra, ponta do rolo, esquadro, faixas do sheer], o corte do tecido redesenhado [sentido do rolo, L x A, o que se puxa] e o PREVISTO x USADO RESUMIDO POR PEDIDO — pedido do cliente com o 2026/1348: cruzar os cortes com as formulas de desconto do PCP, separar producao x instalacao, planejado x consumido, tudo parametrizavel; lote = separacao > corte do tecido > corte dos perfis > montagem por parte > entrega, sincronizado): producao.html com oito documentos (Visao geral com o sincronismo por parte, S Separacao de materiais, 1 Corte do tecido, 2 Corte dos perfis, 3 Montagem, 4 Entrega e instalacao, Planejado x consumido, Lista de compra); cortes pela ESTRUTURA DO PRODUTO do PCP conferidos medida a medida com o Nucleo (estrutura-peca.js; no 1348, 2.100 medidas iguais), regra do desconto escrita no documento; RODADAS do corte por parte na ordem de entrega e montagem liberada pelo corte (setores de corte); separacao producao x instalacao pelo destino do componente; PLANO EMITIDO por versao (1a impressao emite; reemissao com motivo) e PLANEJADO x CONSUMIDO com tolerancia e motivo de desvio + relatorio/CSV; cadastro: editor da Estrutura (destino, material da barra, variantes do Nucleo), revisao em massa, Parametros da producao, permissao 'consumo'. Boot: pcp_produtos.variantes_nucleo, pcp_pedido_info.ordem_partes/sequencia_corte, pcp_producao_emissoes, pcp_motivos_desvio, pcp_consumo_real, pcp_config.producao_cfg e, uma vez, a altura do tecido sheer nas Estruturas (2 x altura + folga). /healthz passa a dizer a versao. Revisao independente antes do deploy: 24 apontamentos corrigidos. 3a parte (30/11): ETIQUETAS NA SEQUENCIA DO PLANO — cada setor imprime na ordem das linhas do documento que segue (corte do tecido: rolo > faixa > peca; perfis: barra a barra; montagem: parte > comodo > peca), parametrizavel por setor e trocavel na hora; a impressao emite o plano; pedido com o plano de corte antigo impresso segue na ordem dos itens; a Visao geral avisa etiqueta fora da ordem; boot: pcp_etiqueta_log.detalhe. npm test 125. Nao muda preco" "fabrica-server"

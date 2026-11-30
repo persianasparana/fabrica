@@ -58,7 +58,8 @@
  *     Resumo do LOTE DE PRODUÇÃO (29/11/2026) de um pedido (padrão: o pedido aberto com mais
  *     peças) e do cadastro que ele usa: de onde vêm os cortes (Estrutura do PCP × Núcleo), a
  *     conferência dos cortes com o Núcleo, a sequência do corte e as rodadas, a separação
- *     produção × instalação, o plano emitido e os setores de corte. Só leitura.
+ *     produção × instalação, o plano emitido, os setores de corte e a SEQUÊNCIA DAS ETIQUETAS
+ *     de cada setor (o documento do lote que cada um segue). Só leitura.
  *
  *   node bin/conferir-lista-materiais.js [--pedido PED-AAAA/NNNN]
  *     Resumo da lista de um pedido (padrão: o pedido aberto mais recente com a
@@ -295,6 +296,13 @@ async function resumoDoLote(pedidoPedido) {
   console.log(`    · setores de CORTE: ${sc.nomes.length ? sc.nomes.join(', ') + (sc.pelo === 'parametro' ? ' (definidos nos Parâmetros)' : sc.pelo === 'cadastro' ? ' (marcados no cadastro de Setores)' : ' (reconhecidos pelo NOME — confirme nos Parâmetros)') : 'NENHUM — sem eles a Montagem não sabe quando o corte de uma parte terminou (Planejado × consumido → Parâmetros)'}`);
   console.log(`    · tolerância do consumo: tecido ${cfg.consumo.tolerancia_pct.tecido}% · perfis ${cfg.consumo.tolerancia_pct.perfil}% · componentes ${cfg.consumo.tolerancia_pct.componente}% — motivo ${cfg.consumo.exigir_motivo ? 'obrigatório' : 'opcional'} acima dela · ${mot.ativos} motivo(s) de desvio ativos`);
   console.log(`    · planos emitidos: ${emi.pedidos} pedido(s), ${emi.versoes} versão(ões) · apontamentos de consumo: ${con.linhas} linha(s) em ${con.pedidos} pedido(s)`);
+  // as ETIQUETAS: o documento do lote que as etiquetas de cada setor seguem (29/11/2026)
+  const { sequenciaDoSetor, sequenciasDoPlano, NOME_DA_SEQUENCIA, COMO_DA_SEQUENCIA } = await import('../src/sequencia-plano.js');
+  const doSetor = setores.map((x) => ({ nome: x.nome, ...sequenciaDoSetor(x, { cfg, setores }) }));
+  console.log(`    · ETIQUETAS — ${cfg.etiquetas.sequencia === 'pedido' ? 'na ORDEM DOS ITENS do pedido (parâmetro da fábrica)' : 'na SEQUÊNCIA DO PLANO, o documento de cada setor'}: ${doSetor.map((x) => `${x.nome} → ${NOME_DA_SEQUENCIA[x.tipo].toLowerCase()}${x.origem === 'automatico' ? '' : ' (definido nos Parâmetros)'}`).join(' · ') || 'nenhum setor ativo'}`);
+  if (cfg.etiquetas.sequencia !== 'pedido' && doSetor.length && !doSetor.some((x) => x.tipo === 'tecido')) {
+    console.log('      ATENÇÃO: nenhum setor ficou com a sequência do CORTE DO TECIDO — diga qual setor corta o tecido em PCP > Planejado × consumido > Parâmetros > Etiquetas.');
+  }
   let pedido = pedidoPedido;
   if (!pedido) {
     const { rows } = await q(`SELECT i.pedido FROM pcp_itens i JOIN pcp_pecas pp ON pp.item_id = i.id
@@ -315,6 +323,12 @@ async function resumoDoLote(pedidoPedido) {
   console.log(`    · separação: ${(sep.producao || []).length} componente(s) de PRODUÇÃO (descem com o lote) · ${(sep.instalacao || []).length} material(is) de INSTALAÇÃO (separados só na entrega)`);
   const { rows: [ult] } = await q('SELECT versao, origem, created_at FROM pcp_producao_emissoes WHERE pedido = $1 ORDER BY versao DESC LIMIT 1', [pedido]);
   console.log(`    · plano: ${ult ? `EMITIDO — versão ${ult.versao} (${ult.origem}), em ${new Date(ult.created_at).toLocaleString('pt-BR')}` : 'ainda não emitido (a 1ª impressão de um documento emite a versão 1)'}`);
+  // as primeiras etiquetas do corte, na ordem em que saem (a das linhas do documento Corte do tecido)
+  const seqs = sequenciasDoPlano(d);
+  if (seqs.tem.tecido) {
+    const etq = new Map(d.pecas.map((x) => [x.id, x.etiqueta || `item ${x.item_seq} #${x.numero}`]));
+    console.log(`    · etiquetas do corte, na ordem do documento (${COMO_DA_SEQUENCIA.tecido}): ${seqs.tecido.slice(0, 6).map((x) => etq.get(x.id)).join(' → ')}${seqs.total > 6 ? ` → … (${seqs.total})` : ''}`);
+  } else console.log('    · etiquetas: este pedido não tem plano de corte de tecido por rolo — saem na ordem dos itens.');
   for (const a of (d.avisos || []).slice(0, 6)) console.log(`    · ${a.texto}`);
 }
 

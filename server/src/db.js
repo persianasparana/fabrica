@@ -569,6 +569,8 @@ export async function migrate() {
     )
   `);
   await q(`CREATE INDEX IF NOT EXISTS idx_etiqueta_log_pedido ON pcp_etiqueta_log (pedido)`);
+  // 29/11/2026 — em que SEQUÊNCIA do plano de produção as etiquetas saíram (por setor) e a ordem do plano usado
+  await q(`ALTER TABLE pcp_etiqueta_log ADD COLUMN IF NOT EXISTS detalhe JSONB`);
 
   // ─── Regras de seleção automática da Estrutura do Produto (F3) ───────────
   // Cada regra aponta para UMA estrutura (pcp_produtos) e tem condições em E

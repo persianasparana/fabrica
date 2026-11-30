@@ -2882,6 +2882,9 @@ document.getElementById('btn-sair').addEventListener('click', sair);
     // Deep-link do QR das etiquetas próprias (leitura por celular)
     const codigoQR = new URLSearchParams(location.search).get('codigo');
     if (codigoQR) abrirPecaPorCodigo(codigoQR.trim());
+    // Atalho do Lote de produção: index.html?etiquetas=PED-… abre a aba Etiquetas com a prévia do pedido
+    const pedidoEtq = new URLSearchParams(location.search).get('etiquetas');
+    if (pedidoEtq && typeof etqAbrirPedido === 'function' && podeVer('etiquetas')) etqAbrirPedido(pedidoEtq.trim());
   } catch (e) {
     // 401 já redirecionou para o login; demais erros ficam visíveis
     console.error(e);

@@ -33,8 +33,9 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   produção × instalação, corte em rodadas por parte, montagem liberada pelo corte, plano EMITIDO e planejado ×
   consumido — tudo por cadastro e parâmetro. **2ª parte (mesmo dia):** margens de produção lidas do Núcleo (ponta da
   barra, serra, ponta do rolo, esquadro, faixas do sheer), corte do tecido redesenhado e previsto × usado RESUMIDO por
-  pedido. Provedor ANTES: **Núcleo v14.104** (`aplicar-v14-104-margens-producao.sh` — cumulativo, leva a v14.103).
-  Migration no boot; não muda preço.
+  pedido. **3ª parte (30/11):** ETIQUETAS NA SEQUÊNCIA DO PLANO — cada setor imprime na ordem das linhas do documento
+  que segue (seção "Estado (30/11/2026)" abaixo). Provedor ANTES: **Núcleo v14.104**
+  (`aplicar-v14-104-margens-producao.sh` — cumulativo, leva a v14.103). Migration no boot; não muda preço.
 - **Em produção** (`/var/www/fabrica`, branch `claude/unified-server-status-7633oz`): tudo até o
   **P3 do planejamento de produção**, publicado em **10/11/2026** pelo `deploy/aplicar-planejamento-p3.sh`
   (cobre P0–P2) — commit `44bde24` (linha em `deploy/REGISTRO-DEPLOYS.md`). As seções "Estado"
@@ -114,6 +115,9 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
   fórmulas de desconto, componentes com destino (produção × instalação), conferência medida a medida com o plano
   de corte do Núcleo, revisão em massa dos materiais e os **parâmetros da produção** (`PRODUCAO_CFG_PADRAO` /
   `producaoCfg` — gravados em `pcp_config.producao_cfg`).
+- `server/src/sequencia-plano.js` (puro, 30/11/2026) + `etiquetas-sequencia.js` (banco) — a **SEQUÊNCIA DO PLANO**: a
+  ordem das peças em cada documento do lote (corte do tecido, corte dos perfis, montagem), o documento que cada setor
+  segue e as **etiquetas** impressas nessa ordem (`routes/etiquetas.js`; `pcp_etiqueta_log.detalhe`).
 - `server/src/plano-emitido.js` (puro) + `producao-emissao.js` (banco) — o **plano EMITIDO** (retrato versionado
   do lote: `pcp_producao_emissoes`) e o **planejado × consumido** (`pcp_consumo_real`, `pcp_motivos_desvio`):
   linhas planejadas, validação do apontamento, tolerância, relatório. Tela do cadastro/relatório:
@@ -131,7 +135,7 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
   sem banco), `atualizar-horizontais.js`.
 - `server/test/carga.test.mjs`, `nucleo-spec.test.mjs`, `lista-materiais.test.mjs`, `ambiente.test.mjs`,
   `producao.test.mjs`, `estrutura-peca.test.mjs`, `producao-estrutura.test.mjs` e `plano-emitido.test.mjs` — as
-  suítes sem banco (`npm test`, 115 casos);
+  suítes sem banco (com `sequencia-plano.test.mjs` — `npm test`, 125 casos);
   `npm run check` = `node --check` nos módulos principais.
 - `pcp/public/assets/js/` — `app.js` (fila/editar pedido/estrutura), `comercial.js`
   (análise/liberação), `ordem-corte-plano.js` (FFD/desenho/CSV), `ficha-producao.js`,
@@ -186,6 +190,77 @@ cd server && node bin/install.js         # schema + seed + admin (admin/Senha123
 COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node src/server.js  # :3021 via .env
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
+
+## Estado (30/11/2026) — PENDENTE DE DEPLOY (no MESMO `aplicar-lote-de-producao.sh`): **ETIQUETAS NA SEQUÊNCIA DO PLANO**
+Pedido do cliente (30/11), logo depois de ver as folhas do lote: *"é importante na impressão da etiqueta seguir a sequência
+do plano."* **Apurado:** a aba Etiquetas imprime um grupo por SETOR (cada um com o seu modelo), uma etiqueta por peça —
+sempre na ordem dos ITENS do pedido (`ORDER BY pedido, item, número`). Era a ordem do plano de corte antigo (peça a peça);
+no lote o corte segue o aproveitamento (rolo → faixa → peça, barra a barra) e a bancada teria de procurar cada etiqueta no
+meio de centenas (no 2026/1348, 350).
+- **A regra** (`server/src/sequencia-plano.js`, puro — `test/sequencia-plano.test.mjs`): a etiqueta de cada setor sai na
+  ordem das LINHAS do documento do lote que o setor segue — `sequenciasDoPlano(doc)` → `{ tecido, perfis, montagem, pedido,
+  total, tem }`, cada lista com TODAS as peças do plano uma vez (a que o documento não cita vai para o fim, `sem_posicao`):
+  - `tecido` — Corte do tecido: rodada → largura do rolo → rolo → faixa → peça; no fim da rodada (ou do pedido), as peças
+    fora do plano de rolos;
+  - `perfis` — Corte dos perfis: rodada → perfil → barra → corte; a peça entra na 1ª barra em que aparece;
+  - `montagem` — Montagem (e Entrega): parte → cômodo → peça;
+  - `pedido` — a ordem dos itens (como era).
+  ⚠ A travessia é a MESMA que a página faz ao desenhar cada documento (`pcp/public/assets/js/producao.js docTecido /
+  docPerfis / docMontagem`): **mudou a ordem de um documento lá, muda em `sequencia-plano.js`** — a prova no navegador
+  compara a ordem das etiquetas com a ordem das linhas desenhadas.
+- **Qual documento cada setor segue** (`sequenciaDoSetor`): a escolha feita na hora da impressão › o parâmetro
+  `producao_cfg.etiquetas` (`{ sequencia: 'plano' | 'pedido', setores: { id: 'tecido' | 'perfis' | 'montagem' | 'pedido' } }`)
+  › o automático (`sequenciaAutomaticaDoSetor`: nome com "tecido"/"tela" → tecido; "perfil"/"alumínio"/"serra"/"barra" →
+  perfis; setor de CORTE — os `setoresDeCorte` da fábrica — → tecido; os demais → montagem). `etiquetas.sequencia =
+  'pedido'` devolve tudo à ordem dos itens (e o plano nem é consultado).
+- **Qual plano** (`server/src/etiquetas-sequencia.js`): o EMITIDO (o do papel da bancada). Pedido não emitido: a PRÉVIA
+  (`GET /pcp/etiquetas/dados`) usa o plano calculado agora, sem gravar nada; a IMPRESSÃO do pedido
+  (`POST /pcp/etiquetas/imprimir`) **emite o plano** (versão 1, origem `impressao`, motivo "emitido na impressão das
+  etiquetas") — a etiqueta é um documento do lote, e a 1ª impressão de qualquer um deles emite. Reimpressão de peça
+  avulsa (`peca_ids`) não calcula nem emite nada. Sem plano (Núcleo fora, pedido antigo, limite de 25 s), a ordem dos
+  itens, com aviso — a etiqueta nunca deixa de sair.
+- **A etiqueta segue o PAPEL QUE ESTÁ NA BANCADA**: pedido NÃO emitido que já teve o **Plano de corte por peça** (o
+  documento antigo, na ordem dos itens — log `pcp_ordem_corte_log` com modo que não é `prod-…`) impresso, e nenhum
+  documento do lote, continua com as etiquetas na ordem dos itens (`papel_antigo`), sem emitir nada — a tela diz por quê.
+  Vale a sequência do lote quando alguém a escolhe na hora, ou quando o plano é emitido na Visão geral. É o que mantém os
+  pedidos em produção no dia do deploy como estavam.
+- **Rotas** (`routes/etiquetas.js`): `GET /dados?…&seq=1:tecido,2:montagem` e `POST /imprimir { …, sequencias: { setorId:
+  tipo } }` — resposta com `grupos[].sequencia {tipo, nome, como, origem, pedidos[]}`, `etiquetas[].{seq, seq_total, onde,
+  corte_tecido, fora_do_plano}`, `planos[] {pedido, versao, quando, ao_vivo, emitiu, sem_plano, papel_antigo}`,
+  `sequencias[]`; `GET /log` devolve `sequencia` (em palavras). `GET /pcp/producao/cfg` devolve `sequencias` e
+  `etiquetas_setores[] {id, nome, automatico, escolhido, tipo, origem}`; `PUT` aceita `etiquetas` (422 no que é inválido;
+  `setores` substitui a lista gravada; sem a chave nada muda). `GET /pcp/pedido/producao` devolve **`etiquetas`**
+  `{vezes, ultima, por, setores[{setor, tipo, versao, em_dia}], desatualizadas}` (fora do retrato do plano).
+- **Banco (boot)**: `pcp_etiqueta_log.detalhe JSONB` — por impressão, a sequência de cada setor e a "impressão digital" da
+  ordem de cada documento (`assinaturaDaSequencia`); é por ela que a Visão geral sabe se as etiquetas ainda estão na ordem
+  do plano (reemitir pode mudar a ordem do corte). `completo: false` = peça avulsa (não conta).
+- **Telas**: aba **Etiquetas** (`assets/js/etiquetas.js`): o plano que dá a ordem, em cada setor o seletor "Sequência das
+  etiquetas" (troca só nesta impressão; "voltar ao padrão"), a posição sob cada etiqueta ("1ª · 2,20 m · rolo 1 · faixa
+  1"), a linha "Saem nesta ordem" e a sequência no histórico; atalho `index.html?etiquetas=PED-…`. **Parâmetros** →
+  cartão "Etiquetas — a sequência de impressão" (`#pc-etiquetas`). **Lote** (`producao.js`): a linha "Etiquetas" na tabela
+  de documentos da Visão geral (`#linha-etiquetas`), o aviso "ETIQUETAS FORA DA ORDEM DO PLANO" quando a reemissão mudou
+  a ordem depois da impressão, e o Corte do tecido dizendo que as etiquetas vêm na ordem das linhas. Campos opcionais
+  de etiqueta (modelos): `sequencia` ("037/350") e `corte_tecido` ("2,20 m · rolo 3 · faixa 12").
+- Testes sem banco: `npm test` = **125**. Provas na réplica (roteiros no scratchpad da sessão, não versionados): navegador
+  **53** (a ordem das etiquetas — prévia e janela de impressão — = a ordem das linhas desenhadas nos documentos Corte do
+  tecido e Montagem do 2026/1348; perfis barra a barra; emissão pela impressão; aviso depois da reemissão em outra ordem;
+  parâmetros; pedido sem plano), **48** em várias formas de plano (rodadas, pedido inteiro, ordem de entrega trocada,
+  4 tecidos com peças fora do plano, por partes forçado, plano SEM rolo a rolo) e **11** do plano de corte antigo; as
+  provas antigas do lote seguem certas (e2e das margens 33 · telas novas 28).
+- `server.js VERSAO = '2026.11.29c'`; scripts das páginas em `?v=20261129c` (inclusive `app.js` e `etiquetas.js`).
+  `bin/conferir-lista-materiais.js --lote` diz o documento que as etiquetas de cada setor seguem e as primeiras etiquetas
+  do corte, na ordem.
+- ⚠ **Para quem for mexer:** (a) mudou a ordem das linhas de um documento do lote → `sequencia-plano.js` + o teste + a
+  prova no navegador; (b) documento novo com etiqueta própria = uma sequência nova em `SEQUENCIAS_DE_ETIQUETA` (e em
+  `DOCUMENTOS_DO_SETOR` de `estrutura-peca.js` — as duas listas são iguais); (c) quem imprimir etiquetas por outro
+  caminho passa por `ordenarEtiquetasPeloPlano` — nunca ordene na tela; (d) a resposta das etiquetas não leva dinheiro.
+- ⚠ **Depois do deploy:** a conferência do script diz o documento de cada setor — se o setor que corta o tecido não ficou
+  com "corte do tecido" (o automático reconhece pelo nome e pelos setores de corte), acerte em Parâmetros → Etiquetas.
+- ⚠ **Pendências/observações (não mexidas):** (1) a etiqueta é UMA por peça e setor: no corte dos perfis ela segue a 1ª
+  barra em que a peça aparece (a peça tem vários cortes, em barras diferentes); (2) imprimir as etiquetas emite o plano —
+  mudar a ordem das partes depois pede reemissão, e a Visão geral avisa as etiquetas fora de ordem; (3) etiqueta separadora
+  por rolo/parte na pilha (uma etiqueta "ROLO 3 de 12") não foi feita — ideia, se a bancada pedir; (4) a Ficha de Produção
+  e o Plano de corte por peça (antigo) continuam na ordem dos itens.
 
 ## Estado (29/11/2026, 2ª parte) — PENDENTE DE DEPLOY (no MESMO `aplicar-lote-de-producao.sh`; Núcleo v14.104 ANTES): **MARGENS DE PRODUÇÃO · CORTE DO TECIDO LEGÍVEL · PREVISTO × USADO POR PEDIDO**
 Retorno do cliente (29/11), depois de ver as folhas do lote do 2026/1348: *"Tem algum lugar onde eu possa colocar o
