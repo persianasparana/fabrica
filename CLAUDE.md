@@ -265,6 +265,12 @@ código de produção no MESMO banco):
   (antes: bipagem da cortina na célula = 422; depois de cadastrar "Cortina, Embalagem" = 200) · papel A4: os 8
   documentos do 1348 dentro da folha, com 5 e com 9 colunas de setor. E as provas antigas, com os setores da réplica:
   etiquetas 54 · formas 48 · papel antigo 11 · margens 33 · telas novas 28 · fluxos 41 · cadastro 32 · API 64.
+- **Deploy ensaiado inteiro** no `/var/www` simulado, partindo do estado de produção de 30/11 (checkout em `cd5d646`,
+  processo na `2026.11.29c`, lote aplicado): rc=0 — 112 guardas, 129 testes, sondas do Núcleo, `/healthz` versão
+  `2026.11.30a`, a conferência com as linhas novas; reexecução → REAPLICADO; o `aplicar-lote-de-producao.sh` rodado por
+  engano depois do `git pull` aborta na guarda de versão (rc=1, linha FALHOU, processo intacto) e diz qual é o script
+  atual; e as provas (API 24 · navegador 20 + 9) repetidas contra a árvore implantada, com os setores no formato da
+  produção.
 - `server.js VERSAO = '2026.11.30a'`; `producao.js`, `producao-cadastros.js` e `manual.js` em `?v=20261130a`.
 - ⚠ **Para quem for mexer:** (a) **a réplica não tem os setores da produção** — prova que depende de setor (corte,
   andamento, bipagem, etiquetas por setor, carga) roda com os setores iguais aos da tabela acima (na réplica: renomeie
