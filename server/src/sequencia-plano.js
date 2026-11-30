@@ -20,10 +20,9 @@
  * navegador compara a ordem das etiquetas com a ordem das linhas impressas.
  */
 import crypto from 'node:crypto';
-import { setoresDeCorte } from './producao.js';
+import { setoresDeCorte, oQueOSetorCorta } from './producao.js';
 
 const txt = (v) => String(v == null ? '' : v).trim();
-const semAcento = (v) => txt(v).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const nBR = (v, casas = 2) => Number(v).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
 
 /** as sequências em que as etiquetas de um setor podem sair */
@@ -150,7 +149,6 @@ export function assinaturaDaSequencia(lista) {
 }
 
 // ── QUAL DOCUMENTO CADA SETOR SEGUE ────────────────────────────────────────────────────────────
-const fala = (nome, palavras) => new RegExp(`(^|[^a-z])(${palavras})($|[^a-z])`).test(semAcento(nome));
 
 /**
  * O documento que o setor segue quando ninguém disse (automático):
@@ -159,9 +157,9 @@ const fala = (nome, palavras) => new RegExp(`(^|[^a-z])(${palavras})($|[^a-z])`)
  *   · os demais (montagem, acabamento, embalagem, qualidade…) → montagem (parte → cômodo → peça).
  */
 export function sequenciaAutomaticaDoSetor(setor, idsDeCorte = []) {
-  const nome = setor && setor.nome;
-  if (fala(nome, 'tecido|tecidos|tela|telas')) return 'tecido';
-  if (fala(nome, 'perfil|perfis|aluminio|aluminios|serra|serras|barra|barras')) return 'perfis';
+  // o nome diz o que o setor corta (a MESMA leitura da regra "peça cortada" — `producao.js oQueOSetorCorta`)
+  const corta = oQueOSetorCorta(setor && setor.nome);
+  if (corta !== 'tudo') return corta;
   if ((idsDeCorte || []).map(Number).includes(Number(setor && setor.id))) return 'tecido';
   return 'montagem';
 }

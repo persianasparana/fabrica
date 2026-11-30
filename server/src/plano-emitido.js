@@ -18,7 +18,7 @@
  */
 import crypto from 'node:crypto';
 import { chaveMaterial, PRODUCAO_CFG_PADRAO } from './estrutura-peca.js';
-import { andamentoDasPecas } from './producao.js';
+import { andamentoDasPecas, oQueAPecaCorta, setoresDasPecas } from './producao.js';
 
 const r2 = (v) => Math.round(Number(v) * 100) / 100;
 const r3 = (v) => Math.round(Number(v) * 1000) / 1000;
@@ -79,7 +79,11 @@ export function aplicarAndamento(retrato, { pecas = [], setores = [], cfg = null
     // a MESMA conta do documento calculado na hora (`producao.js`), com as etapas de agora
     const daParte = ids.map((id) => porId.get(Number(id))).filter(Boolean).map((p) => {
       const v = viva.get(Number(p.id));
-      return { embalada: p.embalada, guardada: p.guardada, etapas: v && Array.isArray(v.etapas) ? v.etapas : [], roteiro: v && Array.isArray(v.roteiro) ? v.roteiro : [] };
+      return {
+        embalada: p.embalada, guardada: p.guardada, etapas: v && Array.isArray(v.etapas) ? v.etapas : [], roteiro: v && Array.isArray(v.roteiro) ? v.roteiro : [],
+        // o que a peça tem para cortar é do PLANO EMITIDO (tecido no plano de rolos ou à parte; cortes de barra)
+        precisa: oQueAPecaCorta(p),
+      };
     });
     parte.andamento = andamentoDasPecas(daParte, setores, { setoresCorte: cfg ? cfg.setores_de_corte : null });
   }
@@ -88,7 +92,13 @@ export function aplicarAndamento(retrato, { pecas = [], setores = [], cfg = null
     doc.resumo.guardadas = (doc.pecas || []).filter((p) => p.guardada).length;
     doc.resumo.partes_prontas = (doc.partes || []).filter((p) => p.andamento && p.andamento.pronta).length;
   }
-  doc.setores = (setores || []).map((s) => ({ id: Number(s.id), nome: s.nome, ordem_corte: s.ordem_corte === true }));
+  // as colunas do andamento: por onde as peças do plano passam, com as etapas e o roteiro de AGORA
+  const comAndamento = (doc.pecas || []).map((p) => {
+    const v = viva.get(Number(p.id));
+    return { etapas: v && Array.isArray(v.etapas) ? v.etapas : [], roteiro: v && Array.isArray(v.roteiro) ? v.roteiro : [], precisa: oQueAPecaCorta(p) };
+  });
+  doc.setores_do_pedido = setoresDasPecas(comAndamento, setores, { setoresCorte: cfg ? cfg.setores_de_corte : null });
+  doc.setores = (setores || []).map((s) => ({ id: Number(s.id), nome: s.nome, ordem_corte: s.ordem_corte === true, no_pedido: doc.setores_do_pedido.includes(Number(s.id)) }));
   return doc;
 }
 

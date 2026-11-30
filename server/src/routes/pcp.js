@@ -42,10 +42,11 @@ import {
 } from '../estrutura-peca.js';
 // 29/11/2026 — as etiquetas saem na sequência do plano de produção (o documento que cada setor segue)
 import { sequenciaDoSetor } from '../sequencia-plano.js';
+import { setoresDeCorte, oQueOSetorCorta } from '../producao.js';
 import { etiquetasImpressas, OPCOES_DE_SEQUENCIA } from '../etiquetas-sequencia.js';
 import { buscarVariantesCorte, buscarMargensProducao } from '../produtos-client.js';
-import { linhaDoSku, semEstruturaLocal } from '../nucleo-spec.js';
-import { roteiroDaLinha } from '../roteiro.js';
+import { linhaDoSku, semEstruturaLocal, LINHAS_SEM_ESTRUTURA_LOCAL } from '../nucleo-spec.js';
+import { roteiroDaLinha, roteirosDasLinhas, gravarRoteirosDasLinhas } from '../roteiro.js';
 // P2 do planejamento (06/11/2026): carga por setor (capacidade × fila sequenciada)
 import { carregarCarga, cargaCfg, CARGA_CFG_PADRAO } from '../carga.js';
 // P1 do planejamento (06/11/2026): necessidade de materiais do horizonte
@@ -720,8 +721,19 @@ r.get('/producao/cfg', ah(async (req, res) => {
     q('SELECT id, nome, ordem, ordem_corte FROM pcp_setores WHERE ativo = TRUE ORDER BY ordem, id').then((x) => x.rows),
   ]);
   const semEscolha = { ...cfg, etiquetas: { sequencia: 'plano', setores: {} } };
+  // os setores de corte EM VIGOR (parâmetro › cadastro › nome) e o que cada um corta; quantas Estruturas têm o
+  // roteiro cadastrado; e o caminho das linhas sem Estrutura (pelo Núcleo) — a tela explica a regra "peça cortada"
+  const emVigor = setoresDeCorte(setores, cfg.setores_de_corte);
+  const [estruturas, linhas] = await Promise.all([
+    q(`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE jsonb_typeof(roteiro) = 'array' AND jsonb_array_length(roteiro) > 0)::int AS com_roteiro
+         FROM pcp_produtos WHERE ativo = TRUE`).then((x) => x.rows[0]),
+    roteirosDasLinhas(q, LINHAS_SEM_ESTRUTURA_LOCAL),
+  ]);
   res.json({
     cfg, padrao: PRODUCAO_CFG_PADRAO, folgas_nucleo: folgasNucleo,
+    corte: { pelo: emVigor.pelo, setores: emVigor.ids.map((id, i) => ({ id, nome: emVigor.nomes[i], corta: oQueOSetorCorta(emVigor.nomes[i]) })) },
+    setores_o_que: setores.map((s) => ({ id: Number(s.id), nome: s.nome, corta: oQueOSetorCorta(s.nome) })),
+    roteiros: { estruturas: Number(estruturas.total) || 0, com_roteiro: Number(estruturas.com_roteiro) || 0, linhas },
     sequencias: OPCOES_DE_SEQUENCIA,
     etiquetas_setores: setores.map((s) => ({
       id: Number(s.id), nome: s.nome,
@@ -730,6 +742,19 @@ r.get('/producao/cfg', ah(async (req, res) => {
       ...sequenciaDoSetor(s, { cfg, setores }),
     })),
   });
+}));
+// O CAMINHO NA FÁBRICA das linhas SEM Estrutura do Produto (pelo Núcleo): os setores, na ordem — é o roteiro
+// que a bipagem, o planejamento de carga e o andamento do lote usam para essas peças. Só as linhas enviadas mudam.
+r.put('/producao/roteiro-linhas', requireAdmin, requireCsrf, ah(async (req, res) => {
+  const d = req.body && req.body.linhas;
+  try {
+    await gravarRoteirosDasLinhas(q, d, LINHAS_SEM_ESTRUTURA_LOCAL);
+  } catch (e) {
+    if (e && e.conferencia) throw new HttpError(422, e.message);
+    throw e;
+  }
+  await audit(req.session.user.id, 'pcp', 'producao.roteiro_linhas', { entityType: 'pcp_config', entityId: 0 });
+  res.json({ ok: true, linhas: await roteirosDasLinhas(q, LINHAS_SEM_ESTRUTURA_LOCAL) });
 }));
 r.put('/producao/cfg', requireAdmin, requireCsrf, ah(async (req, res) => {
   const d = req.body || {};

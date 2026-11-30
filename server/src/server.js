@@ -95,7 +95,7 @@ app.use(
 // Health check (para o Nginx / monitoração)
 // `versao` sobe a cada entrega: é a prova, nos scripts de deploy, de que o processo NO AR é o do código novo
 // (toda rota de /api/pcp responde 401 sem sessão, exista ou não — não serve de sonda). Chave aditiva.
-export const VERSAO = '2026.11.29c';
+export const VERSAO = '2026.11.30a';
 app.get('/healthz', (req, res) => res.json({ ok: true, versao: VERSAO }));
 
 // APIs

@@ -279,12 +279,14 @@ async function sondarComercial() {
 // 29/11/2026 — o LOTE DE PRODUÇÃO de um pedido e o cadastro que ele usa, em resumo (só leitura)
 async function resumoDoLote(pedidoPedido) {
   const { carregarProducaoCfg } = await import('../src/producao-pedido.js');
-  const { setoresDeCorte } = await import('../src/producao.js');
+  const { setoresDeCorte, oQueOSetorCorta } = await import('../src/producao.js');
+  const { roteirosDasLinhas } = await import('../src/roteiro.js');
   const cfg = await carregarProducaoCfg();
   const { rows: setores } = await q('SELECT id, nome, ordem, ordem_corte FROM pcp_setores WHERE ativo = TRUE ORDER BY ordem, id');
   const sc = setoresDeCorte(setores, cfg.setores_de_corte);
   const { rows: [est] } = await q(`SELECT count(*)::int AS total,
-      count(*) FILTER (WHERE jsonb_typeof(variantes_nucleo) = 'array' AND jsonb_array_length(variantes_nucleo) > 0)::int AS com_variante
+      count(*) FILTER (WHERE jsonb_typeof(variantes_nucleo) = 'array' AND jsonb_array_length(variantes_nucleo) > 0)::int AS com_variante,
+      count(*) FILTER (WHERE jsonb_typeof(roteiro) = 'array' AND jsonb_array_length(roteiro) > 0)::int AS com_roteiro
     FROM pcp_produtos WHERE ativo`);
   const { rows: [mot] } = await q('SELECT count(*) FILTER (WHERE ativo)::int AS ativos FROM pcp_motivos_desvio');
   const { rows: [emi] } = await q('SELECT count(DISTINCT pedido)::int AS pedidos, count(*)::int AS versoes FROM pcp_producao_emissoes');
@@ -294,6 +296,24 @@ async function resumoDoLote(pedidoPedido) {
   console.log(`    · cortes pelos: ${cfg.fonte_cortes === 'nucleo' ? 'plano de corte do NÚCLEO (peça a peça)' : 'ESTRUTURA DO PRODUTO do PCP, conferidos com o Núcleo'} · sequência do corte (padrão da fábrica): ${nomeSeq(cfg.sequencia_de_corte)}`);
   console.log(`    · Estruturas ativas: ${est.total} — ${est.com_variante} ligadas a uma variante do plano de corte do Núcleo`);
   console.log(`    · setores de CORTE: ${sc.nomes.length ? sc.nomes.join(', ') + (sc.pelo === 'parametro' ? ' (definidos nos Parâmetros)' : sc.pelo === 'cadastro' ? ' (marcados no cadastro de Setores)' : ' (reconhecidos pelo NOME — confirme nos Parâmetros)') : 'NENHUM — sem eles a Montagem não sabe quando o corte de uma parte terminou (Planejado × consumido → Parâmetros)'}`);
+  // 30/11/2026 — o que cada setor de corte corta (pelo nome) e a regra da "peça cortada" que libera a montagem
+  if (sc.nomes.length) {
+    const de = (tipo) => sc.nomes.filter((n) => oQueOSetorCorta(n) === tipo);
+    const frases = [
+      de('tecido').length ? `TECIDO em ${de('tecido').join(', ')}` : '',
+      de('perfis').length ? `PERFIS em ${de('perfis').join(', ')}` : '',
+      de('tudo').length ? `${de('tudo').join(', ')} = ${de('tudo').length > 1 ? 'cortam' : 'corta'} o que a peça levar (célula de um produto, ou corte geral)` : '',
+    ].filter(Boolean);
+    console.log(`      o que cada um corta (pelo nome): ${frases.join(' · ')}`);
+    console.log(`      ROTEIRO cadastrado em ${est.com_roteiro} de ${est.total} Estrutura(s): COM o roteiro, a peça conta como cortada com todos os setores de corte do roteiro dela concluídos; SEM roteiro, com UM setor de corte para o tecido e UM para os perfis (a peça de rolô não passa pela célula de outro produto).`);
+  }
+  const linhasDoRoteiro = (await roteirosDasLinhas(q)).filter((x) => x.nomes.length);
+  if (linhasDoRoteiro.length) {
+    console.log(`    · peças SEM Estrutura (pelo Núcleo) — o caminho por linha: ${linhasDoRoteiro.map((x) => `${x.linha}: ${x.setores.join(' → ') || 'qualquer setor'}`).join(' · ')}`);
+    for (const x of linhasDoRoteiro.filter((y) => y.faltam.length)) {
+      console.log(`      ATENÇÃO: o caminho da linha "${x.linha}" cita ${x.faltam.map((n) => `"${n}"`).join(', ')}, que não existe no cadastro de setores — a bipagem recusa a peça dessa linha fora de: ${x.setores.join(' → ') || '(sem restrição)'}.`);
+    }
+  }
   console.log(`    · tolerância do consumo: tecido ${cfg.consumo.tolerancia_pct.tecido}% · perfis ${cfg.consumo.tolerancia_pct.perfil}% · componentes ${cfg.consumo.tolerancia_pct.componente}% — motivo ${cfg.consumo.exigir_motivo ? 'obrigatório' : 'opcional'} acima dela · ${mot.ativos} motivo(s) de desvio ativos`);
   console.log(`    · planos emitidos: ${emi.pedidos} pedido(s), ${emi.versoes} versão(ões) · apontamentos de consumo: ${con.linhas} linha(s) em ${con.pedidos} pedido(s)`);
   // as ETIQUETAS: o documento do lote que as etiquetas de cada setor seguem (29/11/2026)

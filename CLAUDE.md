@@ -28,6 +28,11 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (30/11/2026)
+- **PENDENTE DE DEPLOY (30/11/2026): MONTAGEM LIBERADA PELO CORTE COM O CADASTRO REAL DE SETORES + CAMINHO DAS LINHAS
+  SEM ESTRUTURA** — `deploy/aplicar-corte-libera-montagem.sh` (cumulativo: cobre o lote de produção; sem migration;
+  versão `2026.11.30a`). Nasceu da conferência que o cliente rodou no servidor depois do deploy do lote: os setores da
+  fábrica são 9, com 4 CÉLULAS marcadas como setor de corte — sem roteiro na Estrutura a peça de rolô nunca contava
+  como cortada e a montagem não era liberada. Seção "Estado (30/11/2026, 2ª entrega)" abaixo.
 - **Em produção desde 30/11/2026 03:38: LOTE DE PRODUÇÃO** — `deploy/aplicar-lote-de-producao.sh`, commit `baefc9e`,
   health OK, na 1ª tentativa (linha em `deploy/REGISTRO-DEPLOYS.md`; seções "Estado (29/11/2026)" e "Estado
   (30/11/2026)" abaixo): cortes pela Estrutura do Produto do PCP conferidos com o Núcleo, separação de materiais
@@ -68,7 +73,7 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   perfis e montagem em documentos separados, o andamento por parte, a lista de compra em rolos/barras e as partes na
   integração com a Logística. O provedor entrou antes — **Núcleo v14.101** às 19:13. Colunas novas criadas no boot
   (`pcp_ordem_corte_log.detalhe`, `pcp_pedido_info.por_partes`); não muda preço. A expedição por parte na Logística
-  (FASE 2) está pronta na **Logística v5.47** (27/11/2026, pendente de deploy — `logistica/deploy/aplicar-v5.47.sh`).
+  (FASE 2) é a **Logística v5.47** — **em produção desde 27/11/2026 19:14** (conferido em 30/11: o health de lá responde `5.47.0`).
 - **Em produção desde 27/11/2026 12:49: O CÔMODO É O AMBIENTE ESCRITO NA PEÇA + PLANO DE CORTE ROLO A ROLO** —
   `deploy/aplicar-comodo-da-peca.sh`, commit `a5df5a8`, health OK, na 1ª tentativa (linha em
   `deploy/REGISTRO-DEPLOYS.md`; seção "Estado (27/11/2026)" abaixo). O provedor entrou antes — **Núcleo v14.100**
@@ -140,7 +145,7 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
   sem banco), `atualizar-horizontais.js`.
 - `server/test/carga.test.mjs`, `nucleo-spec.test.mjs`, `lista-materiais.test.mjs`, `ambiente.test.mjs`,
   `producao.test.mjs`, `estrutura-peca.test.mjs`, `producao-estrutura.test.mjs` e `plano-emitido.test.mjs` — as
-  suítes sem banco (com `sequencia-plano.test.mjs` — `npm test`, 125 casos);
+  suítes sem banco (com `sequencia-plano.test.mjs` — `npm test`, 129 casos);
   `npm run check` = `node --check` nos módulos principais.
 - `pcp/public/assets/js/` — `app.js` (fila/editar pedido/estrutura), `comercial.js`
   (análise/liberação), `ordem-corte-plano.js` (FFD/desenho/CSV), `ficha-producao.js`,
@@ -195,6 +200,88 @@ cd server && node bin/install.js         # schema + seed + admin (admin/Senha123
 COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node src/server.js  # :3021 via .env
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
+
+## Estado (30/11/2026, 2ª entrega) — PENDENTE DE DEPLOY (`aplicar-corte-libera-montagem.sh`): **MONTAGEM LIBERADA PELO CORTE COM O CADASTRO REAL DE SETORES + CAMINHO DAS LINHAS SEM ESTRUTURA**
+Origem: o cliente pediu *"verifique se tudo foi aplicado"* e rodou a conferência no servidor (30/11 03:53). Estava tudo
+aplicado (Núcleo `14.104.0`, Fábrica `2026.11.29c`, Logística `5.47.0`) — e a saída mostrou, pela primeira vez, o
+**cadastro de setores da produção**:
+
+| Setor (na ordem) | "Imprime ordem de corte" | O que é |
+|---|---|---|
+| Corte Perfil | sim | corte dos perfis (linha de rolô) |
+| Corte Tecido RL | sim | corte do tecido (linha de rolô) |
+| Montagem · Fechamento · Embalagem | não | a linha de rolô |
+| PH50 · Cortina · Bandô Vertical · PH25mm | sim | **células**: cada uma faz o seu produto inteiro |
+
+A réplica tem Corte · Montagem · Acabamento · Embalagem (nenhum marcado) — **todas as provas do lote rodaram nesse
+formato**. Com os setores iguais aos do servidor, três defeitos (reproduzidos na réplica; o "antes" foi medido com o
+código de produção no MESMO banco):
+1. **A montagem nunca era liberada.** Sem roteiro na Estrutura a regra exigia a etapa concluída em TODOS os setores de
+   corte — os seis. A peça de rolô nunca passa pelas células: PARTE 1 do 2026/1348 com o Corte Perfil e o Corte Tecido RL
+   concluídos nas 39 peças = "0 de 39 cortadas" (só contava depois de embalada); a peça que já tinha a Montagem concluída
+   também não contava ("seguiu adiante" olhava a última célula).
+2. **O quadro do andamento passava da folha.** Uma coluna por setor: com 9, 791 px numa folha A4 de 726 px — a coluna
+   Situação saía cortada no papel.
+3. **A bipagem recusava a cortina na célula "Cortina".** As linhas SEM Estrutura (cortina, cortina fixa, celular,
+   vertical, toldo) têm o caminho em `pcp_config.roteiro_linhas`, semeado no P0 com `Corte → Montagem → Embalagem`; na
+   fábrica não existe setor "Corte", o caminho vira `Montagem → Embalagem` e o setor fora dele dá 422 ("Este setor não
+   faz parte do roteiro deste produto"). Só dava para mexer no banco. ⚠ Em produção desde 10/11 (P0) **se** o cadastro
+   de lá ainda é o semeado — a conferência do deploy mostra.
+- **A regra "peça cortada"** (`producao.js`, puro — `test/producao-estrutura.test.mjs`): a pergunta é *"o tecido e os
+  perfis desta peça já foram cortados?"*.
+  - `oQueAPecaCorta(p)` → `{ tecido, perfis }` pelo PLANO do lote (tecido = está no plano de rolos ou tem tecido para
+    cortar à parte; perfis = tem corte de barra); `null` = o plano não diz nada → vale "os dois" (o lado seguro);
+  - `oQueOSetorCorta(nome)` → `'tecido'` (nome com "tecido"/"tela") · `'perfis'` ("perfil"/"alumínio"/"serra"/"barra") ·
+    `'tudo'` (qualquer outro: a célula de um produto ou o corte geral — corta o que a peça levar). É a MESMA leitura do
+    documento automático das etiquetas (`sequencia-plano.js` chama esta função);
+  - `estaCortada` (dentro de `andamentoDasPecas`): (a) embalada; ou (b) para cada coisa que a peça tem para cortar, o
+    corte concluído — **com** o roteiro cadastrado, TODOS os setores de corte do roteiro que cortam aquilo; **sem**
+    roteiro, UM setor de corte que corte aquilo — e nenhum setor de corte começado e por terminar; ou (c) etapa
+    concluída num setor que não é de corte e vem DEPOIS do corte dela (o menor setor de corte de cada coisa);
+  - a troca de tela e a cortina (sem corte de perfil no plano) não esperam o corte de perfil — nem com o roteiro da
+    Estrutura do rolô cadastrado (era um buraco do roteiro: a troca de tela usa a mesma Estrutura).
+- **As colunas do andamento** — `setoresDasPecas(pecas, setores, {setoresCorte})`: peça COM roteiro → os setores do
+  roteiro; SEM roteiro → todos, menos o corte de que ela não precisa (o que só corta o que ela não tem; a célula /
+  corte geral quando existe setor próprio para tudo o que ela corta); e todo setor em que alguma peça já foi bipada.
+  A resposta do lote ganhou `setores_do_pedido` (ids) e `setores[].no_pedido`; a página desenha só essas colunas e diz
+  as outras numa nota (`#setores-fora`). Mais de 6 colunas de setor = classe `muitos` (quadro compacto; 9 setores cabem
+  no A4). `andamento.corte` ganhou `o_que [{setor, corta}]` e `sem_roteiro`.
+- **O caminho das linhas sem Estrutura** tem tela: Parâmetros → cartão **"Peças sem Estrutura do Produto (pelo Núcleo) —
+  o caminho de cada linha"** (`#pc-linhas`): por linha, os setores **na ordem**, separados por vírgula; só setor ativo
+  (o nome gravado é o do cadastro); em branco = a peça aceita qualquer setor; só a linha mexida vai ao servidor.
+  `roteiro.js`: `roteirosDasLinhas(exec, linhas)` (o que o cadastro resolve hoje: `nomes`, `setores`, `faltam`),
+  `conferirRoteirosDasLinhas` (puro) e `gravarRoteirosDasLinhas`. Rota **`PUT /api/pcp/producao/roteiro-linhas
+  { linhas: { cortina: 'Cortina, Embalagem' | [..] } }`** (admin + CSRF; 422 dizendo o setor que não existe; auditado).
+- **Parâmetros** (`GET /api/pcp/producao/cfg`): chaves novas `corte {pelo, setores[{id, nome, corta}]}`,
+  `setores_o_que[]` e `roteiros {estruturas, com_roteiro, linhas[]}`. O cartão "Setores que contam como CORTE"
+  (`#pc-corte`) mostra o quadro **"setor de corte em vigor · o que ele corta"** e a situação dos roteiros.
+- **Conferência do deploy** (`bin/conferir-lista-materiais.js --lote`): o que cada setor de corte corta, "ROTEIRO
+  cadastrado em N de M Estruturas" e o caminho de cada linha sem Estrutura (ATENÇÃO quando cita setor que não existe).
+- Testes sem banco: `npm test` = **129** (4 novos: a regra no cadastro real, o corte geral, as colunas, o caminho das
+  linhas). Provas na réplica com os setores no formato da produção (roteiros no scratchpad da sessão, não versionados):
+  API **24** (bipagem de verdade: perfis 39/39 → 0 cortadas; tecido em corte → 0; falta uma → 38; todas → 39 e
+  "liberada p/ montar"; plano emitido = plano de agora; parâmetro com os 2 setores da linha = mesma leitura) · navegador
+  **20** (a frase da regra, as colunas, a nota, os Parâmetros) · caminho das linhas API **12** e navegador **9**
+  (antes: bipagem da cortina na célula = 422; depois de cadastrar "Cortina, Embalagem" = 200) · papel A4: os 8
+  documentos do 1348 dentro da folha, com 5 e com 9 colunas de setor. E as provas antigas, com os setores da réplica:
+  etiquetas 54 · formas 48 · papel antigo 11 · margens 33 · telas novas 28 · fluxos 41 · cadastro 32 · API 64.
+- `server.js VERSAO = '2026.11.30a'`; `producao.js`, `producao-cadastros.js` e `manual.js` em `?v=20261130a`.
+- ⚠ **Para quem for mexer:** (a) **a réplica não tem os setores da produção** — prova que depende de setor (corte,
+  andamento, bipagem, etiquetas por setor, carga) roda com os setores iguais aos da tabela acima (na réplica: renomeie
+  os 4 e crie os 5 que faltam, depois devolva); (b) "o que o setor corta" é pelo NOME — setor de corte novo com nome
+  que não diz o que corta é tratado como célula (corta tudo); quem manda de verdade é o **roteiro** da Estrutura;
+  (c) coluna nova no quadro do andamento: confira no papel com 9 setores; (d) `roteiro_linhas` guarda NOMES de setor —
+  renomear um setor desfaz o caminho da linha (a tela de Parâmetros acusa "não existe").
+- ⚠ **Limites conhecidos (não mexidos):** (1) sem roteiro, dois setores de corte "gerais" em sequência ("Corte 1" →
+  "Corte 2") contam como alternativos — a peça conta como cortada depois do primeiro; com o roteiro cadastrado, os
+  dois; (2) célula concluída vale por tudo o que a peça tem para cortar, mesmo que parte seja cortada noutro setor
+  (cortina com o trilho no Corte Perfil): o roteiro resolve; (3) a aba **Etiquetas** continua gerando um grupo por
+  setor com TODAS as peças do pedido (com o modelo padrão, o pedido de rolô sai também para PH50, Cortina…) — é o
+  comportamento de sempre; imprimir só os setores do pedido seria mudança de rotina, não pedida; (4) o Planejamento
+  de carga segue tratando a peça sem roteiro como passando por TODOS os setores (avisa "roteiro padrão").
+- ⚠ **Depois do deploy é CADASTRO:** olhar a conferência — se o caminho de alguma linha cita setor que não existe,
+  acertar em Parâmetros (ex.: cortina = `Cortina, Embalagem`); cadastrar o **roteiro** nas Estruturas (PCP → Estrutura
+  do Produto) quando puder: é ele que diz por quais setores cada produto passa.
 
 ## Estado (30/11/2026) — EM PRODUÇÃO desde 30/11/2026 03:38 (commit baefc9e, `aplicar-lote-de-producao.sh`): **ETIQUETAS NA SEQUÊNCIA DO PLANO**
 Pedido do cliente (30/11), logo depois de ver as folhas do lote: *"é importante na impressão da etiqueta seguir a sequência
@@ -440,7 +527,7 @@ havia plano parado nem apontamento do consumido.
   mostrar) — servidor e tela com a mesma conta; (6) o número digitado: `12,5`, `12.5`, `1.234,5`; `1.250` é ambíguo
   = recusado (tela e servidor); (7) "conferir com o plano de agora" com o Núcleo sem responder NÃO compara
   (`nao_comparavel`); (8) **montagem liberada** pelos setores de corte DO ROTEIRO da peça (`filaDoPedido` carrega o
-  roteiro; desconhecido = todos), ou quando ela já seguiu adiante/embalou; setor de corte pelo nome = a PALAVRA
+  roteiro; desconhecido = todos) — ⚠ **refeito em 30/11 (2ª entrega)**: "desconhecido = todos" travava a fábrica que tem células; agora, sem roteiro, basta um setor de corte para cada coisa que a peça tem para cortar, ou quando ela já seguiu adiante/embalou; setor de corte pelo nome = a PALAVRA
   "corte(s)" ("Cortina" não); (9) conferência PCP × Núcleo: o MESMO nome casa primeiro; corte com medida que só o
   Núcleo descreve = `corte_so_nucleo`, GRAVE, com aviso impresso (não está no plano de barras); Estrutura sem
   componentes = aviso; `divergentes` = peças distintas; (10) `encaixarBarras` com folga e arredondamento (igual à
@@ -609,16 +696,14 @@ corte dos PERFIS do pedido inteiro, por perfil (como o tecido, por largura); (3)
   responde 401 sem sessão, exista a rota ou não (`r.use(requireAuth)` vem antes) — o ensaio pegou isso; a prova é o
   que só o boot do código novo faz (coluna criada) ou uma rota de integração com a chave.
 - ⚠ **Pendências/observações (não mexidas):**
-  (a) **FASE 2 — Logística: FEITA na Logística v5.47 (27/11/2026, pendente de deploy)** — `logistica/CLAUDE.md`
+  (a) **FASE 2 — Logística: FEITA na Logística v5.47, em produção desde 27/11/2026 19:14** — `logistica/CLAUDE.md`
   § v5.47. A Logística passou a LER daqui: `/api/integracao/peca` (`por_partes`, `parte`, `comodo`,
   `total_pecas_parte` — grava na peça ao bipar), `/api/integracao/pedidos?pedido=|?desde=` (`por_partes`, `partes[]`:
   pergunta a cada 5 min e avisa no sino "a fábrica concluiu a PARTE n"; painel "Por partes") e
   `/api/integracao/expedicao?pedido=` (relê a parte/cômodo das peças já bipadas). ⚠ **Essas chaves viraram CONTRATO**:
   não renomear `por_partes`, `partes[].{parte,total_pecas,pecas_concluidas,concluida}`, `parte`, `comodo`,
   `total_pecas_parte`, `pecas[].codigo` sem mexer na Logística (`backend/src/services/expedicao-partes*.js`). Lá a
-  agenda e a baixa são por parte e o Comercial só recebe ENTREGUE na última parte. Enquanto a v5.47 de lá não for
-  publicada, vale o de antes (a 1ª instalação OK fecha o pedido inteiro) e o aviso à expedição é a situação "Pronta"
-  da Visão geral. A Logística NÃO lê `pecas_guardadas`/`na_expedicao` (as gavetas do PCP): a situação "Na expedição"
+  agenda e a baixa são por parte e o Comercial só recebe ENTREGUE na última parte. A Logística NÃO lê `pecas_guardadas`/`na_expedicao` (as gavetas do PCP): a situação "Na expedição"
   daqui e a expedição de lá são coisas diferentes;
   (b) o plano de corte por peça segue pelo sku do item (não pela seleção "como a venda cotou"): quando a lista de
   materiais resolve outra estrutura, o documento AVISA ("o plano de barras difere da lista…"); na linha "tubo 53" o

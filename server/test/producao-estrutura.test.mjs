@@ -7,9 +7,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { montarProducao, planoComoAVenda, separacaoDasPecas, andamentoDasPecas, setoresDeCorte, prioridadeDasPartes, encaixarBarras, detalhesDaPeca } from '../src/producao.js';
+import { montarProducao, planoComoAVenda, separacaoDasPecas, andamentoDasPecas, setoresDeCorte, oQueOSetorCorta, oQueAPecaCorta, setoresDasPecas, prioridadeDasPartes, encaixarBarras, detalhesDaPeca } from '../src/producao.js';
 import { producaoCfg, PRODUCAO_CFG_PADRAO, calcularPecaPelaEstrutura, conferirCortes, QTD_MAX_DO_CORTE } from '../src/estrutura-peca.js';
 import { DE_PARA_VARIANTE, SHEER_ALTURA_DOBRO } from '../src/db.js';
+import { conferirRoteirosDasLinhas } from '../src/roteiro.js';
 
 const SEED = JSON.parse(fs.readFileSync(new URL('../data/estrutura-produtos.json', import.meta.url), 'utf8')).produtos;
 const VARIANTE = new Map(DE_PARA_VARIANTE);
@@ -261,7 +262,10 @@ test('SETORES DE CORTE: o parâmetro manda; senão os marcados no cadastro; sen�
   const osDois = [{ etapas: [{ setor_id: 1, inicio: T, fim: T }, { setor_id: 2, inicio: T, fim: T }] }];
   assert.equal(andamentoDasPecas(soTecido, fabrica, { setoresCorte: [1, 2] }).pode_montar, false);
   assert.equal(andamentoDasPecas(osDois, fabrica, { setoresCorte: [1, 2] }).pode_montar, true);
-  assert.deepEqual(andamentoDasPecas(osDois, fabrica, { setoresCorte: [1, 2] }).corte, { setores: ['Corte Tecido', 'Serra dos perfis'], pelo: 'parametro' });
+  assert.deepEqual(andamentoDasPecas(osDois, fabrica, { setoresCorte: [1, 2] }).corte, {
+    setores: ['Corte Tecido', 'Serra dos perfis'], pelo: 'parametro',
+    o_que: [{ setor: 'Corte Tecido', corta: 'tecido' }, { setor: 'Serra dos perfis', corta: 'perfis' }], sem_roteiro: 1,
+  });
   // setor do parâmetro que não existe mais é ignorado; sem nenhum válido cai no automático
   assert.equal(setoresDeCorte(fabrica, [99]).pelo, 'cadastro');
   // 2º o cadastro (a regra da Necessidade): os marcados "imprime ordem de corte"
@@ -417,6 +421,129 @@ test('MONTAGEM liberada: a peça conta como cortada pelos setores de corte DO RO
   // etapa concluída num setor ANTES do corte não conta como "seguiu adiante"
   const comSeparacao = [{ id: 9, nome: 'Separação', ordem: 0 }, ...setores];
   assert.equal(andamentoDasPecas([{ etapas: fim(9) }], comSeparacao).cortadas, 0);
+});
+
+test('PEÇA CORTADA no cadastro REAL da fábrica (servidor, 30/11/2026): 2 setores de corte da linha + 4 células marcadas "imprime ordem de corte"', () => {
+  // a lista como o servidor a devolveu — os seis marcados contam como setor de corte no automático
+  const F = [['Corte Perfil', 1], ['Corte Tecido RL', 1], ['Montagem', 0], ['Fechamento', 0], ['Embalagem', 0], ['PH50', 1], ['Cortina', 1], ['Bandô Vertical', 1], ['PH25mm', 1]]
+    .map(([nome, corte], i) => ({ id: i + 1, nome, ordem: (i + 1) * 10, ordem_corte: !!corte }));
+  assert.deepEqual(setoresDeCorte(F).nomes, ['Corte Perfil', 'Corte Tecido RL', 'PH50', 'Cortina', 'Bandô Vertical', 'PH25mm']);
+  assert.deepEqual(F.filter((s) => s.ordem_corte).map((s) => oQueOSetorCorta(s.nome)), ['perfis', 'tecido', 'tudo', 'tudo', 'tudo', 'tudo']);
+  const T = '2026-11-30T10:00:00Z';
+  const fim = (...ids) => ids.map((setor_id) => ({ setor_id, inicio: T, fim: T }));
+  const comecou = (setor_id) => ({ setor_id, inicio: T, fim: null });
+  // o que a peça tem para cortar vem do PLANO do lote
+  const rolo = { cortes: [{ perfil: 'Tubo 32mm' }], tecido: { rolo_m: 2.2 } };
+  const trocaDeTela = { cortes: [], tecido: { rolo_m: 2.2 } };
+  const cortina = { cortes: [], tecido: { rolo_m: null, fora_do_plano: true } };
+  assert.deepEqual([oQueAPecaCorta(rolo), oQueAPecaCorta(trocaDeTela), oQueAPecaCorta(cortina), oQueAPecaCorta({}), oQueAPecaCorta({ cortes: [], tecido: { rolo_m: null, fora_do_plano: false } })],
+    [{ tecido: true, perfis: true }, { tecido: true, perfis: false }, { tecido: true, perfis: false }, null, null]);
+  const cortada = (p, opts) => andamentoDasPecas([p], F, opts).cortadas === 1;
+
+  // ── SEM roteiro na Estrutura (o que a réplica tem; a regra antiga exigia os SEIS setores: nunca)
+  assert.equal(cortada({ ...rolo, etapas: [] }), false);
+  assert.equal(cortada({ ...rolo, etapas: fim(1) }), false, 'só os perfis cortados');
+  assert.equal(cortada({ ...rolo, etapas: fim(2) }), false, 'só o tecido cortado');
+  assert.equal(cortada({ ...rolo, etapas: fim(1, 2) }), true, 'perfis + tecido: a peça de rolô não passa pelas células');
+  assert.equal(cortada({ ...rolo, etapas: [...fim(1), comecou(2)] }), false, 'o tecido ainda está sendo cortado');
+  assert.equal(cortada({ ...trocaDeTela, etapas: fim(2) }), true, 'troca de tela: não tem perfil para cortar');
+  assert.equal(cortada({ ...trocaDeTela, etapas: fim(1) }), false);
+  assert.equal(cortada({ ...rolo, etapas: fim(6) }), true, 'célula da PH50 concluída: ela corta o que a peça levar');
+  assert.equal(cortada({ ...rolo, etapas: [comecou(6)] }), false);
+  assert.equal(cortada({ ...cortina, etapas: fim(7) }), true);
+  assert.equal(cortada({ etapas: fim(1) }), false, 'o plano não diz nada da peça: vale "os dois"');
+  assert.equal(cortada({ etapas: fim(1, 2) }), true);
+  assert.equal(cortada({ ...rolo, etapas: fim(3) }), true, 'bipou a Montagem sem bipar o corte: seguiu adiante');
+  assert.equal(cortada({ ...rolo, embalada: true, etapas: [] }), true);
+  // `precisa` (o que o plano EMITIDO diz) vence os campos da peça
+  assert.equal(cortada({ ...rolo, precisa: { tecido: true, perfis: false }, etapas: fim(2) }), true);
+  assert.equal(cortada({ ...trocaDeTela, precisa: null, etapas: fim(2) }), false);
+
+  // ── COM o roteiro cadastrado: TODOS os setores de corte do roteiro que cortam algo que a peça tem
+  const R = [1, 2, 3, 4, 5];
+  assert.equal(cortada({ ...rolo, roteiro: R, etapas: fim(1) }), false);
+  assert.equal(cortada({ ...rolo, roteiro: R, etapas: fim(1, 2) }), true);
+  assert.equal(cortada({ ...trocaDeTela, roteiro: R, etapas: fim(2) }), true, 'a troca de tela não espera o corte de perfil do roteiro da estrutura');
+  assert.equal(cortada({ ...rolo, roteiro: [6, 5], etapas: fim(6) }), true);
+  assert.equal(cortada({ ...rolo, roteiro: [6, 5], etapas: fim(1, 2) }), false, 'o roteiro manda: é a célula');
+  assert.equal(cortada({ ...rolo, roteiro: R, etapas: fim(3) }), true, 'Montagem concluída vem depois do corte DELA (antes a conta olhava a última célula)');
+
+  // ── com o PARÂMETRO nos dois setores da linha: a célula vem depois do corte → seguiu adiante
+  const P = { setoresCorte: [1, 2] };
+  assert.equal(cortada({ ...rolo, etapas: fim(1, 2) }, P), true);
+  assert.equal(cortada({ ...rolo, etapas: fim(6) }, P), true);
+  assert.equal(cortada({ ...rolo, etapas: [comecou(6)] }, P), false);
+
+  // a parte: 3 peças de rolô e uma troca de tela
+  const a = andamentoDasPecas([{ ...rolo, etapas: fim(1, 2) }, { ...rolo, etapas: fim(1, 2, 3) }, { ...rolo, etapas: fim(1) }, { ...trocaDeTela, etapas: fim(2) }], F);
+  assert.deepEqual([a.cortadas, a.pode_montar, a.corte.sem_roteiro, a.corte.pelo], [3, false, 4, 'cadastro']);
+  assert.deepEqual(a.corte.o_que.map((x) => `${x.setor}:${x.corta}`), ['Corte Perfil:perfis', 'Corte Tecido RL:tecido', 'PH50:tudo', 'Cortina:tudo', 'Bandô Vertical:tudo', 'PH25mm:tudo']);
+});
+
+test('PEÇA CORTADA: corte geral ("Corte") corta tudo; setor só de tecido não segura a peça que só tem perfil', () => {
+  const fim = (...ids) => ids.map((setor_id) => ({ setor_id, inicio: 'x', fim: 'y' }));
+  const rolo = { cortes: [{}], tecido: { rolo_m: 2 } };
+  // a fábrica da réplica: um setor "Corte" para tudo — igual a antes
+  const um = [{ id: 1, nome: 'Corte', ordem: 10 }, { id: 2, nome: 'Montagem', ordem: 20 }];
+  assert.equal(andamentoDasPecas([{ ...rolo, etapas: [] }], um).cortadas, 0);
+  assert.equal(andamentoDasPecas([{ ...rolo, etapas: fim(1) }], um).cortadas, 1);
+  // dois cortes gerais com o roteiro cadastrado: os DOIS; sem roteiro basta um (não se sabe se são etapas ou células)
+  const dois = [{ id: 1, nome: 'Corte A', ordem: 10 }, { id: 2, nome: 'Corte B', ordem: 20 }, { id: 3, nome: 'Montagem', ordem: 30 }];
+  assert.equal(andamentoDasPecas([{ ...rolo, roteiro: [1, 2, 3], etapas: fim(1) }], dois).cortadas, 0);
+  assert.equal(andamentoDasPecas([{ ...rolo, roteiro: [1, 2, 3], etapas: fim(1, 2) }], dois).cortadas, 1);
+  assert.equal(andamentoDasPecas([{ ...rolo, etapas: fim(1) }], dois).cortadas, 1);
+  // só existe setor de corte de TECIDO: a peça que só tem perfil não fica esperando por ele
+  const soTecido = [{ id: 1, nome: 'Mesa de corte do tecido', ordem: 10, ordem_corte: true }, { id: 2, nome: 'Montagem', ordem: 20 }];
+  assert.equal(andamentoDasPecas([{ cortes: [{}], tecido: { rolo_m: null }, etapas: [] }], soTecido).cortadas, 1);
+  assert.equal(andamentoDasPecas([{ ...rolo, etapas: [] }], soTecido).cortadas, 0);
+  assert.deepEqual(['Mesa de Tela', 'Serra', 'Corte de Alumínio', 'Barras', 'Cortina', 'Corte', 'Tecelagem'].map(oQueOSetorCorta), ['tecido', 'perfis', 'perfis', 'perfis', 'tudo', 'tudo', 'tudo']);
+});
+
+test('COLUNAS DO ANDAMENTO: só os setores por onde as peças do pedido passam (a fábrica com células não cabe na folha)', () => {
+  const F = [['Corte Perfil', 1], ['Corte Tecido RL', 1], ['Montagem', 0], ['Fechamento', 0], ['Embalagem', 0], ['PH50', 1], ['Cortina', 1], ['Bandô Vertical', 1], ['PH25mm', 1]]
+    .map(([nome, corte], i) => ({ id: i + 1, nome, ordem: (i + 1) * 10, ordem_corte: !!corte }));
+  const nomes = (ids) => ids.map((id) => F.find((s) => s.id === id).nome);
+  const rolo = { cortes: [{}], tecido: { rolo_m: 2.2 }, etapas: [] };
+  const trocaDeTela = { cortes: [], tecido: { rolo_m: 2.2 }, etapas: [] };
+  // pedido de rolô sem roteiro: a linha de rolô — as quatro células ficam de fora
+  assert.deepEqual(nomes(setoresDasPecas([rolo, rolo], F)), ['Corte Perfil', 'Corte Tecido RL', 'Montagem', 'Fechamento', 'Embalagem']);
+  // só troca de tela: nem o corte de perfil
+  assert.deepEqual(nomes(setoresDasPecas([trocaDeTela], F)), ['Corte Tecido RL', 'Montagem', 'Fechamento', 'Embalagem']);
+  // uma peça foi bipada na célula da PH50: a coluna aparece
+  assert.deepEqual(nomes(setoresDasPecas([rolo, { ...rolo, etapas: [{ setor_id: 6, inicio: 'x', fim: null }] }], F)), ['Corte Perfil', 'Corte Tecido RL', 'Montagem', 'Fechamento', 'Embalagem', 'PH50']);
+  // com o roteiro cadastrado valem os setores do roteiro (a célula e a embalagem)
+  assert.deepEqual(nomes(setoresDasPecas([{ ...rolo, roteiro: [6, 5] }], F)), ['Embalagem', 'PH50']);
+  assert.deepEqual(nomes(setoresDasPecas([{ ...rolo, roteiro: [6, 5] }, rolo], F)), ['Corte Perfil', 'Corte Tecido RL', 'Montagem', 'Fechamento', 'Embalagem', 'PH50']);
+  // o plano não diz o que a peça corta: como se tivesse os dois
+  assert.deepEqual(nomes(setoresDasPecas([{ etapas: [] }], F)), ['Corte Perfil', 'Corte Tecido RL', 'Montagem', 'Fechamento', 'Embalagem']);
+  // fábrica só com o corte de PERFIL próprio: o tecido sai na célula / corte geral — ela entra
+  const semTecido = F.filter((s) => s.nome !== 'Corte Tecido RL');
+  assert.ok(setoresDasPecas([rolo], semTecido).length === semTecido.length, 'sem setor próprio para o tecido, as células são o caminho');
+  // a fábrica da réplica (um "Corte" geral): todos os setores, como sempre
+  const R = [{ id: 1, nome: 'Corte', ordem: 10 }, { id: 2, nome: 'Montagem', ordem: 20 }, { id: 3, nome: 'Acabamento', ordem: 30 }, { id: 4, nome: 'Embalagem', ordem: 40 }];
+  assert.deepEqual(setoresDasPecas([rolo], R), [1, 2, 3, 4]);
+  // sem peça, ou sem setor de corte identificado: todos
+  assert.deepEqual(setoresDasPecas([], F).length, 9);
+  assert.deepEqual(setoresDasPecas([rolo], [{ id: 1, nome: 'Montagem' }, { id: 2, nome: 'Embalagem' }]), [1, 2]);
+  // o lote devolve a lista (e a página só desenha essas colunas)
+  const d = montarProducao({ ...pedido(DEF), setores: F });
+  assert.deepEqual(nomes(d.setores_do_pedido), ['Corte Perfil', 'Corte Tecido RL', 'Montagem', 'Fechamento', 'Embalagem']);
+});
+
+test('CAMINHO DAS LINHAS sem Estrutura: só setor que existe, na ordem escrita, com o nome do cadastro', () => {
+  const setores = [{ id: 1, nome: 'Corte Perfil' }, { id: 4, nome: 'Embalagem' }, { id: 7, nome: 'Cortina' }, { id: 5, nome: 'Bandô Vertical' }];
+  const L = ['cortina', 'fixa', 'celular', 'vertical', 'toldo'];
+  // texto da tela (vírgula, ponto e vírgula, seta) ou lista; maiúsculas não contam; o nome gravado é o do cadastro
+  assert.deepEqual(conferirRoteirosDasLinhas({ cortina: ' cortina ,  EMBALAGEM ' }, setores, L), { linhas: { cortina: ['Cortina', 'Embalagem'] }, erro: null });
+  assert.deepEqual(conferirRoteirosDasLinhas({ vertical: 'Bandô Vertical → Embalagem', fixa: ['Corte Perfil', 'Cortina', 'Embalagem'] }, setores, L).linhas, { vertical: ['Bandô Vertical', 'Embalagem'], fixa: ['Corte Perfil', 'Cortina', 'Embalagem'] });
+  // em branco = sem caminho (a peça aceita qualquer setor)
+  assert.deepEqual(conferirRoteirosDasLinhas({ toldo: '' }, setores, L).linhas, { toldo: [] });
+  // o setor que não existe é recusado dizendo qual — foi o "Corte" do cadastro semeado, que a fábrica não tem
+  assert.match(conferirRoteirosDasLinhas({ cortina: 'Corte, Montagem, Embalagem' }, setores, L).erro, /Linha cortina: o setor "Corte" não existe no cadastro de setores/);
+  assert.match(conferirRoteirosDasLinhas({ cortina: 'Cortina, cortina' }, setores, L).erro, /aparece duas vezes/);
+  assert.match(conferirRoteirosDasLinhas({ rolo: 'Embalagem' }, setores, L).erro, /não é uma das linhas sem Estrutura/);
+  assert.match(conferirRoteirosDasLinhas(['x'], setores, L).erro, /Envie o caminho/);
+  assert.match(conferirRoteirosDasLinhas(null, setores, L).erro, /Envie o caminho/);
 });
 
 test('kit da separação: o mesmo material em duas linhas da peça soma ANTES do "cada peça leva"', () => {

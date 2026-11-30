@@ -173,7 +173,8 @@ export async function producaoDoPedido(pedido, { compativel = false } = {}) {
     cliente: (info[0] && info[0].cliente) || (itens.find((i) => i.cliente) || {}).cliente || null,
     info: info[0] || null,
     data_cliente: itens.map((i) => i.data_cliente).filter(Boolean).sort()[0] || null,
-    setores: setores.map((s) => ({ id: Number(s.id), nome: s.nome, ordem_corte: s.ordem_corte === true })),
+    // `no_pedido`: o setor é coluna do andamento deste pedido (as peças passam por ele, ou já foram bipadas nele)
+    setores: setores.map((s) => ({ id: Number(s.id), nome: s.nome, ordem_corte: s.ordem_corte === true, no_pedido: (doc.setores_do_pedido || []).includes(Number(s.id)) })),
     // a escolha da sequência do corte: a deste pedido (null = segue a fábrica) e a da fábrica
     sequencia_escolha: { do_pedido: doPedido, da_fabrica: cfgGravada.sequencia_de_corte },
     impressoes,

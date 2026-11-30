@@ -132,6 +132,25 @@ async function pcdParametros() {
       </table>
       <div style="font-size:10px;color:var(--text3);margin-top:6px"><b>Automático</b>: setor de corte → corte do tecido (é onde a etiqueta é colada); setor com “perfil”, “alumínio” ou “serra” no nome → corte dos perfis; os demais → montagem (parte → cômodo → peça). No corte dos perfis a peça entra na primeira barra em que aparece. Pedido sem plano de produção: a ordem dos itens, com aviso.</div></div>`;
   const marcados = new Set((c.setores_de_corte || []).map(Number));
+  // o que cada setor corta (pelo nome), os setores de corte em vigor e a situação dos roteiros — vêm do servidor
+  const oQue = new Map((r.setores_o_que || []).map((x) => [Number(x.id), x.corta]));
+  const NOME_DO_CORTE = { tecido: 'o tecido', perfis: 'os perfis', tudo: 'o que a peça levar' };
+  const emVigor = (r.corte && r.corte.setores) || [];
+  const rot = r.roteiros || { estruturas: 0, com_roteiro: 0, linhas: [] };
+  const NOME_DA_LINHA = { cortina: 'Cortina de tecido', fixa: 'Cortina fixa', celular: 'Celular', vertical: 'Vertical', toldo: 'Toldo / por m²' };
+  const cartaoLinhas = `<div class="card" id="pc-linhas"><h3 style="font-size:13px;margin-bottom:4px">Peças sem Estrutura do Produto (pelo Núcleo) — o caminho de cada linha</h3>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:8px">Estas linhas não têm Estrutura do Produto no PCP: o caminho delas na fábrica é o cadastrado aqui — os setores <b>na ordem</b> em que a peça passa, separados por vírgula. A bipagem <b>recusa</b> a peça em setor fora do caminho; em branco, a peça aceita qualquer setor.</div>
+      <table style="border-collapse:collapse;font-size:12px;width:100%;max-width:860px">
+        <thead><tr><th style="text-align:left;padding:4px 10px 4px 0;width:140px">Linha</th><th style="text-align:left;padding:4px 10px 4px 0;width:340px">Setores, na ordem</th><th style="text-align:left;padding:4px 0">Situação</th></tr></thead>
+        <tbody>${(rot.linhas || []).map((x) => `<tr><td style="padding:4px 10px 4px 0;font-weight:700">${esc(NOME_DA_LINHA[x.linha] || x.linha)}</td>
+          <td style="padding:4px 10px 4px 0"><input type="text" class="pc-linha" data-linha="${esc(x.linha)}" data-original="${esc((x.nomes || []).join(', '))}" value="${esc((x.nomes || []).join(', '))}" placeholder="qualquer setor" style="width:100%;font-size:12px"></td>
+          <td style="padding:4px 0">${(x.faltam || []).length ? `<b style="color:var(--amber)">ATENÇÃO:</b> ${x.faltam.map((n) => `“${esc(n)}”`).join(', ')} não existe no cadastro de setores — hoje vale só ${x.setores.length ? `<b>${esc(x.setores.join(' → '))}</b>` : 'qualquer setor'}` : (x.setores.length ? esc(x.setores.join(' → ')) : '<span style="color:var(--text3)">sem caminho — aceita qualquer setor</span>')}</td></tr>`).join('')}</tbody>
+      </table>
+      <div style="font-size:10px;color:var(--text3);margin-top:6px">Setores cadastrados: ${esc(SETORES.map((s) => s.nome).join(' · ')) || '—'}.</div>
+      <div style="margin-top:8px"><button class="btn" id="pc-linhas-salvar" onclick="pcdSalvarLinhas()">Salvar os caminhos</button></div></div>`;
+  const cartaoCorteEmVigor = emVigor.length ? `<table id="pc-corte-vigor" style="border-collapse:collapse;font-size:12px;margin:2px 0 8px">
+        <thead><tr><th style="text-align:left;padding:3px 16px 3px 0">Setor de corte em vigor</th><th style="text-align:left;padding:3px 0">O que ele corta</th></tr></thead>
+        <tbody>${emVigor.map((x) => `<tr><td style="padding:3px 16px 3px 0;font-weight:700">${esc(x.nome)}</td><td style="padding:3px 0">${esc(NOME_DO_CORTE[x.corta] || x.corta)}${x.corta === 'tudo' ? ' <span style="color:var(--text3)">(célula de um produto, ou corte geral)</span>' : ''}</td></tr>`).join('')}</tbody></table>` : '';
   const automatico = SETORES.filter((s) => s.ordem_corte).length ? SETORES.filter((s) => s.ordem_corte).map((s) => s.nome) : SETORES.filter((s) => /(^|[^a-z])cort/.test(String(s.nome).toLowerCase())).map((s) => s.nome);
   el.innerHTML = `
     ${cartaoMargens}
@@ -150,9 +169,13 @@ async function pcdParametros() {
           <input type="text" id="pc-sem-cor" value="${esc((c.barras_sem_cor_palavras || []).join(', '))}" placeholder="natural">
           <div style="font-size:10px;color:var(--text3);margin-top:2px">Palavras do nome do perfil, separadas por vírgula. Ex.: “natural” — o “Tubo 32mm Natural” serve à peça branca e à preta, numa fila de barras só.</div></div>
       </div></div>
-    <div class="card"><h3 style="font-size:13px;margin-bottom:4px">Setores que contam como CORTE</h3>
-      <div style="font-size:11px;color:var(--text3);margin-bottom:8px">A montagem de uma parte só fica <b>liberada</b> quando todas as peças dela têm a etapa concluída em <b>todos</b> estes setores (corte do tecido e dos perfis). Sem nenhum marcado vale o automático: ${automatico.length ? `<b>${esc(automatico.join(', '))}</b>` : '<b style="color:var(--amber)">nenhum setor identificado — marque abaixo</b>'}.</div>
-      <div style="display:flex;flex-wrap:wrap;gap:8px">${SETORES.map((s) => `<label style="display:flex;align-items:center;gap:5px;font-size:12px;border:1px solid var(--border);border-radius:6px;padding:5px 9px;cursor:pointer"><input type="checkbox" class="pc-setor" value="${s.id}" ${marcados.has(Number(s.id)) ? 'checked' : ''} style="accent-color:var(--red)"> ${esc(s.nome)}</label>`).join('') || '<span style="font-size:11px;color:var(--text3)">Cadastre os setores primeiro.</span>'}</div></div>
+    <div class="card" id="pc-corte"><h3 style="font-size:13px;margin-bottom:4px">Setores que contam como CORTE</h3>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:8px">A montagem de uma parte só fica <b>liberada</b> quando o <b>tecido</b> e os <b>perfis</b> de todas as peças dela foram cortados — etapa concluída na bipagem nestes setores. Sem nenhum marcado vale o automático: ${automatico.length ? `<b>${esc(automatico.join(', '))}</b>` : '<b style="color:var(--amber)">nenhum setor identificado — marque abaixo</b>'}.</div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">${SETORES.map((s) => `<label style="display:flex;align-items:center;gap:5px;font-size:12px;border:1px solid var(--border);border-radius:6px;padding:5px 9px;cursor:pointer"><input type="checkbox" class="pc-setor" value="${s.id}" ${marcados.has(Number(s.id)) ? 'checked' : ''} style="accent-color:var(--red)"> ${esc(s.nome)}</label>`).join('') || '<span style="font-size:11px;color:var(--text3)">Cadastre os setores primeiro.</span>'}</div>
+      ${cartaoCorteEmVigor}
+      <div style="font-size:11px;color:var(--text3)">O <b>nome</b> do setor diz o que ele corta: “tecido” ou “tela” → o tecido; “perfil”, “alumínio”, “serra” ou “barra” → os perfis; qualquer outro nome → o que a peça levar.</div>
+      <div id="pc-corte-roteiro" style="font-size:11px;color:var(--text3);margin-top:6px"><b>Roteiro:</b> ${rot.com_roteiro} de ${rot.estruturas} Estrutura(s) do Produto com o roteiro cadastrado. <b>Com</b> o roteiro, a peça precisa de <b>todos</b> os setores de corte do roteiro dela que cortam algo que ela tem. <b>Sem</b> roteiro, basta <b>um</b> setor de corte para o tecido e <b>um</b> para os perfis — a peça de rolô não passa pela célula de outro produto. A peça que não tem perfil para cortar (troca de tela, cortina) não espera o corte de perfil.</div></div>
+    ${cartaoLinhas}
     ${cartaoEtiquetas}
     <div class="card"><h3 style="font-size:13px;margin-bottom:4px">Produção × instalação</h3>
       <div class="form-group"><label>Palavras que marcam um componente como de INSTALAÇÃO quando o cadastro não diz</label>
@@ -172,6 +195,22 @@ async function pcdParametros() {
       </div></div>
     <div style="display:flex;gap:8px;align-items:center"><button class="btn btn-red" onclick="pcdSalvarParametros()">Salvar parâmetros</button><span style="font-size:11px;color:var(--text3)">Valem para os planos emitidos daqui em diante; plano já emitido não muda sozinho (reemita o pedido).</span></div>`;
 }
+// O caminho das linhas sem Estrutura: só vai ao servidor a linha que foi MEXIDA (texto ≠ o que veio)
+async function pcdSalvarLinhas() {
+  const linhas = {};
+  for (const el of document.querySelectorAll('.pc-linha')) {
+    if (el.value.trim() !== (el.dataset.original || '').trim()) linhas[el.dataset.linha] = el.value;
+  }
+  if (!Object.keys(linhas).length) { toast('Nenhum caminho foi alterado.'); return; }
+  const botao = document.getElementById('pc-linhas-salvar');
+  if (botao) botao.disabled = true;
+  try {
+    await api('pcp/producao/roteiro-linhas', { method: 'PUT', body: { linhas } });
+    toast('Caminhos das linhas salvos.');
+    await pcdParametros();
+  } catch (e) { toast('Erro ao salvar os caminhos: ' + e.message); if (botao) botao.disabled = false; }
+}
+
 async function pcdSalvarParametros() {
   const n = (id) => { const t = document.getElementById(id).value.trim().replace(',', '.'); const v = Number(t); if (t === '' || !Number.isFinite(v) || v < 0) throw new Error('Número inválido em “' + document.querySelector(`#${id}`).closest('.form-group').querySelector('label').textContent + '”'); return v; };
   let corpo;

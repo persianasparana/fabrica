@@ -314,7 +314,11 @@
 
   function docPartes() {
     const d = estado.d;
-    const setores = d.setores || [];
+    // as colunas: só os setores por onde as peças DESTE pedido passam (o servidor diz — `no_pedido`); a fábrica
+    // com células tem setores que um pedido de rolô nunca usa, e com todos a tabela não cabe na folha
+    const todosOsSetores = d.setores || [];
+    const setores = todosOsSetores.filter((s) => s.no_pedido !== false);
+    const foraDoPedido = todosOsSetores.filter((s) => s.no_pedido === false).map((s) => s.nome);
     const partes = partesNaOrdem(true);
     const prog = (feitas, total, emCurso) => `<div class="pg"><span class="v">${feitas}<small> / ${total}</small></span><div class="trilho"><span style="width:${pct(feitas, total)}%"></span></div></div>${emCurso > 0 ? `<div class="sec2">+ ${emCurso} em curso</div>` : ''}`;
     const iniciou = (a) => a.embaladas > 0 || a.setores.some((s) => s.iniciadas > 0);
@@ -398,8 +402,18 @@
     const unica = d.partes.length === 1 ? d.partes[0].andamento : null;
     const a0 = (d.partes[0] && d.partes[0].andamento) || {};
     const cortadasTotal = d.partes.every((p) => p.andamento.cortadas != null) ? d.partes.reduce((n, p) => n + p.andamento.cortadas, 0) : null;
+    // a regra "peça cortada", em palavras: o que cada setor de corte corta e o que vale sem roteiro cadastrado
+    const oQueCorta = (a0.corte && a0.corte.o_que) || [];
+    const quemCorta = (tipo) => oQueCorta.filter((x) => x.corta === tipo).map((x) => x.setor);
+    const frasesDoCorte = [
+      quemCorta('tecido').length ? `o <b>tecido</b> em ${emLista(quemCorta('tecido'))}` : '',
+      quemCorta('perfis').length ? `os <b>perfis</b> em ${emLista(quemCorta('perfis'))}` : '',
+      quemCorta('tudo').length ? `${emLista(quemCorta('tudo'))} ${quemCorta('tudo').length > 1 ? 'cortam' : 'corta'} o que a peça levar` : '',
+    ].filter(Boolean);
+    const semRoteiro = d.partes.reduce((n, p) => n + ((p.andamento.corte && p.andamento.corte.sem_roteiro) || 0), 0);
+    const origemDoCorte = { parametro: 'setores escolhidos nos Parâmetros da produção', cadastro: 'setores marcados "imprime ordem de corte" no cadastro', nome: 'setores de nome "Corte…" — escolha os setores certos nos Parâmetros da produção' };
     const regraDoCorte = a0.corte && a0.corte.pelo
-      ? `Peça <b>cortada</b> = etapa concluída na bipagem em: <b>${emLista(a0.corte.setores)}</b> (${{ parametro: 'setores escolhidos nos Parâmetros da produção', cadastro: 'setores marcados "imprime ordem de corte" no cadastro', nome: 'setores de nome "Corte…" — escolha os setores certos nos Parâmetros da produção' }[a0.corte.pelo]}).`
+      ? `Peça <b>cortada</b> = o que ela tem para cortar com a etapa concluída na bipagem: ${frasesDoCorte.length ? frasesDoCorte.join(' · ') : `em <b>${emLista(a0.corte.setores)}</b>`} (${origemDoCorte[a0.corte.pelo]}).${semRoteiro ? ` ${semRoteiro === d.pecas.length ? 'As peças deste pedido não têm' : `${semRoteiro} peça(s) não têm`} roteiro cadastrado na Estrutura do Produto: basta <b>um</b> setor de corte para o tecido e <b>um</b> para os perfis.` : ''}`
       : 'Nenhum setor da fábrica está identificado como de <b>corte</b>: escolha os setores de corte nos Parâmetros da produção para o quadro dizer quando a montagem de cada parte está liberada.';
     const ordemSuja = !!estado.ordem;
     const rodadas = porRodadas() ? `<h2>Rodadas do corte — o que cortar para liberar cada parte</h2>
@@ -424,7 +438,7 @@
       ${painelDoPlano()}
       ${chaves}
       <h2>${temPartes() ? 'Sincronismo por parte — na ordem de entrega' : 'Andamento do pedido'}</h2>
-      <table class="andamento">
+      <table class="andamento${setores.length > 6 ? ' muitos' : ''}">
         <thead><tr>${temPartes() ? '<th class="c c-ent">Entrega</th>' : ''}<th>${temPartes() ? 'Parte' : 'Pedido'}</th><th class="n">Peças</th>${temPartes() && porRodadas() ? '<th>Corte da parte</th>' : ''}${setores.map((s) => `<th>${esc(s.nome)}</th>`).join('')}<th>Embaladas</th><th>Na expedição</th><th class="c-sit">Situação</th></tr></thead>
         <tbody>${partes.map(linha).join('')}</tbody>
       </table>
@@ -432,6 +446,7 @@
         ${ordemSuja ? '<button class="btn btn-red" data-acao="ordem-gravar" style="padding:5px 12px;font-size:11.5px">Gravar a nova ordem de entrega</button><button class="btn" data-acao="ordem-cancelar" style="padding:5px 12px;font-size:11.5px">Cancelar</button>' : ''}
         ${d.info && d.info.ordem_partes && !ordemSuja ? '<button class="btn" data-acao="ordem-natural" style="padding:5px 12px;font-size:11.5px">Voltar à ordem natural das partes</button>' : ''}
         <span class="dica">A ordem de entrega (▲ ▼) é a prioridade das partes: o corte segue por rodadas nessa ordem e a montagem fecha uma parte de cada vez.</span></div>` : ''}
+      ${foraDoPedido.length ? `<div class="nota" id="setores-fora">Não aparecem os setores por onde as peças deste pedido não passam: <b>${emLista(foraDoPedido)}</b>. A coluna volta assim que uma peça do pedido for bipada no setor.</div>` : ''}
       <div class="nota">${regraDoCorte} ${temPartes() ? 'A montagem de uma parte só começa com <b>todo o tecido e todos os perfis dela cortados</b>. A parte fica <b>pronta</b> quando a última peça recebe a baixa da embalagem — é a hora de avisar a expedição para agendar a entrega daquela parte.' : 'O pedido fica <b>pronto</b> quando a última peça recebe a baixa da embalagem — é a hora de avisar a expedição.'}</div>
       ${rodadas}
       ${painelDaConferencia()}

@@ -277,11 +277,81 @@ export function setoresDeCorte(setores, ids = null) {
   return sai([], null);
 }
 
+// "tecido", "tela" · "perfil", "alumínio", "serra", "barra" — como PALAVRA do nome do setor
+const falaNoNome = (nome, palavras) => new RegExp(`(^|[^a-z])(${palavras})($|[^a-z])`).test(txt(nome).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
+
 /**
- * O ANDAMENTO de um conjunto de peças (uma parte), pela bipagem: por setor, cortadas (TODOS os setores de
- * corte concluídos — `setoresDeCorte`), embaladas (baixa) e guardadas (gaveta).
+ * O QUE um setor de corte corta, pelo nome dele:
+ *   · `tecido` — nome com "tecido" ou "tela" ("Corte Tecido RL");
+ *   · `perfis` — nome com "perfil", "alumínio", "serra" ou "barra" ("Corte Perfil");
+ *   · `tudo`   — os demais: a CÉLULA de um produto ("PH50", "Cortina") ou o corte geral ("Corte"), que cortam o
+ *     que a peça levar.
+ * É a mesma leitura que dá o documento das etiquetas do setor (`sequencia-plano.js`).
+ */
+export function oQueOSetorCorta(nome) {
+  if (falaNoNome(nome, 'tecido|tecidos|tela|telas')) return 'tecido';
+  if (falaNoNome(nome, 'perfil|perfis|aluminio|aluminios|serra|serras|barra|barras')) return 'perfis';
+  return 'tudo';
+}
+
+/**
+ * O que a peça TEM PARA CORTAR, pelo plano do lote: `tecido` (está no plano de rolos, ou tem tecido para cortar à
+ * parte) e `perfis` (tem corte de barra). `null` = o plano não diz nada da peça (Núcleo fora, peça sem plano) —
+ * quem lê trata como "os dois" (o lado seguro: nunca libera a montagem cedo).
+ * @param p { cortes?: [...], tecido?: { rolo_m, fora_do_plano } }
+ */
+export function oQueAPecaCorta(p) {
+  const perfis = Array.isArray(p && p.cortes) && p.cortes.length > 0;
+  const t = p && p.tecido;
+  const tecido = !!(t && (t.rolo_m != null || t.fora_do_plano === true));
+  return perfis || tecido ? { tecido, perfis } : null;
+}
+
+/**
+ * Os setores POR ONDE AS PEÇAS DO PEDIDO PASSAM — as colunas do andamento (a fábrica com células tem setores que
+ * um pedido de rolô nunca usa; com todos na tabela ela não cabe na folha):
+ *   · peça COM roteiro cadastrado → os setores do roteiro dela;
+ *   · peça SEM roteiro → todos os setores, menos os de corte de que ela não precisa: o que só corta o que ela não
+ *     tem (o corte de perfil, na troca de tela) e a célula / corte geral quando existe setor próprio para tudo o
+ *     que ela tem para cortar (a peça de rolô não passa pela célula da PH50);
+ *   · e todo setor em que alguma peça já foi bipada (o que aconteceu sempre aparece).
+ * Sem peça nenhuma, ou sem setor de corte identificado, valem todos.
+ * @returns number[]  ids dos setores, na ordem em que vieram
+ */
+export function setoresDasPecas(pecas, setores, { setoresCorte = null } = {}) {
+  const todos = (setores || []).map((s) => Number(s.id));
+  const lista = pecas || [];
+  const corte = setoresDeCorte(setores, setoresCorte);
+  if (!lista.length || !corte.ids.length) return todos;
+  const corta = new Map(corte.ids.map((sid, i) => [sid, oQueOSetorCorta(corte.nomes[i])]));
+  const usados = new Set();
+  for (const p of lista) {
+    for (const e of p.etapas || []) if (e.inicio || e.fim) usados.add(Number(e.setor_id));
+    const roteiro = Array.isArray(p.roteiro) ? p.roteiro.map(Number).filter((x) => Number.isFinite(x)) : [];
+    if (roteiro.length) { for (const sid of roteiro) usados.add(sid); continue; }
+    const precisa = (p.precisa !== undefined ? p.precisa : oQueAPecaCorta(p)) || { tecido: true, perfis: true };
+    const coisas = ['tecido', 'perfis'].filter((c) => precisa[c]);
+    // tem setor PRÓPRIO para cada coisa que a peça corta? então a célula / o corte geral não é o caminho dela
+    const temProprio = (c) => corte.ids.some((sid) => corta.get(sid) === c);
+    const precisaDoGeral = coisas.some((c) => !temProprio(c));
+    for (const sid of todos) {
+      if (!corta.has(sid)) usados.add(sid);                                   // montagem, embalagem…: todos
+      else if (corta.get(sid) === 'tudo') { if (precisaDoGeral) usados.add(sid); }
+      else if (coisas.includes(corta.get(sid))) usados.add(sid);
+    }
+  }
+  return todos.filter((sid) => usados.has(sid));
+}
+
+/**
+ * O ANDAMENTO de um conjunto de peças (uma parte), pela bipagem: por setor, cortadas (o tecido e os perfis
+ * que a peça TEM PARA CORTAR já passaram pelos setores de corte — `setoresDeCorte`, `oQueOSetorCorta`,
+ * `oQueAPecaCorta`), embaladas (baixa) e guardadas (gaveta).
  * `pode_montar`: a montagem da parte só começa com TODO o tecido e TODOS os perfis dela cortados.
- * @param pecas [{ embalada, guardada, etapas: [{ setor_id, inicio, fim }], roteiro?: [setor_id] }]   @param setores [{ id, nome, ordem?, ordem_corte? }]
+ * @param pecas [{ embalada, guardada, etapas: [{ setor_id, inicio, fim }], roteiro?: [setor_id],
+ *                 cortes?: [...], tecido?: { rolo_m, fora_do_plano }, precisa?: { tecido, perfis } | null }]
+ *              (`precisa` vence `cortes`/`tecido`; sem nenhum dos três, a peça é tratada como tendo os dois para cortar)
+ * @param setores [{ id, nome, ordem?, ordem_corte? }]
  * @param opts.setoresCorte  ids do parâmetro `setores_de_corte` (vazio/ausente = automático)
  */
 export function andamentoDasPecas(pecas, setores, { setoresCorte = null } = {}) {
@@ -295,16 +365,34 @@ export function andamentoDasPecas(pecas, setores, { setoresCorte = null } = {}) 
   const corte = setoresDeCorte(setores, setoresCorte);
   // a posição de cada setor no fluxo (o cadastro traz `ordem`; sem ela, a ordem da lista)
   const posicao = new Map((setores || []).map((s, i) => [Number(s.id), Number.isFinite(Number(s.ordem)) ? Number(s.ordem) : i]));
-  const fimDoCorte = corte.ids.length ? Math.max(...corte.ids.map((sid) => (posicao.has(sid) ? posicao.get(sid) : -Infinity))) : null;
-  // CORTADA: (a) embalada; ou (b) concluiu os setores de corte DO ROTEIRO DELA (roteiro desconhecido = todos; a
-  // troca de tela e a cortina não passam pelo corte de perfil — exigir todos travava a parte para sempre); ou
-  // (c) já tem etapa concluída num setor que vem DEPOIS do corte (seguiu adiante: o corte ficou para trás)
+  const pos = (sid) => (posicao.has(sid) ? posicao.get(sid) : Infinity);
+  // o que cada setor de corte corta (tecido · perfis · tudo) — `oQueOSetorCorta`
+  const corta = new Map(corte.ids.map((sid, i) => [sid, oQueOSetorCorta(corte.nomes[i])]));
+  const serve = (sid, coisa) => corta.get(sid) === 'tudo' || corta.get(sid) === coisa;
+  const roteiroDe = (p) => (Array.isArray(p.roteiro) ? p.roteiro.map(Number).filter((x) => Number.isFinite(x)) : []);
+  // CORTADA — a pergunta é "o TECIDO e os PERFIS desta peça já foram cortados?":
+  //  (a) embalada; ou
+  //  (b) para cada coisa que a peça TEM PARA CORTAR (pelo plano: tecido, perfis — a troca de tela e a cortina não
+  //      têm corte de perfil), o corte está concluído na bipagem e nenhum setor de corte está começado e por terminar:
+  //        · com o ROTEIRO cadastrado: TODOS os setores de corte do roteiro que cortam aquilo;
+  //        · SEM roteiro: UM setor de corte que corte aquilo (não se sabe por quais a peça passa — exigir todos
+  //          travava a parte para sempre na fábrica que tem células: a peça de rolô nunca passa pela célula da PH50);
+  //      ou
+  //  (c) já tem etapa concluída num setor que vem DEPOIS do corte dela (seguiu adiante: o corte ficou para trás)
   const estaCortada = (p) => {
     if (p.embalada) return true;
-    const roteiro = Array.isArray(p.roteiro) ? p.roteiro.map(Number).filter((x) => Number.isFinite(x)) : [];
-    const exigidos = roteiro.length ? corte.ids.filter((sid) => roteiro.includes(sid)) : corte.ids;
-    if (exigidos.every((sid) => feita(p, sid, 'fim'))) return true;
-    return (p.etapas || []).some((e) => e.fim && !corte.ids.includes(Number(e.setor_id)) && posicao.has(Number(e.setor_id)) && posicao.get(Number(e.setor_id)) > fimDoCorte);
+    const roteiro = roteiroDe(p);
+    const doRoteiro = roteiro.length ? corte.ids.filter((sid) => roteiro.includes(sid)) : corte.ids;
+    const precisa = (p.precisa !== undefined ? p.precisa : oQueAPecaCorta(p)) || { tecido: true, perfis: true };
+    // por coisa a cortar, os setores de corte que servem (lista vazia = a fábrica não tem setor de corte para aquilo)
+    const porCoisa = ['tecido', 'perfis'].filter((c) => precisa[c]).map((c) => doRoteiro.filter((sid) => serve(sid, c))).filter((l) => l.length);
+    const feito = roteiro.length
+      ? porCoisa.every((l) => l.every((sid) => feita(p, sid, 'fim')))
+      : porCoisa.every((l) => l.some((sid) => feita(p, sid, 'fim')));
+    const cortando = corte.ids.some((sid) => feita(p, sid, 'inicio') && !feita(p, sid, 'fim'));
+    if (feito && !cortando) return true;
+    const depoisDe = porCoisa.length ? Math.max(...porCoisa.map((l) => Math.min(...l.map(pos)))) : -Infinity;
+    return (p.etapas || []).some((e) => e.fim && !corte.ids.includes(Number(e.setor_id)) && posicao.has(Number(e.setor_id)) && posicao.get(Number(e.setor_id)) > depoisDe);
   };
   const cortadas = corte.ids.length ? lista.filter(estaCortada).length : null;
   const embaladas = lista.filter((p) => p.embalada).length;
@@ -312,7 +400,12 @@ export function andamentoDasPecas(pecas, setores, { setoresCorte = null } = {}) 
   return {
     setores: porSetor, cortadas,
     // quais setores contaram como corte, e por quê (a tela explica; sem nenhum, "cortadas" fica desconhecido)
-    corte: { setores: corte.nomes, pelo: corte.pelo },
+    corte: {
+      setores: corte.nomes, pelo: corte.pelo,
+      // o que cada um corta (a tela explica a regra) e quantas peças estão sem roteiro cadastrado
+      o_que: corte.ids.map((sid, i) => ({ setor: corte.nomes[i], corta: corta.get(sid) })),
+      sem_roteiro: lista.filter((p) => !roteiroDe(p).length).length,
+    },
     pode_montar: cortadas == null ? null : (lista.length > 0 && cortadas === lista.length),
     embaladas, guardadas,
     pronta: lista.length > 0 && embaladas === lista.length,
@@ -1009,6 +1102,8 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       partes_prontas: partes.filter((p) => p.andamento.pronta).length,
     },
     pecas: todas.map(({ materiais, etapas, separar, pe, res, variante_da_venda: _v, ...p }) => p),
+    // os setores por onde as peças deste pedido passam (as colunas do andamento) — `setoresDasPecas`
+    setores_do_pedido: setoresDasPecas(todas, setores, { setoresCorte: conf.setores_de_corte }),
     // o que o Núcleo respondeu (um plano sem a lista de materiais não tem o tecido; sem o plano por peça e sem
     // Estrutura do PCP, não tem os cortes) — a emissão do plano confere isto
     fontes: { plano: !!plano, lista: !!dados, estruturas: todas.filter((p) => p.pe).length },

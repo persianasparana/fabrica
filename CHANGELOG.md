@@ -7,6 +7,25 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 30/11/2026 (2ª entrega) — montagem liberada pelo corte com o cadastro real de setores + caminho das linhas sem Estrutura (pendente de deploy)
+- Origem: a conferência que o cliente rodou no servidor depois do deploy do lote mostrou os setores da fábrica — 9,
+  com quatro **células** (PH50, Cortina, Bandô Vertical, PH25mm) marcadas "imprime ordem de corte" junto com o Corte
+  Perfil e o Corte Tecido RL. A réplica tinha quatro setores e nenhum marcado; as provas do lote rodaram assim.
+- **A montagem nunca era liberada**: sem roteiro na Estrutura, a peça só contava como cortada com a etapa concluída
+  nos SEIS setores de corte — e a peça de rolô nunca passa pelas células. Agora a peça conta como cortada pelo que ela
+  **tem para cortar** (tecido e/ou perfis, do plano do lote): o tecido num setor que corta tecido e os perfis num setor
+  que corta perfis (o nome do setor diz; a célula corta o que a peça levar). Com o roteiro cadastrado valem os setores
+  de corte do roteiro. A troca de tela e a cortina não esperam o corte de perfil.
+- **O quadro do andamento** mostra só os setores por onde as peças do pedido passam (com os 9 passava da folha A4); os
+  demais ficam numa nota e a coluna volta quando uma peça é bipada no setor.
+- **Peças sem Estrutura** (cortina, cortina fixa, celular, vertical, toldo): o caminho delas na fábrica ganhou tela nos
+  Parâmetros. O cadastro original cita um setor "Corte" que a fábrica não tem — o caminho virava Montagem → Embalagem e
+  a bipagem recusava a cortina na célula "Cortina".
+- Parâmetros: o cartão dos setores de corte mostra o que cada um corta e quantas Estruturas têm roteiro. A conferência
+  do deploy diz o mesmo.
+- Muda preço? Não. Muda plano de corte ou consumo? Não. Migration: nenhuma. Deploy: `aplicar-corte-libera-montagem.sh`
+  (cumulativo: cobre o lote de produção). Testes sem banco: 129.
+
 ## 30/11/2026 — etiquetas na sequência do plano (em produção desde 30/11/2026 03:38 — mesmo script do lote)
 - Pedido do cliente: "é importante na impressão da etiqueta seguir a sequência do plano". As etiquetas saíam na ordem dos
   itens do pedido; no lote o corte segue o aproveitamento (rolo → faixa → peça) e a bancada teria de procurar cada uma.
