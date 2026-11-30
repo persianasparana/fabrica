@@ -153,9 +153,11 @@ export function diferencasDoPlano(emitido, agora) {
   const partesNovas = OB.filter((x) => !OA.includes(x)); const partesTiradas = OA.filter((x) => !OB.includes(x));
   if (partesNovas.length || partesTiradas.length) itens.push(`As partes do pedido mudaram${partesTiradas.length ? ` — saiu: ${partesTiradas.join(', ')}` : ''}${partesNovas.length ? ` — entrou: ${partesNovas.join(', ')}` : ''}.`);
   if (OA.length > 1 && OA.length === OB.length && OA.every((x) => OB.includes(x)) && OA.join('|') !== OB.join('|')) itens.push(`A ordem de prioridade das partes mudou: ${OA.join(' › ')} → ${OB.join(' › ')}.`);
-  // as MARGENS DE PRODUÇÃO (ponta da barra, serra, ponta do rolo, esquadro, faixas do sheer): mudaram no Núcleo
-  // depois da emissão? Plano emitido antes das margens existirem conta como "sem margem"
-  const FOLGAS = [['barra_ponta_cm', 'ponta da barra', 'cm'], ['serra_mm', 'serra', 'mm'], ['rolo_ponta_cm', 'ponta do rolo', 'cm'], ['faixa_esquadro_cm', 'esquadro da faixa', 'cm'], ['sheer_faixas_cm', 'faixas do sheer', 'cm']];
+  // as MARGENS DE PRODUÇÃO (ponta da barra, serra, ponta do rolo, corte entre mantas, faixas do sheer e — v14.105 —
+  // o esquadro da largura do rolo): mudaram no Núcleo depois da emissão? Plano emitido antes das margens existirem
+  // conta como "sem margem"
+  const FOLGAS = [['barra_ponta_cm', 'ponta da barra', 'cm'], ['serra_mm', 'serra', 'mm'], ['rolo_ponta_cm', 'ponta do rolo', 'cm'], ['faixa_esquadro_cm', 'corte entre mantas', 'cm'], ['sheer_faixas_cm', 'faixas do sheer', 'cm'],
+    ['esquadro_largura_lisa_cm', 'esquadro da largura do rolo (lisos)', 'cm'], ['esquadro_largura_sheer_cm', 'esquadro da largura do rolo (sheer)', 'cm']];
   const fA = (emitido && emitido.folgas) || {}; const fB = (agora && agora.folgas) || {};
   const folgasMudaram = FOLGAS.filter(([k]) => (Number(fA[k]) || 0) !== (Number(fB[k]) || 0)).map(([k, nome, un]) => `${nome} ${nBR(Number(fA[k]) || 0, 1)} → ${nBR(Number(fB[k]) || 0, 1)} ${un}`);
   if (folgasMudaram.length) itens.push(`As margens de produção mudaram: ${folgasMudaram.join(' · ')}.`);

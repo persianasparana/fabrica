@@ -567,7 +567,7 @@ const listaComMargens = () => {
 };
 
 test('margens: o lote lê as margens do Núcleo (eco da lista de materiais) e diz de onde vieram', () => {
-  assert.deepEqual(folgasDoLote(null, { serra_mm: 3 }), { fonte: 'pcp', barra_ponta_cm: 0, serra_mm: 3, rolo_ponta_cm: 0, faixa_esquadro_cm: 0, sheer_faixas_cm: 0, altura_por_tubo_cm: {}, largura_lisa_cm: null, largura_sheer_cm: null });
+  assert.deepEqual(folgasDoLote(null, { serra_mm: 3 }), { fonte: 'pcp', barra_ponta_cm: 0, serra_mm: 3, rolo_ponta_cm: 0, faixa_esquadro_cm: 0, sheer_faixas_cm: 0, esquadro_largura_lisa_cm: null, esquadro_largura_sheer_cm: null, altura_por_tubo_cm: {}, largura_lisa_cm: null, largura_sheer_cm: null });
   const f = folgasDoLote({ parametros: { folgas_producao: ECO } }, { serra_mm: 9 });
   assert.equal(f.fonte, 'nucleo'); assert.equal(f.serra_mm, 3, 'com o eco do Núcleo, a serra do PCP não vale'); assert.equal(f.barra_ponta_cm, 5);
   const d = montar({ lista: listaComMargens() });
@@ -587,6 +587,33 @@ test('margens: a faixa do tecido diz o que se PUXA, o corte, o esquadro e as fai
   assert.deepEqual(Object.keys(f0).sort(), ['comprimento_m', 'n', 'pecas', 'rodada']);
   // a medida de corte da peça não muda com a margem
   assert.equal(pecaDe(d, 100).tecido.corte_altura_cm, pecaDe(montar(), 100).tecido.corte_altura_cm);
+});
+
+test('margens (Núcleo v14.105): o esquadro da LARGURA do rolo — largura útil por rolo, faixa sem esquadro marcada', () => {
+  // o Núcleo anterior à v14.105 não manda as chaves: o PCP diz "não sei" (null), não "zero"
+  const antigo = folgasDoLote({ parametros: { folgas_producao: ECO } }, {});
+  assert.equal(antigo.esquadro_largura_lisa_cm, null); assert.equal(antigo.esquadro_largura_sheer_cm, null);
+  const l = listaComMargens();
+  l.data.parametros.folgas_producao = { ...ECO, esquadro_largura_lisa_cm: 3, esquadro_largura_sheer_cm: 5 };
+  const pt = l.data.plano_tecido[0];
+  for (const r of pt.rolos) { r.esquadro_largura = 0.05; r.largura_util = Math.round((r.largura_rolo - 0.05) * 10000) / 10000; }
+  pt.rolos[0].shelves[0].sem_esquadro_largura = true;
+  const d = montar({ lista: l });
+  assert.equal(d.folgas.esquadro_largura_lisa_cm, 3); assert.equal(d.folgas.esquadro_largura_sheer_cm, 5);
+  for (const lg of d.tecido[0].larguras) {
+    assert.equal(lg.esquadro_largura_cm, 5, `rolo de ${lg.largura_rolo} m: 5 cm de esquadro nas laterais`);
+    assert.equal(lg.largura_util_m, Math.round((lg.largura_rolo - 0.05) * 1000) / 1000, `rolo de ${lg.largura_rolo} m: a largura útil`);
+  }
+  const larg0 = d.tecido[0].larguras.find((x) => x.largura_rolo === Number(pt.rolos[0].largura_rolo));
+  const marcadas = larg0.rolos.flatMap((r) => r.faixas).filter((f) => f.sem_esquadro_largura);
+  assert.equal(marcadas.length, 1, 'a faixa da peça mais larga que a largura útil vem marcada');
+  // sem a margem, nenhuma chave nova (o shape de sempre)
+  const sem = montar();
+  for (const lg of sem.tecido[0].larguras) {
+    assert.equal('esquadro_largura_cm' in lg, false); assert.equal('largura_util_m' in lg, false);
+    for (const r of lg.rolos) for (const f of r.faixas) assert.equal('sem_esquadro_largura' in f, false);
+  }
+  assert.equal(JSON.stringify(Object.keys(d.tecido[0].larguras[0])).match(/custo|preco|valor|venda|markup|margem/i), null, 'nenhuma chave com nome de dinheiro');
 });
 
 test('margens: o plano de barras usa a ponta e a serra; sobra menor que o mínimo aproveitável é retalho', () => {

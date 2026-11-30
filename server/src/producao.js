@@ -173,8 +173,11 @@ export function encaixarBarras(cortes, barraCm, { serraCm = 0, pontaCm = 0 } = {
 /**
  * As MARGENS DE PRODUÇÃO do lote: o eco do Núcleo (`parametros.folgas_producao` da lista de materiais, v14.104)
  * ou, com o Núcleo anterior, só a serra dos parâmetros do PCP.
+ * `faixa_esquadro_cm` é o CORTE ENTRE MANTAS (o nome da chave é o da v14.104 — o Núcleo v14.105 deu à margem o
+ * nome que a fábrica usa). v14.105 — `esquadro_largura_lisa_cm` / `esquadro_largura_sheer_cm`: o ESQUADRO DA
+ * LARGURA do rolo (o total das duas laterais); `null` = o Núcleo no ar ainda não tem a margem (anterior à v14.105).
  * @returns { fonte: 'nucleo' | 'pcp', barra_ponta_cm, serra_mm, rolo_ponta_cm, faixa_esquadro_cm, sheer_faixas_cm,
- *            altura_por_tubo_cm{}, largura_lisa_cm, largura_sheer_cm }
+ *            esquadro_largura_lisa_cm, esquadro_largura_sheer_cm, altura_por_tubo_cm{}, largura_lisa_cm, largura_sheer_cm }
  */
 export function folgasDoLote(dados, conf) {
   const eco = (dados && dados.parametros && dados.parametros.folgas_producao) || null;
@@ -182,6 +185,7 @@ export function folgasDoLote(dados, conf) {
   if (!eco || typeof eco !== 'object') {
     return {
       fonte: 'pcp', barra_ponta_cm: 0, serra_mm: n(conf && conf.serra_mm), rolo_ponta_cm: 0, faixa_esquadro_cm: 0, sheer_faixas_cm: 0,
+      esquadro_largura_lisa_cm: null, esquadro_largura_sheer_cm: null,
       altura_por_tubo_cm: {}, largura_lisa_cm: null, largura_sheer_cm: null,
     };
   }
@@ -189,6 +193,8 @@ export function folgasDoLote(dados, conf) {
     fonte: 'nucleo',
     barra_ponta_cm: n(eco.barra_ponta_cm), serra_mm: n(eco.serra_mm), rolo_ponta_cm: n(eco.rolo_ponta_cm),
     faixa_esquadro_cm: n(eco.faixa_esquadro_cm), sheer_faixas_cm: n(eco.sheer_faixas_cm),
+    esquadro_largura_lisa_cm: eco.esquadro_largura_lisa_cm != null ? n(eco.esquadro_largura_lisa_cm) : null,
+    esquadro_largura_sheer_cm: eco.esquadro_largura_sheer_cm != null ? n(eco.esquadro_largura_sheer_cm) : null,
     altura_por_tubo_cm: (eco.altura_por_tubo_cm && typeof eco.altura_por_tubo_cm === 'object') ? eco.altura_por_tubo_cm : {},
     largura_lisa_cm: eco.largura_lisa_cm != null ? Number(eco.largura_lisa_cm) : null,
     largura_sheer_cm: eco.largura_sheer_cm != null ? Number(eco.largura_sheer_cm) : null,
@@ -543,7 +549,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   const dados = (lista && lista.data) || null;
   const listaPorRef = new Map(((dados && dados.pecas) || []).map((p) => [String(p.ref), p]));
   // MARGENS DE PRODUÇÃO — o dono é o Núcleo de Produtos (v14.104: Regras gerais → Margens de produção): o plano
-  // de consumo do tecido já vem com elas (esquadro da faixa, faixas do sheer, ponta do rolo) e as barras deste
+  // de consumo do tecido já vem com elas (corte entre mantas, faixas do sheer, ponta do rolo e — Núcleo v14.105 — o esquadro da largura do rolo) e as barras deste
   // lote usam a MESMA ponta e a MESMA serra da lista de materiais. Núcleo anterior (sem o eco): só a serra do PCP.
   const folgas = folgasDoLote(dados, conf);
   // a sobra de barra que ainda volta ao estoque (parâmetro do PCP); menor que isso é retalho
@@ -741,13 +747,16 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
             : { id: Number(pecaId) || null, parte: txt(sp.ambiente) || null, comodo: txt(sp.ambiente_peca) || null, corte_altura_cm: altPlano, reservado_cm: resv, deitada: !!sp.rotacionado });
         }
         // `comprimento_m` é o que se PUXA do rolo; com as margens de produção ligadas no Núcleo ele é o corte
-        // da faixa (a peça mais alta) + o esquadro + (no tecido com faixas) o que se perde para bater as faixas
+        // da faixa (a peça mais alta) + o corte entre mantas (`esquadro_cm`, o nome da v14.104) + (no tecido com
+        // faixas) o que se perde para bater as faixas
         const faixa = { n: seq, comprimento_m: r2(sh.comprimento), pecas: pecasDaFaixa };
         if (sh.corte != null && Number(sh.corte) < Number(sh.comprimento)) {
           faixa.corte_m = r2(sh.corte);
           if (Number(sh.esquadro) > 0) faixa.esquadro_cm = r1(Number(sh.esquadro) * 100);
           if (Number(sh.casar_faixas) > 0) faixa.faixas_cm = r1(Number(sh.casar_faixas) * 100);
         }
+        // v14.105 — a peça desta faixa é mais larga que a largura útil do rolo: sai SEM o esquadro da largura
+        if (sh.sem_esquadro_largura === true) faixa.sem_esquadro_largura = true;
         grupos.get(nRolo).push(faixa);
       }
       const rolos = [...grupos.entries()].sort((x, y) => x[0] - y[0]).map(([n, faixas]) => {
@@ -772,6 +781,12 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
         metros_rolo_origem: rolo.metros_bobina_origem || res.metros_bobina_origem || null,
         // o que CABE no rolo: os metros do rolo menos a ponta que não se aproveita (só quando há a margem)
         ...(Number(rolo.metros_uteis || res.metros_uteis) > 0 ? { metros_uteis: r2(Number(rolo.metros_uteis || res.metros_uteis)) } : {}),
+        // v14.105 — o ESQUADRO DA LARGURA (Núcleo): o que se corta nas duas laterais do rolo, e a largura útil — é
+        // nela que as peças da faixa saem lado a lado (só quando há a margem)
+        ...(Number(rolo.esquadro_largura) > 0 && Number(rolo.largura_util) > 0 ? {
+          esquadro_largura_cm: r1(Number(rolo.esquadro_largura) * 100),
+          largura_util_m: Math.round(Number(rolo.largura_util) * 1000) / 1000,
+        } : {}),
         ponta_m: res.ponta_m != null ? r2(res.ponta_m) : null,
         comodos: [...(res.ambientes || [])],
         rolos,

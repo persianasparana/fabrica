@@ -332,3 +332,17 @@ test('parâmetro do nível do planejado × consumido: "pedido" é o padrão; val
   assert.equal(producaoCfg({ consumo: { nivel: 'detalhado' } }).consumo.nivel, 'detalhado');
   assert.equal(producaoCfg({ consumo: { nivel: 'x' } }).consumo.nivel, 'pedido');
 });
+
+test('diferenças (Núcleo v14.105): o esquadro da largura do rolo e o corte entre mantas mudaram depois da emissão', () => {
+  const r = retratoDoPlano(doc());
+  const agora = { ...r, folgas: { ...(r.folgas || {}), faixa_esquadro_cm: 4, esquadro_largura_sheer_cm: 5 } };
+  const antes = { ...r, folgas: { ...(r.folgas || {}) } };
+  delete antes.folgas.esquadro_largura_sheer_cm; // plano emitido antes da v14.105: a chave não existia
+  const dif = diferencasDoPlano(antes, agora);
+  const frase = (dif.itens || dif).find((x) => /margens de produção mudaram/.test(String(x)));
+  assert.ok(frase, 'a mudança das margens aparece');
+  assert.match(String(frase), /corte entre mantas 0,0 → 4,0 cm/);
+  assert.match(String(frase), /esquadro da largura do rolo \(sheer\) 0,0 → 5,0 cm/);
+  const igual = diferencasDoPlano(antes, { ...r, folgas: { ...(r.folgas || {}), esquadro_largura_lisa_cm: 0, esquadro_largura_sheer_cm: 0 } });
+  assert.equal((igual.itens || igual).some((x) => /margens de produção mudaram/.test(String(x))), false, 'chave ausente (plano antigo) = zero: não acusa diferença');
+});

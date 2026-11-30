@@ -49,6 +49,12 @@
  *     confere a versão, a rota de leitura e imprime os valores em vigor. Saída: 0 = pronto ·
  *     3 = Núcleo anterior à v14.104 · 5 = não deu para sondar.
  *
+ *   node bin/conferir-lista-materiais.js --sonda-esquadro-largura
+ *     Sonda o Núcleo de Produtos v14.105 (30/11/2026 — o ESQUADRO DA LARGURA do rolo: o que se corta nas
+ *     duas laterais para esquadrejar; a largura útil do rolo = largura − esquadro; lisos e sheer têm o seu):
+ *     confere a versão e se a rota das margens já traz a margem, e imprime os valores em vigor. Saída:
+ *     0 = pronto · 3 = Núcleo anterior à v14.105 · 5 = não deu para sondar.
+ *
  *   node bin/conferir-lista-materiais.js --producao [--pedido PED-AAAA/NNNN]
  *     Resumo dos documentos da PRODUÇÃO POR ETAPAS de um pedido (padrão: o pedido aberto
  *     com mais peças): se é por partes, o tecido por largura de rolo (metros e rolos), as
@@ -226,10 +232,35 @@ async function sondarMargens() {
   const m = await buscarMargensProducao();
   if (!m) return { rc: 3, msg: `Núcleo na ${v.versao}, mas GET /catalogo/margens-producao não respondeu — o processo no ar pode ser o antigo (pm2 restart produtos-api)` };
   const br = (x) => String(x == null ? '—' : x).replace('.', ',');
-  const zeradas = !['barra_ponta_cm', 'serra_mm', 'rolo_ponta_cm', 'faixa_esquadro_cm', 'sheer_faixas_cm'].some((k) => Number(m[k]) > 0);
+  const zeradas = !['barra_ponta_cm', 'serra_mm', 'rolo_ponta_cm', 'faixa_esquadro_cm', 'sheer_faixas_cm', 'esquadro_largura_lisa_cm', 'esquadro_largura_sheer_cm'].some((k) => Number(m[k]) > 0);
+  // v14.105 — o esquadro da LARGURA do rolo (só aparece quando o Núcleo no ar já o tem)
+  const largura = m.esquadro_largura_lisa_cm != null || m.esquadro_largura_sheer_cm != null
+    ? ` · esquadro da largura do rolo: lisos ${br(m.esquadro_largura_lisa_cm)} cm, sheer ${br(m.esquadro_largura_sheer_cm)} cm` : '';
   return {
     rc: 0,
-    msg: `Núcleo v${v.versao} — margens de produção: ponta da barra ${br(m.barra_ponta_cm)} cm · serra ${br(m.serra_mm)} mm · ponta do rolo ${br(m.rolo_ponta_cm)} cm · esquadro da faixa ${br(m.faixa_esquadro_cm)} cm · faixas do sheer ${br(m.sheer_faixas_cm)} cm${zeradas ? ' — TODAS EM ZERO: o plano conta a barra e o rolo inteiros até serem preenchidas (Motor de cálculo → Regras gerais → Margens de produção)' : ''}`,
+    msg: `Núcleo v${v.versao} — margens de produção: ponta da barra ${br(m.barra_ponta_cm)} cm · serra ${br(m.serra_mm)} mm · ponta do rolo ${br(m.rolo_ponta_cm)} cm · corte entre mantas ${br(m.faixa_esquadro_cm)} cm · faixas do sheer ${br(m.sheer_faixas_cm)} cm${largura}${zeradas ? ' — TODAS EM ZERO: o plano conta a barra e o rolo inteiros até serem preenchidas (Motor de cálculo → Regras gerais → Margens de produção)' : ''}`,
+  };
+}
+
+/**
+ * ESQUADRO DA LARGURA do rolo — Núcleo v14.105 (30/11/2026): a margem que se corta nas duas laterais do rolo para
+ * esquadrejar (lisos e sheer têm o seu valor). O documento "Corte do tecido" desenha as tiras laterais e diz a
+ * largura útil de cada rolo. Saída: 0 = pronto · 3 = Núcleo anterior à v14.105 · 5 = não deu.
+ */
+async function sondarEsquadroLargura() {
+  if (!planoCorteHabilitado()) return { rc: 5, msg: 'Núcleo: PRODUTOS_SERVICE_KEY ausente em server/.env — nada a sondar' };
+  const v = await versaoDoNucleo();
+  if (v.erro) return { rc: 5, msg: v.erro };
+  const tem = v.maior > 14 || (v.maior === 14 && v.menor >= 105); // comparação NUMÉRICA (14.105 vem depois de 14.99)
+  if (!tem) return { rc: 3, msg: `Núcleo ANTERIOR à v14.105: está na ${v.versao} — o esquadro da LARGURA do rolo ainda não existe lá. No Núcleo: cd /var/www/produtos && git pull --ff-only origin main && bash deploy/aplicar-v14-105-esquadro-largura.sh` };
+  const m = await buscarMargensProducao();
+  if (!m) return { rc: 3, msg: `Núcleo na ${v.versao}, mas GET /catalogo/margens-producao não respondeu — o processo no ar pode ser o antigo (pm2 restart produtos-api)` };
+  if (m.esquadro_largura_lisa_cm == null || m.esquadro_largura_sheer_cm == null) return { rc: 3, msg: `Núcleo na ${v.versao}, mas as margens não trazem o esquadro da largura — o processo no ar é o antigo (pm2 restart produtos-api)` };
+  const br = (x) => String(x == null ? '—' : x).replace('.', ',');
+  const zerado = !(Number(m.esquadro_largura_lisa_cm) > 0) && !(Number(m.esquadro_largura_sheer_cm) > 0);
+  return {
+    rc: 0,
+    msg: `Núcleo v${v.versao} — esquadro da largura do rolo: lisos ${br(m.esquadro_largura_lisa_cm)} cm · sheer ${br(m.esquadro_largura_sheer_cm)} cm${zerado ? ' — EM ZERO: o plano usa a largura inteira do rolo até ser preenchido (Motor de cálculo → Regras gerais → Margens de produção)' : ''}`,
   };
 }
 
@@ -354,7 +385,11 @@ async function resumoDoLote(pedidoPedido) {
 
 let rc = 0;
 try {
-  if (args.includes('--sonda-margens')) {
+  if (args.includes('--sonda-esquadro-largura')) {
+    const n = await sondarEsquadroLargura();
+    console.log(`  ${n.rc === 0 ? '✓' : n.rc === 5 ? '?' : '✗'} ${n.msg}`);
+    rc = n.rc;
+  } else if (args.includes('--sonda-margens')) {
     const n = await sondarMargens();
     console.log(`  ${n.rc === 0 ? '✓' : n.rc === 5 ? '?' : '✗'} ${n.msg}`);
     rc = n.rc;
