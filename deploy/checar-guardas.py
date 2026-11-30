@@ -58,6 +58,43 @@ for m in padrao_re.finditer(texto):
         print(f'  ✗ FALSO ALARME: {arq} NAO casa com /{alvo_real[:48]}/')
         falhas += 1
 
+# 28/11/2026 — grep -qF "TEXTO" ARQUIVO / grep -Fq: texto FIXO (entre aspas duplas o shell tira a barra de
+# \" \$ \` \\). Antes o checker não as via e a contagem não acusava guarda nova escrita assim.
+padrao_f = re.compile(r'grep -(?:qF|Fq) (?:"((?:[^"\\]|\\.)*)"|\'([^\']*)\') ("?)([^\s\\"]+)\3', re.M)
+for m in padrao_f.finditer(texto):
+    alvo_real = re.sub(r'\\(["$`\\])', r'\1', m.group(1)) if m.group(1) is not None else m.group(2)
+    arq = m.group(4)
+    total += 1
+    caminho = repo / arq
+    if not caminho.exists():
+        print(f'  ✗ ARQUIVO NAO EXISTE: {arq}  (guarda fixa "{alvo_real[:40]}")')
+        falhas += 1
+        continue
+    if alvo_real in caminho.read_text():
+        print(f'  ✓ {arq} contém (fixo) "{alvo_real[:48]}"')
+    else:
+        print(f'  ✗ FALSO ALARME: {arq} NAO contém (fixo) "{alvo_real[:48]}"')
+        falhas += 1
+
+# [ "$(grep -c "TEXTO" ARQUIVO)" -ge N ] — o texto aparece pelo menos N vezes (linhas)
+padrao_c = re.compile(r'\[ "\$\(grep -c "((?:[^"\\]|\\.)*)" ("?)([^\s\\"]+)\2\)" -ge (\d+) \]', re.M)
+for m in padrao_c.finditer(texto):
+    alvo_real = re.sub(r'\\(["$`\\])', r'\1', m.group(1))
+    arq, minimo = m.group(3), int(m.group(4))
+    total += 1
+    caminho = repo / arq
+    if not caminho.exists():
+        print(f'  ✗ ARQUIVO NAO EXISTE: {arq}  (contagem "{alvo_real[:40]}")')
+        falhas += 1
+        continue
+    rc = subprocess.run(['grep', '-c', alvo_real, str(caminho)], capture_output=True, text=True)
+    n = int((rc.stdout or '0').strip() or 0)
+    if n >= minimo:
+        print(f'  ✓ {arq} tem {n} linha(s) com "{alvo_real[:40]}" (mínimo {minimo})')
+    else:
+        print(f'  ✗ FALSO ALARME: {arq} tem {n} linha(s) com "{alvo_real[:40]}" (mínimo {minimo})')
+        falhas += 1
+
 for m in re.finditer(r'\[ -f ([^\s\]]+) \]', texto):
     arq = m.group(1)
     total += 1

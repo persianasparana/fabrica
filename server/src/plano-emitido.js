@@ -24,6 +24,8 @@ const r2 = (v) => Math.round(Number(v) * 100) / 100;
 const r3 = (v) => Math.round(Number(v) * 1000) / 1000;
 const txt = (v) => String(v == null ? '' : v).trim();
 const nBR = (v, casas = 2) => Number(v).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
+/** margem em cm: 1 casa, ou 2 quando a 2ª existe (3,25 cm não vira "3,3") */
+const cmBR = (v) => nBR(v, Math.abs(Math.round(Number(v) * 10) - Number(v) * 10) > 1e-6 ? 2 : 1);
 
 export const ETAPAS = ['tecido', 'perfis', 'producao', 'instalacao'];
 export const NOME_DA_ETAPA = { tecido: 'Corte do tecido', perfis: 'Corte dos perfis', producao: 'Montagem (componentes)', instalacao: 'Instalação (materiais)' };
@@ -153,15 +155,25 @@ export function diferencasDoPlano(emitido, agora) {
   const partesNovas = OB.filter((x) => !OA.includes(x)); const partesTiradas = OA.filter((x) => !OB.includes(x));
   if (partesNovas.length || partesTiradas.length) itens.push(`As partes do pedido mudaram${partesTiradas.length ? ` — saiu: ${partesTiradas.join(', ')}` : ''}${partesNovas.length ? ` — entrou: ${partesNovas.join(', ')}` : ''}.`);
   if (OA.length > 1 && OA.length === OB.length && OA.every((x) => OB.includes(x)) && OA.join('|') !== OB.join('|')) itens.push(`A ordem de prioridade das partes mudou: ${OA.join(' › ')} → ${OB.join(' › ')}.`);
-  // as MARGENS DE PRODUÇÃO (ponta da barra, serra, ponta do rolo, corte entre mantas, faixas do sheer e — v14.105 —
-  // o esquadro da largura do rolo): mudaram no Núcleo depois da emissão? Plano emitido antes das margens existirem
-  // conta como "sem margem"
-  const FOLGAS = [['barra_ponta_cm', 'ponta da barra', 'cm'], ['serra_mm', 'serra', 'mm'], ['rolo_ponta_cm', 'ponta do rolo', 'cm'], ['faixa_esquadro_cm', 'corte entre mantas', 'cm'], ['sheer_faixas_cm', 'faixas do sheer', 'cm'],
-    ['esquadro_largura_lisa_cm', 'esquadro da largura do rolo (lisos)', 'cm'], ['esquadro_largura_sheer_cm', 'esquadro da largura do rolo (sheer)', 'cm']];
+  // as MARGENS DE PRODUÇÃO (ponta da barra, serra, ponta do rolo, corte entre mantas, faixas do sheer): mudaram no
+  // Núcleo depois da emissão? Só conta a margem que vale para ESTE pedido (revisão de 30/11 — a margem de outra
+  // família de tecido, ou de barra num pedido sem barra, não muda nada no papel e não pode pedir reemissão): a ponta
+  // da barra e a serra se o pedido tem barra; a ponta do rolo e o corte entre mantas se tem tecido no plano de rolos;
+  // as faixas do sheer se alguma faixa as leva (antes ou agora). O esquadro da LARGURA do rolo (v14.105) é por família
+  // (lisos × sheer): é comparado rolo a rolo, abaixo — o valor que o Núcleo aplicou em cada largura deste pedido.
+  // Plano emitido antes das margens existirem conta como "sem margem".
+  const faixasDe = (d) => ((d && d.tecido) || []).flatMap((t) => (t.larguras || []).flatMap((l) => (l.rolos || []).flatMap((r) => r.faixas || [])));
+  const temBarra = (d) => ((d && d.perfis) || []).length > 0;
+  const temFaixa = (d) => faixasDe(d).length > 0;
+  const temBater = (d) => faixasDe(d).some((f) => Number(f.faixas_cm) > 0);
+  const FOLGAS = [['barra_ponta_cm', 'ponta da barra', 'cm', temBarra], ['serra_mm', 'serra', 'mm', temBarra], ['rolo_ponta_cm', 'ponta do rolo', 'cm', temFaixa],
+    ['faixa_esquadro_cm', 'corte entre mantas', 'cm', temFaixa], ['sheer_faixas_cm', 'faixas do sheer', 'cm', temBater]];
   const fA = (emitido && emitido.folgas) || {}; const fB = (agora && agora.folgas) || {};
-  const folgasMudaram = FOLGAS.filter(([k]) => (Number(fA[k]) || 0) !== (Number(fB[k]) || 0)).map(([k, nome, un]) => `${nome} ${nBR(Number(fA[k]) || 0, 1)} → ${nBR(Number(fB[k]) || 0, 1)} ${un}`);
+  const folgasMudaram = FOLGAS.filter(([k, , , vale]) => (vale(emitido) || vale(agora)) && (Number(fA[k]) || 0) !== (Number(fB[k]) || 0))
+    .map(([k, nome, un]) => `${nome} ${cmBR(Number(fA[k]) || 0)} → ${cmBR(Number(fB[k]) || 0)} ${un}`);
   if (folgasMudaram.length) itens.push(`As margens de produção mudaram: ${folgasMudaram.join(' · ')}.`);
-  // tecido por largura
+  // tecido por largura (e o esquadro da largura que valeu em cada uma — rolo que só existe de um lado já sai como
+  // "não usava"/"não usa mais")
   const larguras = (d) => new Map(((d && d.tecido) || []).flatMap((t) => (t.larguras || []).map((l) => [`${t.colecao || ''} · ${t.cor || ''} · ${nBR(l.largura_rolo)} m`, l])));
   const LA = larguras(emitido); const LB = larguras(agora);
   for (const k of new Set([...LA.keys(), ...LB.keys()])) {
@@ -169,6 +181,8 @@ export function diferencasDoPlano(emitido, agora) {
     const ta = a ? `${nBR(a.metros)} m${a.n_rolos != null ? ` em ${a.n_rolos} rolo(s)` : ''}` : 'não usava';
     const tb = b ? `${nBR(b.metros)} m${b.n_rolos != null ? ` em ${b.n_rolos} rolo(s)` : ''}` : 'não usa mais';
     if (ta !== tb) itens.push(`Tecido ${k}: ${ta} → ${tb}.`);
+    const ea = a ? Number(a.esquadro_largura_cm) || 0 : 0; const eb = b ? Number(b.esquadro_largura_cm) || 0 : 0;
+    if (a && b && ea !== eb) itens.push(`Tecido ${k}: esquadro da largura do rolo ${cmBR(ea)} → ${cmBR(eb)} cm${eb > 0 && Number(b.largura_util_m) > 0 ? ` (largura útil ${nBR(b.largura_util_m, Math.abs(Math.round(b.largura_util_m * 100) - b.largura_util_m * 100) > 1e-6 ? 3 : 2)} m)` : ''}.`);
   }
   // perfis
   const perfis = (d) => new Map(((d && d.perfis) || []).map((x) => [x.perfil, x]));

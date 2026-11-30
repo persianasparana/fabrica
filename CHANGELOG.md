@@ -25,11 +25,17 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 - **Parâmetros do PCP**: o cartão das margens com o número, onde e quando de cada uma e o esquadro da largura (lisos e
   sheer). **Plano emitido**: mudou o esquadro da largura depois da emissão, "conferir com o plano de agora" acusa. Manual
   atualizado.
-- No 2026/1348 (sheer, rolos de 2,20 e 2,90 m), só com o esquadro da largura: o custo do tecido sempre sobe; os metros
-  podem cair (com menos largura útil o plano passa cômodos ao rolo de 2,90 m — mais caro por metro, menos faixas). Com
-  todas as margens de exemplo (ponta 30 · entre mantas 4 · faixas 8 · esquadro 4 cm): 958,38 m / 33 rolos → 974,31 m /
-  34 rolos.
-- Sem migration. Não muda preço. Com o esquadro em zero (como chega) nada muda. `npm test` 131. Deploy
+- No 2026/1348 (sheer, rolos de 2,20 e 2,90 m), só com o esquadro da largura: o custo do tecido sobe a cada passo; os
+  metros podem cair (com menos largura útil o plano passa cômodos ao rolo de 2,90 m — mais caro por metro, menos faixas).
+  Com todas as margens de exemplo (ponta 30 · entre mantas 4 · faixas 8 · esquadro 4 cm): 958,38 m / 33 rolos → 974,31 m /
+  34 rolos. Em casos raros o plano com esquadro sai até mais barato (o encaixe do Núcleo não é monótono na largura).
+- **Revisão adversarial (mesma entrega):** as peças do desenho do rolo em escala na largura útil (a última peça da faixa não
+  é mais espremida); "conferir com o plano de agora" só acusa a margem que vale para o pedido e compara o esquadro rolo a
+  rolo (o esquadro dos lisos não pede reemissão de um pedido só de sheer); o plano emitido antes da v14.105 diz que a margem
+  não existia quando ele foi emitido; na Ficha a linha das margens vem antes das tabelas; o COMO LER numera 3 e 4 certo e
+  diz o esquadro de cada tecido; margem em cm com 2 casas quando existe; os scripts superados apontam o atual; o
+  verificador de guardas lê `grep -qF`.
+- Sem migration. Não muda preço. Com o esquadro em zero (como chega) nada muda. `npm test` 132. Deploy
   `aplicar-esquadro-da-largura.sh` (cumulativo: cobre a montagem liberada pelo corte e o lote; exige o Núcleo v14.105 ANTES).
 
 ## 30/11/2026 (2ª entrega) — montagem liberada pelo corte com o cadastro real de setores + caminho das linhas sem Estrutura (em produção desde 30/11/2026 12:53)

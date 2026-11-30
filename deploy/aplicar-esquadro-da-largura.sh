@@ -297,8 +297,10 @@ grep -qF "largura_util_m: Math.round(Number(rolo.largura_util) * 1000) / 1000" s
   || { echo "ERRO: producao.js nao leva a largura util do rolo ao plano"; exit 1; }
 grep -q "if (sh.sem_esquadro_largura === true) faixa.sem_esquadro_largura = true;" server/src/producao.js \
   || { echo "ERRO: producao.js nao marca a faixa da peca sem esquadro na largura"; exit 1; }
-grep -q "'esquadro_largura_sheer_cm', 'esquadro da largura do rolo (sheer)'" server/src/plano-emitido.js \
-  || { echo "ERRO: plano-emitido.js nao acusa a mudanca do esquadro da largura depois da emissao"; exit 1; }
+grep -qF 'esquadro da largura do rolo ${cmBR(ea)} → ${cmBR(eb)} cm' server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js nao acusa a mudanca do esquadro da largura (rolo a rolo) depois da emissao"; exit 1; }
+grep -qF 'const temBater = (d) => faixasDe(d).some((f) => Number(f.faixas_cm) > 0);' server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js acusa margem que nao vale para o pedido (pede reemissao a toa)"; exit 1; }
 grep -q "function quadroDasMargens()" pcp/public/assets/js/producao.js && grep -q 'fill="#2B2B27"' pcp/public/assets/js/producao.js \
   || { echo "ERRO: producao.js (pagina) sem o quadro das margens e as tiras do esquadro da largura"; exit 1; }
 grep -q "margens-quadro" pcp/public/producao.html && grep -q "amostra.esqlarg" pcp/public/producao.html \
@@ -311,6 +313,13 @@ grep -qF "margens (Núcleo v14.105)" server/test/producao.test.mjs && grep -qF "
   || { echo "ERRO: os testes nao cobrem o esquadro da largura"; exit 1; }
 grep -q "const margensDoPlano = " pcp/public/assets/js/ficha-producao.js && grep -q "SEM esquadro na largura" pcp/public/assets/js/ficha-producao.js \
   || { echo "ERRO: ficha-producao.js sem as margens no plano de corte do tecido da Ficha"; exit 1; }
+grep -qF 'return margensDoPlano + planos.map((t) => {' pcp/public/assets/js/ficha-producao.js \
+  || { echo "ERRO: ficha-producao.js com a linha das margens depois das tabelas do plano"; exit 1; }
+grep -q "function esquadrosDoPlano()" pcp/public/assets/js/producao.js \
+  && grep -qF 'const escala = lat > 0 ? (H - 2 * (lat + respiro)) / Math.max(1, larguraCm - esqCm) : H / larguraCm;' pcp/public/assets/js/producao.js \
+  || { echo "ERRO: producao.js (pagina) sem o esquadro por tecido no COMO LER ou sem as pecas em escala na largura util"; exit 1; }
+grep -qF "margem que não vale para o pedido não pede reemissão" server/test/plano-emitido.test.mjs \
+  || { echo "ERRO: os testes nao cobrem a margem que nao vale para o pedido"; exit 1; }
 grep -q "ficha-producao.js?v=20261130b" pcp/public/ficha-producao.html \
   || { echo "ERRO: ficha-producao.html nao versiona o script em 20261130b (o navegador ficaria com o script antigo)"; exit 1; }
 echo "== commit da entrega confirmado =="

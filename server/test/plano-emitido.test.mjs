@@ -335,14 +335,41 @@ test('parâmetro do nível do planejado × consumido: "pedido" é o padrão; val
 
 test('diferenças (Núcleo v14.105): o esquadro da largura do rolo e o corte entre mantas mudaram depois da emissão', () => {
   const r = retratoDoPlano(doc());
-  const agora = { ...r, folgas: { ...(r.folgas || {}), faixa_esquadro_cm: 4, esquadro_largura_sheer_cm: 5 } };
+  // plano emitido antes da v14.105: as chaves do esquadro da largura não existiam (nem nas margens nem nas larguras)
   const antes = { ...r, folgas: { ...(r.folgas || {}) } };
-  delete antes.folgas.esquadro_largura_sheer_cm; // plano emitido antes da v14.105: a chave não existia
+  delete antes.folgas.esquadro_largura_sheer_cm; delete antes.folgas.esquadro_largura_lisa_cm;
+  // agora: corte entre mantas 4 cm e o esquadro do SHEER em 5 cm — o Núcleo aplica 5 cm no rolo de 2,90 m do pedido
+  const comEsquadro = (d, cm) => ({ ...d, tecido: d.tecido.map((t) => ({ ...t, larguras: t.larguras.map((l) => ({ ...l, esquadro_largura_cm: cm, largura_util_m: Math.round((l.largura_rolo - cm / 100) * 1000) / 1000 })) })) });
+  const agora = comEsquadro({ ...r, folgas: { ...(r.folgas || {}), faixa_esquadro_cm: 4, esquadro_largura_lisa_cm: 0, esquadro_largura_sheer_cm: 5 } }, 5);
   const dif = diferencasDoPlano(antes, agora);
-  const frase = (dif.itens || dif).find((x) => /margens de produção mudaram/.test(String(x)));
+  assert.equal(dif.iguais, false);
+  const frase = dif.itens.find((x) => /margens de produção mudaram/.test(String(x)));
   assert.ok(frase, 'a mudança das margens aparece');
   assert.match(String(frase), /corte entre mantas 0,0 → 4,0 cm/);
-  assert.match(String(frase), /esquadro da largura do rolo \(sheer\) 0,0 → 5,0 cm/);
+  assert.ok(dif.itens.some((x) => /SHEER X · OFF · 2,90 m: esquadro da largura do rolo 0,0 → 5,0 cm \(largura útil 2,85 m\)/.test(String(x))), dif.itens.join(' | '));
+  // chave ausente (plano antigo) = zero: sem margem nenhuma de um lado e de outro, nada a acusar
   const igual = diferencasDoPlano(antes, { ...r, folgas: { ...(r.folgas || {}), esquadro_largura_lisa_cm: 0, esquadro_largura_sheer_cm: 0 } });
-  assert.equal((igual.itens || igual).some((x) => /margens de produção mudaram/.test(String(x))), false, 'chave ausente (plano antigo) = zero: não acusa diferença');
+  assert.equal(igual.iguais, true, 'chave ausente (plano antigo) = zero: não acusa diferença');
+});
+
+test('diferenças (Núcleo v14.105): margem que não vale para o pedido não pede reemissão (revisão de 30/11)', () => {
+  const r = retratoDoPlano(doc());
+  // pedido SÓ de sheer: o cliente cadastra o esquadro dos LISOS — o Núcleo não muda nada neste pedido
+  const soLisos = diferencasDoPlano(r, { ...r, folgas: { ...(r.folgas || {}), esquadro_largura_lisa_cm: 4 } });
+  assert.equal(soLisos.iguais, true, soLisos.itens.join(' | '));
+  // "bater as faixas" (sheer) num pedido sem faixa de sheer, e a ponta da barra num pedido sem barra: idem
+  const semSheer = { ...r, tecido: r.tecido.map((t) => ({ ...t, larguras: t.larguras.map((l) => ({ ...l, rolos: l.rolos.map((ro) => ({ ...ro, faixas: ro.faixas.map((f) => { const { faixas_cm: _x, ...resto } = f; return resto; }) })) })) })) };
+  const semBarra = { ...semSheer, perfis: [] };
+  const fora = diferencasDoPlano(semBarra, { ...semBarra, folgas: { ...(semBarra.folgas || {}), sheer_faixas_cm: 8, barra_ponta_cm: 5, serra_mm: 3 } });
+  assert.equal(fora.iguais, true, fora.itens.join(' | '));
+  // as mesmas margens num pedido que TEM faixa de sheer (o Núcleo põe faixas_cm nela) e barra: acusa
+  const comFaixa = (d, cm) => ({ ...d, tecido: d.tecido.map((t) => ({ ...t, larguras: t.larguras.map((l) => ({ ...l, rolos: l.rolos.map((ro) => ({ ...ro, faixas: ro.faixas.map((f) => ({ ...f, faixas_cm: cm })) })) })) })) });
+  const comBarra = { ...semSheer, perfis: [{ perfil: 'Base Sheer', n_barras: 2, cortes: 4, barras: [] }] };
+  const dentro = diferencasDoPlano(comBarra, comFaixa({ ...comBarra, folgas: { ...(comBarra.folgas || {}), sheer_faixas_cm: 8, barra_ponta_cm: 5 } }, 8));
+  const frase = dentro.itens.find((x) => /margens de produção mudaram/.test(String(x)));
+  assert.match(String(frase), /ponta da barra 0,0 → 5,0 cm/);
+  assert.match(String(frase), /faixas do sheer 0,0 → 8,0 cm/);
+  // margem com centésimo não vira outro número no texto
+  const fina = diferencasDoPlano(comBarra, { ...comBarra, folgas: { ...(comBarra.folgas || {}), barra_ponta_cm: 3.25 } });
+  assert.match(fina.itens.join(' '), /ponta da barra 0,0 → 3,25 cm/);
 });

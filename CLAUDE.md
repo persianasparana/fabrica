@@ -242,7 +242,7 @@ da v14.104 é o **corte entre mantas** (a chave `faixa_esquadro_cm` ficou). Aqui
   e o esquadro da largura (lisos e sheer); Núcleo anterior = "o Motor de cálculo no ar ainda não tem esta margem".
 - `bin/conferir-lista-materiais.js --sonda-esquadro-largura` (saída 0 pronto · 3 Núcleo anterior à v14.105 · 5 não deu); a
   `--sonda-margens` passa a dizer o esquadro da largura quando o Núcleo o tem. Manual (Corte do tecido e Margens) atualizado.
-- Testes sem banco: `npm test` = **131** (`producao.test.mjs`: o esquadro da largura no lote — "não sei" × zero, largura útil,
+- Testes sem banco: `npm test` = **132** (`producao.test.mjs`: o esquadro da largura no lote — "não sei" × zero, largura útil,
   faixa marcada, shape de sempre sem a margem; `plano-emitido.test.mjs`: a frase das margens que mudaram).
 - **Provado na réplica** (Núcleo v14.105 + Fábrica, pedido 2026/1348): pela API — margens em zero, o plano de sempre (958,38 m
   em 33 rolos); com ponta do rolo 30 cm, corte entre mantas 4 cm, bater as faixas 8 cm e esquadro da largura 4 cm (sheer):
@@ -251,16 +251,37 @@ da v14.104 é o **corte entre mantas** (a chave `faixa_esquadro_cm` ficou). Aqui
   das margens, o COMO LER, a legenda, nada fora da folha A4 (28 folhas), o cartão dos Parâmetros; a Ficha (5): a linha das
   margens, a largura útil de cada largura, o "corte + margem" das faixas e, com as margens em zero, a Ficha de antes. Só o
   esquadro da largura, sem as outras margens (sheer): 1 cm 957,22 m · 2–4 cm 964,1 m (33 rolos) · 5–6 cm 940,4 m (32 rolos) ·
-  8 cm 920,89 m · 10 cm 932,70 m — o CUSTO do tecido sempre sobe (R$ 57.754 → 57.840 → 57.922 → 58.089 → 58.232 → 58.294),
-  os metros podem CAIR: o plano escolhe as larguras pelo custo e, com menos largura útil, cômodos passam ao rolo de 2,90 m
-  (mais caro por metro, menos faixas). Com o Núcleo ANTERIOR no ar (só com `PULAR_SONDAS=1`): o lote sai igual (958,38 m),
+  8 cm 920,89 m · 10 cm 932,70 m — o CUSTO do tecido sobe a cada passo (R$ 57.754 → 57.840 → 57.922 → 58.089 → 58.232 →
+  58.294), os metros podem CAIR: o plano escolhe as larguras pelo custo e, com menos largura útil, cômodos passam ao rolo de
+  2,90 m (mais caro por metro, menos faixas). ⚠ Em casos raros o plano COM esquadro sai até mais curto e mais barato que o
+  SEM ele — o encaixe do Núcleo não é monótono na largura (`produtos/CLAUDE.md` § v14.105): não é erro do PCP. Com o Núcleo ANTERIOR no ar (só com `PULAR_SONDAS=1`): o lote sai igual (958,38 m),
   as chaves do esquadro chegam `null`, o cartão diz que o Motor ainda não tem a margem. Roteiros no scratchpad da sessão
   (não versionados).
 - **Deploy ensaiado inteiro** no `/var/www` simulado, partindo do estado de produção de 30/11 (Núcleo `9d1114b` v14.104,
   Fábrica `9d8dd66` 2026.11.30a): Núcleo v14.105 → rc=0 (todas as suítes; conferência com o exemplo do encaixe; sonda do
-  processo no ar); Fábrica → rc=0 (124 guardas, 131 testes, sondas, `/healthz` 2026.11.30b); reexecução → rc=0; o
+  processo no ar); Fábrica → rc=0 (132 guardas, 132 testes, sondas, `/healthz` 2026.11.30b); reexecução → rc=0; o
   `aplicar-corte-libera-montagem.sh` por engano depois do `git pull` → aborta na guarda da versão (rc=1, linha FALHOU, processo
   intacto); Fábrica ANTES do Núcleo → aborta na sonda do v14.105 (rc=1, instrução do que rodar); `PULAR_SONDAS=1` → rc=0 com aviso.
+- **Revisão adversarial (30/11, antes do deploy; corrigido na mesma entrega):** (1) o desenho do rolo espremia a última peça da
+  faixa (as tiras são desenhadas com no mínimo 4 px e as peças seguiam na escala da largura INTEIRA — no 1348 com 4 cm, 134
+  peças menores que a escala e algumas sem o rótulo L × A): agora, com as tiras, as peças ficam em escala na **largura útil**;
+  (2) "conferir com o plano de agora" acusava "as margens mudaram" por margem que não vale para o pedido (o esquadro dos LISOS
+  num pedido só de sheer, a ponta da barra num pedido sem barra) e a reemissão pedia motivo para uma versão idêntica:
+  `diferencasDoPlano` só conta a margem que vale para o pedido e compara o esquadro da largura **rolo a rolo** (o valor que o
+  Núcleo aplicou em cada largura); (3) plano emitido com o Núcleo v14.104 dizia "o Motor de cálculo no ar ainda não tem esta
+  margem" depois do upgrade — agora "não usa — o plano foi emitido antes desta margem existir"; (4) na Ficha, a linha das
+  margens vem ANTES das tabelas do plano (ela manda olhar a largura útil "em cada rolo abaixo"); (5) o esquema do COMO LER
+  numerava "3" a margem do fim da faixa mesmo com só "bater as faixas" (4) — agora 3, 4 ou os dois; (6) o COMO LER citava o
+  esquadro da 1ª largura para todos os rolos — o esquadro é por família: agora por tecido e largura, com os rolos sem
+  esquadro; (7) margem em cm com 1 casa, ou 2 quando existe (3,25 cm não vira "3,3"); (8) depois do `git pull`, os scripts
+  superados (`aplicar-lote-de-producao.sh`, `aplicar-corte-libera-montagem.sh`) apontam o script atual; (9)
+  `deploy/checar-guardas.py` ganhou a leitura de `grep -qF`/`grep -c` do Núcleo (as guardas `-qF` ficavam fora da conta).
+  Testes 132 (`plano-emitido.test.mjs`: margem que não vale para o pedido não pede reemissão). Provado no navegador sobre o
+  código corrigido (12): no PED-2026/9101 com 3 cm de esquadro, as 10 peças desenhadas com a altura exata da escala da
+  largura útil (com a escala antiga, 2 seriam espremidas); o COMO LER com os 4 tecidos; "3,25 cm" no cabeçalho e no quadro;
+  plano emitido × esquadro do sheer (pedido de lisos) = o mesmo plano, × esquadro dos lisos = acusado rolo a rolo; retrato
+  sem as chaves = "emitido antes desta margem existir"; números 3/4 no esquema; a Ficha com as margens antes das tabelas —
+  e as provas anteriores repetidas (Corte do tecido 13, Ficha 5).
 - `server.js VERSAO = '2026.11.30b'`; `producao.js`, `producao-cadastros.js`, `manual.js` e `ficha-producao.js` em `?v=20261130b`.
 - ⚠ **Para quem for mexer:** (a) margem nova de produção NÃO se cadastra no PCP — entra no Núcleo (`folgas.js`) e chega pelo eco;
   o quadro das margens (`quadroDasMargens`) lista cada uma com o número da tela do Motor — margem nova ganha linha lá e na tela

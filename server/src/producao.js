@@ -784,7 +784,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
         // v14.105 — o ESQUADRO DA LARGURA (Núcleo): o que se corta nas duas laterais do rolo, e a largura útil — é
         // nela que as peças da faixa saem lado a lado (só quando há a margem)
         ...(Number(rolo.esquadro_largura) > 0 && Number(rolo.largura_util) > 0 ? {
-          esquadro_largura_cm: r1(Number(rolo.esquadro_largura) * 100),
+          esquadro_largura_cm: r2(Number(rolo.esquadro_largura) * 100),
           largura_util_m: Math.round(Number(rolo.largura_util) * 1000) / 1000,
         } : {}),
         ponta_m: res.ponta_m != null ? r2(res.ponta_m) : null,

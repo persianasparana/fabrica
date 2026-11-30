@@ -35,6 +35,8 @@
   const esc = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const num = (v, c) => (v == null || v === '' || Number.isNaN(Number(v)) ? '—' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: c == null ? 2 : c, maximumFractionDigits: c == null ? 2 : c }));
   const cm = (v) => num(v, 1);
+  /** MARGEM em cm: 1 casa, ou 2 quando a 2ª existe (um esquadro de 3,25 cm não vira "3,3") — as medidas de corte seguem com 1 casa */
+  const cmM = (v) => num(v, Math.abs(Math.round(Number(v) * 10) - Number(v) * 10) > 1e-6 ? 2 : 1);
   /** metros com 2 casas, ou 3 quando a 3ª existe (a largura útil de 2,20 − 3,5 cm é 2,165 m; a de 2,20 − 4 cm, 2,16 m) */
   const m23 = (v) => num(v, Math.abs(Math.round(Number(v) * 100) - Number(v) * 100) > 1e-6 ? 3 : 2);
   const qtd = (v) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 2 }));
@@ -604,12 +606,15 @@
       out.push(`<rect x="${f2(x)}" y="${topo}" width="${f2(w)}" height="${H}" fill="#fff" stroke="none"/>${hachura(x, topo, w, H)}`);
       const lat = f.sem_esquadro_largura ? 0 : lateral;
       const respiro = lat > 0 ? 1 : 0;
+      // com as tiras, as peças ficam em escala na LARGURA ÚTIL (é nela que o Núcleo as encaixou): a tira desenhada
+      // mais grossa que a escala não espreme a última peça nem esconde a sobra da faixa (revisão de 30/11)
+      const escala = lat > 0 ? (H - 2 * (lat + respiro)) / Math.max(1, larguraCm - esqCm) : H / larguraCm;
       let y = topo + lat + respiro;
       for (const ref of f.pecas) {
         const p = peca(ref.id); const t = p ? p.tecido : null;
         const reservado = Number(t ? t.reservado_cm : ref.reservado_cm) || 0;
         const aoLongo = t ? (t.deitada ? t.corte_largura_cm : t.corte_altura_cm) : ref.corte_altura_cm;
-        const h = Math.max(0, Math.min(topo + H - lat - respiro - y, (reservado / larguraCm) * H));
+        const h = Math.max(0, Math.min(topo + H - lat - respiro - y, reservado * escala));
         const wp = aoLongo ? Math.min(w, (Number(aoLongo) / 100) * sx) : w;
         if (h <= 0) continue;
         out.push(`<rect x="${f2(x)}" y="${f2(y)}" width="${f2(wp)}" height="${f2(h)}" fill="#F6F1E1" stroke="#1D1D1B" stroke-width="0.8"/>`);
@@ -691,6 +696,21 @@
    * valeu neste plano. O valor sai do que o plano trouxe (rolos e faixas), não do cadastro: o sheer e os lisos podem
    * ter valores diferentes.
    */
+  /** o esquadro da largura de cada rolo do plano, pelo tecido (é por FAMÍLIA — sheer × lisos —, então dois tecidos do
+   *  mesmo pedido podem ter valores diferentes; o nome do tecido só aparece quando o pedido tem mais de um) */
+  function esquadrosDoPlano() {
+    const d = estado.d; const varios = d.tecido.length > 1;
+    const nome = (t) => (varios ? `${esc(t.colecao)}${t.cor ? ` · ${esc(t.cor)}` : ''} — ` : '');
+    const com = []; const sem = [];
+    for (const t of d.tecido) {
+      for (const l of t.larguras) {
+        if (l.esquadro_largura_cm) com.push(`${nome(t)}rolo de ${num(l.largura_rolo)} m: ${cmM(l.esquadro_largura_cm)} cm — <b>${m23(l.largura_util_m)} m úteis</b>`);
+        else sem.push(`${nome(t)}rolo de ${num(l.largura_rolo)} m`);
+      }
+    }
+    const unico = (a) => a.filter((x, i) => a.indexOf(x) === i);
+    return { com: unico(com), sem: unico(sem) };
+  }
   function quadroDasMargens() {
     const d = estado.d; const fg = d.folgas || {};
     const larguras = d.tecido.flatMap((t) => t.larguras);
@@ -698,19 +718,24 @@
     const vals = (lista) => [...new Set(lista.filter((v) => Number(v) > 0).map(Number))].sort((a, b) => a - b);
     const ponta = Number(fg.rolo_ponta_cm) || 0;
     const comUtil = larguras.filter((l) => l.metros_uteis && l.metros_rolo);
-    const esqL = larguras.filter((l) => l.esquadro_largura_cm);
+    const esq = esquadrosDoPlano();
     const mantas = vals(faixas.map((f) => f.esquadro_cm)); const bater = vals(faixas.map((f) => f.faixas_cm));
     const naoUsa = '<span class="sec2">não usa</span>';
     const semEsq = faixas.filter((f) => f.sem_esquadro_largura).length;
+    // o plano não diz nada do esquadro da largura: o Núcleo dele é anterior à v14.105 — num plano EMITIDO, a margem não
+    // existia quando ele foi emitido (o Motor de hoje pode já ter); num plano de agora, o Motor no ar ainda não tem
     const larguraDesconhecida = fg.fonte === 'nucleo' && fg.esquadro_largura_lisa_cm == null && fg.esquadro_largura_sheer_cm == null;
+    const desconhecida = versaoDoPlano() != null
+      ? '<span class="sec2">não usa — o plano foi emitido antes desta margem existir no Motor de cálculo</span>'
+      : '<span class="sec2">o Motor de cálculo no ar ainda não tem esta margem</span>';
     const linhas = [
       [1, 'Ponta do rolo', 'no <b>comprimento</b> do rolo', 'uma vez por <b>rolo</b>',
-        ponta > 0 ? `${cm(ponta)} cm${comUtil.length ? ` — rolo de ${num(comUtil[0].metros_rolo)} m: <b>${num(comUtil[0].metros_uteis)} m úteis</b>` : ''}` : naoUsa],
+        ponta > 0 ? `${cmM(ponta)} cm${comUtil.length ? ` — rolo de ${num(comUtil[0].metros_rolo)} m: <b>${num(comUtil[0].metros_uteis)} m úteis</b>` : ''}` : naoUsa],
       [2, 'Esquadro da largura', 'na <b>largura</b> do rolo — as duas laterais', 'uma vez por <b>rolo</b>',
-        esqL.length ? `${esqL.map((l) => `${cm(l.esquadro_largura_cm)} cm — rolo de ${num(l.largura_rolo)} m: <b>${m23(l.largura_util_m)} m úteis</b>`).filter((x, i, a) => a.indexOf(x) === i).join('<br>')}${semEsq ? `<br><b>${semEsq} faixa(s) SEM esquadro</b> (peça mais larga que a largura útil)` : ''}`
-          : (larguraDesconhecida ? '<span class="sec2">o Motor de cálculo no ar ainda não tem esta margem</span>' : naoUsa)],
-      [3, 'Corte entre mantas', 'na <b>altura</b> — no fim de cada faixa', 'em cada <b>faixa</b> puxada', mantas.length ? `${mantas.map(cm).join(' / ')} cm` : naoUsa],
-      [4, 'Bater as faixas (sheer)', 'na <b>altura</b> — no fim de cada faixa', 'em cada <b>faixa</b> — só sheer', bater.length ? `${bater.map(cm).join(' / ')} cm` : naoUsa],
+        esq.com.length ? `${esq.com.join('<br>')}${esq.sem.length ? `<br><span class="sec2">sem esquadro: ${esq.sem.join(' · ')}</span>` : ''}${semEsq ? `<br><b>${semEsq} faixa(s) SEM esquadro</b> (peça mais larga que a largura útil)` : ''}`
+          : (larguraDesconhecida ? desconhecida : naoUsa)],
+      [3, 'Corte entre mantas', 'na <b>altura</b> — no fim de cada faixa', 'em cada <b>faixa</b> puxada', mantas.length ? `${mantas.map(cmM).join(' / ')} cm` : naoUsa],
+      [4, 'Bater as faixas (sheer)', 'na <b>altura</b> — no fim de cada faixa', 'em cada <b>faixa</b> — só sheer', bater.length ? `${bater.map(cmM).join(' / ')} cm` : naoUsa],
       ['5 · 6', 'Folga da largura e da altura (tubo)', 'na largura e na altura de cada peça', 'em cada <b>peça</b>', 'já estão na <b>medida de corte</b> — não desconte nada'],
     ];
     return `<div class="margens-quadro"><div class="mq-t">MARGENS DESTE PLANO <span class="sec2">— cadastradas no Motor de cálculo (Regras gerais → Margens de produção); o número é o mesmo da tela de lá</span></div>
@@ -733,7 +758,7 @@
       <rect x="29" y="24" width="124" height="60" fill="#fff" stroke="none"/>${hachura(29, 24, 124, 60)}
       <rect x="29" y="${24 + lat}" width="124" height="${36 - lat}" fill="#F6F1E1" stroke="#1D1D1B" stroke-width="0.9"/><rect x="29" y="60" width="100" height="18" fill="#F6F1E1" stroke="#1D1D1B" stroke-width="0.9"/>
       ${lat ? `<rect x="29" y="24" width="210" height="${lat}" fill="#2B2B27"/><rect x="29" y="${84 - lat}" width="210" height="${lat}" fill="#2B2B27"/><circle cx="246" cy="25.5" r="5.5" fill="#C6B784" stroke="#1D1D1B" stroke-width="0.8"/><text x="246" y="28.2" text-anchor="middle" class="dz-n">2</text>` : ''}
-      ${esq || fxs ? `<rect x="147" y="24" width="6" height="60" fill="#8E8E89"/><circle cx="161" cy="73" r="5.5" fill="#C6B784" stroke="#1D1D1B" stroke-width="0.8"/><text x="161" y="75.7" text-anchor="middle" class="dz-n">3</text>` : ''}
+      ${esq || fxs ? `<rect x="147" y="24" width="6" height="60" fill="#8E8E89"/>${[esq ? '3' : '', fxs ? '4' : ''].filter(Boolean).map((n, i) => `<circle cx="${161 + i * 13}" cy="73" r="5.5" fill="#C6B784" stroke="#1D1D1B" stroke-width="0.8"/><text x="${161 + i * 13}" y="75.7" text-anchor="middle" class="dz-n">${n}</text>`).join('')}` : ''}
       <rect x="29" y="24" width="124" height="60" fill="none" stroke="#1D1D1B" stroke-width="1.2"/>
       <path d="M29 15h124M34 12l-5 3l5 3M148 12l5 3l-5 3" stroke="#1D1D1B" stroke-width="1" fill="none"/><text x="91" y="10" text-anchor="middle" class="dz-f">ALTURA de corte</text>
       <path d="M161 24v36M158 29l3 -5l3 5M158 55l3 5l3 -5" stroke="#1D1D1B" stroke-width="1" fill="none"/><text x="168" y="40" class="dz-f">LARGURA</text><text x="168" y="51" class="dz-f">de corte</text>
@@ -746,15 +771,15 @@
     const regras = regrasDoTecido();
     if (regras) itens.push(`<b>As medidas já são as de corte</b> — não desconte nada: ${regras}`);
     if (esq || fxs) {
-      itens.push(`<b>Puxar do rolo</b> = a altura de corte da peça mais alta da faixa${esq ? ` <b>+ ${cm(esq.esquadro_cm)} cm de corte entre mantas</b>` : ''}${fxs ? ` <b>+ ${cm(fxs.faixas_cm)} cm para bater as faixas</b> (tecido com faixas)` : ''}. Na coluna “Puxar do rolo” vem o total e, embaixo, a conta: <b>corte + margem</b>. Puxe, corte atravessado e esquadreje: a peça fica na altura de corte da linha.`);
+      itens.push(`<b>Puxar do rolo</b> = a altura de corte da peça mais alta da faixa${esq ? ` <b>+ ${cmM(esq.esquadro_cm)} cm de corte entre mantas</b>` : ''}${fxs ? ` <b>+ ${cmM(fxs.faixas_cm)} cm para bater as faixas</b> (tecido com faixas)` : ''}. Na coluna “Puxar do rolo” vem o total e, embaixo, a conta: <b>corte + margem</b>. Puxe, corte atravessado e esquadreje: a peça fica na altura de corte da linha.`);
     } else {
       itens.push('<b>Puxar do rolo</b> = a altura de corte da peça mais alta da faixa. <span class="sec2">Este plano não tem margem entre as faixas: se a fábrica usa, ela se cadastra no Motor de cálculo (Regras gerais → Margens de produção).</span>');
     }
     if (esqL.length) {
-      const l = esqL[0];
-      itens.push(`<b>Na LARGURA do rolo</b>: ${cm(l.esquadro_largura_cm)} cm de <b>esquadro nas laterais</b> (some os dois lados) — as peças de cada faixa cabem na <b>largura útil</b> (rolo de ${num(l.largura_rolo)} m: <b>${m23(l.largura_util_m)} m</b>). Faixa marcada <b>SEM esquadro na largura</b>: a peça ocupa a largura do rolo — não sobra o esquadro; confira antes de cortar.`);
+      const e = esquadrosDoPlano();
+      itens.push(`<b>Na LARGURA do rolo</b>: <b>esquadro nas laterais</b> (some os dois lados) — as peças de cada faixa cabem na <b>largura útil</b>: ${e.com.join(' · ')}.${e.sem.length ? ` Sem esquadro: ${e.sem.join(' · ')}.` : ''} Faixa marcada <b>SEM esquadro na largura</b>: a peça ocupa a largura do rolo — não sobra o esquadro; confira antes de cortar.`);
     }
-    if (comUtil.length) itens.push(`Rolo de ${num(comUtil[0].metros_rolo)} m: <b>${num(comUtil[0].metros_uteis)} m úteis</b> — ${cm(fg.rolo_ponta_cm)} cm de ponta não se aproveitam.`);
+    if (comUtil.length) itens.push(`Rolo de ${num(comUtil[0].metros_rolo)} m: <b>${num(comUtil[0].metros_uteis)} m úteis</b> — ${cmM(fg.rolo_ponta_cm)} cm de ponta não se aproveitam.`);
     if (temDeitada) itens.push('Peça marcada <b>DEITADA</b> é cortada virada: a LARGURA dela vai no comprimento do rolo.');
     return `<div class="ler"><div class="ler-dz">${esquema}</div><div class="ler-tx"><span class="sinal">COMO LER</span><ul>${itens.map((x) => `<li>${x}</li>`).join('')}</ul></div></div>${quadroDasMargens()}`;
   }
@@ -778,7 +803,7 @@
     const detalhado = d.consumo_nivel === 'detalhado';
     const cartaoDoRolo = (l, r) => `<section class="rolo">
         <div class="rolo-cab"><span class="g">${r.n != null ? `ROLO ${r.n} <span class="sec2" style="font-weight:600">de ${l.n_rolos != null ? l.n_rolos : l.rolos.length}</span>` : 'FAIXAS'}</span>
-          <span class="d">largura ${num(l.largura_rolo)} m${l.largura_util_m ? ` (útil ${m23(l.largura_util_m)} m — ${cm(l.esquadro_largura_cm)} cm de esquadro nas laterais)` : ''} · ${r.faixas.length} faixa(s) · puxar ao todo ${num(r.usado_m != null ? r.usado_m : r.faixas.reduce((n, f) => n + f.comprimento_m, 0))} m${temPartes() && (r.partes || []).length ? ` · peças de ${r.partes.map((x) => pb(x.parte)).join(' ')}` : ''}</span>
+          <span class="d">largura ${num(l.largura_rolo)} m${l.largura_util_m ? ` (útil ${m23(l.largura_util_m)} m — ${cmM(l.esquadro_largura_cm)} cm de esquadro nas laterais)` : ''} · ${r.faixas.length} faixa(s) · puxar ao todo ${num(r.usado_m != null ? r.usado_m : r.faixas.reduce((n, f) => n + f.comprimento_m, 0))} m${temPartes() && (r.partes || []).length ? ` · peças de ${r.partes.map((x) => pb(x.parte)).join(' ')}` : ''}</span>
           <span class="dir">${r.excede ? 'FAIXA MAIOR QUE O ROLO' : (r.ponta_m != null ? `sobra no rolo ${num(r.ponta_m)} m` : '')}</span></div>
         <div class="rolo-dz">${desenhoDoRolo(l, r)}</div>
         <table>${cabDaTabela}<tbody>${r.faixas.map(linhasDaFaixa).join('')}</tbody></table>
@@ -906,7 +931,7 @@
     const temRetalho = d.perfis.some((x) => x.barras.some((b) => b.retalho));
     const resumo = d.perfis.map((x) => `<tr><td><b>${esc(x.perfil)}</b><div class="sec2">${regraDoPerfil(x)}</div></td><td class="n">${x.cortes}</td><td class="n">${num(x.metros)} m</td><td class="n forte">${x.n_barras} × ${num(x.barra_m)} m</td><td class="n">${num(x.sobra_m)} m</td><td><span class="uso"><span style="width:${uso(x)}%"></span></span>${uso(x)}%</td><td class="so-print"></td>${detalhado ? '<td class="so-print"></td>' : ''}</tr>`).join('');
     const notaDaBarra = (pontaBarra > 0 || serra > 0)
-      ? `<div class="nt instr"><span class="sinal">A BARRA</span><div>${pontaBarra > 0 ? `<b>${cm(pontaBarra)} cm de ponta não se aproveitam</b> em cada barra (barra de 6,00 m = ${num(6 - pontaBarra / 100)} m úteis) — é a parte escura no fim do desenho.` : ''}${serra > 0 ? ` A serra tira <b>${num(serra, 1)} mm</b> a cada corte — já está na conta.` : ''}${sobraMin > 0 ? ` Sobra de <b>${cm(sobraMin)} cm ou mais</b> volta ao estoque; menor que isso é <b>retalho</b>.` : ''}</div></div>`
+      ? `<div class="nt instr"><span class="sinal">A BARRA</span><div>${pontaBarra > 0 ? `<b>${cmM(pontaBarra)} cm de ponta não se aproveitam</b> em cada barra (barra de 6,00 m = ${num(6 - pontaBarra / 100)} m úteis) — é a parte escura no fim do desenho.` : ''}${serra > 0 ? ` A serra tira <b>${num(serra, 1)} mm</b> a cada corte — já está na conta.` : ''}${sobraMin > 0 ? ` Sobra de <b>${cm(sobraMin)} cm ou mais</b> volta ao estoque; menor que isso é <b>retalho</b>.` : ''}</div></div>`
       : `<div class="nota no-print">Este plano conta a barra inteira: não há margem de <b>ponta da barra</b> nem de <b>serra</b> cadastrada. Se a fábrica descarta a ponta, cadastre no Motor de cálculo (Regras gerais → Margens de produção) e emita o plano de novo.</div>`;
     const cabDasBarras = `<div class="b-cab"><div>Barra</div><div>Cortes na ordem, em cm · etiqueta${temPartes() ? ' · parte' : ''}</div><div style="text-align:right">Sobra (cm)</div><div style="text-align:center">Feito</div></div>`;
     const rodadas = rodadasDoCorte();
