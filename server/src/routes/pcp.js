@@ -28,6 +28,9 @@ import { q, pool } from '../db.js';
 import { ah, HttpError } from '../util.js';
 // Fase C do ciclo — avanço automático do pedido federado (fire-and-forget)
 import { avancarPedidoSilencioso, ehPedidoComercial } from '../comercial-client.js';
+// 30/11/2026 — data de entrega: pedido do Comercial muda só pelo Comercial, com justificativa
+import { entregaPeloComercial } from '../entrega.js';
+import { alterarEntregaDoPedido } from '../entrega-sync.js';
 // P0 do planejamento (06/11/2026): lista de materiais pelo Núcleo + roteiro por linha
 import { listaMateriaisDosPedidos } from '../lista-materiais.js';
 import { registrarImpressaoDoDocumento, definirPorPartes, definirOrdemDasPartes, definirSequenciaDoCorte, estruturasDoPcp, carregarProducaoCfg } from '../producao-pedido.js';
@@ -310,6 +313,10 @@ r.put(
     if (!id) throw new HttpError(400, 'ID obrigatório');
     const d = req.body || {};
     validarItem(d, true);
+    if (d.data_cliente !== undefined) {
+      const { rows: it } = await q('SELECT pedido FROM pcp_itens WHERE id = $1', [id]);
+      if (it[0]) await recusarDataLivre(it[0].pedido, [id], d.data_cliente);
+    }
 
     await emTransacao(async (exec) => {
       await assertStatus(exec, d.status_id);
@@ -890,9 +897,45 @@ r.get(
     const { rows: info } = await q(
       `SELECT cliente, vendedor, modalidade, observacoes, prazo_dias,
               to_char(aprovado_fin, 'YYYY-MM-DD') AS aprovado_fin,
+              to_char(data_entrega, 'YYYY-MM-DD') AS data_entrega,
               desenho_fabricacao, desenho_instalacao, comercial_id
        FROM pcp_pedido_info WHERE pedido = $1`, [pedido]);
-    res.json({ pedido, itens: rows, info: info[0] || null });
+    // 30/11/2026 — pedido do Comercial: a data de entrega muda pelo botão "Alterar data de entrega"
+    // (com justificativa, gravada no Comercial); manual/legado: livre, como sempre
+    res.json({ pedido, itens: rows, info: info[0] || null, entrega_pelo_comercial: entregaPeloComercial(pedido, info[0] || null) });
+  })
+);
+
+/**
+ * 30/11/2026 — pedido do Comercial: a DATA DO CLIENTE (data de entrega) muda só pelo "Alterar data de
+ * entrega" (com justificativa, gravada no Comercial — o dono da data). Mandar a MESMA data que já está
+ * (o formulário manda o campo inteiro) passa; mudar ou apagar → 409.
+ */
+async function recusarDataLivre(pedido, itemIds, novaData) {
+  if (novaData === undefined) return;
+  const { rows: info } = await q(`SELECT comercial_id FROM pcp_pedido_info WHERE pedido = $1`, [pedido]);
+  if (!entregaPeloComercial(pedido, info[0] || null)) return;
+  const { rows } = await q(
+    `SELECT DISTINCT to_char(data_cliente, 'YYYY-MM-DD') AS d FROM pcp_itens WHERE pedido = $1 ${itemIds ? 'AND id = ANY($2::bigint[])' : ''}`,
+    itemIds ? [pedido, itemIds] : [pedido]);
+  const atual = rows.map((r) => r.d);
+  const nova = novaData === null || novaData === '' ? null : String(novaData).slice(0, 10);
+  if (atual.length === 1 && atual[0] === nova) return;
+  throw new HttpError(409, `A data de entrega do pedido ${pedido} é do Comercial — mude pelo botão "Alterar data de entrega" (com a justificativa; ela vai para o histórico do pedido).`);
+}
+
+// POST /api/pcp/pedido/entrega — { pedido, data: 'YYYY-MM-DD', motivo } — ALTERA A DATA DE ENTREGA com
+// justificativa. Pedido do Comercial: grava no Comercial (PATCH /pedidos/:id/entrega, chave do PCP) e só
+// então nos itens; manual/legado: só aqui. (entrega-sync.js)
+r.post(
+  '/pedido/entrega',
+  requireCsrf,
+  requirePerm('pedido', 'editar'),
+  ah(async (req, res) => {
+    const d = req.body || {};
+    const u = req.session.user || {};
+    const r2 = await alterarEntregaDoPedido(d.pedido, { data: d.data, motivo: d.motivo }, { id: u.id, nome: u.full_name || u.username });
+    res.json({ ok: true, ...r2 });
   })
 );
 
@@ -912,6 +955,7 @@ r.put(
     if (acao && !['concluir', 'reabrir'].includes(acao)) throw new HttpError(422, 'Ação inválida');
     if (acao === 'concluir' && d.conclusao && !DATE_RE.test(d.conclusao))
       throw new HttpError(422, 'Data de conclusão inválida (use YYYY-MM-DD)');
+    await recusarDataLivre(pedido, null, d.data_cliente);
 
     const n = await emTransacao(async (exec) => {
       await assertStatus(exec, d.status_id);

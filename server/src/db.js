@@ -386,6 +386,10 @@ export async function migrate() {
   // (producao.js pedidoPorPartes: dois grupos ou mais e o cômodo escrito nas peças); TRUE/FALSE = o PCP
   // forçou. A liberação não mexe nesta coluna.
   await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS por_partes BOOLEAN`);
+  // 30/11/2026 — DATA DE ENTREGA do pedido (o Comercial é o dono: escolhida ao virar pedido ou na aprovação
+  // do Financeiro; muda só com justificativa). Gravada na liberação, na alteração pelo PCP (entrega-sync.js)
+  // e na sincronização periódica. NULL = pedido liberado antes desta versão (vale a data_cliente dos itens).
+  await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS data_entrega DATE`);
 
   // Categoria de tecido POR COLEÇÃO (Lisa/Sheer/Vision...) — parametrizada pelo
   // PCP (não é o vendedor que escolhe); vira a variável `categoria` nas regras

@@ -1168,7 +1168,7 @@ function renderPedidoEditor() {
 
       <div class="card-title">Dados do pedido (aplica a todos os produtos)</div>
       <div class="form-grid">
-        <div class="form-group"><label>Data do cliente</label><input type="date" id="ped-data-cliente" value="${comum(itens,'data_cliente')}"></div>
+        ${pedidoCarregado.entrega_pelo_comercial ? blocoEntregaComercial(itens) : `<div class="form-group"><label>Data do cliente</label><input type="date" id="ped-data-cliente" value="${comum(itens,'data_cliente')}"></div>`}
         <div class="form-group"><label>Prev. produção</label><input type="date" id="ped-prev-prod" value="${comum(itens,'prev_producao')}"></div>
         <div class="form-group"><label>Chegada PCP</label><input type="date" id="ped-chegada" value="${comum(itens,'chegada_pcp')}"></div>
         <div class="form-group"><label>Tipo</label><select id="ped-tipo">${tiposOpts}</select></div>
@@ -1336,7 +1336,8 @@ async function salvarMedidaPeca(pecaId, horiz) {
 }
 
 function aplicarPedidoResposta(r) {
-  pedidoCarregado = { pedido: r.pedido, itens: r.itens };
+  // (mantém `info` e `entrega_pelo_comercial` do GET — a resposta do PUT só traz os itens)
+  pedidoCarregado = { ...(pedidoCarregado || {}), pedido: r.pedido, itens: r.itens };
   (r.itens || []).forEach(it => aplicarItemAtualizado(it));
   renderPedidoEditor();
   renderAll();
@@ -1359,11 +1360,73 @@ async function pedidoAcao(acao) {
   } catch (e) { toast('Erro: ' + e.message); }
 }
 
+// 30/11/2026 — DATA DE ENTREGA do pedido do Comercial: o dono da data é o Comercial; aqui ela muda só pelo
+// "Alterar data de entrega", com a justificativa (vai para o histórico do pedido lá). Pedido manual: livre.
+function blocoEntregaComercial(itens) {
+  const info = pedidoCarregado.info || {};
+  const data = info.data_entrega || comum(itens, 'data_cliente');
+  const diverge = !info.data_entrega && new Set(itens.map((i) => i.data_cliente || '')).size > 1;
+  return `<div class="form-group" style="grid-column:1/-1">
+      <label>Data de entrega (prometida ao cliente)</label>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <b id="ped-entrega-atual">${data ? fmtDate(data) : (diverge ? 'varia entre os itens' : '—')}</b>
+        <button type="button" class="btn btn-outline" style="padding:4px 10px;font-size:11px" onclick="abrirAlterarEntrega()">Alterar data de entrega</button>
+      </div>
+      <div style="font-size:11px;color:var(--text3);margin-top:3px">A data é do Comercial (escolhida ao virar pedido ou na aprovação do Financeiro). Aqui ela muda só com a justificativa — vai para o histórico do pedido no Comercial e o vendedor é avisado.</div>
+      <div id="ped-entrega-form" style="display:none;margin-top:8px;padding:10px;border:1px solid var(--border);border-radius:8px">
+        <div class="form-grid">
+          <div class="form-group"><label>Nova data de entrega *</label><input type="date" id="ped-entrega-nova" min="${todayStr}"></div>
+          <div class="form-group" style="grid-column:1/-1"><label>Justificativa *</label><textarea id="ped-entrega-motivo" rows="2" maxlength="500" placeholder="Ex.: falta de tecido no fornecedor; cliente pediu para adiar a instalação…"></textarea></div>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:6px">
+          <button type="button" class="btn btn-black" id="ped-entrega-salvar" onclick="salvarEntrega()">Salvar nova data</button>
+          <button type="button" class="btn btn-outline" onclick="document.getElementById('ped-entrega-form').style.display='none'">Cancelar</button>
+        </div>
+      </div>
+    </div>`;
+}
+function abrirAlterarEntrega() {
+  const f = document.getElementById('ped-entrega-form');
+  if (!f) return;
+  f.style.display = '';
+  const info = (pedidoCarregado && pedidoCarregado.info) || {};
+  const atual = info.data_entrega || '';
+  document.getElementById('ped-entrega-nova').value = atual && atual >= todayStr ? atual : '';
+  document.getElementById('ped-entrega-motivo').value = '';
+  document.getElementById('ped-entrega-nova').focus();
+}
+let salvandoEntrega = false;
+async function salvarEntrega() {
+  if (!pedidoCarregado || salvandoEntrega) return;
+  const ped = pedidoCarregado.pedido;
+  const data = document.getElementById('ped-entrega-nova').value;
+  const motivo = document.getElementById('ped-entrega-motivo').value.trim();
+  if (!data) { toast('Escolha a nova data de entrega.'); return; }
+  if (motivo.length < 5) { toast('Escreva a justificativa da alteração.'); return; }
+  salvandoEntrega = true;
+  const btn = document.getElementById('ped-entrega-salvar');
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api('pcp/pedido/entrega', { method: 'POST', body: { pedido: ped, data, motivo } });
+    toast(`Data de entrega do ${ped} alterada para ${fmtDate(r.data)}${r.pelo_comercial ? ' — gravada no Comercial, com a justificativa' : ''}.`);
+    await carregarPedido();
+    // a fila (DB) acompanha: os itens do pedido com a data nova
+    ((pedidoCarregado && pedidoCarregado.itens) || []).forEach((it) => aplicarItemAtualizado(it));
+    renderAll();
+  } catch (e) {
+    toast('Erro ao alterar a data de entrega: ' + e.message);
+  } finally {
+    salvandoEntrega = false;
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function salvarPedido() {
   if (!pedidoCarregado) return;
   const ped = pedidoCarregado.pedido;
+  const campoData = document.getElementById('ped-data-cliente'); // ausente no pedido do Comercial (data pelo Comercial)
   const body = {
-    data_cliente: document.getElementById('ped-data-cliente').value || undefined,
+    data_cliente: campoData ? (campoData.value || undefined) : undefined,
     prev_producao: document.getElementById('ped-prev-prod').value || undefined,
     chegada_pcp: document.getElementById('ped-chegada').value || undefined,
     tipo: document.getElementById('ped-tipo').value || undefined,
@@ -1499,7 +1562,7 @@ function openDetail(id) {
     ${item.tem_spec ? '<div class="form-group" style="grid-column:1/-1;font-size:11px;color:var(--text3)">✔ Especificação da venda recebida do Comercial (tecido, cores, acabamento, motorização, cortina/PH50/painel…) — alimenta a lista de materiais da Ficha de Produção.</div>' : '<div class="form-group" style="grid-column:1/-1;font-size:11px;color:var(--amber,#b45309)">⚠ Item sem a especificação do Comercial (anterior ao planejamento ou entrada antiga): a lista de materiais usa só produto/coleção/medidas.</div>'}
     <div class="form-group"><label>Nº Pedido</label><input type="text" id="ed-pedido" value="${esc(item.pedido)}"></div>
     <div class="form-group"><label>Quantidade</label><input type="number" id="ed-qnt" value="${item.qnt}" min="1"></div>
-    <div class="form-group"><label>Data do cliente</label><input type="date" id="ed-data-cliente" value="${item.data_cliente||''}"></div>
+    <div class="form-group"><label>Data do cliente</label><input type="date" id="ed-data-cliente" value="${item.data_cliente||''}" ${/^PED-/i.test(String(item.pedido || '')) ? 'disabled title="Data de entrega do Comercial — altere em Editar Pedido (com a justificativa)"' : ''}>${/^PED-/i.test(String(item.pedido || '')) ? '<div style="font-size:11px;color:var(--text3);margin-top:3px">Do Comercial — muda em Editar Pedido → "Alterar data de entrega".</div>' : ''}</div>
     <div class="form-group"><label>Chegada PCP</label><input type="date" id="ed-chegada" value="${item.chegada_pcp||''}"></div>
     <div class="form-group"><label>Prev. produção</label><input type="date" id="ed-prev-prod" value="${item.prev_producao||''}"></div>
     <div class="form-group"><label>Conclusão</label><input type="date" id="ed-conclusao" value="${item.conclusao||''}"></div>

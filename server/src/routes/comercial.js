@@ -17,6 +17,7 @@
  */
 import { Router } from 'express';
 import { requireAuth, requireCsrf, requirePerm, audit } from '../auth.js';
+import { dataDoPedidoComercial } from '../entrega.js'; // 30/11/2026 — data de entrega do Comercial
 import { q } from '../db.js';
 import { ah, HttpError } from '../util.js';
 import { inserirItem, emTransacao } from './pcp.js';
@@ -316,13 +317,10 @@ r.post(
     const { rows } = await q('SELECT COUNT(*)::int AS n FROM pcp_itens WHERE pedido = $1', [codigo]);
     let importados = 0;
     if (rows[0].n === 0) {
-      // data_cliente = prazo prometido (aprovação financeira + prazo em dias)
-      let dataCliente = null;
-      if (detalhe.aprovadoFinanceiroEm && detalhe.prazoEntregaDias != null) {
-        const d = new Date(detalhe.aprovadoFinanceiroEm);
-        d.setDate(d.getDate() + Number(detalhe.prazoEntregaDias));
-        dataCliente = d.toISOString().slice(0, 10);
-      }
+      // data_cliente = a DATA DE ENTREGA do pedido. 30/11/2026: o Comercial (v2.145.0) manda a data
+      // (escolhida ao virar pedido ou gravada na aprovação = aprovação + dias); Comercial anterior: a conta
+      // de sempre (aprovação + dias), agora na data LOCAL (em UTC, a aprovação depois das 21h pulava um dia).
+      const dataCliente = dataDoPedidoComercial(detalhe).data;
       // 14/08/2026 — ACESSÓRIO não é peça de produção. Até aqui todo item do
       // orçamento entrava na fila (o filtro só olhava quantidade), então
       // acessório virava linha de `pcp_itens` com ESTRUTURA PENDENTE e etiqueta
@@ -426,13 +424,14 @@ r.post(
     const temFab = desenhos.some((d) => d && d.tipo === 'FABRICACAO');
     const temInst = desenhos.some((d) => d && d.tipo === 'INSTALACAO');
     await q(
-      `INSERT INTO pcp_pedido_info (pedido, comercial_id, cliente, vendedor, modalidade, observacoes, prazo_dias, aprovado_fin, desenho_fabricacao, desenho_instalacao, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now())
+      `INSERT INTO pcp_pedido_info (pedido, comercial_id, cliente, vendedor, modalidade, observacoes, prazo_dias, aprovado_fin, desenho_fabricacao, desenho_instalacao, data_entrega, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date,now())
        ON CONFLICT (pedido) DO UPDATE SET
          comercial_id=EXCLUDED.comercial_id, cliente=EXCLUDED.cliente, vendedor=EXCLUDED.vendedor,
          modalidade=EXCLUDED.modalidade, observacoes=EXCLUDED.observacoes,
          prazo_dias=EXCLUDED.prazo_dias, aprovado_fin=EXCLUDED.aprovado_fin,
-         desenho_fabricacao=EXCLUDED.desenho_fabricacao, desenho_instalacao=EXCLUDED.desenho_instalacao, updated_at=now()`,
+         desenho_fabricacao=EXCLUDED.desenho_fabricacao, desenho_instalacao=EXCLUDED.desenho_instalacao,
+         data_entrega=COALESCE(EXCLUDED.data_entrega, pcp_pedido_info.data_entrega), updated_at=now()`,
       [codigo, String(id).slice(0, 64),
        (detalhe.client && (detalhe.client.nome || detalhe.client.name)) || null,
        (detalhe.consultor && detalhe.consultor.nome) || null,
@@ -440,7 +439,9 @@ r.post(
        detalhe.observacoes || null,
        detalhe.prazoEntregaDias != null ? Number(detalhe.prazoEntregaDias) : null,
        detalhe.aprovadoFinanceiroEm ? String(detalhe.aprovadoFinanceiroEm).slice(0, 10) : null,
-       temFab, temInst]
+       temFab, temInst,
+       // 30/11/2026 — a data de entrega do pedido (a mesma que foi para a data_cliente dos itens)
+       dataDoPedidoComercial(detalhe).data]
     );
 
     await audit(req.session.user.id, 'comercial', 'pedido.liberar', {

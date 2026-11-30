@@ -15,6 +15,7 @@ import helmet from 'helmet';
 import { pool, migrate } from './db.js';
 import { iniciarRetryCiclo } from './comercial-client.js';
 import { iniciarRetryCompras } from './compras-client.js';
+import { iniciarSyncEntrega } from './entrega-sync.js'; // 30/11/2026 — data de entrega do Comercial
 import authRoutes from './routes/auth.js';
 import pcpRoutes from './routes/pcp.js';
 import adminRoutes from './routes/admin.js';
@@ -95,7 +96,7 @@ app.use(
 // Health check (para o Nginx / monitoração)
 // `versao` sobe a cada entrega: é a prova, nos scripts de deploy, de que o processo NO AR é o do código novo
 // (toda rota de /api/pcp responde 401 sem sessão, exista ou não — não serve de sonda). Chave aditiva.
-export const VERSAO = '2026.11.30b';
+export const VERSAO = '2026.11.30c';
 app.get('/healthz', (req, res) => res.json({ ok: true, versao: VERSAO }));
 
 // APIs
@@ -147,6 +148,7 @@ async function start() {
   await migrate();
   iniciarRetryCiclo();   // reenvio das pendências do ciclo (Comercial fora do ar)
   iniciarRetryCompras(); // P3: reenvio das requisições/saídas de produção (Compras fora do ar)
+  iniciarSyncEntrega();  // 30/11/2026: acompanha a data de entrega alterada no Comercial (ENTREGA_SYNC_MS)
   app.listen(PORT, HOST, () => {
     console.log(`fabrica-server ouvindo em http://${HOST}:${PORT}`);
   });
