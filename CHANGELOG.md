@@ -7,7 +7,25 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 30/11/2026 (3ª entrega) — o esquadro da largura do rolo e as margens (onde e quando) no Corte do tecido (pendente de deploy; depende do Núcleo v14.105)
+## 30/11/2026 (4ª entrega) — a data de entrega vem do Comercial; o PCP altera com justificativa (pendente de deploy; depende do Comercial v2.146.0)
+- Pedido do cliente: *"percebi que eu não consegui selecionar uma data de entrega na hora de virar pedido, só a quantidade
+  de dias, eu preciso ter como fazer isso, além do mais o PCP precisa dessa informação, além de poder alterar (com
+  justificativa) o prazo de entrega"*. O dono da data é o Comercial (v2.146.0).
+- **Liberação:** a data do cliente dos itens é a data de entrega do pedido no Comercial (sem ela, a aprovação do
+  Financeiro + o prazo, agora na data LOCAL — em UTC, a aprovação depois das 21h pulava um dia); a data fica guardada em
+  `pcp_pedido_info.data_entrega` (coluna nova, no boot). O vendedor do pedido passou a vir (chegava vazio).
+- **Editar Pedido:** bloco "Entrega" com a data e **"Alterar data de entrega"** (nova data + justificativa) — grava no
+  Comercial primeiro (com o nome de quem alterou; vai para o histórico do pedido, que o Financeiro vê) e depois nos
+  itens. O pedido do Comercial não aceita mais a data livre no Editar Pedido nem no item (409 dizendo o caminho).
+  Pedido manual/legado: data livre, como sempre.
+- **Sincronização:** a cada `ENTREGA_SYNC_MS` (padrão 15 min; 0 desliga) o PCP relê a data dos pedidos em produção no
+  Comercial e muda os itens que seguiam a data antiga.
+- `POST /api/pcp/pedido/entrega`; `GET /pcp/pedido` com `data_entrega` e `entrega_pelo_comercial`. `/healthz` versão
+  `2026.11.30c`. Testes sem banco: 136.
+- Muda preço? Não. Migration: no boot (`pcp_pedido_info.data_entrega`). Deploy: **`deploy/aplicar-data-de-entrega.sh`**
+  (cumulativo; Comercial v2.146.0 antes).
+
+## 30/11/2026 (3ª entrega) — o esquadro da largura do rolo e as margens (onde e quando) no Corte do tecido · deploy 30/11 19:14 (`aplicar-esquadro-da-largura.sh`; Núcleo v14.105 às 19:13)
 - Pedido do cliente, na tela de Margens de produção do Motor de cálculo: *"na sheer temos a margem da ponta do rolo, e na
   largura do rolo para esquadrejar. na peça temos o corte entre mantas na altura. (…) especificar na tela onde esse
   desconto vai ser dado, se na largura ou na altura, se no rolo ou no corte individual de uma tela. além do mais precisa

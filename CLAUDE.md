@@ -28,10 +28,16 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (30/11/2026)
-- **Pendente de deploy: O ESQUADRO DA LARGURA DO ROLO E AS MARGENS NO CORTE DO TECIDO** — `deploy/aplicar-esquadro-da-largura.sh`
-  (versão `2026.11.30b`; cumulativo sobre a montagem liberada pelo corte e o lote; sem migration; não muda preço). Exige o
-  **Núcleo v14.105 ANTES** (`aplicar-v14-105-esquadro-largura.sh` — o esquadro da largura do rolo nas margens de produção).
-  Seção "Estado (30/11/2026, 3ª entrega)" abaixo.
+- **Pendente de deploy: A DATA DE ENTREGA VEM DO COMERCIAL; O PCP ALTERA COM JUSTIFICATIVA** —
+  `deploy/aplicar-data-de-entrega.sh` (versão `2026.11.30c`; cumulativo sobre o esquadro, a montagem liberada pelo corte
+  e o lote; sem migration — a coluna `pcp_pedido_info.data_entrega` nasce no boot; não muda preço). Exige o **Comercial
+  v2.146.0 ANTES** (`aplicar-v2.146.0.sh` — a data de entrega como campo do pedido e o `PATCH /pedidos/:id/entrega`).
+  Seção "Estado (30/11/2026, 4ª entrega)" abaixo.
+- **Em produção desde 30/11/2026 19:14: O ESQUADRO DA LARGURA DO ROLO E AS MARGENS NO CORTE DO TECIDO** —
+  `deploy/aplicar-esquadro-da-largura.sh`, commit `2f6bbd7`, health OK (versão `2026.11.30b`), na 1ª tentativa (linha em
+  `deploy/REGISTRO-DEPLOYS.md`; seção "Estado (30/11/2026, 3ª entrega)" abaixo). O provedor entrou antes — **Núcleo
+  v14.105** às 19:13. As margens seguem em ZERO até o cliente preencher (Motor de cálculo → Regras gerais → Margens de
+  produção).
 - **Em produção desde 30/11/2026 12:53: MONTAGEM LIBERADA PELO CORTE COM O CADASTRO REAL DE SETORES + CAMINHO DAS
   LINHAS SEM ESTRUTURA** — `deploy/aplicar-corte-libera-montagem.sh`, commit `aae28ad`, health OK (versão
   `2026.11.30a`), na 1ª tentativa (linha em `deploy/REGISTRO-DEPLOYS.md`; seção "Estado (30/11/2026, 2ª entrega)"
@@ -211,7 +217,52 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (30/11/2026, 3ª entrega) — PENDENTE DE DEPLOY (`aplicar-esquadro-da-largura.sh`; Núcleo v14.105 antes): **O ESQUADRO DA LARGURA DO ROLO E AS MARGENS NO CORTE DO TECIDO**
+## Estado (30/11/2026, 4ª entrega) — PENDENTE DE DEPLOY (`aplicar-data-de-entrega.sh`; Comercial v2.146.0 antes): **A DATA DE ENTREGA VEM DO COMERCIAL; O PCP ALTERA COM JUSTIFICATIVA**
+Pedido do cliente (30/11): *"percebi que eu não consegui selecionar uma data de entrega na hora de virar pedido, só a
+quantidade de dias, eu preciso ter como fazer isso, além do mais o PCP precisa dessa informação, além de poder alterar
+(com justificativa) o prazo de entrega"*. O dono da data é o **Comercial v2.146.0** (`agenda-consultores/CLAUDE.md`):
+o vendedor informa os DIAS ou a DATA combinada ao virar pedido; na aprovação do Financeiro o pedido só com os dias ganha
+a data (aprovação + dias); depois ela muda só com JUSTIFICATIVA (`PATCH /pedidos/:id/entrega`) e fica no histórico do
+pedido (que o Financeiro mostra). **Apurado aqui:** a liberação calculava a data como "aprovação + prazo" em UTC (a
+aprovação depois das 21h pulava um dia), o vendedor chegava vazio (o detalhe não trazia o consultor) e a data do
+cliente era editável livre, peça a peça, sem registro.
+- **`server/src/entrega.js`** (puro — `test/entrega.test.mjs`): `dataDoPedidoComercial(p)` (`entregaPrometida.data` ›
+  `dataEntregaPrometida` › aprovação + prazo na data LOCAL; `origem: 'comercial' | 'calculada'`), `entregaPeloComercial`
+  (PED- com `pcp_pedido_info.comercial_id`), `validarAlteracao` (data de calendário, hoje ou depois, justificativa ≥ 5),
+  `itensQueAcompanham(itens, dataAnterior)` (com a data anterior conhecida, só os itens sem data ou com ela; sem ela —
+  pedido liberado antes desta versão —, todos), `STATUS_NA_PRODUCAO`.
+- **`server/src/entrega-sync.js`**: `alterarEntregaDoPedido(pedido, {data, motivo}, usuario)` — pedido do Comercial:
+  `PATCH /pedidos/:id/entrega` PRIMEIRO (`{dataEntrega, motivo, usuario}` — o nome de quem alterou vai para o histórico
+  do pedido) e só então, numa transação, `data_cliente` de TODOS os itens + `pcp_pedido_info.data_entrega`/`prazo_dias`;
+  pedido manual/legado: só aqui; auditado (`pedido.entrega`). `sincronizarDatasDeEntrega()` + `iniciarSyncEntrega()`
+  (boot): a cada `ENTREGA_SYNC_MS` (padrão 15 min; 0 desliga; 1ª volta 1 min depois do boot) lê `GET /pedidos?status=`
+  dos status de produção, e só onde o Comercial tem a data GRAVADA e ela difere da guardada, muda os itens que
+  acompanham (o item que o PCP marcou com outra data fica) — auditado (`pedido.entrega.sync`). Comercial fora = tenta na
+  próxima volta.
+- **Liberação** (`routes/comercial.js`): `data_cliente` = `dataDoPedidoComercial(detalhe)`; `pcp_pedido_info.data_entrega`
+  (coluna nova, boot) e o vendedor pelo `consultor` do detalhe.
+- **Rotas** (`routes/pcp.js`): **`POST /api/pcp/pedido/entrega`** (`requireCsrf`, `pedido:editar`); `GET /pcp/pedido`
+  devolve `info.data_entrega` + `entrega_pelo_comercial`; **`recusarDataLivre`** — `PUT /pcp/pedido` e `PUT /pcp/itens`
+  respondem 409 quando mudam (ou apagam) a `data_cliente` de pedido do Comercial (a mesma data passa: o formulário manda
+  o campo inteiro).
+- **Tela** (`app.js`, `?v=20261130c`): Editar Pedido com o bloco **"Entrega"** (a data e a origem) e **"Alterar data de
+  entrega"** (nova data + justificativa); o campo livre "Data do cliente" some no pedido do Comercial e fica desabilitado
+  no modal do item.
+- Testes sem banco: `npm test` = **136** (`entrega.test.mjs`). Provado na réplica com o Comercial e o Financeiro REAIS
+  (roteiros no scratchpad da sessão, não versionados): e2e da data de entrega (Comercial → Financeiro → Fábrica) e o
+  Editar Pedido no navegador (data do Comercial, justificativa curta recusada, salvar, salvar o resto do pedido mantém a
+  data, a alteração do PCP no histórico do Financeiro).
+- `server.js VERSAO = '2026.11.30c'`.
+- ⚠ **Para quem for mexer:** (a) a data de entrega de pedido do Comercial NÃO se edita no PCP por fora do
+  `alterarEntregaDoPedido` — todo caminho novo que grave `data_cliente` passa por `recusarDataLivre`; (b) a ordem é
+  Comercial primeiro, banco depois: se o banco falhar depois do Comercial aceitar, a sincronização corrige na próxima
+  volta (a data do Comercial manda); (c) o 401/403 do Comercial vira 502 no `chamar` (nunca deslogar o usuário).
+- ⚠ **Pendências/observações:** (1) pedido liberado ANTES desta versão (sem `data_entrega` guardada): na primeira vez que
+  o Comercial tiver a data gravada (alteração com justificativa), TODOS os itens passam a ela — inclusive os que o PCP
+  tinha mudado à mão antes desta versão; (2) a sincronização lê os status de produção inteiros a cada volta (sem
+  paginação) — bom para o volume de hoje; (3) a Logística não lê a data de entrega (agenda a instalação por conta).
+
+## Estado (30/11/2026, 3ª entrega) — EM PRODUÇÃO desde 30/11/2026 19:14 (commit 2f6bbd7, `aplicar-esquadro-da-largura.sh`; Núcleo v14.105 às 19:13): **O ESQUADRO DA LARGURA DO ROLO E AS MARGENS NO CORTE DO TECIDO**
 Pedido do cliente (30/11), na tela de Margens de produção do Motor de cálculo: *"na sheer temos a margem da ponta do rolo, e na
 largura do rolo para esquadrejar. na peça temos o corte entre mantas na altura. e mais é importante especificar na tela onde
 esse desconto vai ser dado, se na largura ou na altura, se no rolo ou no corte individual de uma tela. além do mais precisa

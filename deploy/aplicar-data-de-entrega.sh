@@ -1,0 +1,601 @@
+#!/usr/bin/env bash
+# Deploy — DATA DE ENTREGA do pedido vinda do Comercial; o PCP altera COM JUSTIFICATIVA (30/11/2026).
+#
+# Pedido do cliente (30/11): "percebi que eu não consegui selecionar uma data de entrega na hora de virar pedido, só a
+#   quantidade de dias, eu preciso ter como fazer isso, além do mais o PCP precisa dessa informação, além de poder
+#   alterar (com justificativa) o prazo de entrega".
+#   O dono da data é o COMERCIAL (v2.146.0): o vendedor escolhe os DIAS ou a DATA combinada ao virar pedido; na
+#   aprovação do Financeiro o pedido só com os dias ganha a data (aprovação + dias); depois ela muda só com
+#   justificativa (PATCH /pedidos/:id/entrega) e fica no histórico do pedido. Aqui o PCP:
+# O que entra:
+#   · LIBERAÇÃO: a data do cliente dos itens é a data do pedido no Comercial (entregaPrometida/dataEntregaPrometida);
+#     sem ela (Comercial anterior), aprovação + prazo na data LOCAL — antes era em UTC e a aprovação depois das 21h
+#     pulava um dia. O vendedor do pedido vem do consultor do Comercial (vinha vazio). pcp_pedido_info.data_entrega
+#     (coluna nova, criada no boot) guarda a data que o pedido tinha;
+#   · EDITAR PEDIDO: bloco "Entrega" com "Alterar data de entrega" (nova data + justificativa). A Fábrica grava no
+#     Comercial PRIMEIRO (com o nome de quem alterou) e só então nos itens; o pedido do Comercial não aceita mais a
+#     data livre no Editar Pedido nem no item (409 dizendo o caminho). Pedido manual/legado: data livre, como sempre;
+#   · SINCRONIZAÇÃO: a cada ENTREGA_SYNC_MS (padrão 15 min; 0 desliga) o PCP relê no Comercial a data dos pedidos que
+#     estão na produção e, se ela mudou lá (gestão, vendedor antes da aprovação), muda os itens que seguiam a data
+#     antiga do pedido (o item que o PCP marcou com outra data fica como está).
+# Sem migration (a coluna nasce no boot). Não muda preço, plano de corte nem consumo.
+#
+# CUMULATIVO: cobre o ESQUADRO DA LARGURA (deploy/aplicar-esquadro-da-largura.sh, em produção desde 30/11/2026 19:14),
+#   a MONTAGEM LIBERADA PELO CORTE e o LOTE DE PRODUÇÃO — guardas, sondas do Núcleo, conferência do boot e emissão de
+#   implantação deles estão aqui e são idempotentes. Depois do git pull o script do esquadro aborta nas guardas
+#   (procura a versão 2026.11.30b): não é para rodar.
+#
+# ⚠ ORDEM: Comercial v2.146.0 ANTES (cd /var/www/agenda/agenda-consultores && git pull --ff-only origin
+#   claude/trusting-johnson-K7jQ7 && bash deploy/aplicar-v2.146.0.sh) — o script sonda e aborta sem ele: com o
+#   Comercial anterior o PCP perderia a edição livre da data e o "Alterar data de entrega" não teria para onde ir
+#   (PULAR_SONDAS=1 sobe assim mesmo). Núcleo, Logística e Financeiro: sem deploy por causa desta entrega.
+#
+# Uso: cd /var/www/fabrica && git pull --ff-only origin claude/unified-server-status-7633oz \
+#      && bash deploy/aplicar-data-de-entrega.sh
+#
+# ── cumulativo: o cabeçalho do aplicar-esquadro-da-largura.sh ──
+# Deploy — O ESQUADRO DA LARGURA DO ROLO no documento "Corte do tecido" + as margens com ONDE e QUANDO (30/11/2026).
+#
+# Origem (30/11, o cliente na tela de Margens de produção do Motor de cálculo): "na sheer temos a margem da ponta do
+#   rolo, e na largura do rolo para esquadrejar. na peça temos o corte entre mantas na altura. e mais é importante
+#   especificar na tela onde esse desconto vai ser dado, se na largura ou na altura, se no rolo ou no corte individual
+#   de uma tela. além do mais precisa atualizar no planejamento de corte do tecido essas margens devem aparecer lá".
+#   O Núcleo v14.105 (DEPOIS dele, este) encaixa as peças lado a lado na LARGURA ÚTIL do rolo (a largura menos o
+#   esquadro das duas laterais) e diz isso no plano; aqui o PCP mostra:
+# O que entra:
+#   · Corte do tecido: o desenho de cada rolo com as TIRAS das duas laterais (o esquadro da largura), o cabeçalho do
+#     rolo com a largura útil ("largura 2,20 m (útil 2,16 m — 4,0 cm de esquadro nas laterais)"), a faixa da peça mais
+#     larga que a largura útil marcada "SEM esquadro na largura", e o quadro "MARGENS DESTE PLANO" — cada margem com o
+#     número da tela do Motor (1 ponta do rolo · 2 esquadro da largura · 3 corte entre mantas · 4 bater as faixas ·
+#     5/6 folgas da peça), onde é descontada (largura × altura), quando (por rolo / por faixa / por peça) e o valor
+#     que valeu neste plano; o "esquadro de cada faixa" passa a se chamar "corte entre mantas" (a chave é a mesma);
+#   · Ficha de Produção (o plano de corte do tecido do pedido): cada largura com a largura útil, cada faixa com o que
+#     se puxa e a conta "corte + margem", a faixa sem esquadro marcada e a linha "Margens deste plano" (número, valor,
+#     onde e quando de cada margem);
+#   · Parâmetros do PCP: o cartão das margens com o número, onde e quando de cada uma e o esquadro da largura
+#     (lisos e sheer);
+#   · plano emitido: mudou o esquadro da largura (ou o corte entre mantas) depois da emissão, "conferir com o plano
+#     de agora" acusa;
+#   · bin/conferir-lista-materiais.js --sonda-esquadro-largura (Núcleo v14.105).
+# Sem migration. Não muda preço. Com o esquadro em ZERO (como chega) nada muda no plano nem no papel.
+#
+# CUMULATIVO: cobre a MONTAGEM LIBERADA PELO CORTE (deploy/aplicar-corte-libera-montagem.sh, em produção desde
+#   30/11/2026 12:53) e o LOTE DE PRODUÇÃO — as guardas, as sondas do Núcleo, a conferência do boot e a emissão de
+#   implantação deles estão aqui e são idempotentes. Depois do git pull o script anterior aborta nas guardas
+#   (procura a versão 2026.11.30a): não é para rodar.
+#
+# ⚠ ORDEM: Núcleo v14.105 ANTES (cd /var/www/produtos && git pull --ff-only origin main &&
+#   bash deploy/aplicar-v14-105-esquadro-largura.sh) — o script sonda e aborta sem ele (PULAR_SONDAS=1 sobe assim
+#   mesmo: o documento sai sem o esquadro da largura). Logística e Comercial: sem deploy.
+#
+# Uso: cd /var/www/fabrica && git pull --ff-only origin claude/unified-server-status-7633oz \
+#      && bash deploy/aplicar-esquadro-da-largura.sh
+#
+# ── cumulativo: o cabeçalho do aplicar-corte-libera-montagem.sh ──
+# Deploy — MONTAGEM LIBERADA PELO CORTE com o cadastro REAL de setores + o caminho das linhas sem Estrutura (30/11/2026).
+#
+# Origem: a conferência que o cliente rodou no servidor depois do deploy do lote de produção (30/11 03:53). Ela mostrou
+#   o cadastro de setores da fábrica — "setores de CORTE: Corte Perfil, Corte Tecido RL, PH50, Cortina, Bandô Vertical,
+#   PH25mm (marcados no cadastro de Setores)" — que a réplica não tinha (lá: Corte · Montagem · Acabamento · Embalagem).
+# Apurado (reproduzido na réplica com os setores iguais aos do servidor):
+#   · a peça só contava como CORTADA com a etapa concluída em TODOS os setores de corte quando a Estrutura não tem o
+#     roteiro cadastrado. Com as 4 CÉLULAS (PH50, Cortina, Bandô Vertical, PH25mm) marcadas "imprime ordem de corte", a
+#     peça de rolô — que nunca passa por elas — nunca contava: 39 de 39 peças da PARTE 1 do 2026/1348 com o Corte Perfil
+#     e o Corte Tecido RL concluídos = "0 cortadas", montagem nunca liberada (só depois de embalada);
+#   · o quadro do andamento por parte desenhava uma coluna por setor: com os 9 setores passava da largura da folha A4
+#     (791 px numa folha de 726 px — a coluna Situação saía cortada no papel);
+#   · as linhas SEM Estrutura do Produto (cortina, cortina fixa, celular, vertical, toldo) têm o caminho na fábrica num
+#     cadastro que só existia no banco, semeado com "Corte → Montagem → Embalagem": na fábrica não existe setor "Corte",
+#     o caminho virava Montagem → Embalagem e a BIPAGEM recusava a cortina na célula "Cortina" ("Este setor não faz
+#     parte do roteiro deste produto").
+# O que entra:
+#   · PEÇA CORTADA pelo que ela TEM PARA CORTAR (do plano do lote: tecido e/ou perfis). O nome do setor de corte diz o
+#     que ele corta — "tecido"/"tela" → o tecido; "perfil"/"alumínio"/"serra"/"barra" → os perfis; qualquer outro (a
+#     célula de um produto, o corte geral) → o que a peça levar. COM o roteiro cadastrado na Estrutura: todos os
+#     setores de corte do roteiro que cortam algo que a peça tem. SEM roteiro: um setor para o tecido e um para os
+#     perfis. A troca de tela e a cortina (sem corte de perfil) não esperam o corte de perfil;
+#   · QUADRO DO ANDAMENTO só com os setores por onde as peças do pedido passam (os demais numa nota; a coluna volta
+#     quando uma peça é bipada no setor); com mais de 6 setores o quadro aperta para caber na folha;
+#   · PARÂMETROS: o cartão "Setores que contam como CORTE" mostra o setor de corte em vigor e o que ele corta, e quantas
+#     Estruturas têm roteiro; cartão novo "Peças sem Estrutura do Produto — o caminho de cada linha" (os setores, na
+#     ordem; só setor que existe; em branco = qualquer setor) — PUT /api/pcp/producao/roteiro-linhas (admin);
+#   · a conferência do deploy diz o que cada setor de corte corta, a situação dos roteiros e o caminho de cada linha.
+# Sem migration. Não muda preço, plano de corte nem consumo — muda quando a tela diz "liberada p/ montar".
+#
+# CUMULATIVO: cobre o LOTE DE PRODUÇÃO (deploy/aplicar-lote-de-producao.sh, em produção desde 30/11/2026 03:38) — as
+#   guardas, as sondas do Núcleo, a conferência do boot e a emissão de implantação dele estão aqui e são idempotentes.
+#   Depois do git pull o script do lote aborta nas guardas (procura a versão 2026.11.29c): não é para rodar.
+#
+# ⚠ ORDEM: o Núcleo v14.104 já está em produção (30/11 03:37) — o script sonda e segue. Logística e Comercial: sem deploy.
+#
+# (uso original: bash deploy/aplicar-corte-libera-montagem.sh — hoje, este script)
+set -euo pipefail
+cd /var/www/fabrica
+
+[ -f deploy/lib-estado.sh ] || { echo "ERRO: deploy/lib-estado.sh ausente — rode git pull antes"; exit 1; }
+source deploy/lib-estado.sh
+estado_antes "$(basename "$0")" "data de entrega"
+
+# ── guardas: o commit desta entrega está no checkout?
+[ -f server/src/estrutura-peca.js ] || { echo "ERRO: server/src/estrutura-peca.js ausente — rode git pull antes"; exit 1; }
+[ -f server/src/plano-emitido.js ] || { echo "ERRO: server/src/plano-emitido.js ausente — rode git pull antes"; exit 1; }
+[ -f server/src/producao-emissao.js ] || { echo "ERRO: server/src/producao-emissao.js ausente — rode git pull antes"; exit 1; }
+[ -f server/bin/emitir-planos.js ] || { echo "ERRO: server/bin/emitir-planos.js ausente — rode git pull antes"; exit 1; }
+[ -f pcp/public/assets/js/producao-cadastros.js ] || { echo "ERRO: pcp/public/assets/js/producao-cadastros.js ausente — rode git pull antes"; exit 1; }
+[ -f server/test/estrutura-peca.test.mjs ] || { echo "ERRO: server/test/estrutura-peca.test.mjs ausente — rode git pull antes"; exit 1; }
+[ -f server/test/producao-estrutura.test.mjs ] || { echo "ERRO: server/test/producao-estrutura.test.mjs ausente — rode git pull antes"; exit 1; }
+[ -f server/test/plano-emitido.test.mjs ] || { echo "ERRO: server/test/plano-emitido.test.mjs ausente — rode git pull antes"; exit 1; }
+grep -q "export function calcularPecaPelaEstrutura" server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem o calculo da peca pela Estrutura do PCP — rode git pull antes"; exit 1; }
+grep -q "export function conferirCortes" server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem a conferencia dos cortes com o Nucleo"; exit 1; }
+grep -q "export function producaoCfg" server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem os parametros da producao"; exit 1; }
+grep -q "setores_de_corte" server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem o parametro dos setores de corte"; exit 1; }
+grep -q "export function aplicarMudancaEmMassa" server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem a revisao em massa dos materiais"; exit 1; }
+grep -q "export function retratoDoPlano" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js sem o retrato do plano"; exit 1; }
+grep -q "export function diferencasDoPlano" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js sem a diferenca entre o plano emitido e o de agora"; exit 1; }
+grep -q "export function compararConsumo" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js sem o planejado x consumido"; exit 1; }
+grep -q "export function aplicarAndamento" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js nao atualiza o andamento sobre o plano emitido"; exit 1; }
+grep -q "export async function emitirPlano" server/src/producao-emissao.js \
+  || { echo "ERRO: producao-emissao.js sem a emissao do plano"; exit 1; }
+grep -q "export async function apontarConsumo" server/src/producao-emissao.js \
+  || { echo "ERRO: producao-emissao.js sem o apontamento do consumo"; exit 1; }
+grep -q "export async function relatorioDeConsumo" server/src/producao-emissao.js \
+  || { echo "ERRO: producao-emissao.js sem o relatorio do planejado x consumido"; exit 1; }
+grep -q "export function setoresDeCorte" server/src/producao.js \
+  || { echo "ERRO: producao.js sem os setores de corte (a montagem liberada pelo corte)"; exit 1; }
+grep -q "export function detalhesDaPeca" server/src/producao.js \
+  || { echo "ERRO: producao.js sem os detalhes da peca para a montagem"; exit 1; }
+grep -q "export async function definirSequenciaDoCorte" server/src/producao-pedido.js \
+  || { echo "ERRO: producao-pedido.js sem a sequencia do corte por pedido"; exit 1; }
+grep -q "export async function carregarProducaoCfg" server/src/producao-pedido.js \
+  || { echo "ERRO: producao-pedido.js sem a leitura dos parametros da producao"; exit 1; }
+grep -q "CREATE TABLE IF NOT EXISTS pcp_producao_emissoes" server/src/db.js \
+  || { echo "ERRO: db.js sem a tabela do plano emitido"; exit 1; }
+grep -q "CREATE TABLE IF NOT EXISTS pcp_consumo_real" server/src/db.js \
+  || { echo "ERRO: db.js sem a tabela do consumo real"; exit 1; }
+grep -q "CREATE TABLE IF NOT EXISTS pcp_motivos_desvio" server/src/db.js \
+  || { echo "ERRO: db.js sem a tabela dos motivos de desvio"; exit 1; }
+grep -q "ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS sequencia_corte" server/src/db.js \
+  || { echo "ERRO: db.js sem a coluna sequencia_corte do pedido"; exit 1; }
+grep -q "ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS ordem_partes" server/src/db.js \
+  || { echo "ERRO: db.js sem a coluna ordem_partes do pedido"; exit 1; }
+grep -q "ALTER TABLE pcp_produtos ADD COLUMN IF NOT EXISTS variantes_nucleo" server/src/db.js \
+  || { echo "ERRO: db.js sem a coluna variantes_nucleo da Estrutura"; exit 1; }
+grep -q "migracao_sheer_altura_dobro" server/src/db.js \
+  || { echo "ERRO: db.js sem a correcao da altura do tecido sheer nas Estruturas"; exit 1; }
+grep -q "'/pedido/producao/emitir'," server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js sem a rota POST /pedido/producao/emitir"; exit 1; }
+grep -q "'/pedido/producao/consumo'," server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js sem as rotas do apontamento do consumo"; exit 1; }
+grep -q "'/pedido/producao/ordem-partes'," server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js sem a rota PUT /pedido/producao/ordem-partes"; exit 1; }
+grep -q "'/pedido/producao/sequencia'," server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js sem a rota PUT /pedido/producao/sequencia"; exit 1; }
+grep -q "r.get('/producao/consumo/relatorio'" server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js sem o relatorio do planejado x consumido"; exit 1; }
+grep -q "r.put('/producao/cfg'" server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js sem a gravacao dos parametros da producao"; exit 1; }
+grep -q "r.get('/estrutura/materiais'" server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js sem a revisao em massa dos materiais da Estrutura"; exit 1; }
+grep -q "'necessidade', 'consumo', 'busca'" server/src/routes/admin.js \
+  || { echo "ERRO: routes/admin.js sem a permissao 'consumo' (Planejado x consumido)"; exit 1; }
+grep -q "p.trilho_plus = spec.nucleoTrilhoPlus" server/src/ordem-corte-nucleo.js \
+  || { echo "ERRO: ordem-corte-nucleo.js nao manda ao Nucleo o trilho plus da venda"; exit 1; }
+grep -q "sonda-sem-trilho-plus" server/bin/conferir-lista-materiais.js \
+  || { echo "ERRO: conferir-lista-materiais.js sem a sonda do Nucleo v14.103"; exit 1; }
+grep -q "export const VERSAO = '2026.11.30c';" server/src/server.js \
+  || { echo "ERRO: server.js sem a versao 2026.11.30c no /healthz — rode git pull antes"; exit 1; }
+# ── 2a parte: margens de producao, corte do tecido redesenhado, previsto x usado por pedido
+grep -q "export function folgasDoLote(dados, conf)" server/src/producao.js \
+  || { echo "ERRO: producao.js nao le as margens de producao do Nucleo"; exit 1; }
+grep -q "serraCm: folgas.serra_mm / 10, pontaCm: folgas.barra_ponta_cm" server/src/producao.js \
+  || { echo "ERRO: o plano de barras nao usa a ponta da barra e a serra"; exit 1; }
+grep -q "faixa.corte_m = r2(sh.corte);" server/src/producao.js \
+  || { echo "ERRO: a faixa do tecido nao traz o corte e a margem"; exit 1; }
+grep -q "nivel: NIVEIS_DO_CONSUMO.includes(c.nivel)" server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem o parametro do nivel do previsto x usado"; exit 1; }
+grep -q "const resumido = nivel === 'pedido';" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js sem as linhas planejadas resumidas por pedido"; exit 1; }
+grep -q "As margens de produção mudaram:" server/src/plano-emitido.js \
+  || { echo "ERRO: a comparacao emitido x agora nao acusa mudanca nas margens de producao"; exit 1; }
+grep -q "export async function buscarMargensProducao()" server/src/produtos-client.js \
+  || { echo "ERRO: produtos-client.js nao le as margens de producao do Nucleo"; exit 1; }
+grep -q "folgas_nucleo: folgasNucleo" server/src/routes/pcp.js \
+  || { echo "ERRO: a rota dos parametros nao devolve as margens do Nucleo"; exit 1; }
+grep -q "function comoLerOTecido()" pcp/public/assets/js/producao.js \
+  || { echo "ERRO: o documento de corte do tecido nao tem o quadro COMO LER"; exit 1; }
+grep -q 'data-campo="delta"' pcp/public/assets/js/producao.js \
+  || { echo "ERRO: o previsto x usado nao tem o campo da diferenca (a mais / a menos)"; exit 1; }
+grep -q 'id="pc-margens"' pcp/public/assets/js/producao-cadastros.js && grep -q 'id="pc-nivel"' pcp/public/assets/js/producao-cadastros.js \
+  || { echo "ERRO: a tela de Parametros do PCP nao mostra as margens de producao / o nivel do quadro"; exit 1; }
+grep -q "producao.js?v=20261130b" pcp/public/producao.html && grep -q "producao-cadastros.js?v=20261130b" pcp/public/index.html \
+  || { echo "ERRO: as paginas nao versionam os scripts em 20261130b (o navegador ficaria com o script antigo)"; exit 1; }
+# ── 3a parte: etiquetas na sequencia do plano
+[ -f server/src/sequencia-plano.js ] || { echo "ERRO: server/src/sequencia-plano.js ausente — rode git pull antes"; exit 1; }
+[ -f server/src/etiquetas-sequencia.js ] || { echo "ERRO: server/src/etiquetas-sequencia.js ausente — rode git pull antes"; exit 1; }
+[ -f server/test/sequencia-plano.test.mjs ] || { echo "ERRO: server/test/sequencia-plano.test.mjs ausente — rode git pull antes"; exit 1; }
+grep -q "export function sequenciasDoPlano(doc)" server/src/sequencia-plano.js \
+  || { echo "ERRO: sequencia-plano.js sem a ordem das pecas em cada documento do lote"; exit 1; }
+grep -q "export function sequenciaDoSetor(setor," server/src/sequencia-plano.js \
+  || { echo "ERRO: sequencia-plano.js sem a regra do documento que cada setor segue"; exit 1; }
+grep -q "export async function ordenarEtiquetasPeloPlano(dados," server/src/etiquetas-sequencia.js \
+  || { echo "ERRO: etiquetas-sequencia.js nao ordena as etiquetas pelo plano"; exit 1; }
+grep -q "papel_antigo: { quando: antigo.ultima || null }" server/src/etiquetas-sequencia.js \
+  || { echo "ERRO: etiquetas-sequencia.js nao protege o pedido que segue o plano de corte antigo (ordem dos itens)"; exit 1; }
+grep -q "ordenarEtiquetasPeloPlano(await dadosEtiquetas(pedidos, { setorIds, pecaIds })" server/src/routes/etiquetas.js \
+  || { echo "ERRO: a impressao das etiquetas nao passa pela sequencia do plano"; exit 1; }
+grep -q "ADD COLUMN IF NOT EXISTS detalhe JSONB" server/src/db.js \
+  || { echo "ERRO: db.js sem a coluna pcp_etiqueta_log.detalhe"; exit 1; }
+grep -q "etiquetas: { sequencia: 'plano', setores: {} }," server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem o parametro da sequencia das etiquetas"; exit 1; }
+grep -q "etiquetas: await etiquetasImpressas(pedido, doc)" server/src/routes/pcp.js \
+  || { echo "ERRO: a rota do lote nao diz em que sequencia as etiquetas foram impressas"; exit 1; }
+grep -q "function etqMudarSequencia(setorId, tipo)" pcp/public/assets/js/etiquetas.js \
+  || { echo "ERRO: a aba Etiquetas nao mostra a sequencia de cada setor"; exit 1; }
+grep -q 'id="pc-etiquetas"' pcp/public/assets/js/producao-cadastros.js \
+  || { echo "ERRO: a tela de Parametros nao tem o cartao das etiquetas"; exit 1; }
+grep -q 'id="linha-etiquetas"' pcp/public/assets/js/producao.js \
+  || { echo "ERRO: a Visao geral do lote nao lista as etiquetas"; exit 1; }
+grep -q "typeof etqAbrirPedido === 'function'" pcp/public/assets/js/app.js \
+  || { echo "ERRO: app.js sem o atalho index.html?etiquetas="; exit 1; }
+grep -q "etiquetas.js?v=20261129c" pcp/public/index.html && grep -q "app.js?v=20261130c" pcp/public/index.html \
+  || { echo "ERRO: index.html nao versiona etiquetas.js em 20261129c / app.js em 20261130c"; exit 1; }
+grep -q "test/sequencia-plano.test.mjs" server/package.json \
+  || { echo "ERRO: npm test nao roda o teste da sequencia do plano"; exit 1; }
+grep -q "sonda-margens" server/bin/conferir-lista-materiais.js \
+  || { echo "ERRO: conferir-lista-materiais.js sem a sonda das margens (Nucleo v14.104)"; exit 1; }
+grep -q "function docSeparacao" pcp/public/assets/js/producao.js \
+  || { echo "ERRO: producao.js (pagina) sem o documento Separacao de materiais"; exit 1; }
+grep -q "function docEntrega" pcp/public/assets/js/producao.js \
+  || { echo "ERRO: producao.js (pagina) sem o documento Entrega e instalacao"; exit 1; }
+grep -q "function docConsumo" pcp/public/assets/js/producao.js \
+  || { echo "ERRO: producao.js (pagina) sem o Planejado x consumido"; exit 1; }
+grep -q "function painelDaConferencia" pcp/public/assets/js/producao.js \
+  || { echo "ERRO: producao.js (pagina) sem a conferencia dos cortes PCP x Nucleo"; exit 1; }
+grep -q "function renderConsumoPagina" pcp/public/assets/js/producao-cadastros.js \
+  || { echo "ERRO: producao-cadastros.js sem a aba Planejado x consumido"; exit 1; }
+grep -q "function pcdSalvarParametros" pcp/public/assets/js/producao-cadastros.js \
+  || { echo "ERRO: producao-cadastros.js sem os Parametros da producao"; exit 1; }
+grep -q 'data-page="consumo"' pcp/public/index.html \
+  || { echo "ERRO: index.html sem a aba Planejado x consumido"; exit 1; }
+grep -q "function epCarregarApoio" pcp/public/assets/js/app.js \
+  || { echo "ERRO: app.js sem o editor da Estrutura com destino / material da barra / variantes"; exit 1; }
+grep -q "export const QTD_MAX_DO_CORTE = 500;" server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem o teto da quantidade por formula (uma formula ruim derrubava o servidor)"; exit 1; }
+grep -q "barras_sem_cor_palavras" server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem o parametro dos perfis sem cor"; exit 1; }
+grep -q "de_outra_versao" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js nao separa o lancamento feito noutra versao do plano"; exit 1; }
+grep -q "const deParte = comuns.filter" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js nao enxerga a peca que troca de parte (emitido x agora)"; exit 1; }
+grep -q "nao_comparavel" server/src/producao-emissao.js \
+  || { echo "ERRO: producao-emissao.js compara o plano de agora mesmo com o Nucleo sem responder"; exit 1; }
+grep -q "const estaCortada = (p) =>" server/src/producao.js \
+  || { echo "ERRO: producao.js nao libera a montagem pelo roteiro da peca"; exit 1; }
+grep -q "const FOLGA = 1e-6;" server/src/producao.js \
+  || { echo "ERRO: producao.js sem o encaixe das barras a prova de ponto flutuante"; exit 1; }
+grep -q "un_varios" server/src/estrutura-peca.js \
+  || { echo "ERRO: a revisao em massa ainda devolve unidade/codigo juntados"; exit 1; }
+grep -q "function pcdEditMat" pcp/public/assets/js/producao-cadastros.js \
+  || { echo "ERRO: producao-cadastros.js perde o que foi editado noutra linha ao salvar"; exit 1; }
+grep -q "estado.imprimindo = true;" pcp/public/assets/js/producao.js \
+  || { echo "ERRO: producao.js (pagina) sem a trava do duplo clique na impressao"; exit 1; }
+grep -q "test/estrutura-peca.test.mjs test/producao-estrutura.test.mjs test/plano-emitido.test.mjs" server/package.json \
+  || { echo "ERRO: npm test nao roda os testes desta entrega"; exit 1; }
+# ── desta entrega (30/11): a peça cortada pelo que tem para cortar, as colunas do andamento, o caminho das linhas
+grep -q "export function oQueOSetorCorta" server/src/producao.js \
+  || { echo "ERRO: producao.js sem a leitura do que cada setor de corte corta — rode git pull antes"; exit 1; }
+grep -q "export function oQueAPecaCorta" server/src/producao.js \
+  || { echo "ERRO: producao.js sem a leitura do que a peca tem para cortar"; exit 1; }
+grep -q "export function setoresDasPecas" server/src/producao.js \
+  || { echo "ERRO: producao.js sem os setores por onde as pecas do pedido passam"; exit 1; }
+grep -q "const cortando = corte.ids.some" server/src/producao.js \
+  || { echo "ERRO: producao.js ainda exige TODOS os setores de corte da peca sem roteiro"; exit 1; }
+grep -q "precisa: oQueAPecaCorta(p)" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js nao leva ao andamento o que a peca do plano emitido tem para cortar"; exit 1; }
+grep -q "doc.setores_do_pedido = setoresDasPecas" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js sem as colunas do andamento do plano emitido"; exit 1; }
+grep -q "no_pedido: (doc.setores_do_pedido" server/src/producao-pedido.js \
+  || { echo "ERRO: producao-pedido.js nao diz quais setores sao coluna do andamento do pedido"; exit 1; }
+grep -q "export function conferirRoteirosDasLinhas" server/src/roteiro.js \
+  || { echo "ERRO: roteiro.js sem a conferencia do caminho das linhas sem Estrutura"; exit 1; }
+grep -q "r.put('/producao/roteiro-linhas'" server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js sem a rota do caminho das linhas sem Estrutura"; exit 1; }
+grep -q "oQueOSetorCorta(setor && setor.nome)" server/src/sequencia-plano.js \
+  || { echo "ERRO: sequencia-plano.js nao usa a mesma leitura do nome do setor"; exit 1; }
+grep -q "roteirosDasLinhas" server/bin/conferir-lista-materiais.js \
+  || { echo "ERRO: conferir-lista-materiais.js sem o caminho das linhas na conferencia"; exit 1; }
+grep -q "function pcdSalvarLinhas" pcp/public/assets/js/producao-cadastros.js \
+  || { echo "ERRO: producao-cadastros.js sem o cadastro do caminho das linhas sem Estrutura"; exit 1; }
+grep -q 'id="pc-corte-vigor"' pcp/public/assets/js/producao-cadastros.js \
+  || { echo "ERRO: producao-cadastros.js sem o quadro do setor de corte em vigor"; exit 1; }
+grep -q 'id="setores-fora"' pcp/public/assets/js/producao.js \
+  || { echo "ERRO: producao.js (pagina) desenha uma coluna para todo setor (nao cabe na folha com as celulas)"; exit 1; }
+grep -q "andamento.muitos" pcp/public/producao.html \
+  || { echo "ERRO: producao.html sem o quadro compacto para o pedido que passa por muitos setores"; exit 1; }
+grep -q "oQueOSetorCorta(s.nome)" server/test/producao-estrutura.test.mjs \
+  || { echo "ERRO: os testes nao cobrem os setores no formato da producao"; exit 1; }
+grep -q "manual.js?v=20261130b" pcp/public/index.html \
+  || { echo "ERRO: index.html nao versiona o manual em 20261130b"; exit 1; }
+# ── desta entrega (30/11, 2a): o esquadro da largura do rolo e as margens com onde e quando (Nucleo v14.105)
+grep -q "esquadro_largura_lisa_cm: eco.esquadro_largura_lisa_cm != null" server/src/producao.js \
+  || { echo "ERRO: producao.js nao le o esquadro da largura do rolo do Nucleo — rode git pull antes"; exit 1; }
+grep -qF "largura_util_m: Math.round(Number(rolo.largura_util) * 1000) / 1000" server/src/producao.js \
+  || { echo "ERRO: producao.js nao leva a largura util do rolo ao plano"; exit 1; }
+grep -q "if (sh.sem_esquadro_largura === true) faixa.sem_esquadro_largura = true;" server/src/producao.js \
+  || { echo "ERRO: producao.js nao marca a faixa da peca sem esquadro na largura"; exit 1; }
+grep -qF 'esquadro da largura do rolo ${cmBR(ea)} → ${cmBR(eb)} cm' server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js nao acusa a mudanca do esquadro da largura (rolo a rolo) depois da emissao"; exit 1; }
+grep -qF 'const temBater = (d) => faixasDe(d).some((f) => Number(f.faixas_cm) > 0);' server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js acusa margem que nao vale para o pedido (pede reemissao a toa)"; exit 1; }
+grep -q "function quadroDasMargens()" pcp/public/assets/js/producao.js && grep -q 'fill="#2B2B27"' pcp/public/assets/js/producao.js \
+  || { echo "ERRO: producao.js (pagina) sem o quadro das margens e as tiras do esquadro da largura"; exit 1; }
+grep -q "margens-quadro" pcp/public/producao.html && grep -q "amostra.esqlarg" pcp/public/producao.html \
+  || { echo "ERRO: producao.html sem o estilo do quadro das margens e da legenda do esquadro"; exit 1; }
+grep -q "const largNaoSabe" pcp/public/assets/js/producao-cadastros.js \
+  || { echo "ERRO: producao-cadastros.js sem o esquadro da largura no cartao das margens"; exit 1; }
+grep -q "sonda-esquadro-largura" server/bin/conferir-lista-materiais.js \
+  || { echo "ERRO: conferir-lista-materiais.js sem a sonda do Nucleo v14.105"; exit 1; }
+grep -qF "margens (Núcleo v14.105)" server/test/producao.test.mjs && grep -qF "diferenças (Núcleo v14.105)" server/test/plano-emitido.test.mjs \
+  || { echo "ERRO: os testes nao cobrem o esquadro da largura"; exit 1; }
+grep -q "const margensDoPlano = " pcp/public/assets/js/ficha-producao.js && grep -q "SEM esquadro na largura" pcp/public/assets/js/ficha-producao.js \
+  || { echo "ERRO: ficha-producao.js sem as margens no plano de corte do tecido da Ficha"; exit 1; }
+grep -qF 'return margensDoPlano + planos.map((t) => {' pcp/public/assets/js/ficha-producao.js \
+  || { echo "ERRO: ficha-producao.js com a linha das margens depois das tabelas do plano"; exit 1; }
+grep -q "function esquadrosDoPlano()" pcp/public/assets/js/producao.js \
+  && grep -qF 'const escala = lat > 0 ? (H - 2 * (lat + respiro)) / Math.max(1, larguraCm - esqCm) : H / larguraCm;' pcp/public/assets/js/producao.js \
+  || { echo "ERRO: producao.js (pagina) sem o esquadro por tecido no COMO LER ou sem as pecas em escala na largura util"; exit 1; }
+grep -qF "margem que não vale para o pedido não pede reemissão" server/test/plano-emitido.test.mjs \
+  || { echo "ERRO: os testes nao cobrem a margem que nao vale para o pedido"; exit 1; }
+grep -q "ficha-producao.js?v=20261130b" pcp/public/ficha-producao.html \
+  || { echo "ERRO: ficha-producao.html nao versiona o script em 20261130b (o navegador ficaria com o script antigo)"; exit 1; }
+# ── desta entrega (30/11, 3a): a DATA DE ENTREGA vem do Comercial; o PCP altera com justificativa; sincronizacao
+[ -f server/src/entrega.js ] && [ -f server/src/entrega-sync.js ] && [ -f server/test/entrega.test.mjs ] \
+  || { echo "ERRO: entrega.js / entrega-sync.js / test/entrega.test.mjs ausentes — rode git pull antes"; exit 1; }
+grep -q "export function dataDoPedidoComercial(" server/src/entrega.js \
+  && grep -q "export function itensQueAcompanham(" server/src/entrega.js \
+  || { echo "ERRO: entrega.js sem a data do pedido do Comercial / os itens que acompanham a data"; exit 1; }
+grep -q "export async function alterarEntregaDoPedido(" server/src/entrega-sync.js \
+  && grep -q "export function iniciarSyncEntrega(" server/src/entrega-sync.js \
+  || { echo "ERRO: entrega-sync.js sem a alteracao pelo PCP / a sincronizacao"; exit 1; }
+grep -q "iniciarSyncEntrega();" server/src/server.js \
+  || { echo "ERRO: server.js nao liga a sincronizacao da data de entrega"; exit 1; }
+grep -qF "'/pedido/entrega'," server/src/routes/pcp.js && grep -q "async function recusarDataLivre(" server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js sem POST /pedido/entrega ou sem a trava da data livre do pedido do Comercial"; exit 1; }
+grep -q "dataDoPedidoComercial(detalhe).data" server/src/routes/comercial.js \
+  || { echo "ERRO: a liberacao nao le a data de entrega do Comercial"; exit 1; }
+grep -q "ADD COLUMN IF NOT EXISTS data_entrega DATE" server/src/db.js \
+  || { echo "ERRO: db.js sem pcp_pedido_info.data_entrega"; exit 1; }
+grep -q "test/entrega.test.mjs" server/package.json && grep -q "node --check src/entrega-sync.js" server/package.json \
+  || { echo "ERRO: npm test/check nao cobrem a data de entrega"; exit 1; }
+grep -q "function blocoEntregaComercial(" pcp/public/assets/js/app.js && grep -q "async function salvarEntrega(" pcp/public/assets/js/app.js \
+  || { echo "ERRO: app.js (tela) sem o bloco Entrega do Editar Pedido"; exit 1; }
+grep -q "app.js?v=20261130c" pcp/public/index.html \
+  || { echo "ERRO: index.html nao versiona o app.js em 20261130c (o navegador ficaria com o script antigo)"; exit 1; }
+echo "== commit da entrega confirmado =="
+
+node --check pcp/public/assets/js/producao.js
+node --check pcp/public/assets/js/producao-cadastros.js
+node --check pcp/public/assets/js/ficha-producao.js
+node --check pcp/public/assets/js/app.js
+node --check server/src/server.js
+node --check server/src/routes/admin.js
+( cd server && npm run -s check > /tmp/fabrica-check-lote.log 2>&1 ) \
+  || { echo "ERRO: npm run check falhou:"; tail -20 /tmp/fabrica-check-lote.log; exit 1; }
+( cd server && npm test > /tmp/fabrica-testes-lote.log 2>&1 ) \
+  || { echo "ERRO: os testes sem banco falharam:"; tail -40 /tmp/fabrica-testes-lote.log; exit 1; }
+echo "== testes sem banco OK ($(grep -E '^# pass' /tmp/fabrica-testes-lote.log | grep -o '[0-9]*' | head -1) testes) =="
+
+# ── sondas do PROVEDOR (com a configuracao do proprio fabrica-server; nada e gravado)
+echo "== sonda: Nucleo v14.105 (o esquadro da LARGURA do rolo: as duas laterais que se cortam para esquadrejar) =="
+set +e
+( cd server && node bin/conferir-lista-materiais.js --sonda-esquadro-largura )
+SONDA_E=$?
+set -e
+case "$SONDA_E" in
+  0) echo "== esquadro da largura: o PCP le do Nucleo ==" ;;
+  5) echo "AVISO: nao deu para sondar o esquadro da largura no Nucleo (motivo acima) — o deploy segue; confira depois com:"
+     echo "       cd /var/www/fabrica/server && node bin/conferir-lista-materiais.js --sonda-esquadro-largura" ;;
+  3)
+     if [ "${PULAR_SONDAS:-0}" = "1" ]; then
+       echo "AVISO: PULAR_SONDAS=1 — subindo com o Nucleo ANTERIOR a v14.105 (acima). O Corte do tecido sai SEM o esquadro"
+       echo "       da largura (o rolo inteiro e util, como antes) ate o Nucleo v14.105 entrar."
+     else
+       echo "ERRO: Nucleo anterior a v14.105 (acima) — aplique-o ANTES e rode este script de novo:"
+       echo "      cd /var/www/produtos && git pull --ff-only origin main && bash deploy/aplicar-v14-105-esquadro-largura.sh"
+       echo "      (para subir assim mesmo: PULAR_SONDAS=1 bash deploy/aplicar-esquadro-da-largura.sh)"
+       exit 1
+     fi ;;
+  *) echo "ERRO: a sonda do esquadro da largura falhou (saida $SONDA_E) — veja a mensagem acima"; exit 1 ;;
+esac
+echo "== sonda: Nucleo v14.104 (margens de producao: ponta da barra, serra, ponta do rolo, esquadro, faixas do sheer) =="
+set +e
+( cd server && node bin/conferir-lista-materiais.js --sonda-margens )
+SONDA_M=$?
+set -e
+case "$SONDA_M" in
+  0) echo "== margens de producao: o PCP le do Nucleo ==" ;;
+  5) echo "AVISO: nao deu para sondar as margens no Nucleo (motivo acima) — o deploy segue; confira depois com:"
+     echo "       cd /var/www/fabrica/server && node bin/conferir-lista-materiais.js --sonda-margens" ;;
+  3)
+     if [ "${PULAR_SONDAS:-0}" = "1" ]; then
+       echo "AVISO: PULAR_SONDAS=1 — subindo com o Nucleo ANTERIOR a v14.104 (acima). Os documentos saem SEM as margens"
+       echo "       de producao (a barra e o rolo contados inteiros, como antes) ate o Nucleo v14.104 entrar."
+     else
+       echo "ERRO: Nucleo anterior a v14.104 (acima) — aplique-o ANTES e rode este script de novo:"
+       echo "      cd /var/www/produtos && git pull --ff-only origin main && bash deploy/aplicar-v14-105-esquadro-largura.sh"
+       echo "      (para subir assim mesmo: PULAR_SONDAS=1 bash deploy/aplicar-esquadro-da-largura.sh)"
+       exit 1
+     fi ;;
+  *) echo "ERRO: a sonda das margens falhou (saida $SONDA_M) — veja a mensagem acima"; exit 1 ;;
+esac
+echo "== sonda: Nucleo v14.103 (no plano de corte, a peca de rolo SEM trilho plus nao corta 'Trilho Plus') =="
+set +e
+( cd server && node bin/conferir-lista-materiais.js --sonda-sem-trilho-plus )
+SONDA=$?
+set -e
+case "$SONDA" in
+  0) echo "== provedor pronto ==" ;;
+  5) echo "AVISO: nao deu para sondar o Nucleo (motivo acima) — o deploy segue; confira depois com:"
+     echo "       cd /var/www/fabrica/server && node bin/conferir-lista-materiais.js --sonda-sem-trilho-plus" ;;
+  3)
+     if [ "${PULAR_SONDAS:-0}" = "1" ]; then
+       echo "AVISO: PULAR_SONDAS=1 — subindo com o Nucleo ANTERIOR (acima). A Soft lisa SEM trilho plus vai achar a"
+       echo "       Estrutura 'com Trilho Plus' (um corte e componentes que a peca nao leva) ate o Nucleo v14.103 entrar;"
+       echo "       enquanto isso, escolha a Estrutura 'Sem Plus' no item (fila > Ver) ou nao emita o plano dessas pecas."
+     else
+       echo "ERRO: Nucleo anterior a v14.103 (acima) — aplique-o ANTES e rode este script de novo."
+       echo "      (para subir assim mesmo: PULAR_SONDAS=1 bash deploy/aplicar-esquadro-da-largura.sh)"
+       exit 1
+     fi ;;
+  *) echo "ERRO: a sonda falhou (saida $SONDA) — veja a mensagem acima"; exit 1 ;;
+esac
+
+# ── sonda do PROVEDOR desta entrega: o Comercial (v2.146.0) tem a data de entrega? A rota nova
+#    PATCH /pedidos/:id/entrega responde 401 sem credencial; no Comercial anterior ela nao existe (404). Nada e gravado.
+echo "== sonda: Comercial v2.146.0 (data de entrega do pedido: PATCH /pedidos/:id/entrega) =="
+COM_BASE="$(grep -E '^COMERCIAL_API_BASE=' server/.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"' | tr -d "'" || true)"
+COM_BASE="${COM_BASE:-http://127.0.0.1:3010}"
+COM_CODE="$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X PATCH "${COM_BASE%/}/pedidos/00000000-0000-0000-0000-000000000000/entrega" -H 'Content-Type: application/json' -d '{}' 2>/dev/null || echo 000)"
+case "$COM_CODE" in
+  401) echo "== Comercial pronto (a rota da data de entrega responde: HTTP 401 sem credencial) ==" ;;
+  404)
+     if [ "${PULAR_SONDAS:-0}" = "1" ]; then
+       echo "AVISO: PULAR_SONDAS=1 — subindo com o Comercial ANTERIOR a v2.146.0. Ate ele entrar: a liberacao usa aprovacao +"
+       echo "       prazo (data local), o 'Alterar data de entrega' do PCP responde erro e a data do pedido do Comercial nao"
+       echo "       pode ser editada no PCP."
+     else
+       echo "ERRO: o Comercial em ${COM_BASE} ainda nao tem a data de entrega (HTTP 404 na rota nova) — aplique-o ANTES:"
+       echo "      cd /var/www/agenda/agenda-consultores && git pull --ff-only origin claude/trusting-johnson-K7jQ7 && bash deploy/aplicar-v2.146.0.sh"
+       echo "      (para subir assim mesmo: PULAR_SONDAS=1 bash deploy/aplicar-data-de-entrega.sh)"
+       exit 1
+     fi ;;
+  *) echo "AVISO: nao deu para sondar o Comercial em ${COM_BASE} (HTTP $COM_CODE) — o deploy segue; confira depois com:"
+     echo "       curl -s -o /dev/null -w '%{http_code}' -X PATCH ${COM_BASE%/}/pedidos/00000000-0000-0000-0000-000000000000/entrega  (esperado 401)" ;;
+esac
+
+# ── copia das tabelas que o BOOT altera (Estruturas: variantes do Nucleo e, uma vez, a altura do tecido sheer)
+COPIA="/tmp/fabrica-lote-de-producao-$(date +%F-%H%M%S).sql.gz"   # com os segundos: reexecutar nao pisa a copia anterior
+if sudo -u postgres pg_dump fabrica_db -t pcp_produtos -t pcp_pedido_info -t pcp_config 2>/dev/null | gzip > "$COPIA"; then
+  echo "== copia de pcp_produtos, pcp_pedido_info e pcp_config em $COPIA =="
+else
+  echo "AVISO: nao consegui copiar as tabelas antes (o deploy segue: colunas novas aceitam nulo; a altura do sheer so"
+  echo "       muda na formula que ainda e a do cadastro original)"
+fi
+
+# a altura do tecido nas Estruturas SHEER, antes do boot (para mostrar o que a correcao unica muda)
+SQL_SHEER="SELECT p.nome||' — '||(c->>'nome')||': '||(c->>'formula') FROM pcp_produtos p, jsonb_array_elements(CASE WHEN jsonb_typeof(p.cortes) = 'array' THEN p.cortes ELSE '[]'::jsonb END) c WHERE p.chave ILIKE '%sheer%' AND (c->>'nome') ILIKE '%tecido%' AND upper(COALESCE(c->>'dim','L')) = 'A' ORDER BY p.nome"
+SHEER_ANTES="$(sudo -u postgres psql fabrica_db -At -P pager=off -c "$SQL_SHEER" 2>/dev/null || true)"
+
+pm2 restart fabrica-server
+sleep 4
+curl -sf http://127.0.0.1:3020/healthz >/dev/null
+echo "== health OK =="
+
+# ── o processo NO AR e o desta entrega? (o /healthz diz a versao do codigo que subiu — toda rota de /api/pcp
+#    responde 401 sem sessao, exista ou nao, entao rota nova nao serve de sonda)
+NO_AR="$(curl -s http://127.0.0.1:3020/healthz || true)"
+case "$NO_AR" in
+  *'"versao":"2026.11.30c"'*) echo "== processo no ar e o desta entrega (healthz: versao 2026.11.30c) ==" ;;
+  *) echo "ERRO: o /healthz nao diz a versao 2026.11.30c (respondeu: ${NO_AR:-nada}) — o processo no ar e o ANTIGO."
+     echo "      Tente: pm2 delete fabrica-server && cd /var/www/fabrica/server && pm2 start src/server.js --name fabrica-server && pm2 save"
+     exit 1 ;;
+esac
+
+# ── o boot criou tudo? (3 colunas, 3 tabelas e 2 chaves de configuracao)
+CRIADOS="$(sudo -u postgres psql fabrica_db -At -P pager=off -c "SELECT (SELECT count(*) FROM information_schema.columns WHERE (table_name='pcp_produtos' AND column_name='variantes_nucleo') OR (table_name='pcp_pedido_info' AND column_name IN ('ordem_partes','sequencia_corte'))) + (SELECT count(*) FROM information_schema.tables WHERE table_name IN ('pcp_producao_emissoes','pcp_motivos_desvio','pcp_consumo_real')) + (SELECT count(*) FROM pcp_config WHERE chave IN ('producao_cfg','migracao_sheer_altura_dobro'));" 2>/dev/null || true)"
+[ "$CRIADOS" = "8" ] || { echo "ERRO: o boot nao criou tudo (achei ${CRIADOS:-?} de 8: 3 colunas, 3 tabelas, 2 chaves de configuracao) — veja: pm2 logs fabrica-server --lines 40"; exit 1; }
+echo "== banco: colunas, tabelas e parametros desta entrega criados no boot =="
+
+COL_ETQ="$(sudo -u postgres psql fabrica_db -At -P pager=off -c "SELECT count(*) FROM information_schema.columns WHERE table_name = 'pcp_etiqueta_log' AND column_name = 'detalhe'" 2>/dev/null || true)"
+[ "$COL_ETQ" = "1" ] || { echo "ERRO: o boot nao criou pcp_etiqueta_log.detalhe (achei ${COL_ETQ:-?}) — veja: pm2 logs fabrica-server --lines 40"; exit 1; }
+echo "== banco: pcp_etiqueta_log.detalhe criada no boot (a sequencia em que cada impressao de etiquetas saiu) =="
+
+COL_ENT="$(sudo -u postgres psql fabrica_db -At -P pager=off -c "SELECT count(*) FROM information_schema.columns WHERE table_name = 'pcp_pedido_info' AND column_name = 'data_entrega'" 2>/dev/null || true)"
+[ "$COL_ENT" = "1" ] || { echo "ERRO: o boot nao criou pcp_pedido_info.data_entrega (achei ${COL_ENT:-?}) — veja: pm2 logs fabrica-server --lines 40"; exit 1; }
+echo "== banco: pcp_pedido_info.data_entrega criada no boot (a data de entrega que o pedido tinha no Comercial) =="
+echo "== pedidos do Comercial na fila (abertos): com a data de entrega guardada x liberados antes desta versao =="
+sudo -u postgres psql fabrica_db -At -P pager=off -c "SELECT '   '||count(*)||' pedido(s) do Comercial com peca aberta | data guardada: '||count(*) FILTER (WHERE pi.data_entrega IS NOT NULL)||' | liberados antes (a data passa a vir do Comercial quando ele tiver a data gravada): '||count(*) FILTER (WHERE pi.data_entrega IS NULL) FROM pcp_pedido_info pi WHERE pi.comercial_id IS NOT NULL AND EXISTS (SELECT 1 FROM pcp_itens i WHERE i.pedido = pi.pedido AND i.conclusao IS NULL);" 2>/dev/null || echo "   (nao deu para contar — segue)"
+SYNC_MS="$(grep -E '^ENTREGA_SYNC_MS=' server/.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"' || true)"
+case "${SYNC_MS:-}" in
+  '') echo "== sincronizacao da data com o Comercial: a cada 15 min (padrao; ENTREGA_SYNC_MS no server/.env muda — 0 desliga) ==" ;;
+  0)  echo "== sincronizacao da data com o Comercial: DESLIGADA (ENTREGA_SYNC_MS=0 no server/.env) ==" ;;
+  *)  echo "== sincronizacao da data com o Comercial: a cada ${SYNC_MS} ms (ENTREGA_SYNC_MS no server/.env) ==" ;;
+esac
+for ARQ in pcp/producao.html pcp/assets/js/producao.js pcp/assets/js/producao-cadastros.js pcp/assets/js/etiquetas.js; do
+  HTTP="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3020/$ARQ" || true)"
+  [ "$HTTP" = "200" ] || { echo "ERRO: /$ARQ respondeu HTTP ${HTTP:-?} (esperado 200)"; exit 1; }
+done
+echo "== paginas no ar (producao.html + producao.js + producao-cadastros.js + etiquetas.js) =="
+
+# ── a correcao UNICA da altura do tecido sheer nas Estruturas (decisao do cliente de 27/11: 2 x altura + folga)
+SHEER_DEPOIS="$(sudo -u postgres psql fabrica_db -At -P pager=off -c "$SQL_SHEER" 2>/dev/null || true)"
+echo "== Estruturas SHEER — a formula da altura do tecido =="
+if [ -z "$SHEER_DEPOIS" ]; then
+  echo "   (nenhuma Estrutura com 'sheer' na chave e corte de altura do tecido — nada a corrigir)"
+elif [ "$SHEER_ANTES" = "$SHEER_DEPOIS" ]; then
+  echo "$SHEER_DEPOIS" | sed 's/^/   /'
+  echo "   (nada mudou neste boot: ja estavam assim — ou a formula foi editada no PCP e fica como esta)"
+else
+  echo "   ANTES:"; echo "${SHEER_ANTES:-(vazio)}" | sed 's/^/     /'
+  echo "   AGORA:"; echo "$SHEER_DEPOIS" | sed 's/^/     /'
+fi
+SEM_DOBRO="$(echo "$SHEER_DEPOIS" | grep -v '2 *\* *A' | grep -c . || true)"
+[ "${SEM_DOBRO:-0}" = "0" ] || echo "   ATENCAO: $SEM_DOBRO Estrutura(s) sheer acima NAO estao com '2*A + folga' — confira no editor de Estrutura (a Visao geral do lote acusa a diferenca para o Nucleo)."
+
+# ── pedidos que JA tinham documento de producao impresso: o plano deles e emitido no MODO COMPATIVEL (igual
+#    ao papel que esta na bancada). O PCP reemite quando quiser passar o pedido para as regras novas.
+echo "== plano emitido dos pedidos que ja tinham documento impresso (modo compativel) =="
+set +e
+( cd server && node bin/emitir-planos.js )
+EMISSAO=$?
+set -e
+case "$EMISSAO" in
+  0) ;;
+  2) echo "AVISO: algum pedido nao pode ser emitido agora (motivo acima) — rode de novo depois:"
+     echo "       cd /var/www/fabrica/server && node bin/emitir-planos.js" ;;
+  *) echo "AVISO: a emissao de implantacao falhou (saida $EMISSAO, mensagem acima) — o deploy segue; os documentos desses"
+     echo "       pedidos continuam calculados na hora. Rode depois: cd /var/www/fabrica/server && node bin/emitir-planos.js" ;;
+esac
+
+echo "== conferencia =="
+( cd server && node bin/conferir-lista-materiais.js --lote ) || true
+
+echo
+echo "DEPOIS DO DEPLOY (Ctrl+F5 no PCP):"
+echo " 0. DATA DE ENTREGA: a data do pedido vem do Comercial (combinada com o cliente ao virar pedido, ou a da aprovacao +"
+echo "    dias). No Editar Pedido, o bloco 'Entrega' mostra a data e o botao 'Alterar data de entrega' (nova data +"
+echo "    justificativa): grava no Comercial e nos itens, e fica no historico do pedido. O pedido do Comercial nao aceita"
+echo "    mais a data livre no Editar Pedido nem no item (o PCP usa o botao). Quando a gestao muda a data no Comercial, o"
+echo "    PCP acompanha em ate 15 min (os itens que seguiam a data do pedido)."
+echo " 0b. MARGENS NO CORTE DO TECIDO: o documento diz a LARGURA UTIL de cada rolo (a largura menos o esquadro das duas"
+echo "    laterais), desenha as tiras laterais e traz o quadro 'MARGENS DESTE PLANO' — cada margem com o numero da tela do"
+echo "    Motor de calculo, onde e' descontada (largura ou altura) e quando (por rolo, por faixa, por peca). Com o"
+echo "    esquadro da largura em ZERO (como chega) nada muda: cadastre-o no Motor de calculo -> Regras gerais ->"
+echo "    Margens de producao ('Esquadro da largura do rolo', lisos e sheer). Plano JA EMITIDO nao muda sozinho:"
+echo "    'Conferir com o plano de agora' -> 'Reemitir'."
+echo " 1. MONTAGEM LIBERADA PELO CORTE: a regra olha o que a peca TEM para cortar — o tecido num setor que corta tecido"
+echo "    e os perfis num setor que corta perfis. O NOME do setor diz o que ele corta ('Corte Tecido RL' o tecido,"
+echo "    'Corte Perfil' os perfis; PH50, Cortina, Bando Vertical e PH25mm sao celulas: cortam o que a peca levar)."
+echo "    A peca de rolo nao precisa mais passar pelas celulas para a montagem da parte ser liberada. A conferencia"
+echo "    acima diz o que cada setor corta e quantas Estruturas tem o roteiro cadastrado."
+echo " 2. ROTEIRO na Estrutura do Produto (PCP > Estrutura do Produto): com ele, a peca precisa de todos os setores de"
+echo "    corte do roteiro dela; sem ele, basta um setor para o tecido e um para os perfis. Vale cadastrar: o roteiro"
+echo "    tambem ordena a bipagem e o Planejamento de carga."
+echo " 3. QUADRO DO ANDAMENTO (Lote de producao > Visao geral): so aparecem os setores por onde as pecas do pedido"
+echo "    passam; os demais ficam numa nota abaixo do quadro e a coluna volta quando uma peca for bipada no setor."
+echo " 4. PECAS SEM ESTRUTURA (cortina, cortina fixa, celular, vertical, toldo): o caminho delas na fabrica agora tem"
+echo "    tela — PCP > Planejado x consumido > Parametros > 'Pecas sem Estrutura do Produto — o caminho de cada linha'."
+echo "    Se a conferencia acima disse ATENCAO (o caminho cita setor que nao existe), a bipagem RECUSA a peca fora do"
+echo "    caminho que sobrou: escreva os setores certos, na ordem (ex.: Cortina, Embalagem) e salve."
+echo " As orientacoes do lote de producao (documentos, plano emitido, etiquetas, margens) continuam em deploy/README.md."
+
+registrar_deploy "data de entrega" "DATA DE ENTREGA do pedido vinda do Comercial (30/11; pedido do cliente: escolher a data ao virar pedido, o PCP precisa dela e de poder alterar com justificativa): a liberacao grava a data do pedido no Comercial (sem ela, aprovacao + prazo na data local — antes em UTC, pulava um dia depois das 21h) e o vendedor pelo consultor; Editar Pedido com Alterar data de entrega (nova data + justificativa; grava no Comercial e depois nos itens; o pedido do Comercial nao aceita mais a data livre); sincronizacao a cada 15 min dos pedidos na producao (ENTREGA_SYNC_MS) | depende do Comercial v2.146.0 | cumulativo: cobre o esquadro da largura, a montagem liberada pelo corte e o lote de producao | sem migration | nao muda preco" "fabrica-server"
