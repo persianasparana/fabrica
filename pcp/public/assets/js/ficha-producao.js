@@ -200,13 +200,36 @@
       return `<div class="alerta">⚠ <b>Cômodos de nomes parecidos em larguras de rolo diferentes</b>: ${lista} — ${oQue}. Se for o mesmo cômodo, deixe o <b>Ambiente</b> das peças escrito igual (modal "Ver" da fila) e abra a Ficha de novo; se forem cômodos diferentes, está certo assim.</div>`;
     }).join('');
 
+    // MARGENS DE PRODUÇÃO (Núcleo v14.104/v14.105): o que se puxa de cada faixa é o corte + a margem da faixa; a largura
+    // útil do rolo é a largura menos o esquadro das duas laterais. O número de cada margem é o da tela do Motor de cálculo.
+    const cm1 = (v) => Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const util = (ro) => (Number(ro.largura_util) > 0 && Number(ro.esquadro_largura) > 0
+      ? ` · útil <b>${Number(ro.largura_util).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 3 })} m</b> <small style="font-weight:400">(${cm1(Number(ro.esquadro_largura) * 100)} cm de esquadro nas laterais)</small>` : '');
+    const faixaTxt = (sh) => `${m(sh.comprimento)} m${sh.corte != null && Number(sh.corte) < Number(sh.comprimento) ? `<br><small style="color:var(--text3)">corte ${m(sh.corte)} + ${m(Number(sh.comprimento) - Number(sh.corte))}</small>` : ''}${sh.sem_esquadro_largura ? '<br><small style="color:var(--red);font-weight:700">SEM esquadro na largura</small>' : ''}`;
+    const fg = (d.parametros && d.parametros.folgas_producao) || null;
+    const margensDoPlano = (() => {
+      if (!fg) return '';
+      const rolos = planos.flatMap((t) => t.rolos);
+      const faixas = rolos.flatMap((ro) => ro.shelves || []);
+      const itens = [];
+      if (Number(fg.rolo_ponta_cm) > 0) itens.push(`<b>1 · ponta do rolo</b> ${cm1(fg.rolo_ponta_cm)} cm — no comprimento, uma vez por rolo`);
+      const comEsq = rolos.filter((ro) => Number(ro.esquadro_largura) > 0);
+      if (comEsq.length) itens.push(`<b>2 · esquadro da largura</b> ${[...new Set(comEsq.map((ro) => cm1(Number(ro.esquadro_largura) * 100)))].join(' / ')} cm — na largura, as duas laterais, uma vez por rolo (a largura útil está em cada rolo abaixo)`);
+      const mantas = [...new Set(faixas.filter((sh) => Number(sh.esquadro) > 0).map((sh) => cm1(Number(sh.esquadro) * 100)))];
+      if (mantas.length) itens.push(`<b>3 · corte entre mantas</b> ${mantas.join(' / ')} cm — na altura, em cada faixa puxada`);
+      const bater = [...new Set(faixas.filter((sh) => Number(sh.casar_faixas) > 0).map((sh) => cm1(Number(sh.casar_faixas) * 100)))];
+      if (bater.length) itens.push(`<b>4 · bater as faixas</b> ${bater.join(' / ')} cm — na altura, em cada faixa, só sheer`);
+      if (!itens.length) return '';
+      return `<div class="alerta" style="background:#FAFAF7;border-color:#B9B9B4">📏 <b>Margens deste plano</b> (Motor de cálculo → Margens de produção): ${itens.join(' · ')}. A coluna "Faixa" traz o que se <b>puxa</b> do rolo e, embaixo, a conta <b>corte + margem</b>.</div>`;
+    })();
+
     const tabelaDaLargura = (ro, larg, titulo) => {
       const cabeca = (primeira) => `<thead><tr><th style="width:150px">${primeira}</th><th style="width:110px;text-align:right">Faixa (comprimento)</th><th>Peças lado a lado na faixa (largura de corte × altura de fábrica)</th></tr></thead>`;
       if (!Array.isArray(ro.bobinas) || !ro.bobinas.length) {
         // Núcleo sem o rolo a rolo: a largura como um rolo só (como até 27/11)
         const linhas = ro.shelves.map((sh, i) => `<tr>
-          ${i === 0 ? `<td rowspan="${ro.shelves.length}" style="font-weight:800;vertical-align:top">Rolo ${m(ro.largura_rolo)} m<br><small style="font-weight:400;color:var(--text3)">${m(ro.comprimento)} m de rolo</small></td>` : ''}
-          <td style="text-align:right;white-space:nowrap">${i + 1} — ${m(sh.comprimento)} m</td>
+          ${i === 0 ? `<td rowspan="${ro.shelves.length}" style="font-weight:800;vertical-align:top">Rolo ${m(ro.largura_rolo)} m${util(ro)}<br><small style="font-weight:400;color:var(--text3)">${m(ro.comprimento)} m de rolo</small></td>` : ''}
+          <td style="text-align:right;white-space:nowrap">${i + 1} — ${faixaTxt(sh)}</td>
           <td>${sh.pecas.map(rotulo).join(' &nbsp;+&nbsp; ')}</td>
         </tr>`).join('');
         return `<table class="pecas" style="margin-top:8px">${cabeca(`✂ Plano de corte — ${titulo}`)}<tbody>${linhas}</tbody></table>`;
@@ -223,12 +246,12 @@
           n += 1;
           return `<tr style="page-break-inside:avoid">
             ${i === 0 ? `<td rowspan="${faixas.length}" style="font-weight:800;vertical-align:top">${cel}</td>` : ''}
-            <td style="text-align:right;white-space:nowrap">${n} — ${m(sh.comprimento)} m</td>
+            <td style="text-align:right;white-space:nowrap">${n} — ${faixaTxt(sh)}</td>
             <td>${sh.pecas.map(rotulo).join(' &nbsp;+&nbsp; ')}</td>
           </tr>`;
         }).join('');
       }).join('');
-      const resumo = `Largura <b>${m(ro.largura_rolo)} m</b> — ${m(ro.comprimento)} m de tecido em <b>${total} rolo(s) de ${m(ro.metros_bobina)} m</b>${origem}${larg && larg.ponta_m != null ? ` · sobra nas pontas ${m(larg.ponta_m)} m` : ''}`;
+      const resumo = `Largura <b>${m(ro.largura_rolo)} m</b>${util(ro)} — ${m(ro.comprimento)} m de tecido em <b>${total} rolo(s) de ${m(ro.metros_bobina)} m</b>${origem}${larg && larg.ponta_m != null ? ` · sobra nas pontas ${m(larg.ponta_m)} m` : ''}`;
       return `<table class="pecas" style="margin-top:8px">
         <thead><tr><th colspan="3" style="text-align:left">✂ Plano de corte — ${titulo} · ${resumo}</th></tr></thead>
         ${cabeca('Rolo')}
@@ -243,7 +266,7 @@
       const fora = (t.fora_do_rolo || []).length
         ? `<div class="alerta">⚠ ${t.fora_do_rolo.length} peça(s) fora do plano (não cabem em nenhuma largura de rolo — corte próprio/emenda): ${t.fora_do_rolo.map(rotulo).join('; ')}</div>` : '';
       return `${blocoComodos(t, titulo)}${blocoParecidos(t)}${t.rolos.map((ro, ri) => tabelaDaLargura(ro, (t.larguras || [])[ri], titulo)).join('')}${fora}`;
-    }).join('') + `<div class="alerta" style="background:#F3F7FF;border-color:#8FB1E6">✂ <b>Corte o tecido seguindo o plano acima</b>: os metros de tecido deste pedido foram calculados com as peças de cômodos diferentes dividindo o rolo (cada cômodo numa largura de rolo só). Cortar cômodo por cômodo gasta mais tecido do que o separado.${roloARolo ? ' Os rolos foram contados com as <b>faixas inteiras</b> — nenhuma faixa começa num rolo e termina em outro; a sobra de cada rolo volta para o estoque.' : ''}${padrao ? ' ⚠ Onde o tamanho do rolo é o <b>padrão</b>, cadastre os metros por rolo da largura no Núcleo de Produtos (Cadastros → Tecidos (coleções)) para a conta de rolos ficar exata.' : ''}</div>`;
+    }).join('') + margensDoPlano + `<div class="alerta" style="background:#F3F7FF;border-color:#8FB1E6">✂ <b>Corte o tecido seguindo o plano acima</b>: os metros de tecido deste pedido foram calculados com as peças de cômodos diferentes dividindo o rolo (cada cômodo numa largura de rolo só). Cortar cômodo por cômodo gasta mais tecido do que o separado.${roloARolo ? ' Os rolos foram contados com as <b>faixas inteiras</b> — nenhuma faixa começa num rolo e termina em outro; a sobra de cada rolo volta para o estoque.' : ''}${padrao ? ' ⚠ Onde o tamanho do rolo é o <b>padrão</b>, cadastre os metros por rolo da largura no Núcleo de Produtos (Cadastros → Tecidos (coleções)) para a conta de rolos ficar exata.' : ''}</div>`;
   }
 
   // Resumo de materiais do PEDIDO inteiro (tecido por coleção × cor × rolo com

@@ -7,6 +7,31 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 30/11/2026 (3ª entrega) — o esquadro da largura do rolo e as margens (onde e quando) no Corte do tecido (pendente de deploy; depende do Núcleo v14.105)
+- Pedido do cliente, na tela de Margens de produção do Motor de cálculo: *"na sheer temos a margem da ponta do rolo, e na
+  largura do rolo para esquadrejar. na peça temos o corte entre mantas na altura. (…) especificar na tela onde esse
+  desconto vai ser dado, se na largura ou na altura, se no rolo ou no corte individual de uma tela. além do mais precisa
+  atualizar no planejamento de corte do tecido essas margens devem aparecer lá"*.
+- O Núcleo v14.105 encaixa as peças lado a lado na **largura útil** do rolo (a largura menos o esquadro das duas
+  laterais). O documento **Corte do tecido** passa a mostrar: as **tiras laterais** do esquadro no desenho de cada rolo, a
+  **largura útil** no cabeçalho do rolo ("largura 2,20 m (útil 2,16 m — 4,0 cm de esquadro nas laterais)"), a faixa da peça
+  mais larga que a largura útil marcada **"SEM esquadro na largura"** e o quadro **MARGENS DESTE PLANO** — cada margem com
+  o número da tela do Motor (1 ponta do rolo · 2 esquadro da largura · 3 corte entre mantas · 4 bater as faixas · 5/6
+  folgas da peça), onde é descontada (largura × altura), quando (por rolo, por faixa, por peça) e o valor que valeu. O
+  "esquadro de cada faixa" passa a se chamar **corte entre mantas** (a chave é a mesma).
+- **Ficha de Produção** (plano de corte do tecido do pedido): cada largura com a largura útil, cada faixa com o que se
+  puxa e a conta "corte + margem", a faixa sem esquadro marcada e a linha "Margens deste plano" (número, valor, onde e
+  quando). Margens em zero = a Ficha de antes.
+- **Parâmetros do PCP**: o cartão das margens com o número, onde e quando de cada uma e o esquadro da largura (lisos e
+  sheer). **Plano emitido**: mudou o esquadro da largura depois da emissão, "conferir com o plano de agora" acusa. Manual
+  atualizado.
+- No 2026/1348 (sheer, rolos de 2,20 e 2,90 m), só com o esquadro da largura: o custo do tecido sempre sobe; os metros
+  podem cair (com menos largura útil o plano passa cômodos ao rolo de 2,90 m — mais caro por metro, menos faixas). Com
+  todas as margens de exemplo (ponta 30 · entre mantas 4 · faixas 8 · esquadro 4 cm): 958,38 m / 33 rolos → 974,31 m /
+  34 rolos.
+- Sem migration. Não muda preço. Com o esquadro em zero (como chega) nada muda. `npm test` 131. Deploy
+  `aplicar-esquadro-da-largura.sh` (cumulativo: cobre a montagem liberada pelo corte e o lote; exige o Núcleo v14.105 ANTES).
+
 ## 30/11/2026 (2ª entrega) — montagem liberada pelo corte com o cadastro real de setores + caminho das linhas sem Estrutura (em produção desde 30/11/2026 12:53)
 - **No servidor (conferência do deploy):** o roteiro está cadastrado em 31 das 34 Estruturas — o defeito da montagem
   atingia as 3 sem roteiro e a troca de tela; o caminho das linhas cortina e cortina fixa cita o setor "Corte", que

@@ -28,6 +28,10 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (30/11/2026)
+- **Pendente de deploy: O ESQUADRO DA LARGURA DO ROLO E AS MARGENS NO CORTE DO TECIDO** — `deploy/aplicar-esquadro-da-largura.sh`
+  (versão `2026.11.30b`; cumulativo sobre a montagem liberada pelo corte e o lote; sem migration; não muda preço). Exige o
+  **Núcleo v14.105 ANTES** (`aplicar-v14-105-esquadro-largura.sh` — o esquadro da largura do rolo nas margens de produção).
+  Seção "Estado (30/11/2026, 3ª entrega)" abaixo.
 - **Em produção desde 30/11/2026 12:53: MONTAGEM LIBERADA PELO CORTE COM O CADASTRO REAL DE SETORES + CAMINHO DAS
   LINHAS SEM ESTRUTURA** — `deploy/aplicar-corte-libera-montagem.sh`, commit `aae28ad`, health OK (versão
   `2026.11.30a`), na 1ª tentativa (linha em `deploy/REGISTRO-DEPLOYS.md`; seção "Estado (30/11/2026, 2ª entrega)"
@@ -206,6 +210,66 @@ cd server && node bin/install.js         # schema + seed + admin (admin/Senha123
 COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node src/server.js  # :3021 via .env
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
+
+## Estado (30/11/2026, 3ª entrega) — PENDENTE DE DEPLOY (`aplicar-esquadro-da-largura.sh`; Núcleo v14.105 antes): **O ESQUADRO DA LARGURA DO ROLO E AS MARGENS NO CORTE DO TECIDO**
+Pedido do cliente (30/11), na tela de Margens de produção do Motor de cálculo: *"na sheer temos a margem da ponta do rolo, e na
+largura do rolo para esquadrejar. na peça temos o corte entre mantas na altura. e mais é importante especificar na tela onde
+esse desconto vai ser dado, se na largura ou na altura, se no rolo ou no corte individual de uma tela. além do mais precisa
+atualizar no planejamento de corte do tecido essas margens devem aparecer lá (…) falta só corrigir essa questão do desconto na
+largura do rolo para esquadrejar"*. O dono da regra é o **Núcleo v14.105** (`produtos/CLAUDE.md` § v14.105): o plano de consumo
+encaixa as peças lado a lado na **largura útil** do rolo (a largura menos o esquadro das duas laterais; um valor para o sheer,
+outro para os demais); a peça mais larga que a largura útil sai sozinha e SEM o esquadro (marcada). O "esquadro de cada faixa"
+da v14.104 é o **corte entre mantas** (a chave `faixa_esquadro_cm` ficou). Aqui o PCP só LÊ e MOSTRA:
+- **`producao.js` (servidor)**: `folgasDoLote` ganha `esquadro_largura_lisa_cm` / `esquadro_largura_sheer_cm` (`null` = o
+  Núcleo no ar ainda não tem a margem — diferente de 0); cada largura do tecido traz `esquadro_largura_cm` e `largura_util_m`
+  (do rolo do plano, só com a margem) e cada faixa `sem_esquadro_largura: true` quando o Núcleo a marcou.
+- **`plano-emitido.js`**: `diferencasDoPlano` acusa a mudança do esquadro da largura (lisos e sheer) e chama a margem da faixa
+  de "corte entre mantas" (plano emitido antes da v14.105 = sem a chave = zero: não acusa diferença falsa).
+- **Corte do tecido** (`pcp/public/assets/js/producao.js`): o desenho de cada rolo com as **tiras das duas laterais** (escuras,
+  em cima e embaixo de cada faixa, nunca mais finas que 4 px e com 1 px de respiro antes das peças — em escala, 2 cm num
+  rolo de 2,20 m sumiriam; a faixa "sem esquadro" não tem tira); o cabeçalho do rolo com a **largura útil** ("largura 2,20 m
+  (útil 2,16 m — 4,0 cm de esquadro nas laterais)"; 3 casas só quando a 3ª existe — `m23`); a coluna "Puxar do rolo" com a
+  marca **"SEM esquadro na largura"**; o COMO LER com o corte entre mantas e a largura útil (o esquema pequeno ganha as tiras
+  e os números 2 e 3); e o quadro **MARGENS DESTE PLANO** (`quadroDasMargens`) — cada margem com o NÚMERO da tela do Motor
+  (1 ponta do rolo · 2 esquadro da largura · 3 corte entre mantas · 4 bater as faixas · 5/6 folgas da peça, que já estão na
+  medida de corte), **onde** é descontada, **quando** e o valor que valeu NESTE plano (sai dos rolos e das faixas, não do
+  cadastro: sheer e lisos podem ter valores diferentes). Legenda nova "esquadro da largura (as duas laterais)".
+- **Ficha de Produção** (`ficha-producao.js`, o plano de corte do tecido do pedido): cada largura/rolo com a **largura útil**
+  ("Largura 2,20 m · útil 2,16 m (4,0 cm de esquadro nas laterais)"), cada faixa com o que se **puxa** e, embaixo, a conta
+  **"corte + margem"**, a faixa sem esquadro marcada "SEM esquadro na largura" e a linha **"Margens deste plano"** (número da
+  tela do Motor, valor, onde e quando de cada margem que valeu). Margens em zero = a Ficha sai como antes.
+- **Parâmetros do PCP** (`producao-cadastros.js`): o cartão "Margens de produção" com o número, onde e quando de cada margem
+  e o esquadro da largura (lisos e sheer); Núcleo anterior = "o Motor de cálculo no ar ainda não tem esta margem".
+- `bin/conferir-lista-materiais.js --sonda-esquadro-largura` (saída 0 pronto · 3 Núcleo anterior à v14.105 · 5 não deu); a
+  `--sonda-margens` passa a dizer o esquadro da largura quando o Núcleo o tem. Manual (Corte do tecido e Margens) atualizado.
+- Testes sem banco: `npm test` = **131** (`producao.test.mjs`: o esquadro da largura no lote — "não sei" × zero, largura útil,
+  faixa marcada, shape de sempre sem a margem; `plano-emitido.test.mjs`: a frase das margens que mudaram).
+- **Provado na réplica** (Núcleo v14.105 + Fábrica, pedido 2026/1348): pela API — margens em zero, o plano de sempre (958,38 m
+  em 33 rolos); com ponta do rolo 30 cm, corte entre mantas 4 cm, bater as faixas 8 cm e esquadro da largura 4 cm (sheer):
+  974,31 m em 34 rolos, cada largura com 4 cm de esquadro e a largura útil = rolo − 4 cm, nenhuma faixa acima da largura útil,
+  nenhuma peça sem esquadro; no navegador (13): o cabeçalho de cada rolo com a largura útil, as tiras nas 198 faixas, o quadro
+  das margens, o COMO LER, a legenda, nada fora da folha A4 (28 folhas), o cartão dos Parâmetros; a Ficha (5): a linha das
+  margens, a largura útil de cada largura, o "corte + margem" das faixas e, com as margens em zero, a Ficha de antes. Só o
+  esquadro da largura, sem as outras margens (sheer): 1 cm 957,22 m · 2–4 cm 964,1 m (33 rolos) · 5–6 cm 940,4 m (32 rolos) ·
+  8 cm 920,89 m · 10 cm 932,70 m — o CUSTO do tecido sempre sobe (R$ 57.754 → 57.840 → 57.922 → 58.089 → 58.232 → 58.294),
+  os metros podem CAIR: o plano escolhe as larguras pelo custo e, com menos largura útil, cômodos passam ao rolo de 2,90 m
+  (mais caro por metro, menos faixas). Com o Núcleo ANTERIOR no ar (só com `PULAR_SONDAS=1`): o lote sai igual (958,38 m),
+  as chaves do esquadro chegam `null`, o cartão diz que o Motor ainda não tem a margem. Roteiros no scratchpad da sessão
+  (não versionados).
+- **Deploy ensaiado inteiro** no `/var/www` simulado, partindo do estado de produção de 30/11 (Núcleo `9d1114b` v14.104,
+  Fábrica `9d8dd66` 2026.11.30a): Núcleo v14.105 → rc=0 (todas as suítes; conferência com o exemplo do encaixe; sonda do
+  processo no ar); Fábrica → rc=0 (124 guardas, 131 testes, sondas, `/healthz` 2026.11.30b); reexecução → rc=0; o
+  `aplicar-corte-libera-montagem.sh` por engano depois do `git pull` → aborta na guarda da versão (rc=1, linha FALHOU, processo
+  intacto); Fábrica ANTES do Núcleo → aborta na sonda do v14.105 (rc=1, instrução do que rodar); `PULAR_SONDAS=1` → rc=0 com aviso.
+- `server.js VERSAO = '2026.11.30b'`; `producao.js`, `producao-cadastros.js`, `manual.js` e `ficha-producao.js` em `?v=20261130b`.
+- ⚠ **Para quem for mexer:** (a) margem nova de produção NÃO se cadastra no PCP — entra no Núcleo (`folgas.js`) e chega pelo eco;
+  o quadro das margens (`quadroDasMargens`) lista cada uma com o número da tela do Motor — margem nova ganha linha lá e na tela
+  de Parâmetros; (b) o desenho das peças da faixa empilha pela largura reservada a partir da tira de cima — com o esquadro, a
+  primeira peça começa depois da tira e do respiro; (c) a peça "sem esquadro" é decisão do Núcleo (fica no rolo da venda) — o
+  PCP só marca e avisa.
+- ⚠ **Pendências (decisão/dado do cliente):** os VALORES das margens (chegam em zero); a peça mais larga que a largura útil fica
+  no rolo da venda, sem esquadro e avisada — se a fábrica preferir outro rolo, é uma chave no Núcleo; a família Vision usa o
+  esquadro dos lisos.
 
 ## Estado (30/11/2026, 2ª entrega) — EM PRODUÇÃO desde 30/11/2026 12:53 (commit aae28ad, `aplicar-corte-libera-montagem.sh`): **MONTAGEM LIBERADA PELO CORTE COM O CADASTRO REAL DE SETORES + CAMINHO DAS LINHAS SEM ESTRUTURA**
 Origem: o cliente pediu *"verifique se tudo foi aplicado"* e rodou a conferência no servidor (30/11 03:53). Estava tudo

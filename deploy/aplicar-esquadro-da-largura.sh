@@ -14,6 +14,9 @@
 #     número da tela do Motor (1 ponta do rolo · 2 esquadro da largura · 3 corte entre mantas · 4 bater as faixas ·
 #     5/6 folgas da peça), onde é descontada (largura × altura), quando (por rolo / por faixa / por peça) e o valor
 #     que valeu neste plano; o "esquadro de cada faixa" passa a se chamar "corte entre mantas" (a chave é a mesma);
+#   · Ficha de Produção (o plano de corte do tecido do pedido): cada largura com a largura útil, cada faixa com o que
+#     se puxa e a conta "corte + margem", a faixa sem esquadro marcada e a linha "Margens deste plano" (número, valor,
+#     onde e quando de cada margem);
 #   · Parâmetros do PCP: o cartão das margens com o número, onde e quando de cada uma e o esquadro da largura
 #     (lisos e sheer);
 #   · plano emitido: mudou o esquadro da largura (ou o corte entre mantas) depois da emissão, "conferir com o plano
@@ -306,10 +309,15 @@ grep -q "sonda-esquadro-largura" server/bin/conferir-lista-materiais.js \
   || { echo "ERRO: conferir-lista-materiais.js sem a sonda do Nucleo v14.105"; exit 1; }
 grep -qF "margens (Núcleo v14.105)" server/test/producao.test.mjs && grep -qF "diferenças (Núcleo v14.105)" server/test/plano-emitido.test.mjs \
   || { echo "ERRO: os testes nao cobrem o esquadro da largura"; exit 1; }
+grep -q "const margensDoPlano = " pcp/public/assets/js/ficha-producao.js && grep -q "SEM esquadro na largura" pcp/public/assets/js/ficha-producao.js \
+  || { echo "ERRO: ficha-producao.js sem as margens no plano de corte do tecido da Ficha"; exit 1; }
+grep -q "ficha-producao.js?v=20261130b" pcp/public/ficha-producao.html \
+  || { echo "ERRO: ficha-producao.html nao versiona o script em 20261130b (o navegador ficaria com o script antigo)"; exit 1; }
 echo "== commit da entrega confirmado =="
 
 node --check pcp/public/assets/js/producao.js
 node --check pcp/public/assets/js/producao-cadastros.js
+node --check pcp/public/assets/js/ficha-producao.js
 node --check pcp/public/assets/js/app.js
 node --check server/src/server.js
 node --check server/src/routes/admin.js
