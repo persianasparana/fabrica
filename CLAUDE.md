@@ -27,15 +27,20 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
 - Coordenação entre conversas: docs no repo `compras` (`PLANO-INTEGRACAO-ERP.md`,
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
-## Estado atual (29/11/2026)
-- **PENDENTE DE DEPLOY: LOTE DE PRODUÇÃO** (29/11/2026 — `deploy/aplicar-lote-de-producao.sh`; seção "Estado
-  (29/11/2026)" abaixo): cortes pela Estrutura do Produto do PCP conferidos com o Núcleo, separação de materiais
+## Estado atual (30/11/2026)
+- **Em produção desde 30/11/2026 03:38: LOTE DE PRODUÇÃO** — `deploy/aplicar-lote-de-producao.sh`, commit `baefc9e`,
+  health OK, na 1ª tentativa (linha em `deploy/REGISTRO-DEPLOYS.md`; seções "Estado (29/11/2026)" e "Estado
+  (30/11/2026)" abaixo): cortes pela Estrutura do Produto do PCP conferidos com o Núcleo, separação de materiais
   produção × instalação, corte em rodadas por parte, montagem liberada pelo corte, plano EMITIDO e planejado ×
-  consumido — tudo por cadastro e parâmetro. **2ª parte (mesmo dia):** margens de produção lidas do Núcleo (ponta da
-  barra, serra, ponta do rolo, esquadro, faixas do sheer), corte do tecido redesenhado e previsto × usado RESUMIDO por
-  pedido. **3ª parte (30/11):** ETIQUETAS NA SEQUÊNCIA DO PLANO — cada setor imprime na ordem das linhas do documento
-  que segue (seção "Estado (30/11/2026)" abaixo). Provedor ANTES: **Núcleo v14.104**
-  (`aplicar-v14-104-margens-producao.sh` — cumulativo, leva a v14.103). Migration no boot; não muda preço.
+  consumido — tudo por cadastro e parâmetro; **2ª parte:** margens de produção lidas do Núcleo (ponta da barra, serra,
+  ponta do rolo, esquadro, faixas do sheer), corte do tecido redesenhado e previsto × usado RESUMIDO por pedido;
+  **3ª parte:** ETIQUETAS NA SEQUÊNCIA DO PLANO — cada setor imprime na ordem das linhas do documento que segue. O
+  provedor entrou antes — **Núcleo v14.104** às 03:37 (cumulativo: levou a v14.103). Migration no boot; não muda preço.
+  ⚠ **O que ficou para o cliente depois do deploy (cadastro, uma vez):** os VALORES das margens de produção (chegaram
+  em zero — Motor de cálculo → Regras gerais → Margens de produção); conferir o documento que as etiquetas de cada
+  setor seguem e os setores de corte (PCP → Planejado × consumido → Parâmetros); o destino dos componentes e o material
+  da barra (Estrutura do Produto → Materiais das estruturas). Plano de produção já emitido não muda sozinho: "Conferir
+  com o plano de agora" → "Reemitir".
 - **Em produção** (`/var/www/fabrica`, branch `claude/unified-server-status-7633oz`): tudo até o
   **P3 do planejamento de produção**, publicado em **10/11/2026** pelo `deploy/aplicar-planejamento-p3.sh`
   (cobre P0–P2) — commit `44bde24` (linha em `deploy/REGISTRO-DEPLOYS.md`). As seções "Estado"
@@ -191,7 +196,7 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (30/11/2026) — PENDENTE DE DEPLOY (no MESMO `aplicar-lote-de-producao.sh`): **ETIQUETAS NA SEQUÊNCIA DO PLANO**
+## Estado (30/11/2026) — EM PRODUÇÃO desde 30/11/2026 03:38 (commit baefc9e, `aplicar-lote-de-producao.sh`): **ETIQUETAS NA SEQUÊNCIA DO PLANO**
 Pedido do cliente (30/11), logo depois de ver as folhas do lote: *"é importante na impressão da etiqueta seguir a sequência
 do plano."* **Apurado:** a aba Etiquetas imprime um grupo por SETOR (cada um com o seu modelo), uma etiqueta por peça —
 sempre na ordem dos ITENS do pedido (`ORDER BY pedido, item, número`). Era a ordem do plano de corte antigo (peça a peça);
@@ -266,7 +271,7 @@ meio de centenas (no 2026/1348, 350).
   por rolo/parte na pilha (uma etiqueta "ROLO 3 de 12") não foi feita — ideia, se a bancada pedir; (4) a Ficha de Produção
   e o Plano de corte por peça (antigo) continuam na ordem dos itens.
 
-## Estado (29/11/2026, 2ª parte) — PENDENTE DE DEPLOY (no MESMO `aplicar-lote-de-producao.sh`; Núcleo v14.104 ANTES): **MARGENS DE PRODUÇÃO · CORTE DO TECIDO LEGÍVEL · PREVISTO × USADO POR PEDIDO**
+## Estado (29/11/2026, 2ª parte) — EM PRODUÇÃO desde 30/11/2026 03:38 (commit baefc9e, `aplicar-lote-de-producao.sh`; Núcleo v14.104 às 03:37): **MARGENS DE PRODUÇÃO · CORTE DO TECIDO LEGÍVEL · PREVISTO × USADO POR PEDIDO**
 Retorno do cliente (29/11), depois de ver as folhas do lote do 2026/1348: *"Tem algum lugar onde eu possa colocar o
 parâmetro de «margem» no corte de perfil? Pois vi ali no plano de corte uma sobra de 0,2 cm, isso é impossível. Pois as
 pontas geralmente têm defeitos. Outra coisa, o previsto versus o usado tem que ser mais resumido, precisa ser geral por
@@ -336,7 +341,7 @@ nem o que era largura e altura.
   tecido ao PREÇO (números em `produtos/CLAUDE.md` § v14.104); o passo da faixa por coleção (hoje a perda do sheer é um
   valor fixo por faixa); a Ficha de Produção e o Plano de corte por peça continuam no layout antigo.
 
-## Estado (29/11/2026) — PENDENTE DE DEPLOY (`aplicar-lote-de-producao.sh`; Núcleo v14.104 ANTES — leva a v14.103): **LOTE DE PRODUÇÃO — cortes pela Estrutura do PCP, separação produção × instalação, rodadas por parte, plano emitido e planejado × consumido**
+## Estado (29/11/2026) — EM PRODUÇÃO desde 30/11/2026 03:38 (commit baefc9e, `aplicar-lote-de-producao.sh`; Núcleo v14.104 às 03:37 — levou a v14.103): **LOTE DE PRODUÇÃO — cortes pela Estrutura do PCP, separação produção × instalação, rodadas por parte, plano emitido e planejado × consumido**
 Pedido do cliente (29/11), com o pedido 2026/1348 (Neodent — 350 peças, 8 partes): *"Revise tudo para que funcione
 corretamente antes de eu aplicar o deploy (...) Preciso contabilizar corretamente os consumos, cruze com as fórmulas
 de desconto de corte que tínhamos no PCP pois com isso iremos gerar as ordens de produção corretamente (...) o mais

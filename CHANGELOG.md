@@ -7,7 +7,7 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 30/11/2026 — etiquetas na sequência do plano (PENDENTE DE DEPLOY — mesmo script do lote)
+## 30/11/2026 — etiquetas na sequência do plano (em produção desde 30/11/2026 03:38 — mesmo script do lote)
 - Pedido do cliente: "é importante na impressão da etiqueta seguir a sequência do plano". As etiquetas saíam na ordem dos
   itens do pedido; no lote o corte segue o aproveitamento (rolo → faixa → peça) e a bancada teria de procurar cada uma.
 - **Cada setor imprime na ordem das linhas do documento que segue**: corte do tecido (rodada → largura → rolo → faixa →
@@ -22,7 +22,7 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 - Muda preço? Não. Migration: no boot (`pcp_etiqueta_log.detalhe`). Deploy: `aplicar-lote-de-producao.sh` (o mesmo; o
   Núcleo v14.104 antes). Testes sem banco: 125.
 
-## 29/11/2026 (2ª parte) — margens de produção, corte do tecido legível e previsto × usado por pedido (PENDENTE DE DEPLOY — mesmo script do lote)
+## 29/11/2026 (2ª parte) — margens de produção, corte do tecido legível e previsto × usado por pedido (em produção desde 30/11/2026 03:38 — mesmo script do lote)
 - Retorno do cliente ao ver as folhas do 2026/1348: a sobra de 0,2 cm na barra é impossível (as pontas têm defeito);
   o previsto × usado tem de ser resumido, geral por pedido; um lugar centralizado para as margens de produção; no
   plano de corte do tecido não dava para ver a orientação, o esquadro, nem o que é altura e o que é largura; fichas
@@ -41,7 +41,7 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 - Muda preço? Não. Migration: no boot (nada novo). Deploy: `aplicar-lote-de-producao.sh`, com o **Núcleo v14.104
   ANTES** (`aplicar-v14-104-margens-producao.sh`, que leva a v14.103). Testes sem banco: 115.
 
-## 29/11/2026 — LOTE DE PRODUÇÃO: cortes pela Estrutura do PCP, separação produção × instalação, rodadas por parte, plano emitido e planejado × consumido (PENDENTE DE DEPLOY)
+## 29/11/2026 — LOTE DE PRODUÇÃO: cortes pela Estrutura do PCP, separação produção × instalação, rodadas por parte, plano emitido e planejado × consumido (em produção desde 30/11/2026 03:38)
 - Pedido do cliente com o pedido 2026/1348 (Neodent, 350 peças em 8 partes): cruzar os cortes com as fórmulas de
   desconto do PCP para gerar as ordens de produção certas, o mais didático possível; separar o material da
   produção do material da instalação (que só é separado na instalação); planejado × efetivamente consumido; tudo
