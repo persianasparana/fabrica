@@ -7,7 +7,10 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 30/11/2026 (2ª entrega) — montagem liberada pelo corte com o cadastro real de setores + caminho das linhas sem Estrutura (pendente de deploy)
+## 30/11/2026 (2ª entrega) — montagem liberada pelo corte com o cadastro real de setores + caminho das linhas sem Estrutura (em produção desde 30/11/2026 12:53)
+- **No servidor (conferência do deploy):** o roteiro está cadastrado em 31 das 34 Estruturas — o defeito da montagem
+  atingia as 3 sem roteiro e a troca de tela; o caminho das linhas cortina e cortina fixa cita o setor "Corte", que
+  não existe lá (vale Montagem → Embalagem) — o cliente acerta em Parâmetros.
 - Origem: a conferência que o cliente rodou no servidor depois do deploy do lote mostrou os setores da fábrica — 9,
   com quatro **células** (PH50, Cortina, Bandô Vertical, PH25mm) marcadas "imprime ordem de corte" junto com o Corte
   Perfil e o Corte Tecido RL. A réplica tinha quatro setores e nenhum marcado; as provas do lote rodaram assim.

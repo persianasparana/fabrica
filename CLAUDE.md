@@ -28,11 +28,17 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (30/11/2026)
-- **PENDENTE DE DEPLOY (30/11/2026): MONTAGEM LIBERADA PELO CORTE COM O CADASTRO REAL DE SETORES + CAMINHO DAS LINHAS
-  SEM ESTRUTURA** — `deploy/aplicar-corte-libera-montagem.sh` (cumulativo: cobre o lote de produção; sem migration;
-  versão `2026.11.30a`). Nasceu da conferência que o cliente rodou no servidor depois do deploy do lote: os setores da
-  fábrica são 9, com 4 CÉLULAS marcadas como setor de corte — sem roteiro na Estrutura a peça de rolô nunca contava
-  como cortada e a montagem não era liberada. Seção "Estado (30/11/2026, 2ª entrega)" abaixo.
+- **Em produção desde 30/11/2026 12:53: MONTAGEM LIBERADA PELO CORTE COM O CADASTRO REAL DE SETORES + CAMINHO DAS
+  LINHAS SEM ESTRUTURA** — `deploy/aplicar-corte-libera-montagem.sh`, commit `aae28ad`, health OK (versão
+  `2026.11.30a`), na 1ª tentativa (linha em `deploy/REGISTRO-DEPLOYS.md`; seção "Estado (30/11/2026, 2ª entrega)"
+  abaixo). Cumulativo sobre o lote; sem migration; não muda preço, plano de corte nem consumo. Nasceu da conferência
+  que o cliente rodou no servidor depois do deploy do lote: os setores da fábrica são 9, com 4 CÉLULAS marcadas como
+  setor de corte. ⚠ **O que a conferência deste deploy mostrou no servidor — e ficou para o cliente (cadastro):**
+  (1) o caminho das linhas **cortina** e **cortina fixa** cita o setor "Corte", que não existe lá — vale só
+  `Montagem → Embalagem` e a bipagem recusa a peça na célula "Cortina": acertar em PCP → Planejado × consumido →
+  Parâmetros → "Peças sem Estrutura do Produto" (a linha **vertical** também está `Montagem → Embalagem` — conferir
+  se o caminho real passa pela célula "Bandô Vertical"); (2) o roteiro está cadastrado em **31 de 34** Estruturas —
+  faltam 3; (3) as margens de produção seguem em ZERO.
 - **Em produção desde 30/11/2026 03:38: LOTE DE PRODUÇÃO** — `deploy/aplicar-lote-de-producao.sh`, commit `baefc9e`,
   health OK, na 1ª tentativa (linha em `deploy/REGISTRO-DEPLOYS.md`; seções "Estado (29/11/2026)" e "Estado
   (30/11/2026)" abaixo): cortes pela Estrutura do Produto do PCP conferidos com o Núcleo, separação de materiais
@@ -201,7 +207,7 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (30/11/2026, 2ª entrega) — PENDENTE DE DEPLOY (`aplicar-corte-libera-montagem.sh`): **MONTAGEM LIBERADA PELO CORTE COM O CADASTRO REAL DE SETORES + CAMINHO DAS LINHAS SEM ESTRUTURA**
+## Estado (30/11/2026, 2ª entrega) — EM PRODUÇÃO desde 30/11/2026 12:53 (commit aae28ad, `aplicar-corte-libera-montagem.sh`): **MONTAGEM LIBERADA PELO CORTE COM O CADASTRO REAL DE SETORES + CAMINHO DAS LINHAS SEM ESTRUTURA**
 Origem: o cliente pediu *"verifique se tudo foi aplicado"* e rodou a conferência no servidor (30/11 03:53). Estava tudo
 aplicado (Núcleo `14.104.0`, Fábrica `2026.11.29c`, Logística `5.47.0`) — e a saída mostrou, pela primeira vez, o
 **cadastro de setores da produção**:
@@ -216,6 +222,12 @@ aplicado (Núcleo `14.104.0`, Fábrica `2026.11.29c`, Logística `5.47.0`) — e
 A réplica tem Corte · Montagem · Acabamento · Embalagem (nenhum marcado) — **todas as provas do lote rodaram nesse
 formato**. Com os setores iguais aos do servidor, três defeitos (reproduzidos na réplica; o "antes" foi medido com o
 código de produção no MESMO banco):
+**O que o servidor mostrou no deploy (30/11 12:53) — o que eu não enxergava daqui:** o **roteiro está cadastrado em
+31 das 34 Estruturas** (na réplica, em nenhuma) e o caminho das linhas sem Estrutura é o semeado. Logo, em produção:
+o defeito 1 atingia as peças das **3 Estruturas sem roteiro** e toda **troca de tela** (com o roteiro cadastrado a
+regra antiga já olhava só os setores de corte do roteiro — a peça de rolô das outras 31 contava certo); o defeito 2
+valia para a peça sem roteiro (com roteiro, as colunas agora são as do roteiro); o defeito 3 está **confirmado**:
+cortina e cortina fixa com o caminho `Montagem → Embalagem`.
 1. **A montagem nunca era liberada.** Sem roteiro na Estrutura a regra exigia a etapa concluída em TODOS os setores de
    corte — os seis. A peça de rolô nunca passa pelas células: PARTE 1 do 2026/1348 com o Corte Perfil e o Corte Tecido RL
    concluídos nas 39 peças = "0 de 39 cortadas" (só contava depois de embalada); a peça que já tinha a Montagem concluída
@@ -225,8 +237,8 @@ código de produção no MESMO banco):
 3. **A bipagem recusava a cortina na célula "Cortina".** As linhas SEM Estrutura (cortina, cortina fixa, celular,
    vertical, toldo) têm o caminho em `pcp_config.roteiro_linhas`, semeado no P0 com `Corte → Montagem → Embalagem`; na
    fábrica não existe setor "Corte", o caminho vira `Montagem → Embalagem` e o setor fora dele dá 422 ("Este setor não
-   faz parte do roteiro deste produto"). Só dava para mexer no banco. ⚠ Em produção desde 10/11 (P0) **se** o cadastro
-   de lá ainda é o semeado — a conferência do deploy mostra.
+   faz parte do roteiro deste produto"). Só dava para mexer no banco. ⚠ Em produção desde 10/11 (P0): a conferência
+   do deploy de 30/11 confirmou que o cadastro de lá é o semeado (ATENÇÃO nas linhas cortina e fixa).
 - **A regra "peça cortada"** (`producao.js`, puro — `test/producao-estrutura.test.mjs`): a pergunta é *"o tecido e os
   perfis desta peça já foram cortados?"*.
   - `oQueAPecaCorta(p)` → `{ tecido, perfis }` pelo PLANO do lote (tecido = está no plano de rolos ou tem tecido para
@@ -285,9 +297,15 @@ código de produção no MESMO banco):
   setor com TODAS as peças do pedido (com o modelo padrão, o pedido de rolô sai também para PH50, Cortina…) — é o
   comportamento de sempre; imprimir só os setores do pedido seria mudança de rotina, não pedida; (4) o Planejamento
   de carga segue tratando a peça sem roteiro como passando por TODOS os setores (avisa "roteiro padrão").
-- ⚠ **Depois do deploy é CADASTRO:** olhar a conferência — se o caminho de alguma linha cita setor que não existe,
-  acertar em Parâmetros (ex.: cortina = `Cortina, Embalagem`); cadastrar o **roteiro** nas Estruturas (PCP → Estrutura
-  do Produto) quando puder: é ele que diz por quais setores cada produto passa.
+- ⚠ **Depois do deploy é CADASTRO (do cliente; a conferência de 30/11 12:53 apontou):** (1) o caminho das linhas
+  **cortina** e **cortina fixa** — Parâmetros → "Peças sem Estrutura do Produto" (ex.: `Cortina, Embalagem`); enquanto
+  não acertar, a bipagem dessas peças só aceita Montagem → Embalagem; conferir também a **vertical** (hoje `Montagem →
+  Embalagem`; a fábrica tem a célula "Bandô Vertical"); (2) as **3 Estruturas sem roteiro** (PCP → Estrutura do
+  Produto) — para listar: `SELECT nome FROM pcp_produtos WHERE ativo AND (jsonb_typeof(roteiro) <> 'array' OR
+  jsonb_array_length(roteiro) = 0)`; (3) os valores das margens de produção (no Núcleo).
+- **Em produção desde 30/11/2026 12:53** — `aplicar-corte-libera-montagem.sh`, commit `aae28ad`, `/healthz` versão
+  `2026.11.30a`, 112 guardas e 129 testes no servidor, na 1ª tentativa; nenhum pedido aberto na fila e nenhum plano
+  emitido no momento do deploy.
 
 ## Estado (30/11/2026) — EM PRODUÇÃO desde 30/11/2026 03:38 (commit baefc9e, `aplicar-lote-de-producao.sh`): **ETIQUETAS NA SEQUÊNCIA DO PLANO**
 Pedido do cliente (30/11), logo depois de ver as folhas do lote: *"é importante na impressão da etiqueta seguir a sequência

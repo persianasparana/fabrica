@@ -25,10 +25,10 @@ exige o Núcleo v14.101 ANTES) — em produção desde 27/11/2026 19:14 — e a 
 **lote de produção** (29–30/11/2026 — `aplicar-lote-de-producao.sh`; exige o Núcleo v14.104 ANTES — cumulativo, leva a
 v14.103) — em produção desde 30/11/2026 03:38.
 
-**Pendente de deploy (30/11/2026):** a **montagem liberada pelo corte com o cadastro real de setores** + o caminho das
-linhas sem Estrutura — `aplicar-corte-libera-montagem.sh` (cumulativo: cobre o lote de produção; sem migration; o Núcleo
-v14.104 já está no ar). Depois do `git pull` o `aplicar-lote-de-producao.sh` aborta nas guardas (procura a versão
-`2026.11.29c`): não é para rodar.
+E a **montagem liberada pelo corte com o cadastro real de setores** + o caminho das linhas sem Estrutura (30/11/2026 —
+`aplicar-corte-libera-montagem.sh`; cumulativo: cobre o lote de produção; sem migration) — em produção desde 30/11/2026
+12:53. Depois do `git pull` o `aplicar-lote-de-producao.sh` aborta nas guardas (procura a versão `2026.11.29c`): não é
+para rodar.
 
 ## Arquivos
 
