@@ -247,6 +247,10 @@ meio de centenas (no 2026/1348, 350).
   parâmetros; pedido sem plano), **48** em várias formas de plano (rodadas, pedido inteiro, ordem de entrega trocada,
   4 tecidos com peças fora do plano, por partes forçado, plano SEM rolo a rolo) e **11** do plano de corte antigo; as
   provas antigas do lote seguem certas (e2e das margens 33 · telas novas 28).
+- **Deploy ensaiado inteiro** no `/var/www` simulado, partindo do estado de produção de 28/11 (Núcleo v14.104 já no ar,
+  banco sem as tabelas do lote e sem `pcp_etiqueta_log.detalhe`): rc=0 — 95 guardas, 125 testes, sondas do Núcleo, o
+  boot criou tudo (inclusive a coluna das etiquetas), `/healthz` versão `2026.11.29c`, a conferência diz o documento de
+  cada setor; reexecução → REAPLICADO; e as provas no navegador (54 + 11) repetidas contra a árvore implantada.
 - `server.js VERSAO = '2026.11.29c'`; scripts das páginas em `?v=20261129c` (inclusive `app.js` e `etiquetas.js`).
   `bin/conferir-lista-materiais.js --lote` diz o documento que as etiquetas de cada setor seguem e as primeiras etiquetas
   do corte, na ordem.
