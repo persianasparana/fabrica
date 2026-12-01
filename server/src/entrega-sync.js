@@ -103,6 +103,9 @@ export async function alterarEntregaDoPedido(pedido, { data, motivo, dataAtual }
         ...(info.data_entrega ? { dataAtual: info.data_entrega } : {}),
       });
     } catch (e) {
+      // o pedido já foi entregue ou cancelado no Comercial: a data não muda mais — 422 (o 409 é só "o pedido mudou":
+      // a tela recarrega e reabre o formulário para tentar de novo, o que aqui nunca passaria — 2ª revisão, 01/12)
+      if (e && e.codigo === 'pedido_encerrado') throw new HttpError(422, e.message || 'O pedido está encerrado no Comercial — a data de entrega não muda mais.');
       if (e && e.status === 409 && e.codigo === 'pedido_mudou') {
         // a data mudou no Comercial e a sincronização ainda não tinha trazido: traz agora e não grava por cima
         const r = await atualizarEntregaDoComercial(codigo, info).catch(() => null);
@@ -153,9 +156,21 @@ export async function sincronizarDatasDeEntrega() {
     }
   }
   const atualizados = [];
+  const guardados = [];
   for (const [codigo, p] of doComercial) {
-    // só a data GRAVADA no Comercial manda (pedido antigo sem a data fica como o PCP o recebeu)
-    if (!p.dataEntregaPrometida) continue;
+    const info0 = porCodigo.get(codigo);
+    // só a data GRAVADA no Comercial muda os itens. O pedido aprovado antes da v2.146.0 (sem a data gravada) tem a
+    // data de sempre — aprovação + dias corridos, a mesma que a liberação gravou nos itens: ela só é GUARDADA em
+    // pcp_pedido_info quando ainda não está (2ª revisão, 01/12) — liga a conferência da data que a tela mostrou
+    // (`dataAtual`) e faz a próxima mudança feita no Comercial acompanhar só os itens com ela; os itens não mudam.
+    if (!p.dataEntregaPrometida) {
+      const { data: dataAntiga } = dataDoPedidoComercial(p);
+      if (dataAntiga && !info0.data_entrega) {
+        const g = await q(`UPDATE pcp_pedido_info SET data_entrega = $2::date, updated_at = now() WHERE pedido = $1 AND data_entrega IS NULL`, [codigo, dataAntiga]);
+        if (g.rowCount) guardados.push({ pedido: codigo, data: dataAntiga });
+      }
+      continue;
+    }
     const { data } = dataDoPedidoComercial({ dataEntregaPrometida: p.dataEntregaPrometida });
     const info = porCodigo.get(codigo);
     if (!data || data === info.data_entrega) continue;
@@ -172,7 +187,7 @@ export async function sincronizarDatasDeEntrega() {
     atualizados.push({ pedido: codigo, de: info.data_entrega, para: data, itens: n });
     await audit(SEM_USUARIO, 'pcp', 'pedido.entrega.sync', { entityType: 'pcp_pedido', entityId: codigo });
   }
-  return { lidos: doComercial.size, atualizados };
+  return { lidos: doComercial.size, atualizados, guardados };
 }
 
 let timer = null;
@@ -185,6 +200,9 @@ export function iniciarSyncEntrega() {
       const r = await sincronizarDatasDeEntrega();
       if (r.atualizados && r.atualizados.length) {
         console.log(`[entrega] ${r.atualizados.length} pedido(s) com a data de entrega atualizada pelo Comercial: ${r.atualizados.map((a) => `${a.pedido} ${a.de || '—'} → ${a.para}`).join('; ')}`);
+      }
+      if (r.guardados && r.guardados.length) {
+        console.log(`[entrega] ${r.guardados.length} pedido(s) liberado(s) antes da data de entrega do Comercial: a data de lá foi guardada (os itens não mudam): ${r.guardados.map((a) => `${a.pedido} ${a.data}`).join('; ')}`);
       }
     } catch (err) {
       console.warn(`[entrega] sincronização com o Comercial falhou (tenta de novo na próxima volta): ${err.message}`);

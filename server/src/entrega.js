@@ -22,10 +22,26 @@ export function dataValida(s) {
   return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
 }
 
-/** Date → YYYY-MM-DD na data LOCAL (às 22h de Curitiba a data não pode pular de dia) */
+const DIA_EM_CURITIBA = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' });
+
+/**
+ * Date → YYYY-MM-DD no calendário de CURITIBA, qualquer que seja o fuso do processo (o servidor roda em UTC: às 22h de
+ * Curitiba o "hoje" do processo já é amanhã e a data de hoje seria recusada como "já passou" — 2ª revisão, 01/12/2026).
+ */
 export function isoLocal(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  if (!(d instanceof Date) || Number.isNaN(d.getTime())) return '';
+  const partes = DIA_EM_CURITIBA.formatToParts(d);
+  const parte = (t) => (partes.find((p) => p.type === t) || {}).value || '';
+  return `${parte('year')}-${parte('month')}-${parte('day')}`;
 }
+
+/** Date → YYYY-MM-DD do calendário UTC (a conta da liberação até 30/11: `toISOString().slice(0, 10)`) */
+export function isoUTC(d) {
+  return d.toISOString().slice(0, 10);
+}
+
+/** o prazo em dias vai de 0 a 365 (o limite do Comercial) — fora disso não vira data */
+export const PRAZO_ENTREGA_MAXIMO_DIAS = 365;
 
 function somarDiasISO(iso, n) {
   const d = new Date(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10))));
@@ -35,10 +51,11 @@ function somarDiasISO(iso, n) {
 
 /**
  * A data de entrega de um pedido do Comercial (detalhe do GET /pedidos/:id ou linha do GET /pedidos):
- *   1) `entregaPrometida.data` (Comercial v2.146.0 — a regra única de lá);
- *   2) `dataEntregaPrometida` (a coluna; a lista do Comercial não traz o eco calculado);
- *   3) Comercial anterior: aprovação do Financeiro (data LOCAL) + prazo em dias — o cálculo de sempre,
- *      sem o pulo de dia do UTC.
+ *   1) `entregaPrometida.data` (Comercial v2.146.0 — a regra única de lá; a lista também traz desde a 2ª revisão);
+ *   2) `dataEntregaPrometida` (a coluna);
+ *   3) Comercial anterior: o dia UTC da aprovação do Financeiro + prazo em dias corridos — a conta de sempre da
+ *      liberação (`d.setDate(+prazo); d.toISOString()`) e a mesma que o Comercial v2.146.0 mostra para o pedido
+ *      aprovado antes dele (origem `prazo`): as duas pontas dão a mesma data, em qualquer fuso do processo.
  * Devolve { data, origem: 'comercial' | 'calculada' | null }.
  */
 export function dataDoPedidoComercial(p) {
@@ -51,8 +68,9 @@ export function dataDoPedidoComercial(p) {
   if (col && dataValida(col)) return { data: col, origem: 'comercial' };
   if (p.aprovadoFinanceiroEm && p.prazoEntregaDias != null && Number.isFinite(Number(p.prazoEntregaDias))) {
     const aprovado = new Date(p.aprovadoFinanceiroEm);
-    if (!Number.isNaN(aprovado.getTime())) {
-      return { data: somarDiasISO(isoLocal(aprovado), Math.max(0, Math.floor(Number(p.prazoEntregaDias)))), origem: 'calculada' };
+    const prazo = Math.max(0, Math.floor(Number(p.prazoEntregaDias)));
+    if (!Number.isNaN(aprovado.getTime()) && prazo <= PRAZO_ENTREGA_MAXIMO_DIAS) {
+      return { data: somarDiasISO(isoUTC(aprovado), prazo), origem: 'calculada' };
     }
   }
   return { data: null, origem: null };

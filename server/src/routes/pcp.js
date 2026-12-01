@@ -313,9 +313,29 @@ r.put(
     if (!id) throw new HttpError(400, 'ID obrigatório');
     const d = req.body || {};
     validarItem(d, true);
-    if (d.data_cliente !== undefined) {
-      const { rows: it } = await q('SELECT pedido FROM pcp_itens WHERE id = $1', [id]);
-      if (it[0]) await recusarDataLivre(it[0].pedido, [id], d.data_cliente);
+    // DATA DE ENTREGA de pedido do Comercial (2ª revisão, 01/12/2026):
+    //   • item que MUDA de pedido para um pedido do Comercial leva a data DO DESTINO (a conferência era contra o
+    //     pedido de origem e o item entrava com data livre — e deixava de acompanhar a data do pedido);
+    //   • no mesmo pedido, a data só passa se for a de agora — e não é regravada (a sincronização pode tê-la mudado
+    //     entre a conferência e o UPDATE, e o COALESCE gravaria a velha de volta).
+    const { rows: it } = await q(`SELECT pedido, to_char(data_cliente, 'YYYY-MM-DD') AS data_cliente FROM pcp_itens WHERE id = $1`, [id]);
+    const origem = it[0] ? it[0].pedido : null;
+    const destino = d.pedido != null && String(d.pedido).trim() !== '' ? String(d.pedido).trim() : origem;
+    if (origem && destino && destino !== origem) {
+      const dest = await dataDoPedidoNaFila(destino);
+      if (dest.comercial) {
+        // a data que veio é a que o item já tinha (o formulário manda o campo inteiro) → o item passa à do destino;
+        // uma data DIFERENTE das duas foi escolhida de propósito → recusa (a data do pedido do Comercial não é livre)
+        const enviada = d.data_cliente === undefined ? undefined : (d.data_cliente ? String(d.data_cliente).slice(0, 10) : null);
+        if (enviada !== undefined && dest.data && enviada !== dest.data && enviada !== (it[0].data_cliente || null)) {
+          throw new HttpError(409, `O item vai para o pedido ${destino}, do Comercial: a data de entrega é a do pedido (${dest.data ? dest.data.split('-').reverse().join('/') : 'sem data'}) — ela muda só pelo "Alterar data de entrega", com a justificativa.`);
+        }
+        if (dest.data) d.data_cliente = dest.data; else delete d.data_cliente;
+      }
+    } else if (origem && d.data_cliente !== undefined) {
+      await recusarDataLivre(origem, [id], d.data_cliente);
+      const { rows: info } = await q(`SELECT comercial_id FROM pcp_pedido_info WHERE pedido = $1`, [origem]);
+      if (entregaPeloComercial(origem, info[0] || null)) delete d.data_cliente;
     }
 
     await emTransacao(async (exec) => {
@@ -905,6 +925,20 @@ r.get(
     res.json({ pedido, itens: rows, info: info[0] || null, entrega_pelo_comercial: entregaPeloComercial(pedido, info[0] || null) });
   })
 );
+
+/**
+ * A data de entrega de um pedido JÁ NA FILA: `{ comercial, data }` — `comercial` = a data é do Comercial (muda só
+ * pelo "Alterar data de entrega"); `data` = a guardada em pcp_pedido_info ou, sem ela, a comum dos itens (null quando
+ * varia ou não há).
+ */
+async function dataDoPedidoNaFila(pedido) {
+  const { rows: info } = await q(`SELECT comercial_id, to_char(data_entrega, 'YYYY-MM-DD') AS data_entrega FROM pcp_pedido_info WHERE pedido = $1`, [pedido]);
+  const comercial = entregaPeloComercial(pedido, info[0] || null);
+  if (!comercial) return { comercial: false, data: null };
+  if (info[0].data_entrega) return { comercial: true, data: info[0].data_entrega };
+  const { rows } = await q(`SELECT DISTINCT to_char(data_cliente, 'YYYY-MM-DD') AS d FROM pcp_itens WHERE pedido = $1`, [pedido]);
+  return { comercial: true, data: rows.length === 1 ? rows[0].d : null };
+}
 
 /**
  * 30/11/2026 — pedido do Comercial: a DATA DO CLIENTE (data de entrega) muda só pelo "Alterar data de

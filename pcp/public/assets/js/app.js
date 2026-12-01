@@ -156,7 +156,11 @@ const todayStr = hojeISO();
 
 function parseDate(s) {
   if (!s) return null;
-  const d = new Date(s); d.setHours(0,0,0,0); return isNaN(d) ? null : d;
+  // 'AAAA-MM-DD' (as datas do banco vêm assim) é a data de CALENDÁRIO: new Date('2026-12-20') seria a meia-noite
+  // UTC — 19/12 às 21h em Curitiba — e a data aparecia um dia antes (2ª revisão, 01/12/2026)
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s));
+  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(s);
+  d.setHours(0,0,0,0); return isNaN(d) ? null : d;
 }
 function fmtDate(s) {
   if (!s) return '—';
@@ -1394,7 +1398,7 @@ function abrirAlterarEntrega() {
   if (!f) return;
   f.style.display = '';
   const info = (pedidoCarregado && pedidoCarregado.info) || {};
-  const atual = info.data_entrega || '';
+  const atual = info.data_entrega || comum((pedidoCarregado && pedidoCarregado.itens) || [], 'data_cliente') || '';
   document.getElementById('ped-entrega-nova').value = atual && atual >= todayStr ? atual : '';
   document.getElementById('ped-entrega-motivo').value = '';
   document.getElementById('ped-entrega-nova').focus();
@@ -1410,11 +1414,13 @@ async function salvarEntrega() {
   salvandoEntrega = true;
   const btn = document.getElementById('ped-entrega-salvar');
   if (btn) btn.disabled = true;
-  // a data que a tela MOSTRA: se outra pessoa (gestão, vendedor, outra tela do PCP) mudou a data depois que o
-  // pedido foi aberto aqui, nada é gravado por cima — a tela recarrega com a data de agora
+  // a data que a tela MOSTRA (a mesma do bloco: a guardada do Comercial ou, no pedido liberado antes desta versão, a
+  // dos itens): se outra pessoa (gestão, vendedor, outra tela do PCP) mudou a data depois que o pedido foi aberto
+  // aqui, nada é gravado por cima — a tela recarrega com a data de agora
   const info = pedidoCarregado.info || {};
+  const mostrada = info.data_entrega || comum(pedidoCarregado.itens || [], 'data_cliente') || null;
   try {
-    const r = await api('pcp/pedido/entrega', { method: 'POST', body: { pedido: ped, data, motivo, data_atual: info.data_entrega || null } });
+    const r = await api('pcp/pedido/entrega', { method: 'POST', body: { pedido: ped, data, motivo, data_atual: mostrada } });
     toast(r.inalterado
       ? `A data de entrega do ${ped} já era ${fmtDate(r.data)} no Comercial — nada mudou lá; os itens daqui ficaram com ela.`
       : `Data de entrega do ${ped} alterada para ${fmtDate(r.data)}${r.pelo_comercial ? ' — gravada no Comercial, com a justificativa' : ''}.`);
@@ -1697,7 +1703,10 @@ async function salvarEdicao() {
     ambiente: document.getElementById('ed-ambiente').value.trim() || undefined,
     pedido: document.getElementById('ed-pedido').value.trim(),
     qnt: parseInt(document.getElementById('ed-qnt').value) || 1,
-    data_cliente: document.getElementById('ed-data-cliente').value || null,
+    // a data de entrega do pedido do Comercial (campo travado) não vai: ela muda só por "Alterar data de entrega" — e a
+    // fila desta tela pode estar com a data velha (a sincronização ou outra tela mudou), o que recusaria o salvar
+    // de qualquer outro campo (2ª revisão, 01/12)
+    data_cliente: document.getElementById('ed-data-cliente').disabled ? undefined : (document.getElementById('ed-data-cliente').value || null),
     chegada_pcp: document.getElementById('ed-chegada').value || null,
     prev_producao: document.getElementById('ed-prev-prod').value || null,
     conclusao: document.getElementById('ed-conclusao').value || null,

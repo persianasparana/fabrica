@@ -68,10 +68,14 @@ export async function producaoDoPedidoEmitida(pedido, { aoVivo = false } = {}) {
   const fila = assinaturaDaFila(itens, pecas);
   const antes = (emitida.resumo && emitida.resumo.fila) || null;
   const { rows: info } = await q(
-    `SELECT cliente, vendedor, modalidade, observacoes, prazo_dias, to_char(aprovado_fin, 'YYYY-MM-DD') AS aprovado_fin, por_partes, ordem_partes, sequencia_corte
+    `SELECT cliente, vendedor, modalidade, observacoes, prazo_dias, to_char(aprovado_fin, 'YYYY-MM-DD') AS aprovado_fin, por_partes, ordem_partes, sequencia_corte,
+            to_char(data_entrega, 'YYYY-MM-DD') AS data_entrega
      FROM pcp_pedido_info WHERE pedido = $1`, [codigo]);
   return {
     ...doc,
+    // a DATA PROMETIDA é dado do pedido, não do plano: muda com justificativa (Comercial ou PCP) depois da emissão e
+    // o papel tem de sair com a de AGORA — o retrato guardava a da emissão e nada acusava a diferença (2ª revisão)
+    data_cliente: itens.map((i) => i.data_cliente).filter(Boolean).sort()[0] || doc.data_cliente || null,
     gerado_em: new Date().toISOString(),
     info: info[0] || doc.info || null,
     // a escolha de AGORA (o plano emitido guarda a sequência com que saiu, em `sequencia`)
