@@ -4,8 +4,8 @@
 # Pedido do cliente (30/11): "percebi que eu não consegui selecionar uma data de entrega na hora de virar pedido, só a
 #   quantidade de dias, eu preciso ter como fazer isso, além do mais o PCP precisa dessa informação, além de poder
 #   alterar (com justificativa) o prazo de entrega".
-#   O dono da data é o COMERCIAL (v2.146.0): o vendedor escolhe os DIAS ou a DATA combinada ao virar pedido; na
-#   aprovação do Financeiro o pedido só com os dias ganha a data (aprovação + dias); depois ela muda só com
+#   O dono da data é o COMERCIAL (v2.146.0): o vendedor escolhe os DIAS ÚTEIS ou a DATA combinada ao virar pedido; na
+#   aprovação do Financeiro o pedido só com os dias ganha a data (aprovação + dias úteis); depois ela muda só com
 #   justificativa (PATCH /pedidos/:id/entrega) e fica no histórico do pedido. Aqui o PCP:
 # O que entra:
 #   · LIBERAÇÃO: a data do cliente dos itens é a data do pedido no Comercial (entregaPrometida/dataEntregaPrometida);
@@ -13,8 +13,11 @@
 #     pulava um dia. O vendedor do pedido vem do consultor do Comercial (vinha vazio). pcp_pedido_info.data_entrega
 #     (coluna nova, criada no boot) guarda a data que o pedido tinha;
 #   · EDITAR PEDIDO: bloco "Entrega" com "Alterar data de entrega" (nova data + justificativa). A Fábrica grava no
-#     Comercial PRIMEIRO (com o nome de quem alterou) e só então nos itens; o pedido do Comercial não aceita mais a
-#     data livre no Editar Pedido nem no item (409 dizendo o caminho). Pedido manual/legado: data livre, como sempre;
+#     Comercial PRIMEIRO (com o nome de quem alterou e a data que o PCP conhece — se ela mudou lá, o Comercial recusa
+#     com 409, a Fábrica traz a data de lá e a tela recarrega: nada é gravado por cima) e só então nos itens; repetir
+#     a mesma alteração dá certo; o pedido do Comercial não aceita mais a data livre no Editar Pedido nem no item (409
+#     dizendo o caminho). Pedido manual/legado: data livre, como sempre. A aba Comercial do PCP mostra a data gravada
+#     no pedido e a Ficha, "prazo negociado: N dias úteis";
 #   · SINCRONIZAÇÃO: a cada ENTREGA_SYNC_MS (padrão 15 min; 0 desliga) o PCP relê no Comercial a data dos pedidos que
 #     estão na produção e, se ela mudou lá (gestão, vendedor antes da aprovação), muda os itens que seguiam a data
 #     antiga do pedido (o item que o PCP marcou com outra data fica como está).
@@ -611,4 +614,4 @@ echo "    Se a conferencia acima disse ATENCAO (o caminho cita setor que nao exi
 echo "    caminho que sobrou: escreva os setores certos, na ordem (ex.: Cortina, Embalagem) e salve."
 echo " As orientacoes do lote de producao (documentos, plano emitido, etiquetas, margens) continuam em deploy/README.md."
 
-registrar_deploy "data de entrega" "DATA DE ENTREGA do pedido vinda do Comercial (30/11; pedido do cliente: escolher a data ao virar pedido, o PCP precisa dela e de poder alterar com justificativa): a liberacao grava a data do pedido no Comercial (sem ela, aprovacao + prazo na data local — antes em UTC, pulava um dia depois das 21h) e o vendedor pelo consultor; Editar Pedido com Alterar data de entrega (nova data + justificativa; grava no Comercial e depois nos itens; o pedido do Comercial nao aceita mais a data livre); sincronizacao a cada 15 min dos pedidos na producao (ENTREGA_SYNC_MS) | depende do Comercial v2.146.0 | cumulativo: cobre o esquadro da largura, a montagem liberada pelo corte e o lote de producao | sem migration | nao muda preco" "fabrica-server"
+registrar_deploy "data de entrega" "DATA DE ENTREGA do pedido vinda do Comercial (30/11; pedido do cliente: escolher a data ao virar pedido, o PCP precisa dela e de poder alterar com justificativa): a liberacao grava a data do pedido no Comercial (sem ela, aprovacao + prazo na data local — antes em UTC, pulava um dia depois das 21h) e o vendedor pelo consultor; Editar Pedido com Alterar data de entrega (nova data + justificativa; grava no Comercial e depois nos itens, com a data que o PCP conhece: mudou la = 409 e a data de la vem para ca; repeticao = inalterado; o pedido do Comercial nao aceita mais a data livre); aba Comercial pela data gravada; Ficha com o prazo negociado; sincronizacao a cada 15 min dos pedidos na producao (ENTREGA_SYNC_MS) | depende do Comercial v2.146.0 | cumulativo: cobre o esquadro da largura, a montagem liberada pelo corte e o lote de producao | sem migration | nao muda preco" "fabrica-server"
