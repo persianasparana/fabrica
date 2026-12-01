@@ -271,7 +271,10 @@ cliente era editável livre, peça a peça, sem registro.
 - ⚠ **Pendências/observações:** (1) pedido liberado ANTES desta versão (sem `data_entrega` guardada): na primeira vez que
   o Comercial tiver a data gravada (alteração com justificativa), TODOS os itens passam a ela — inclusive os que o PCP
   tinha mudado à mão antes desta versão; (2) a sincronização lê os status de produção inteiros a cada volta (sem
-  paginação) — bom para o volume de hoje; (3) a Logística não lê a data de entrega (agenda a instalação por conta).
+  paginação) — bom para o volume de hoje; (3) a Logística não lê a data de entrega (agenda a instalação por conta); (4)
+  `docs/PROTOCOLO-FEDERACAO.md` (mantido centralmente): a linha C (Comercial ↔ Fábrica) não cita `PATCH
+  /pedidos/:id/entrega` (`dataAtual`, `pedido_mudou`, `inalterado`), `entregaPrometida` nem `consultor` — registrar na
+  próxima versão do protocolo.
 
 ## Estado (30/11/2026, 3ª entrega) — EM PRODUÇÃO desde 30/11/2026 19:14 (commit 2f6bbd7, `aplicar-esquadro-da-largura.sh`; Núcleo v14.105 às 19:13): **O ESQUADRO DA LARGURA DO ROLO E AS MARGENS NO CORTE DO TECIDO**
 Pedido do cliente (30/11), na tela de Margens de produção do Motor de cálculo: *"na sheer temos a margem da ponta do rolo, e na
