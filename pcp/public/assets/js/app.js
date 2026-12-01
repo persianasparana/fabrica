@@ -1425,14 +1425,17 @@ async function salvarEntrega() {
   } catch (e) {
     toast('Erro ao alterar a data de entrega: ' + e.message);
     if (e.status === 409) {
-      // o pedido mudou: recarrega (a data de agora aparece) — a justificativa digitada não se perde
+      // o pedido mudou: recarrega (a data de agora aparece) — a nova data e a justificativa digitadas não se perdem
       const motivoDigitado = motivo;
+      const dataDigitada = data;
       await carregarPedido().catch(() => {});
       ((pedidoCarregado && pedidoCarregado.itens) || []).forEach((it) => aplicarItemAtualizado(it));
       renderAll();
       abrirAlterarEntrega();
       const m = document.getElementById('ped-entrega-motivo');
       if (m) m.value = motivoDigitado;
+      const n = document.getElementById('ped-entrega-nova');
+      if (n) n.value = dataDigitada;
     }
   } finally {
     salvandoEntrega = false;
