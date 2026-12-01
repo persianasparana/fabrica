@@ -264,6 +264,7 @@ cliente era editável livre, peça a peça, sem registro.
   com o PCP como autor) e o Editar Pedido no navegador (data do Comercial, justificativa curta recusada, salvar, salvar
   o resto do pedido mantém a data, a alteração do PCP no histórico do Financeiro).
 - `server.js VERSAO = '2026.11.30c'`.
+- **2ª revisão adversarial (01/12, antes do deploy):** `parseDate` lê 'AAAA-MM-DD' como data de calendário; o modal "Ver" não manda a data travada; `producaoDoPedidoEmitida` sobrepõe a data de agora; a tela manda `data_atual` = a data que mostrou; item movido para pedido do Comercial leva a data do destino; `entrega.js isoLocal` = calendário de Curitiba e o fallback da liberação = dia UTC + corridos (a conta do Comercial para o pedido antigo); `pedido_encerrado` → 422; a sincronização guarda a data dos pedidos liberados antes (só `pcp_pedido_info`). Testes 136.
 - ⚠ **Para quem for mexer:** (a) a data de entrega de pedido do Comercial NÃO se edita no PCP por fora do
   `alterarEntregaDoPedido` — todo caminho novo que grave `data_cliente` passa por `recusarDataLivre`; (b) a ordem é
   Comercial primeiro, banco depois: se o banco falhar depois do Comercial aceitar, a sincronização corrige na próxima

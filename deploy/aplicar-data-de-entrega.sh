@@ -392,8 +392,16 @@ grep -qF "dataAtual: info.data_entrega" server/src/entrega-sync.js && grep -qF "
   || { echo "ERRO: entrega-sync.js sem a conferencia da data que o PCP viu (dataAtual / pedido_mudou)"; exit 1; }
 grep -qF "erro.codigo = typeof payload.error === 'string'" server/src/comercial-client.js \
   || { echo "ERRO: comercial-client.js nao repassa o codigo do erro do Comercial"; exit 1; }
-grep -qF "data_atual: info.data_entrega || null" pcp/public/assets/js/app.js \
+grep -qF "data_atual: mostrada" pcp/public/assets/js/app.js \
   || { echo "ERRO: app.js (tela) nao manda a data que mostrou ao alterar a entrega"; exit 1; }
+grep -qF "dataDoPedidoNaFila(destino)" server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js nao confere a data do pedido de DESTINO ao mover o item (2a revisao)"; exit 1; }
+grep -qF "e.codigo === 'pedido_encerrado'" server/src/entrega-sync.js \
+  || { echo "ERRO: entrega-sync.js sem o 422 do pedido encerrado (2a revisao)"; exit 1; }
+grep -qF "timeZone: 'America/Sao_Paulo'" server/src/entrega.js \
+  || { echo "ERRO: entrega.js sem o 'hoje' de Curitiba (2a revisao)"; exit 1; }
+grep -qF "data_cliente: itens.map((i) => i.data_cliente)" server/src/producao-emissao.js \
+  || { echo "ERRO: o plano emitido nao mostra a data prometida de agora (2a revisao)"; exit 1; }
 grep -q "comercial.js?v=20261130c" pcp/public/index.html && grep -q "ficha-producao.js?v=20261130c" pcp/public/ficha-producao.html \
   || { echo "ERRO: index.html / ficha-producao.html nao versionam comercial.js / ficha-producao.js em 20261130c"; exit 1; }
 echo "== commit da entrega confirmado =="

@@ -26,6 +26,7 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
   gravada no pedido; a Ficha diz "prazo negociado: N dias úteis".
 - `POST /api/pcp/pedido/entrega` (`data_atual` opcional); `GET /pcp/pedido` com `data_entrega` e `entrega_pelo_comercial`.
   `/healthz` versão `2026.11.30c`. Testes sem banco: 136.
+- **2ª revisão adversarial (01/12, antes do deploy):** data de calendário na tela (`parseDate`: '2026-12-20' não vira 19/12 em Curitiba — conserta também a coluna da fila); o modal "Ver" não manda a data travada (salvar outro campo dava 409 com a fila velha); o plano EMITIDO mostra a data prometida de agora; a tela manda a data que MOSTROU; item movido para pedido do Comercial leva a data do destino; "hoje" de Curitiba no servidor e a conta antiga da liberação pelo dia UTC (igual ao Comercial); pedido encerrado no Comercial = 422 (não reabre o formulário); a sincronização guarda em `pcp_pedido_info.data_entrega` a data dos pedidos liberados antes (sem mexer nos itens).
 - Muda preço? Não. Migration: no boot (`pcp_pedido_info.data_entrega`). Deploy: **`deploy/aplicar-data-de-entrega.sh`**
   (cumulativo; Comercial v2.146.0 antes).
 
