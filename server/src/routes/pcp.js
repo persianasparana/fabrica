@@ -924,7 +924,7 @@ async function recusarDataLivre(pedido, itemIds, novaData) {
   throw new HttpError(409, `A data de entrega do pedido ${pedido} é do Comercial — mude pelo botão "Alterar data de entrega" (com a justificativa; ela vai para o histórico do pedido).`);
 }
 
-// POST /api/pcp/pedido/entrega — { pedido, data: 'YYYY-MM-DD', motivo } — ALTERA A DATA DE ENTREGA com
+// POST /api/pcp/pedido/entrega — { pedido, data: 'YYYY-MM-DD', motivo, data_atual? } — ALTERA A DATA DE ENTREGA com
 // justificativa. Pedido do Comercial: grava no Comercial (PATCH /pedidos/:id/entrega, chave do PCP) e só
 // então nos itens; manual/legado: só aqui. (entrega-sync.js)
 r.post(
@@ -934,7 +934,7 @@ r.post(
   ah(async (req, res) => {
     const d = req.body || {};
     const u = req.session.user || {};
-    const r2 = await alterarEntregaDoPedido(d.pedido, { data: d.data, motivo: d.motivo }, { id: u.id, nome: u.full_name || u.username });
+    const r2 = await alterarEntregaDoPedido(d.pedido, { data: d.data, motivo: d.motivo, dataAtual: d.data_atual }, { id: u.id, nome: u.full_name || u.username });
     res.json({ ok: true, ...r2 });
   })
 );

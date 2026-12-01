@@ -1,9 +1,13 @@
 // 30/11/2026 — DATA DE ENTREGA: alterar pelo PCP (com justificativa, pelo Comercial) e acompanhar as mudanças
 // feitas no Comercial. A regra (pura) está em entrega.js; aqui o banco e o Comercial.
 //
-//   alterarEntregaDoPedido — a tela Editar Pedido manda { data, motivo }: a Fábrica pede ao Comercial
-//     (PATCH /pedidos/:id/entrega, chave de serviço do PCP, com o nome de quem alterou) e SÓ ENTÃO grava a
-//     data nos itens do pedido e em pcp_pedido_info. Comercial fora → nada muda (a tela diz por quê).
+//   alterarEntregaDoPedido — a tela Editar Pedido manda { data, motivo, data_atual }: a Fábrica pede ao
+//     Comercial (PATCH /pedidos/:id/entrega, chave de serviço do PCP, com o nome de quem alterou e a data que
+//     o PCP conhece — `dataAtual`) e SÓ ENTÃO grava a data nos itens do pedido e em pcp_pedido_info. Se a
+//     data mudou no Comercial depois disso (409 `pedido_mudou`), a Fábrica traz a data de lá, não grava a
+//     nova por cima e a tela recarrega. Comercial fora → nada muda (a tela diz por quê). A MESMA data de
+//     novo (a resposta anterior se perdeu depois de o Comercial gravar) dá certo: o Comercial responde
+//     `inalterado` e os itens daqui ficam com ela.
 //   sincronizarDatasDeEntrega — a cada ENTREGA_SYNC_MS (padrão 15 min; 0 desliga) lê do Comercial os pedidos
 //     que estão na produção e, onde a data mudou lá (gestão, vendedor antes da aprovação), atualiza os itens
 //     que acompanham a data do pedido (entrega.js itensQueAcompanham). Fail-soft: Comercial fora = tenta na
@@ -41,9 +45,35 @@ async function infoDoPedido(pedido) {
 }
 
 /**
- * Alteração pela tela (PCP). `usuario` = { id, nome }. Devolve { pedido, data, anterior, comercial }.
+ * A data de UM pedido, relida do Comercial (GET /pedidos/:id — a regra única de lá): grava em
+ * pcp_pedido_info e nos itens que acompanham a data do pedido. Devolve { de, para, itens } ou null (sem data).
  */
-export async function alterarEntregaDoPedido(pedido, { data, motivo }, usuario) {
+export async function atualizarEntregaDoComercial(codigo, info) {
+  if (!info || !info.comercial_id) return null;
+  const detalhe = await chamar('GET', `/pedidos/${encodeURIComponent(info.comercial_id)}`);
+  const { data, origem } = dataDoPedidoComercial(detalhe);
+  if (!data || origem !== 'comercial' || data === info.data_entrega) return { de: info.data_entrega, para: data || info.data_entrega, itens: 0 };
+  const n = await emTransacao(async (exec) => {
+    const { rows: itens } = await exec(`SELECT id, to_char(data_cliente, 'YYYY-MM-DD') AS data_cliente FROM pcp_itens WHERE pedido = $1`, [codigo]);
+    const ids = itensQueAcompanham(itens, info.data_entrega);
+    if (ids.length) await exec(`UPDATE pcp_itens SET data_cliente = $2::date, updated_at = now() WHERE id = ANY($1::bigint[])`, [ids, data]);
+    await exec(`UPDATE pcp_pedido_info SET data_entrega = $2::date, updated_at = now() WHERE pedido = $1`, [codigo, data]);
+    return ids.length;
+  });
+  await audit(SEM_USUARIO, 'pcp', 'pedido.entrega.sync', { entityType: 'pcp_pedido', entityId: codigo });
+  return { de: info.data_entrega, para: data, itens: n };
+}
+
+/** "10/12/2026" */
+function dataBR(iso) {
+  return iso ? `${String(iso).slice(8, 10)}/${String(iso).slice(5, 7)}/${String(iso).slice(0, 4)}` : 'sem data';
+}
+
+/**
+ * Alteração pela tela (PCP). `usuario` = { id, nome }. `dataAtual` = a data que a tela mostrava (pode faltar —
+ * tela anterior). Devolve { pedido, data, anterior, inalterado, comercial }.
+ */
+export async function alterarEntregaDoPedido(pedido, { data, motivo, dataAtual }, usuario) {
   const codigo = String(pedido || '').trim();
   if (!codigo) throw new HttpError(400, 'Informe o pedido.');
   const erro = validarAlteracao({ data, motivo }, isoLocal(new Date()));
@@ -53,31 +83,54 @@ export async function alterarEntregaDoPedido(pedido, { data, motivo }, usuario) 
   const { rows: itens } = await q(`SELECT id, to_char(data_cliente, 'YYYY-MM-DD') AS data_cliente FROM pcp_itens WHERE pedido = $1`, [codigo]);
   if (!itens.length) throw new HttpError(404, `Pedido ${codigo} não encontrado na fila`);
   const info = await infoDoPedido(codigo);
+  // a tela mostrava uma data e a daqui já é outra (a sincronização trouxe a mudança feita no Comercial depois
+  // que a tela foi aberta): não grava por cima de uma data que a pessoa não viu
+  const vista = typeof dataAtual === 'string' && dataAtual ? dataAtual.slice(0, 10) : '';
+  if (vista && info && info.data_entrega && vista !== info.data_entrega && nova !== info.data_entrega) {
+    throw new HttpError(409, `A data de entrega do ${codigo} mudou para ${dataBR(info.data_entrega)} desde que a tela foi aberta — confira e, se ainda precisar, altere de novo.`);
+  }
   let comercial = null;
   if (entregaPeloComercial(codigo, info)) {
     if (!configurado()) throw new HttpError(503, 'A integração com o Comercial não está configurada — a data de entrega deste pedido muda pelo Comercial.');
-    // o Comercial é o dono da data: grava lá primeiro (com a justificativa e quem alterou); só então aqui
-    comercial = await chamar('PATCH', `/pedidos/${encodeURIComponent(info.comercial_id)}/entrega`, {
-      dataEntrega: nova,
-      motivo: justificativa,
-      usuario: String((usuario && usuario.nome) || 'PCP').slice(0, 160),
-    });
+    // o Comercial é o dono da data: grava lá primeiro (com a justificativa, quem alterou e a data que o PCP
+    // conhece — se lá ela já for outra, o Comercial recusa com 409); só então aqui
+    try {
+      comercial = await chamar('PATCH', `/pedidos/${encodeURIComponent(info.comercial_id)}/entrega`, {
+        dataEntrega: nova,
+        motivo: justificativa,
+        usuario: String((usuario && usuario.nome) || 'PCP').slice(0, 160),
+        // só a data que veio do Comercial (pedido liberado antes desta versão não tem — sem conferência)
+        ...(info.data_entrega ? { dataAtual: info.data_entrega } : {}),
+      });
+    } catch (e) {
+      if (e && e.status === 409 && e.codigo === 'pedido_mudou') {
+        // a data mudou no Comercial e a sincronização ainda não tinha trazido: traz agora e não grava por cima
+        const r = await atualizarEntregaDoComercial(codigo, info).catch(() => null);
+        const agora = (r && r.para) || (e.dados && e.dados.dataEntrega) || null;
+        throw new HttpError(409, `A data de entrega do ${codigo} mudou no Comercial para ${dataBR(agora)} — a tela foi atualizada; confira e, se ainda precisar, altere de novo.`);
+      }
+      throw e;
+    }
   }
   const anterior = (info && info.data_entrega) || (itens.find((i) => i.data_cliente) || {}).data_cliente || null;
   await emTransacao(async (exec) => {
     // a alteração explícita vale para o pedido inteiro (todos os itens)
     await exec(`UPDATE pcp_itens SET data_cliente = $2::date, updated_at = now() WHERE pedido = $1`, [codigo, nova]);
     if (info) {
-      await exec(
-        `UPDATE pcp_pedido_info SET data_entrega = $2::date, prazo_dias = COALESCE($3, prazo_dias), updated_at = now() WHERE pedido = $1`,
-        [codigo, nova, comercial && Number.isFinite(Number(comercial.prazoEntregaDias)) ? Number(comercial.prazoEntregaDias) : null],
-      );
+      await exec(`UPDATE pcp_pedido_info SET data_entrega = $2::date, updated_at = now() WHERE pedido = $1`, [codigo, nova]);
     }
   });
   // (a justificativa, o de → para e quem alterou ficam no HISTÓRICO do pedido no Comercial — o dono da data;
   // aqui o registro de quem fez a ação)
   await audit(usuario && usuario.id, 'pcp', 'pedido.entrega', { entityType: 'pcp_pedido', entityId: codigo });
-  return { pedido: codigo, data: nova, anterior, pelo_comercial: Boolean(comercial), comercial: comercial ? { entregaPrometida: comercial.entregaPrometida || null, por: comercial.por || null } : null };
+  return {
+    pedido: codigo,
+    data: nova,
+    anterior,
+    inalterado: Boolean(comercial && comercial.inalterado),
+    pelo_comercial: Boolean(comercial),
+    comercial: comercial ? { entregaPrometida: comercial.entregaPrometida || null, por: comercial.por || null } : null,
+  };
 }
 
 /**

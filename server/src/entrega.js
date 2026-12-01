@@ -4,7 +4,7 @@
 // pedido, só a quantidade de dias, eu preciso ter como fazer isso, além do mais o PCP precisa dessa
 // informação, além de poder alterar (com justificativa) o prazo de entrega".
 //
-// O dono da data é o COMERCIAL (v2.145.0): ela é escolhida ao virar pedido (ou nasce na aprovação do
+// O dono da data é o COMERCIAL (v2.146.0): ela é escolhida ao virar pedido (ou nasce na aprovação do
 // Financeiro = aprovação + dias) e muda só com JUSTIFICATIVA (PATCH /pedidos/:id/entrega). O PCP:
 //   • recebe a data na liberação (`entregaPrometida` do GET /pedidos/:id) — é a `data_cliente` dos itens;
 //   • altera pela tela Editar Pedido, com justificativa — a Fábrica chama o Comercial e só então grava;
@@ -35,7 +35,7 @@ function somarDiasISO(iso, n) {
 
 /**
  * A data de entrega de um pedido do Comercial (detalhe do GET /pedidos/:id ou linha do GET /pedidos):
- *   1) `entregaPrometida.data` (Comercial v2.145.0 — a regra única de lá);
+ *   1) `entregaPrometida.data` (Comercial v2.146.0 — a regra única de lá);
  *   2) `dataEntregaPrometida` (a coluna; a lista do Comercial não traz o eco calculado);
  *   3) Comercial anterior: aprovação do Financeiro (data LOCAL) + prazo em dias — o cálculo de sempre,
  *      sem o pulo de dia do UTC.

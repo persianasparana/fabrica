@@ -86,6 +86,7 @@ function renderManual() {
   ${S('🔎 Buscar / ✏️ Editar Pedido / ➕ Entrada de pedidos', `${ul(
       `${b('Buscar')}: por produto, nº do pedido ou observação (o QR da etiqueta lido no celular cai aqui já filtrado).`,
       `${b('Editar Pedido')}: altera todos os itens/peças de um pedido de uma vez (datas, tipo, status, concluir/reabrir).`,
+      `${b('Data de entrega')} (pedido do Comercial): vem do pedido — a data ${b('combinada com o cliente')} ao virar pedido, ou a aprovação do Financeiro + os dias de prazo. No Editar Pedido, o bloco ${b('Entrega')} mostra a data e o botão ${b('Alterar data de entrega')}: escolha a nova data e escreva a ${b('justificativa')} (ex.: falta de tecido no fornecedor) — a data muda no Comercial e em todos os itens, e a alteração fica no histórico do pedido (o vendedor e o Financeiro veem). A data do pedido do Comercial não se edita mais à mão no item. Quando a gestão muda a data lá, o PCP acompanha em até 15 minutos.`,
       `${b('Entrada de pedidos')}: SÓ pelo Comercial (aba Pedidos Comercial → Liberar produção) — o cadastro manual e a importação por Excel/PDF saíram do PCP (decisão de 05/11/2026); reposição, retrabalho e amostra entram como pedido no Comercial, que já traz a especificação completa da peça.`
     )}`)}
 

@@ -317,7 +317,7 @@ r.post(
     const { rows } = await q('SELECT COUNT(*)::int AS n FROM pcp_itens WHERE pedido = $1', [codigo]);
     let importados = 0;
     if (rows[0].n === 0) {
-      // data_cliente = a DATA DE ENTREGA do pedido. 30/11/2026: o Comercial (v2.145.0) manda a data
+      // data_cliente = a DATA DE ENTREGA do pedido. 30/11/2026: o Comercial (v2.146.0) manda a data
       // (escolhida ao virar pedido ou gravada na aprovação = aprovação + dias); Comercial anterior: a conta
       // de sempre (aprovação + dias), agora na data LOCAL (em UTC, a aprovação depois das 21h pulava um dia).
       const dataCliente = dataDoPedidoComercial(detalhe).data;

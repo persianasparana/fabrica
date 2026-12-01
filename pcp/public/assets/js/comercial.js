@@ -65,6 +65,10 @@ async function renderComercial() {
 }
 
 function comPrazo(p) {
+  // 30/11/2026 — a data de entrega GRAVADA no pedido (Comercial v2.146.0: combinada com o cliente, da aprovação
+  // ou alterada com justificativa); sem ela (pedido aprovado antes), aprovação + dias, como sempre
+  const gravada = p.dataEntregaPrometida ? String(p.dataEntregaPrometida).slice(0, 10) : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(gravada)) return `${gravada.slice(8, 10)}/${gravada.slice(5, 7)}/${gravada.slice(0, 4)}`;
   if (!p.aprovadoFinanceiroEm || p.prazoEntregaDias == null) return '—';
   const d = new Date(p.aprovadoFinanceiroEm);
   d.setDate(d.getDate() + Number(p.prazoEntregaDias));

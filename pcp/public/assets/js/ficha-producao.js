@@ -346,7 +346,7 @@
         <div><b>Cliente</b><span>${esc(cliente)}</span></div>
         ${info && info.vendedor ? `<div><b>Vendedor</b><span>${esc(info.vendedor)}</span></div>` : ''}
         ${info && info.modalidade ? `<div><b>Modalidade</b><span>${esc(String(info.modalidade).replace(/_/g, ' '))}</span></div>` : ''}
-        <div><b>Data prometida</b><span>${fmtData(dataCliente)}${info && info.prazo_dias ? ` <small style="font-weight:400;color:var(--text3)">(${info.prazo_dias} dias)</small>` : ''}</span></div>
+        <div><b>Data prometida</b><span>${fmtData(dataCliente)}${info && info.prazo_dias ? ` <small style="font-weight:400;color:var(--text3)">(prazo negociado: ${info.prazo_dias} dias úteis)</small>` : ''}</span></div>
         <div><b>Itens</b><span>${itens.length}</span></div>
         <div><b>Peças</b><span>${totalPecas}</span></div>
       </div>

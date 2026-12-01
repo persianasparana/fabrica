@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dataDoPedidoComercial, entregaPeloComercial, itensQueAcompanham, validarAlteracao, dataValida, isoLocal } from '../src/entrega.js';
 
-test('data do pedido do Comercial: eco v2.145.0 › coluna › aprovação (LOCAL) + dias', () => {
+test('data do pedido do Comercial: eco v2.146.0 › coluna › aprovação (LOCAL) + dias', () => {
   assert.deepEqual(dataDoPedidoComercial({ entregaPrometida: { data: '2026-12-20', origem: 'combinada' } }), { data: '2026-12-20', origem: 'comercial' });
   assert.deepEqual(dataDoPedidoComercial({ dataEntregaPrometida: '2026-12-21T00:00:00.000Z' }), { data: '2026-12-21', origem: 'comercial' });
   // previsão (pedido ainda não aprovado) não é data prometida

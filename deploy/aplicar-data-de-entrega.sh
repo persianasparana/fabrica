@@ -323,8 +323,8 @@ grep -q "andamento.muitos" pcp/public/producao.html \
   || { echo "ERRO: producao.html sem o quadro compacto para o pedido que passa por muitos setores"; exit 1; }
 grep -q "oQueOSetorCorta(s.nome)" server/test/producao-estrutura.test.mjs \
   || { echo "ERRO: os testes nao cobrem os setores no formato da producao"; exit 1; }
-grep -q "manual.js?v=20261130b" pcp/public/index.html \
-  || { echo "ERRO: index.html nao versiona o manual em 20261130b"; exit 1; }
+grep -q "manual.js?v=20261130c" pcp/public/index.html \
+  || { echo "ERRO: index.html nao versiona o manual em 20261130c (o navegador ficaria com o manual antigo)"; exit 1; }
 # ── desta entrega (30/11, 2a): o esquadro da largura do rolo e as margens com onde e quando (Nucleo v14.105)
 grep -q "esquadro_largura_lisa_cm: eco.esquadro_largura_lisa_cm != null" server/src/producao.js \
   || { echo "ERRO: producao.js nao le o esquadro da largura do rolo do Nucleo — rode git pull antes"; exit 1; }
@@ -355,8 +355,8 @@ grep -q "function esquadrosDoPlano()" pcp/public/assets/js/producao.js \
   || { echo "ERRO: producao.js (pagina) sem o esquadro por tecido no COMO LER ou sem as pecas em escala na largura util"; exit 1; }
 grep -qF "margem que não vale para o pedido não pede reemissão" server/test/plano-emitido.test.mjs \
   || { echo "ERRO: os testes nao cobrem a margem que nao vale para o pedido"; exit 1; }
-grep -q "ficha-producao.js?v=20261130b" pcp/public/ficha-producao.html \
-  || { echo "ERRO: ficha-producao.html nao versiona o script em 20261130b (o navegador ficaria com o script antigo)"; exit 1; }
+grep -Eq "ficha-producao\.js\?v=20261130[bc]" pcp/public/ficha-producao.html \
+  || { echo "ERRO: ficha-producao.html nao versiona o script em 20261130b ou depois (o navegador ficaria com o script antigo)"; exit 1; }
 # ── desta entrega (30/11, 3a): a DATA DE ENTREGA vem do Comercial; o PCP altera com justificativa; sincronizacao
 [ -f server/src/entrega.js ] && [ -f server/src/entrega-sync.js ] && [ -f server/test/entrega.test.mjs ] \
   || { echo "ERRO: entrega.js / entrega-sync.js / test/entrega.test.mjs ausentes — rode git pull antes"; exit 1; }
@@ -380,6 +380,19 @@ grep -q "function blocoEntregaComercial(" pcp/public/assets/js/app.js && grep -q
   || { echo "ERRO: app.js (tela) sem o bloco Entrega do Editar Pedido"; exit 1; }
 grep -q "app.js?v=20261130c" pcp/public/index.html \
   || { echo "ERRO: index.html nao versiona o app.js em 20261130c (o navegador ficaria com o script antigo)"; exit 1; }
+grep -q "Alterar data de entrega" pcp/public/assets/js/manual.js \
+  || { echo "ERRO: o manual nao explica o Alterar data de entrega"; exit 1; }
+# revisao adversarial (01/12): a data que o PCP conhece vai ao Comercial (409 pedido_mudou = traz a data de la e nao
+# grava por cima); a tela manda a data que mostrou; a aba Comercial e a Ficha leem a data gravada / o prazo negociado
+grep -qF "dataAtual: info.data_entrega" server/src/entrega-sync.js && grep -qF "e.codigo === 'pedido_mudou'" server/src/entrega-sync.js \
+  && grep -q "export async function atualizarEntregaDoComercial(" server/src/entrega-sync.js \
+  || { echo "ERRO: entrega-sync.js sem a conferencia da data que o PCP viu (dataAtual / pedido_mudou)"; exit 1; }
+grep -qF "erro.codigo = typeof payload.error === 'string'" server/src/comercial-client.js \
+  || { echo "ERRO: comercial-client.js nao repassa o codigo do erro do Comercial"; exit 1; }
+grep -qF "data_atual: info.data_entrega || null" pcp/public/assets/js/app.js \
+  || { echo "ERRO: app.js (tela) nao manda a data que mostrou ao alterar a entrega"; exit 1; }
+grep -q "comercial.js?v=20261130c" pcp/public/index.html && grep -q "ficha-producao.js?v=20261130c" pcp/public/ficha-producao.html \
+  || { echo "ERRO: index.html / ficha-producao.html nao versionam comercial.js / ficha-producao.js em 20261130c"; exit 1; }
 echo "== commit da entrega confirmado =="
 
 node --check pcp/public/assets/js/producao.js

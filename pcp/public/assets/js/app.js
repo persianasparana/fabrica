@@ -33,7 +33,11 @@ async function api(path, opts) {
     throw new Error('Não autenticado');
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Erro na requisição');
+  if (!res.ok) {
+    const erro = new Error(data.error || 'Erro na requisição');
+    erro.status = res.status; // quem chama pode decidir pelo status (ex.: 409 = o pedido mudou, recarregar)
+    throw erro;
+  }
   return data;
 }
 
@@ -1406,15 +1410,30 @@ async function salvarEntrega() {
   salvandoEntrega = true;
   const btn = document.getElementById('ped-entrega-salvar');
   if (btn) btn.disabled = true;
+  // a data que a tela MOSTRA: se outra pessoa (gestão, vendedor, outra tela do PCP) mudou a data depois que o
+  // pedido foi aberto aqui, nada é gravado por cima — a tela recarrega com a data de agora
+  const info = pedidoCarregado.info || {};
   try {
-    const r = await api('pcp/pedido/entrega', { method: 'POST', body: { pedido: ped, data, motivo } });
-    toast(`Data de entrega do ${ped} alterada para ${fmtDate(r.data)}${r.pelo_comercial ? ' — gravada no Comercial, com a justificativa' : ''}.`);
+    const r = await api('pcp/pedido/entrega', { method: 'POST', body: { pedido: ped, data, motivo, data_atual: info.data_entrega || null } });
+    toast(r.inalterado
+      ? `A data de entrega do ${ped} já era ${fmtDate(r.data)} no Comercial — nada mudou lá; os itens daqui ficaram com ela.`
+      : `Data de entrega do ${ped} alterada para ${fmtDate(r.data)}${r.pelo_comercial ? ' — gravada no Comercial, com a justificativa' : ''}.`);
     await carregarPedido();
     // a fila (DB) acompanha: os itens do pedido com a data nova
     ((pedidoCarregado && pedidoCarregado.itens) || []).forEach((it) => aplicarItemAtualizado(it));
     renderAll();
   } catch (e) {
     toast('Erro ao alterar a data de entrega: ' + e.message);
+    if (e.status === 409) {
+      // o pedido mudou: recarrega (a data de agora aparece) — a justificativa digitada não se perde
+      const motivoDigitado = motivo;
+      await carregarPedido().catch(() => {});
+      ((pedidoCarregado && pedidoCarregado.itens) || []).forEach((it) => aplicarItemAtualizado(it));
+      renderAll();
+      abrirAlterarEntrega();
+      const m = document.getElementById('ped-entrega-motivo');
+      if (m) m.value = motivoDigitado;
+    }
   } finally {
     salvandoEntrega = false;
     if (btn) btn.disabled = false;

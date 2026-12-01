@@ -43,7 +43,11 @@ export async function chamar(metodo, caminho, body) {
       throw new HttpError(502,
         'O Comercial recusou a chave de serviço (X-Service-Key). Confira se COMERCIAL_SERVICE_KEY no .env da fábrica é IDÊNTICA ao SERVICE_API_KEY do .env do Comercial e reinicie o fabrica-server.');
     }
-    throw new HttpError(resp.status, payload.message || `Comercial respondeu HTTP ${resp.status}`);
+    const erro = new HttpError(resp.status, payload.message || `Comercial respondeu HTTP ${resp.status}`);
+    // o código do erro do Comercial (`pedido_mudou`, `pedido_encerrado`…) e o corpo — quem chama decide por eles
+    erro.codigo = typeof payload.error === 'string' ? payload.error : null;
+    erro.dados = payload;
+    throw erro;
   }
   return payload;
 }
