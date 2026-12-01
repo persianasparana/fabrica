@@ -20,8 +20,12 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
   Pedido manual/legado: data livre, como sempre.
 - **Sincronização:** a cada `ENTREGA_SYNC_MS` (padrão 15 min; 0 desliga) o PCP relê a data dos pedidos em produção no
   Comercial e muda os itens que seguiam a data antiga.
-- `POST /api/pcp/pedido/entrega`; `GET /pcp/pedido` com `data_entrega` e `entrega_pelo_comercial`. `/healthz` versão
-  `2026.11.30c`. Testes sem banco: 136.
+- **Revisão de 01/12:** o PCP manda ao Comercial a data que conhece — se ela mudou lá e a sincronização ainda não trouxe,
+  o Comercial recusa (409), a Fábrica traz a data de lá e a tela recarrega com ela (nada por cima); a tela manda a data
+  que mostrou; repetir a mesma alteração dá certo (o Comercial responde "inalterado"). A aba Comercial do PCP mostra a data
+  gravada no pedido; a Ficha diz "prazo negociado: N dias úteis".
+- `POST /api/pcp/pedido/entrega` (`data_atual` opcional); `GET /pcp/pedido` com `data_entrega` e `entrega_pelo_comercial`.
+  `/healthz` versão `2026.11.30c`. Testes sem banco: 136.
 - Muda preço? Não. Migration: no boot (`pcp_pedido_info.data_entrega`). Deploy: **`deploy/aplicar-data-de-entrega.sh`**
   (cumulativo; Comercial v2.146.0 antes).
 

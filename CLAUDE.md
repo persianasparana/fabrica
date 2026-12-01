@@ -221,9 +221,10 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 Pedido do cliente (30/11): *"percebi que eu não consegui selecionar uma data de entrega na hora de virar pedido, só a
 quantidade de dias, eu preciso ter como fazer isso, além do mais o PCP precisa dessa informação, além de poder alterar
 (com justificativa) o prazo de entrega"*. O dono da data é o **Comercial v2.146.0** (`agenda-consultores/CLAUDE.md`):
-o vendedor informa os DIAS ou a DATA combinada ao virar pedido; na aprovação do Financeiro o pedido só com os dias ganha
-a data (aprovação + dias); depois ela muda só com JUSTIFICATIVA (`PATCH /pedidos/:id/entrega`) e fica no histórico do
-pedido (que o Financeiro mostra). **Apurado aqui:** a liberação calculava a data como "aprovação + prazo" em UTC (a
+o vendedor informa os DIAS ÚTEIS ou a DATA combinada ao virar pedido; na aprovação do Financeiro o pedido só com os dias
+ganha a data (aprovação + dias ÚTEIS); depois ela muda só com JUSTIFICATIVA (`PATCH /pedidos/:id/entrega`) e fica no
+histórico do pedido (que o Financeiro mostra). O prazo em dias que chega ao PCP (`prazo_dias`) é o NEGOCIADO (o da
+proposta) — não acompanha a data. **Apurado aqui:** a liberação calculava a data como "aprovação + prazo" em UTC (a
 aprovação depois das 21h pulava um dia), o vendedor chegava vazio (o detalhe não trazia o consultor) e a data do
 cliente era editável livre, peça a peça, sem registro.
 - **`server/src/entrega.js`** (puro — `test/entrega.test.mjs`): `dataDoPedidoComercial(p)` (`entregaPrometida.data` ›
@@ -231,10 +232,16 @@ cliente era editável livre, peça a peça, sem registro.
   (PED- com `pcp_pedido_info.comercial_id`), `validarAlteracao` (data de calendário, hoje ou depois, justificativa ≥ 5),
   `itensQueAcompanham(itens, dataAnterior)` (com a data anterior conhecida, só os itens sem data ou com ela; sem ela —
   pedido liberado antes desta versão —, todos), `STATUS_NA_PRODUCAO`.
-- **`server/src/entrega-sync.js`**: `alterarEntregaDoPedido(pedido, {data, motivo}, usuario)` — pedido do Comercial:
-  `PATCH /pedidos/:id/entrega` PRIMEIRO (`{dataEntrega, motivo, usuario}` — o nome de quem alterou vai para o histórico
-  do pedido) e só então, numa transação, `data_cliente` de TODOS os itens + `pcp_pedido_info.data_entrega`/`prazo_dias`;
-  pedido manual/legado: só aqui; auditado (`pedido.entrega`). `sincronizarDatasDeEntrega()` + `iniciarSyncEntrega()`
+- **`server/src/entrega-sync.js`**: `alterarEntregaDoPedido(pedido, {data, motivo, dataAtual}, usuario)` — pedido do
+  Comercial: `PATCH /pedidos/:id/entrega` PRIMEIRO (`{dataEntrega, motivo, usuario, dataAtual}` — o nome de quem alterou
+  vai para o histórico do pedido; `dataAtual` = a data que a Fábrica conhece, só quando ela veio do Comercial) e só então,
+  numa transação, `data_cliente` de TODOS os itens + `pcp_pedido_info.data_entrega`; pedido manual/legado: só aqui;
+  auditado (`pedido.entrega`). **Revisão de 01/12:** a tela manda a data que MOSTROU (`data_atual`) — se a daqui já é
+  outra, 409 na própria Fábrica; se a do Comercial é outra (alterada lá e ainda não sincronizada), o Comercial responde
+  409 `pedido_mudou` e **`atualizarEntregaDoComercial`** relê o pedido (`GET /pedidos/:id`), grava a data de lá nos itens
+  que acompanham e a tela recebe 409 com a data de agora — nada é gravado por cima; a mesma data de novo (a resposta
+  anterior se perdeu depois de o Comercial gravar) volta `inalterado` e os itens ficam com ela. `comercial-client.js`
+  passa a repassar `codigo`/`dados` do erro do Comercial. `sincronizarDatasDeEntrega()` + `iniciarSyncEntrega()`
   (boot): a cada `ENTREGA_SYNC_MS` (padrão 15 min; 0 desliga; 1ª volta 1 min depois do boot) lê `GET /pedidos?status=`
   dos status de produção, e só onde o Comercial tem a data GRAVADA e ela difere da guardada, muda os itens que
   acompanham (o item que o PCP marcou com outra data fica) — auditado (`pedido.entrega.sync`). Comercial fora = tenta na
@@ -246,12 +253,16 @@ cliente era editável livre, peça a peça, sem registro.
   respondem 409 quando mudam (ou apagam) a `data_cliente` de pedido do Comercial (a mesma data passa: o formulário manda
   o campo inteiro).
 - **Tela** (`app.js`, `?v=20261130c`): Editar Pedido com o bloco **"Entrega"** (a data e a origem) e **"Alterar data de
-  entrega"** (nova data + justificativa); o campo livre "Data do cliente" some no pedido do Comercial e fica desabilitado
-  no modal do item.
+  entrega"** (nova data + justificativa; no 409 a tela recarrega o pedido e mantém a justificativa digitada); o campo
+  livre "Data do cliente" some no pedido do Comercial e fica desabilitado no modal do item. A aba **Comercial** do PCP
+  (`comercial.js`, `?v=20261130c`) mostra a data GRAVADA no pedido (antes: aprovação + dias corridos); a **Ficha**
+  (`ficha-producao.js`, `?v=20261130c`) diz "(prazo negociado: N dias úteis)" ao lado da data prometida.
 - Testes sem banco: `npm test` = **136** (`entrega.test.mjs`). Provado na réplica com o Comercial e o Financeiro REAIS
-  (roteiros no scratchpad da sessão, não versionados): e2e da data de entrega (Comercial → Financeiro → Fábrica) e o
-  Editar Pedido no navegador (data do Comercial, justificativa curta recusada, salvar, salvar o resto do pedido mantém a
-  data, a alteração do PCP no histórico do Financeiro).
+  (roteiros no scratchpad da sessão, não versionados): e2e da data de entrega (Comercial → Financeiro → Fábrica, **54**:
+  liberação com a data em dias úteis, PCP alterando, repetição `inalterado`, PCP por cima da data que não viu → 409 e a
+  Fábrica trazendo a de lá, a tela com a data velha → 409 local, sincronização idempotente, o histórico do Financeiro
+  com o PCP como autor) e o Editar Pedido no navegador (data do Comercial, justificativa curta recusada, salvar, salvar
+  o resto do pedido mantém a data, a alteração do PCP no histórico do Financeiro).
 - `server.js VERSAO = '2026.11.30c'`.
 - ⚠ **Para quem for mexer:** (a) a data de entrega de pedido do Comercial NÃO se edita no PCP por fora do
   `alterarEntregaDoPedido` — todo caminho novo que grave `data_cliente` passa por `recusarDataLivre`; (b) a ordem é
