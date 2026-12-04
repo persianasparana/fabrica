@@ -27,8 +27,12 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
 - Coordenação entre conversas: docs no repo `compras` (`PLANO-INTEGRACAO-ERP.md`,
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
-## Estado atual (30/11/2026)
-- **Pendente de deploy: A DATA DE ENTREGA VEM DO COMERCIAL; O PCP ALTERA COM JUSTIFICATIVA** —
+## Estado atual (04/12/2026)
+- **Novo (04/12/2026): DADOS DE PRODUÇÃO NA RÉPLICA** — `deploy/coletar-dados-producao.sh` (roda no servidor, só lê os
+  CADASTROS do PCP e manda o retrato para a branch `dados-producao`) e `deploy/carregar-dados-producao.sh` (monta a réplica
+  local). Não é deploy de código: não reinicia nada. Seção "Dados de produção na réplica" abaixo e `docs/DADOS-PRODUCAO.md`.
+- **Em produção desde 01/12/2026 16:42: A DATA DE ENTREGA VEM DO COMERCIAL; O PCP ALTERA COM JUSTIFICATIVA** (commit
+  `02a570c`, linha em `deploy/REGISTRO-DEPLOYS.md`; o Comercial v2.146.0 entrou no mesmo minuto) —
   `deploy/aplicar-data-de-entrega.sh` (versão `2026.11.30c`; cumulativo sobre o esquadro, a montagem liberada pelo corte
   e o lote; sem migration — a coluna `pcp_pedido_info.data_entrega` nasce no boot; não muda preço). Exige o **Comercial
   v2.146.0 ANTES** (`aplicar-v2.146.0.sh` — a data de entrega como campo do pedido e o `PATCH /pedidos/:id/entrega`).
@@ -110,6 +114,15 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   pdf.js/SheetJS removidos; `docs/diag-servidor.sh` → `deploy/diag-servidor.sh`; docs padrão novos.
 - **Documentação para humanos** (leia nesta ordem): `docs/VISAO-GERAL.md` → `README.md` →
   `docs/README.md` (índice) → `docs/API.md` (todas as rotas) → `CHANGELOG.md` → `deploy/README.md`.
+
+## Dados de produção na réplica (branch `dados-producao`, 04/12/2026)
+Para simular com os dados REAIS (setores, Estruturas do Produto e regras, `pcp_config` — `producao_cfg`, `roteiro_linhas`, `carga_cfg` — como estão no ar): `service postgresql start && bash deploy/carregar-dados-producao.sh --substituir`
+recria o banco local a partir do último retrato que o servidor mandou para a branch `dados-producao` (CSV + `schema.sql`,
+clientes anonimizados). Para atualizar o retrato, o cliente roda NO SERVIDOR `bash deploy/coletar-dados-producao.sh` (só lê
+o banco, não reinicia, não mexe no checkout). Veja a data em `git show origin/dados-producao:LEIA-ME.md` antes de confiar num
+número; se estiver velho para a área tocada, peça a coleta. Tabela nova com dado útil à simulação entra em `DP_TABELAS` do
+script de coleta (e em `DP_ANONIMIZAR` se tiver dado de pessoa). Tudo em **`docs/DADOS-PRODUCAO.md`** (idêntico nos repos
+produtos, agenda-consultores e fabrica, com `deploy/lib-dados-producao.sh`).
 
 ## ⚠️ Servidor compartilhado
 Mesmo servidor dos outros 6 apps. **Isolado**: porta **3020**, banco **`fabrica_db`**
