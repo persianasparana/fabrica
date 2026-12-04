@@ -1,0 +1,11 @@
+id,nome,ordem,ativo,created_at
+1,Erro de corte (medida errada),10,t,2026-11-30 03:38:02.748433+00
+2,"Defeito no material (mancha, risco, amassado)",20,t,2026-11-30 03:38:02.749712+00
+3,Rolo ou barra menor que o padrão,30,t,2026-11-30 03:38:02.750662+00
+4,Medida da peça alterada depois do plano,40,t,2026-11-30 03:38:02.751602+00
+5,Retrabalho (peça refeita),50,t,2026-11-30 03:38:02.752684+00
+6,Plano de corte não seguido,60,t,2026-11-30 03:38:02.753626+00
+7,Sobra de outro pedido aproveitada,70,t,2026-11-30 03:38:02.754556+00
+8,Material trocado por outro equivalente,80,t,2026-11-30 03:38:02.755566+00
+9,"Perda na montagem (quebra, extravio)",90,t,2026-11-30 03:38:02.756578+00
+10,Outro (descrever na observação),100,t,2026-11-30 03:38:02.757483+00

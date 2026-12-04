@@ -1,0 +1,11 @@
+tabela	arquivo	linhas_aprox
+pcp_status	pcp_status.csv	13
+pcp_tipos	pcp_tipos.csv	5
+pcp_setores	pcp_setores.csv	9
+pcp_produtos	pcp_produtos.csv	34
+pcp_estrutura_regras	pcp_estrutura_regras.csv	0
+pcp_gavetas	pcp_gavetas.csv	0
+pcp_etiqueta_modelos	pcp_etiqueta_modelos.csv	1
+pcp_colecao_categorias	pcp_colecao_categorias.csv	0
+pcp_motivos_desvio	pcp_motivos_desvio.csv	10
+pcp_config	pcp_config.csv	5

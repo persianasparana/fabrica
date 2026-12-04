@@ -1,0 +1,6 @@
+chave,valor
+carga_cfg,"{""dias_uteis"":[1,2,3,4,5],""folga_dias"":1,""semanas"":2}"
+migracao_sheer_altura_dobro,2026-11-30T03:38:02.701Z
+ordem_corte_modo_padrao,individual
+producao_cfg,"{""fonte_cortes"":""estrutura"",""tolerancia_cm"":0.05,""instalacao_palavras"":[""garra"",""parafuso"",""bucha""],""sequencia_de_corte"":""partes"",""serra_mm"":0,""barras_por_cor"":true,""barras_sem_cor_palavras"":[""natural""],""setores_de_corte"":[],""etiquetas"":{""sequencia"":""plano"",""setores"":{}},""consumo"":{""nivel"":""pedido"",""tolerancia_pct"":{""tecido"":3,""perfil"":3,""componente"":0},""sobra_minima"":{""tecido_m"":1,""perfil_cm"":50},""exigir_motivo"":true}}"
+roteiro_linhas,"{""cortina"":[""Corte"",""Montagem"",""Embalagem""],""fixa"":[""Corte"",""Montagem"",""Embalagem""],""celular"":[""Embalagem""],""vertical"":[""Montagem"",""Embalagem""],""toldo"":[""Embalagem""]}"
