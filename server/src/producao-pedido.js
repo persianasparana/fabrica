@@ -157,7 +157,7 @@ export async function producaoDoPedido(pedido, { compativel = false } = {}) {
     : (doPedido ? { ...cfgGravada, sequencia_de_corte: doPedido } : cfgGravada);
   // 1º a lista de materiais (a peça como a venda cotou — é ela que diz a variante de corte); 2º o plano de
   // corte por peça, pedido com essa variante. Cada um falha sozinho.
-  const lista = await listaMateriaisDosPedidos([codigo]).catch((e) => ({ habilitado: false, motivo: e.message, data: null, avisos: [] }));
+  const lista = await listaMateriaisDosPedidos([codigo], { rolos: true }).catch((e) => ({ habilitado: false, motivo: e.message, data: null, avisos: [] }));
   const plano = planoCorteHabilitado()
     ? await calcularPlanoNucleo(codigo, planoComoAVenda({ itens, pecas, lista, estruturas })).catch(() => null)
     : null;

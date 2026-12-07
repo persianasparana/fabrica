@@ -17,6 +17,7 @@ import { q } from './db.js';
 import { HttpError } from './util.js';
 import { corposDaPeca, calcularComReserva, ambienteParaONucleo } from './nucleo-spec.js';
 import { buscarListaMateriais, listaMateriaisHabilitado, erroListaMateriais } from './produtos-client.js';
+import { rolosDisponiveisParaPedido } from './tecido-estoque-db.js';
 
 /** Itens + peças dos pedidos → payload do Núcleo (1 peça por linha de pcp_pecas). */
 export async function montarPayloadPedidos(pedidos, { pecaIds = null } = {}) {
@@ -82,10 +83,10 @@ export async function montarPayloadPedidos(pedidos, { pecaIds = null } = {}) {
  * RESERVA (os códigos gravados na venda). No caso normal é uma chamada só.
  * @returns { data, decisoes: Map ref → { usar, motivo, nota } } — `data` null = Núcleo não respondeu
  */
-export async function calcularBloco(bloco) {
+export async function calcularBloco(bloco, extras = null) {
   return calcularComReserva(
     bloco.map((c) => ({ corpo: c, reserva: c.__reserva || null, venda: c.__venda || null })),
-    buscarListaMateriais,
+    extras ? (pecas) => buscarListaMateriais(pecas, extras) : buscarListaMateriais,
   );
 }
 
@@ -190,11 +191,25 @@ export async function listaMateriaisDosPedidos(pedidos, opts = {}) {
   // blocos em PARALELO (até 3 por vez — o Núcleo é Express, aguenta; o tempo de
   // parede cai a ~1/3 num horizonte de 500+ peças)
   const blocos = dividirEmBlocos(m.payload);
+  // 07/12/2026 — ESTOQUE DE TECIDO: com `opts.rolos` (o lote de produção e a Ficha de UM pedido) o Núcleo recebe
+  // os rolos que o plano deste pedido pode usar (cada um com o que tem livre — o rolo menos o que os OUTROS
+  // pedidos reservaram) e planeja por ROLO FÍSICO: o cômodo inteiro num rolo, o estoque antes da compra. Só com
+  // UM pedido num bloco só (dois blocos usariam o mesmo rolo duas vezes); estoque vazio = nada é enviado.
+  let extras = null;
+  if (opts.rolos && m.pedidos.length === 1) {
+    const rolos = Array.isArray(opts.rolos) ? opts.rolos : await rolosDisponiveisParaPedido(m.pedidos[0]).catch(() => null);
+    if (rolos && rolos.length && blocos.length === 1) {
+      extras = { rolos };
+      out.estoque_tecido = { rolos_enviados: rolos.length };
+    } else if (rolos && rolos.length) {
+      out.avisos.push(`O pedido passa de ${LOTE_PEDIDO_MAX} peças e foi calculado em blocos: o plano do tecido saiu SEM os rolos do estoque (um rolo não pode ser dividido entre dois blocos).`);
+    }
+  }
   const respostas = new Array(blocos.length).fill(null);
   const decisoes = new Map(); // ref → { usar, motivo, nota } (25/11/2026 — conferência contra a venda)
   for (let i = 0; i < blocos.length; i += 3) {
     const fatia = blocos.slice(i, i + 3);
-    const cs = await Promise.all(fatia.map((b) => calcularBloco(b)));
+    const cs = await Promise.all(fatia.map((b) => calcularBloco(b, extras)));
     const rs = cs.map((c) => c.data);
     for (const c of cs) for (const [ref, d] of c.decisoes) decisoes.set(ref, d);
     rs.forEach((r, j) => { respostas[i + j] = r; });

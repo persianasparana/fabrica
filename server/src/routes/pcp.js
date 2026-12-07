@@ -37,7 +37,7 @@ import { registrarImpressaoDoDocumento, definirPorPartes, definirOrdemDasPartes,
 // 29/11/2026 — plano EMITIDO (o retrato do plano de produção) e planejado × consumido
 import {
   producaoDoPedidoEmitida, emitirPlano, emissaoAtual, emissoesDoPedido, consumoDoPedido, apontarConsumo, desfazerApontamento,
-  motivosDeDesvio, relatorioDeConsumo, relatorioDeConsumoCsv,
+  motivosDeDesvio, relatorioDeConsumo, relatorioDeConsumoCsv, situacaoDoPlanoEmitido,
 } from '../producao-emissao.js';
 import {
   PRODUCAO_CFG_PADRAO, producaoCfg, materiaisDasEstruturas, validarMudancaEmMassa, aplicarMudancaEmMassa,
@@ -619,7 +619,12 @@ r.get(
   ah(async (req, res) => {
     const pedidos = String(req.query.pedidos || req.query.pedido || '').split(',').map((x) => x.trim()).filter(Boolean);
     if (!pedidos.length) throw new HttpError(400, 'Parâmetro "pedido" obrigatório');
-    res.json(await listaMateriaisDosPedidos(pedidos));
+    // 07/12/2026 — UM pedido (a Ficha de Produção): o plano do tecido usa os rolos do ESTOQUE DE TECIDO, como o
+    // lote de produção; `plano_emitido` diz se este cálculo de agora é o plano que foi emitido (os rolos reservados)
+    const unico = pedidos.length === 1;
+    const out = await listaMateriaisDosPedidos(pedidos, unico ? { rolos: true } : {});
+    if (unico && out.data) out.plano_emitido = await situacaoDoPlanoEmitido(pedidos[0], out.data.plano_tecido).catch(() => null);
+    res.json(out);
   })
 );
 

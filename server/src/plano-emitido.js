@@ -112,9 +112,16 @@ const cortesDe = (p) => JSON.stringify([
   (p.medidas || []).filter((m) => m.medida != null && m.origem !== 'nucleo').map((m) => [m.medida, m.qtd || 1]).sort((a, b) => a[0] - b[0] || a[1] - b[1]),
 ]);
 const tecidoDe = (p) => JSON.stringify([p.tecido && p.tecido.corte_largura_cm, p.tecido && p.tecido.corte_altura_cm]);
-const lugarDe = (p) => JSON.stringify([p.tecido && p.tecido.rolo_m, p.tecido && p.tecido.rolo_n, p.tecido && p.tecido.faixa_n, !!(p.tecido && p.tecido.deitada)]);
+// 07/12/2026 — com os ROLOS FÍSICOS (estoque de tecido) o lugar da peça é também o CÓDIGO do rolo (o mesmo "rolo 3"
+// pode ser outro rolo do estoque); plano sem rolos físicos: as duas chaves ausentes dos dois lados (nada muda)
+const lugarDe = (p) => JSON.stringify([p.tecido && p.tecido.rolo_m, p.tecido && p.tecido.rolo_n, p.tecido && p.tecido.faixa_n, !!(p.tecido && p.tecido.deitada),
+  (p.tecido && p.tecido.rolo_codigo) || null, !!(p.tecido && p.tecido.rolo_a_comprar)]);
+// 07/12/2026 — os `detalhes` ({ rotulo, texto }) comparados pelos VALORES, não pelo texto do objeto: o plano emitido
+// volta do banco (jsonb) com as chaves em outra ordem ({ texto, rotulo }) e o `JSON.stringify` dizia "350 peças com a
+// especificação alterada" num plano idêntico — reemitir igual pedia motivo e "conferir com o de agora" acusava tudo.
+const detalhesDe = (p) => (p.detalhes || []).map((d) => (d && typeof d === 'object' ? [d.rotulo ?? null, d.texto ?? null] : d));
 const especDe = (p) => JSON.stringify([p.cor_perfil || null, p.acionamento || null, p.acabamento || null, p.observacoes || null, p.colecao || null, p.cor || null,
-  p.detalhes || [], p.estrutura ? p.estrutura.id : null, p.so_tecido === true]);
+  detalhesDe(p), p.estrutura ? p.estrutura.id : null, p.so_tecido === true]);
 const etq = (p) => p.etiqueta || `item ${p.item_seq != null ? p.item_seq : '?'} #${p.numero != null ? p.numero : '?'}`;
 
 /**
@@ -259,7 +266,7 @@ export function linhasPlanejadas(doc, { nivel = 'detalhado' } = {}) {
         const pecas = (r.faixas || []).reduce((s, f) => s + (f.pecas || []).length, 0);
         out.push({
           etapa: 'tecido', chave: `tecido|${base}|${r.n != null ? `rolo ${r.n}` : 'faixas'}`, grupo,
-          descricao: r.n != null ? `Rolo ${r.n} de ${(l.rolos || []).length}` : 'Faixas do plano',
+          descricao: r.n != null ? `Rolo ${r.n} de ${(l.rolos || []).length}${r.estoque && r.estoque.codigo ? ` — ${r.estoque.codigo}` : (r.a_comprar ? ' — a comprar' : '')}` : 'Faixas do plano',
           unidade: 'm', planejado: r2(r.usado_m),
           detalhe: { colecao: t.colecao || null, cor: t.cor || null, largura_rolo: Number(l.largura_rolo), rolo: r.n != null ? Number(r.n) : null, faixas: (r.faixas || []).length, pecas, ponta_m: r.ponta_m != null ? r2(r.ponta_m) : null, metros_rolo: l.metros_rolo || null },
         });
@@ -454,6 +461,29 @@ export function compararConsumo(linhas, apontamentos, cfg = PRODUCAO_CFG_PADRAO,
   };
 }
 
+/**
+ * 07/12/2026 — o que o plano usa do ESTOQUE DE TECIDO: `{ rolos, metros, comprar: { rolos, metros }, usos: [{ rolo_id,
+ * codigo, metros }] }` (um por rolo do estoque; `usos` é o que a emissão RESERVA). Plano sem rolos físicos: zeros.
+ */
+export function usoDoEstoqueNoPlano(doc) {
+  const usos = new Map();
+  let comprarRolos = 0; let comprarMetros = 0;
+  for (const t of (doc && doc.tecido) || []) {
+    for (const l of t.larguras || []) {
+      for (const r of l.rolos || []) {
+        if (r.estoque && r.estoque.id != null && Number(r.usado_m) > 0) {
+          const id = Number(r.estoque.id);
+          const u = usos.get(id) || { rolo_id: id, codigo: r.estoque.codigo || null, metros: 0 };
+          u.metros = r2(u.metros + Number(r.usado_m));
+          usos.set(id, u);
+        } else if (r.a_comprar) { comprarRolos += 1; comprarMetros += Number(r.metros_rolo) || 0; }
+      }
+    }
+  }
+  const lista = [...usos.values()];
+  return { rolos: lista.length, metros: r2(lista.reduce((s, u) => s + u.metros, 0)), comprar: { rolos: comprarRolos, metros: r2(comprarMetros) }, usos: lista };
+}
+
 /** O resumo do plano que fica ao lado do retrato (para listar as emissões sem abrir o JSON inteiro). */
 export function resumoDoPlano(doc, fila) {
   const d = doc || {};
@@ -462,6 +492,9 @@ export function resumoDoPlano(doc, fila) {
     partes: (d.partes || []).length,
     tecido_m: r2(((d.tecido || []).flatMap((t) => t.larguras || [])).reduce((s, l) => s + (Number(l.metros) || 0), 0)),
     rolos: ((d.tecido || []).flatMap((t) => t.larguras || [])).reduce((s, l) => s + (Number(l.n_rolos) || 0), 0),
+    // 07/12/2026 — os rolos do ESTOQUE DE TECIDO que este plano usa (são os que a emissão reserva) e os a comprar;
+    // só quando o plano é por rolo físico (plano de antes: o resumo de sempre)
+    ...(((u) => (u.rolos || u.comprar.rolos ? { tecido_estoque: { rolos: u.rolos, metros: u.metros, comprar: u.comprar } } : {}))(usoDoEstoqueNoPlano(d))),
     barras: (d.perfis || []).reduce((s, x) => s + (Number(x.n_barras) || 0), 0),
     fonte_cortes: d.conferencia ? d.conferencia.fonte : null,
     divergencias: d.conferencia ? (d.conferencia.divergencias || []).filter((x) => x.tipo === 'medida' || x.tipo === 'quantidade').length : 0,

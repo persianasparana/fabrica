@@ -583,8 +583,12 @@
   function desenhoDoRolo(l, r) {
     const X0 = 56; const W = 704; const topo = 15; const H = 78; const pe = 26;
     const usado = r.faixas.reduce((s, f) => s + f.comprimento_m, 0);
-    const doRolo = Number(l.metros_rolo) || 0;
-    const util = Number(l.metros_uteis) > 0 && Number(l.metros_uteis) < doRolo ? Number(l.metros_uteis) : doRolo;
+    // 07/12/2026 — ROLO FÍSICO: o desenho é do tamanho DESTE rolo (o do estoque tem os seus metros); a ponta que
+    // não se aproveita é a mesma da margem (o rolo do cadastro − os metros úteis)
+    const doCadastro = Number(l.metros_rolo) || 0;
+    const doRolo = Number(r.metros_rolo) || doCadastro;
+    const pontaInutil = Number(l.metros_uteis) > 0 && Number(l.metros_uteis) < doCadastro ? doCadastro - Number(l.metros_uteis) : 0;
+    const util = pontaInutil > 0 && pontaInutil < doRolo ? doRolo - pontaInutil : doRolo;
     const total = Math.max(doRolo, usado) || 1;
     const sx = W / total;
     const larguraCm = Number(l.largura_rolo) * 100 || 1;
@@ -665,7 +669,7 @@
       const cf = (t && t.conf) || {};
       const difere = (situacao, v) => (situacao && situacao !== 'igual' && v != null ? `<div class="difere">PCP: ${cm(v)}</div>` : '');
       return `<tr>
-        ${i === 0 ? `<td class="fx" rowspan="${n}">${f.n}</td><td class="px" rowspan="${n}">${num(f.comprimento_m)} m${f.corte_m != null ? `<div class="px2" title="corte da faixa + margem (corte entre mantas${f.faixas_cm ? ' + bater as faixas' : ''})">corte ${num(f.corte_m)} + ${num(f.comprimento_m - f.corte_m)}</div>` : ''}${f.sem_esquadro_largura ? '<div class="px2 semesq">SEM esquadro<br>na largura</div>' : ''}</td>` : ''}
+        ${i === 0 ? `<td class="fx" rowspan="${n}">${f.n}</td><td class="px" rowspan="${n}">${num(f.comprimento_m)} m${f.corte_m != null ? `<div class="px2" title="corte da faixa + margem (corte entre mantas${f.faixas_cm ? ' + bater as faixas' : ''})">corte ${num(f.corte_m)} + ${num(f.comprimento_m - f.corte_m)}</div>` : ''}${f.passo_cm && f.passos ? `<div class="px2 passo" title="a manta termina na faixa de TELA: o comprimento é múltiplo do padrão das faixas">${f.passos} × ${cmM(f.passo_cm)} cm</div>` : ''}${f.sem_esquadro_largura ? '<div class="px2 semesq">SEM esquadro<br>na largura</div>' : ''}</td>` : ''}
         <td>${p ? idDaPeca(p) : `<span class="etq">peça ${esc(ref.id)}</span>`}</td>
         <td class="n forte">${cm(larg)}${difere(cf.largura, cf.pcp_largura_cm)}</td>
         <td class="n forte">${cm(alt)}${difere(cf.altura, cf.pcp_altura_cm)}</td>
@@ -770,7 +774,10 @@
     ];
     const regras = regrasDoTecido();
     if (regras) itens.push(`<b>As medidas já são as de corte</b> — não desconte nada: ${regras}`);
-    if (esq || fxs) {
+    const comPasso = faixas.find((f) => f.passo_cm && f.passos);
+    if (comPasso) {
+      itens.push(`<b>Puxar do rolo</b> = a altura de corte da peça mais alta da faixa${fxs ? ` <b>+ ${cmM(fxs.faixas_cm)} cm para bater as faixas</b>` : ''}, <b>arredondada para cima ao múltiplo de ${cmM(comPasso.passo_cm)} cm</b> (o padrão das faixas do tecido: a manta termina sempre na faixa de <b>tela</b>). Na coluna “Puxar do rolo” vem o total, a conta <b>corte + margem</b> e quantos padrões tem a manta (ex.: ${comPasso.passos} × ${cmM(comPasso.passo_cm)} cm). Comece todas as mantas no mesmo ponto do padrão.`);
+    } else if (esq || fxs) {
       itens.push(`<b>Puxar do rolo</b> = a altura de corte da peça mais alta da faixa${esq ? ` <b>+ ${cmM(esq.esquadro_cm)} cm de corte entre mantas</b>` : ''}${fxs ? ` <b>+ ${cmM(fxs.faixas_cm)} cm para bater as faixas</b> (tecido com faixas)` : ''}. Na coluna “Puxar do rolo” vem o total e, embaixo, a conta: <b>corte + margem</b>. Puxe, corte atravessado e esquadreje: a peça fica na altura de corte da linha.`);
     } else {
       itens.push('<b>Puxar do rolo</b> = a altura de corte da peça mais alta da faixa. <span class="sec2">Este plano não tem margem entre as faixas: se a fábrica usa, ela se cadastra no Motor de cálculo (Regras gerais → Margens de produção).</span>');
@@ -779,10 +786,48 @@
       const e = esquadrosDoPlano();
       itens.push(`<b>Na LARGURA do rolo</b>: <b>esquadro nas laterais</b> (some os dois lados) — as peças de cada faixa cabem na <b>largura útil</b>: ${e.com.join(' · ')}.${e.sem.length ? ` Sem esquadro: ${e.sem.join(' · ')}.` : ''} Faixa marcada <b>SEM esquadro na largura</b>: a peça ocupa a largura do rolo — não sobra o esquadro; confira antes de cortar.`);
     }
-    if (comUtil.length) itens.push(`Rolo de ${num(comUtil[0].metros_rolo)} m: <b>${num(comUtil[0].metros_uteis)} m úteis</b> — ${cmM(fg.rolo_ponta_cm)} cm de ponta não se aproveitam.`);
+    const fisicos = d.tecido.some((t) => t.rolos_fisicos);
+    if (comUtil.length) itens.push(fisicos ? `<b>Ponta do rolo:</b> ${cmM(fg.rolo_ponta_cm)} cm de cada rolo não se aproveitam (o plano já descontou).` : `Rolo de ${num(comUtil[0].metros_rolo)} m: <b>${num(comUtil[0].metros_uteis)} m úteis</b> — ${cmM(fg.rolo_ponta_cm)} cm de ponta não se aproveitam.`);
+    if (fisicos) itens.push('<b>O rolo certo:</b> cada cartão diz o <b>código do rolo</b> (a etiqueta do rolo no estoque), quantos metros ele tem e o grupo de <b>IGUAIS</b>. Use exatamente esse rolo: as peças de um mesmo cômodo saem do <b>mesmo rolo</b> (ou de rolos iguais) para não dar diferença de tom nem de faixa.');
     if (temDeitada) itens.push('Peça marcada <b>DEITADA</b> é cortada virada: a LARGURA dela vai no comprimento do rolo.');
     return `<div class="ler"><div class="ler-dz">${esquema}</div><div class="ler-tx"><span class="sinal">COMO LER</span><ul>${itens.map((x) => `<li>${x}</li>`).join('')}</ul></div></div>${quadroDasMargens()}`;
   }
+  // 07/12/2026 — ROLO FÍSICO (estoque de tecido do PCP · Núcleo v14.106): o código do rolo, os metros que ele tem,
+  // o grupo de IGUAIS e o lote; ou "a comprar". Plano sem rolos físicos: nada aparece.
+  function etiquetaDoRolo(r) {
+    if (r.estoque) {
+      return `<span class="rolo-fis"><b class="cod">${esc(r.estoque.codigo)}</b>${r.metros_rolo != null ? ` <span>rolo de ${num(r.metros_rolo)} m</span>` : ''}${r.estoque.grupo ? ` <span class="ig">IGUAIS ${esc(r.estoque.grupo)}</span>` : ' <span class="sec2">sem igual</span>'}${r.estoque.lote ? ` <span class="sec2">lote ${esc(r.estoque.lote)}</span>` : ''}</span>`;
+    }
+    if (r.a_comprar) return `<span class="rolo-fis comprar"><b class="cod">A COMPRAR</b>${r.metros_rolo != null ? ` <span>rolo de ${num(r.metros_rolo)} m</span>` : ''}</span>`;
+    return '';
+  }
+  function comodosDoRolo(r) {
+    if (!(r.estoque || r.a_comprar) || !(r.comodos || []).length) return '';
+    const dividido = new Map(estado.d.tecido.flatMap((t) => (t.comodos || []).filter((c) => c.dividido).map((c) => [c.comodo, c])));
+    return `<div class="rolo-com"><b>${r.comodos.length === 1 ? 'Cômodo deste rolo' : `Cômodos deste rolo (${r.comodos.length})`}:</b> ${r.comodos.map((c) => {
+      const dv = dividido.get(c);
+      return `${esc(c)}${dv ? ` <span class="ig" title="cômodo maior que um rolo: dividido entre rolos IGUAIS">dividido: ${dv.rolos.map((x) => esc(x.codigo || (x.a_comprar ? `rolo ${x.n} a comprar` : `rolo ${x.n}`))).join(' + ')}</span>` : ''}`;
+    }).join(' · ')}</div>`;
+  }
+  /** o resumo dos rolos físicos do plano (do estoque × a comprar), com os cômodos divididos entre rolos iguais */
+  function quadroDosRolosFisicos() {
+    const d = estado.d;
+    const ts = d.tecido.filter((t) => t.rolos_fisicos);
+    if (!ts.length) return '';
+    const linhas = ts.flatMap((t) => t.larguras.map((l) => `<tr><td><b>${esc(t.colecao || '')}</b>${t.cor ? ` · ${esc(t.cor)}` : ''}</td><td class="n forte">${num(l.largura_rolo)} m</td>
+      <td class="n forte">${l.n_rolos_estoque || 0}</td><td class="n">${num(l.metros_estoque || 0)} m</td>
+      <td class="n forte${l.n_rolos_comprar ? ' falta' : ''}">${l.n_rolos_comprar || 0}</td><td class="n">${l.n_rolos_comprar ? `${num(l.metros_comprar)} m` : '—'}</td></tr>`)).join('');
+    const divididos = ts.flatMap((t) => (t.comodos || []).filter((c) => c.dividido || c.sem_iguais));
+    const fp = ts.map((t) => t.faixas_padrao).find(Boolean);
+    const emEstoque = ts.some((t) => t.estoque);
+    return `<div class="fis"><div class="fis-t">ROLOS DESTE PLANO${ts.some((t) => t.comodo_no_rolo) ? ' — cada cômodo sai inteiro de UM rolo' : ''}</div>
+      <table class="mini"><thead><tr><th>Tecido</th><th class="n">Largura</th><th class="n">Rolos do estoque</th><th class="n">Metros usados</th><th class="n">Rolos a comprar</th><th class="n">Metros a comprar</th></tr></thead><tbody>${linhas}</tbody></table>
+      ${emEstoque ? '' : '<div class="nota">Nenhum rolo deste tecido está cadastrado na aba <b>Estoque de tecido</b>: o plano supõe rolos novos, do tamanho do cadastro. Cadastre os rolos que a fábrica tem (cada um com os seus metros) para o plano usar os rolos reais.</div>'}
+      ${divididos.length ? `<div class="fis-d"><b>Cômodos maiores que um rolo</b> (as peças foram divididas manta a manta — nenhuma manta passa de um rolo para outro):<ul>${divididos.map((c) => `<li><b>${esc(c.comodo)}</b> (${c.pecas} peça(s)) — ${c.rolos.map((x) => esc(x.codigo || (x.a_comprar ? `rolo ${x.n} (a comprar)` : `rolo ${x.n}`))).join(' + ')}${c.sem_iguais ? ' <span class="falta">— SEM rolos marcados como iguais que o comportem: confira o tom e a faixa antes de cortar</span>' : (c.iguais ? ' <span class="ig">rolos IGUAIS</span>' : '')}</li>`).join('')}</ul></div>` : ''}
+      ${fp ? `<div class="fis-d"><b>Tecido com faixas:</b> faixa de tecido ${cmM(fp.tecido_cm)} cm + faixa de tela ${cmM(fp.tela_cm)} cm = padrão de <b>${cmM(fp.passo_cm)} cm</b>. Toda manta termina na <b>tela</b> e tem um múltiplo de ${cmM(fp.passo_cm)} cm: comece todas no mesmo ponto do padrão.</div>` : ''}
+      ${estado.d.emissao && !estado.d.emissao.ao_vivo ? '' : (emEstoque ? '<div class="nota no-print">Os rolos do estoque só ficam <b>reservados</b> para este pedido quando o plano é <b>emitido</b> (Visão geral → Emitir o plano, ou a primeira impressão).</div>' : '')}</div>`;
+  }
+
   function docTecido() {
     const d = estado.d;
     if (!d.tecido.length) {
@@ -793,7 +838,8 @@
     const totMetros = larguras.reduce((s, { l }) => s + l.metros, 0);
     const totPontas = larguras.every(({ l }) => l.ponta_m != null) ? larguras.reduce((s, { l }) => s + l.ponta_m, 0) : null;
     const porLargura = larguras.slice(0, larguras.length > 2 ? 4 : 2).map(({ t, l }) => kpi(`Rolo de ${num(l.largura_rolo)} m${d.tecido.length > 1 ? ` · ${t.colecao}` : ''}`,
-      l.n_rolos != null ? `${l.n_rolos}<small> rolo(s) de ${num(l.metros_rolo, 0)} m</small>` : `${num(l.metros)}<small> m</small>`,
+      l.rolos_fisicos ? `${l.n_rolos}<small> rolo(s): ${l.n_rolos_estoque} do estoque${l.n_rolos_comprar ? ` · ${l.n_rolos_comprar} a comprar` : ''}</small>`
+        : (l.n_rolos != null ? `${l.n_rolos}<small> rolo(s) de ${num(l.metros_rolo, 0)} m</small>` : `${num(l.metros)}<small> m</small>`),
       `${num(l.metros)} m no plano · ${l.faixas} faixa(s) · ${l.pecas} peça(s)`)).join('');
     const doPedido = larguras.length <= 2 ? kpi('Tecido do pedido', totRolos != null ? `${totRolos}<small> rolo(s)</small>` : `${num(totMetros)}<small> m</small>`, `${num(totMetros)} m no plano · ${d.resumo.pecas} peça(s)`)
       + (totPontas != null ? kpi('Sobra nas pontas dos rolos', `${num(totPontas)}<small> m</small>`, 'volta ao estoque') : '') : '';
@@ -802,9 +848,10 @@
     // o REAL rolo a rolo só no nível detalhado; no resumido (por pedido) a bancada anota no fim só o que saiu do plano
     const detalhado = d.consumo_nivel === 'detalhado';
     const cartaoDoRolo = (l, r) => `<section class="rolo">
-        <div class="rolo-cab"><span class="g">${r.n != null ? `ROLO ${r.n} <span class="sec2" style="font-weight:600">de ${l.n_rolos != null ? l.n_rolos : l.rolos.length}</span>` : 'FAIXAS'}</span>
+        <div class="rolo-cab"><span class="g">${r.n != null ? `ROLO ${r.n} <span class="sec2" style="font-weight:600">de ${l.n_rolos != null ? l.n_rolos : l.rolos.length}</span>` : 'FAIXAS'}</span>${etiquetaDoRolo(r)}
           <span class="d">largura ${num(l.largura_rolo)} m${l.largura_util_m ? ` (útil ${m23(l.largura_util_m)} m — ${cmM(l.esquadro_largura_cm)} cm de esquadro nas laterais)` : ''} · ${r.faixas.length} faixa(s) · puxar ao todo ${num(r.usado_m != null ? r.usado_m : r.faixas.reduce((n, f) => n + f.comprimento_m, 0))} m${temPartes() && (r.partes || []).length ? ` · peças de ${r.partes.map((x) => pb(x.parte)).join(' ')}` : ''}</span>
           <span class="dir">${r.excede ? 'FAIXA MAIOR QUE O ROLO' : (r.ponta_m != null ? `sobra no rolo ${num(r.ponta_m)} m` : '')}</span></div>
+        ${comodosDoRolo(r)}
         <div class="rolo-dz">${desenhoDoRolo(l, r)}</div>
         <table>${cabDaTabela}<tbody>${r.faixas.map(linhasDaFaixa).join('')}</tbody></table>
         ${detalhado ? `<div class="rolo-real"><b>REAL</b>${real('puxado do rolo (m)', 64)}${real('sobra que voltou ao estoque (m)', 64)}${real('visto', 60)}</div>` : ''}
@@ -846,7 +893,7 @@
       blocos = larguras.map(({ t, l }) => {
         const quebra = primeira || !grande ? '' : ' quebra'; primeira = false;
         return `<div class="sec${quebra}"><span class="g">ROLO DE ${num(l.largura_rolo)} m</span><span class="d">${esc(t.colecao || '')}${t.cor ? ` · ${esc(t.cor)}` : ''}</span>
-            <span class="dir">${l.n_rolos != null ? `${l.n_rolos} rolo(s) de ${num(l.metros_rolo, 0)} m · ` : ''}${num(l.metros)} m · ${l.pecas} peça(s)</span></div>
+            <span class="dir">${l.rolos_fisicos ? `${l.n_rolos} rolo(s): ${l.n_rolos_estoque} do estoque${l.n_rolos_comprar ? ` + ${l.n_rolos_comprar} a comprar` : ''} · ` : (l.n_rolos != null ? `${l.n_rolos} rolo(s) de ${num(l.metros_rolo, 0)} m · ` : '')}${num(l.metros)} m · ${l.pecas} peça(s)</span></div>
           ${notaDoRolo(l)}
           ${l.rolos.map((r) => cartaoDoRolo(l, r)).join('')}`;
       }).join('');
@@ -867,6 +914,7 @@
       : 'Cortou <b>a mais (ou a menos)</b> que o plano? Anote no quadro do fim deste documento e avise o PCP. Igual ao plano: não precisa anotar.',
   ])}
       ${comoLerOTecido()}
+      ${quadroDosRolosFisicos()}
       <div class="legenda"><span class="rot">Desenho</span><span><span class="amostra peca"></span>peça</span><span><span class="amostra sobra"></span>sobra da faixa</span>${larguras.some(({ l }) => l.rolos.some((r) => r.faixas.some((f) => f.corte_m != null))) ? '<span><span class="amostra margem"></span>margem da faixa (corte entre mantas, faixas)</span>' : ''}${larguras.some(({ l }) => l.esquadro_largura_cm) ? '<span><span class="amostra esqlarg"></span>esquadro da largura (as duas laterais)</span>' : ''}<span><span class="amostra ponta"></span>sobra no rolo (volta ao estoque)</span>${larguras.some(({ l }) => l.metros_uteis) ? '<span><span class="amostra pontarolo"></span>ponta do rolo (não se aproveita)</span>' : ''}</div>
       ${rodadas.length ? notaDosRolos : ''}
       ${legendaDasPartes()}
@@ -1267,9 +1315,14 @@
     const metrosComprar = c.tecido.reduce((s, t) => s + (Number(t.metros_a_comprar) || 0), 0);
     const metrosPlano = c.tecido.reduce((s, t) => s + (Number(t.metros) || 0), 0);
     const barras = c.perfis.reduce((s, x) => s + x.n_barras, 0);
-    const tecido = c.tecido.length ? `<h2>Tecido — comprar em rolos</h2>
-      <table><thead><tr><th>Coleção · cor</th><th class="n">Largura do rolo</th><th class="n">Comprar</th><th class="n">Metros a comprar</th><th class="n">No plano de corte</th><th class="n">Sobra nas pontas</th></tr></thead>
-      <tbody>${c.tecido.map((t) => `<tr><td><b>${esc(t.colecao)}</b>${t.cor ? ` · ${esc(t.cor)}` : ''}</td><td class="n forte">${num(t.largura_rolo)} m</td><td class="n forte">${t.n_rolos != null ? `${t.n_rolos} rolo(s) de ${num(t.metros_rolo, 0)} m${t.metros_rolo_origem === 'padrao' ? ' *' : ''}` : '—'}</td><td class="n forte">${num(t.metros_a_comprar)} m</td><td class="n">${num(t.metros)} m</td><td class="n">${t.ponta_m != null ? `${num(t.ponta_m)} m` : '—'}</td></tr>`).join('')}</tbody></table>
+    const comEstoque = c.tecido.some((t) => t.rolos_fisicos);
+    const comprarDe = (t) => (t.rolos_fisicos
+      ? (t.n_rolos_comprar ? `${t.n_rolos_comprar} rolo(s) de ${num(t.metros_rolo, 0)} m${t.metros_rolo_origem === 'padrao' ? ' *' : ''}` : '<span class="ok">nada — o estoque cobre</span>')
+      : (t.n_rolos != null ? `${t.n_rolos} rolo(s) de ${num(t.metros_rolo, 0)} m${t.metros_rolo_origem === 'padrao' ? ' *' : ''}` : '—'));
+    const doEstoque = (t) => (t.rolos_fisicos && t.n_rolos_estoque ? `<b>${t.n_rolos_estoque} rolo(s)</b> · ${num(t.metros_estoque)} m<div class="sec2" style="font-weight:400">${(t.rolos_estoque || []).map((r) => esc(r.codigo)).join(' · ')}</div>` : '—');
+    const tecido = c.tecido.length ? `<h2>Tecido — ${comEstoque ? 'do estoque e a comprar' : 'comprar em rolos'}</h2>
+      <table><thead><tr><th>Coleção · cor</th><th class="n">Largura do rolo</th>${comEstoque ? '<th class="n">Do estoque de tecido</th>' : ''}<th class="n">Comprar</th><th class="n">Metros a comprar</th><th class="n">No plano de corte</th><th class="n">Sobra nas pontas</th></tr></thead>
+      <tbody>${c.tecido.map((t) => `<tr><td><b>${esc(t.colecao)}</b>${t.cor ? ` · ${esc(t.cor)}` : ''}</td><td class="n forte">${num(t.largura_rolo)} m</td>${comEstoque ? `<td class="n">${doEstoque(t)}</td>` : ''}<td class="n forte">${comprarDe(t)}</td><td class="n forte">${num(t.metros_a_comprar)} m</td><td class="n">${num(t.metros)} m</td><td class="n">${t.ponta_m != null ? `${num(t.ponta_m)} m` : '—'}</td></tr>`).join('')}</tbody></table>
       ${c.tecido.some((t) => t.metros_rolo_origem === 'padrao') ? '<div class="nota">* Tamanho padrão do rolo: os metros por rolo desta largura não estão cadastrados no Núcleo de Produtos (Cadastros → Tecidos (coleções)). Confirme o tamanho do rolo do fornecedor antes de comprar.</div>' : ''}` : '';
     const fora = (c.tecido_fora_do_plano || []).length ? `<h2>Tecido das peças fora do plano de corte</h2>
       <table><thead><tr><th>Coleção</th><th>Cor</th><th class="n">Largura do rolo</th><th class="n">Metros</th><th class="n">Peças</th></tr></thead>
@@ -1286,7 +1339,9 @@
       ${faixaDoPlano()}
       ${avisos(d.avisos)}
       <div class="kpis">
-        ${kpi('Tecido', rolos ? `${rolos}<small> rolo(s)</small>` : `${num(metrosPlano)}<small> m</small>`, rolos ? `${num(metrosComprar)} m a comprar · ${num(metrosPlano)} m no plano` : 'pelos metros do plano de corte')}
+        ${comEstoque
+    ? kpi('Tecido a comprar', `${c.tecido.reduce((n, t) => n + (t.rolos_fisicos ? (t.n_rolos_comprar || 0) : (t.n_rolos || 0)), 0)}<small> rolo(s)</small>`, `${num(metrosComprar)} m a comprar · ${c.tecido.reduce((n, t) => n + (t.n_rolos_estoque || 0), 0)} rolo(s) do estoque (${num(c.tecido.reduce((n, t) => n + (Number(t.metros_estoque) || 0), 0))} m) · ${num(metrosPlano)} m no plano`)
+    : kpi('Tecido', rolos ? `${rolos}<small> rolo(s)</small>` : `${num(metrosPlano)}<small> m</small>`, rolos ? `${num(metrosComprar)} m a comprar · ${num(metrosPlano)} m no plano` : 'pelos metros do plano de corte')}
         ${kpi('Perfis e tubos', `${barras}<small> barra(s)</small>`, `${c.perfis.length} perfil(is)`)}
         ${kpi('Componentes', c.componentes.length, 'itens da lista de materiais')}
         ${kpi('Peças do pedido', d.resumo.pecas, `${d.resumo.itens} item(ns) · ${d.resumo.partes} parte(s)`)}
@@ -1371,7 +1426,7 @@
     render();
   };
   async function comErro(fn) {
-    try { estado.recado = ''; await fn(); } catch (e) { estado.recado = e.message; render(); window.scrollTo(0, 0); }
+    try { estado.recado = ''; estado.recadoOk = ''; await fn(); } catch (e) { estado.recado = e.message; render(); window.scrollTo(0, 0); }
   }
   const linhaDoConsumoPorChave = (k) => (estado.linhasConsumo || new Map()).get(k) || null;
   function pintarLinhaDoConsumo(tr) {
@@ -1445,15 +1500,26 @@
     render();
   }
 
+  // 07/12/2026 — a emissão RESERVA os rolos do estoque de tecido que o plano usa: diz quantos (e o aviso, se houver)
+  function avisoDaReserva(r) {
+    const te = r && r.tecido_estoque;
+    if (!r || !r.emitido || !te) return;
+    const partes = [];
+    if (te.rolos_reservados) partes.push(`${te.rolos_reservados} rolo(s) do estoque de tecido reservado(s) para este pedido (${num(te.metros_reservados)} m).`);
+    if (te.comprar && te.comprar.rolos) partes.push(`Faltam ${te.comprar.rolos} rolo(s) a comprar (${num(te.comprar.metros)} m) — veja a Lista de compra.`);
+    if (r.aviso_estoque) partes.push(`ATENÇÃO: ${r.aviso_estoque}`);
+    if (partes.length) { estado.recadoOk = `Plano emitido (versão ${r.versao}). ${partes.join(' ')}`; render(); window.scrollTo(0, 0); }
+  }
+
   // emitir / reemitir: um clique = uma emissão (o duplo clique disputava a "versão 1")
   const umaVez = async (fn) => { if (estado.emitindo) return; estado.emitindo = true; try { await comErro(fn); } finally { estado.emitindo = false; } };
   const ACOES = {
-    emitir: () => umaVez(async () => { await api('pcp/pedido/producao/emitir', { method: 'POST', body: { pedido: estado.pedido } }); await carregar(); render(); }),
+    emitir: () => umaVez(async () => { const r = await api('pcp/pedido/producao/emitir', { method: 'POST', body: { pedido: estado.pedido } }); await carregar(); render(); avisoDaReserva(r); }),
     reemitir: () => umaVez(async () => {
       const motivo = ($('#in-motivo') || {}).value || '';
       if (!motivo.trim()) throw new Error('Escreva o motivo da reemissão (fica registrado na versão nova do plano).');
-      await api('pcp/pedido/producao/emitir', { method: 'POST', body: { pedido: estado.pedido, motivo } });
-      await carregar(); render(); window.scrollTo(0, 0);
+      const r = await api('pcp/pedido/producao/emitir', { method: 'POST', body: { pedido: estado.pedido, motivo } });
+      await carregar(); render(); window.scrollTo(0, 0); avisoDaReserva(r);
     }),
     'ver-agora': () => comErro(async () => { await carregar({ aoVivo: true }); render(); }),
     'ver-emitido': () => comErro(async () => { await carregar(); render(); }),
@@ -1488,7 +1554,8 @@
     const doc = DOC(estado.doc);
     $('#filtro-parte').innerHTML = doc.porParte && d.partes.length > 1
       ? `<select id="sel-parte" title="ver e imprimir uma parte só"><option value="">Todas as partes</option>${partesNaOrdem().map((p) => `<option value="${esc(p.parte)}"${estado.parte === p.parte ? ' selected' : ''}>${esc(p.parte)} (${p.pecas} peças)</option>`).join('')}</select>` : '';
-    const recado = estado.recado ? `<div class="nt atencao no-print"><span class="sinal">ATENÇÃO</span><div>${esc(estado.recado)}</div></div>` : '';
+    const recado = (estado.recado ? `<div class="nt atencao no-print"><span class="sinal">ATENÇÃO</span><div>${esc(estado.recado)}</div></div>` : '')
+      + (estado.recadoOk ? `<div class="nt instr no-print" id="recado-estoque"><span class="sinal">ESTOQUE DE TECIDO</span><div>${esc(estado.recadoOk)}</div></div>` : '');
     $('#conteudo').innerHTML = recado + avisoDeImpressao() + RENDER[estado.doc]();
     cssDaFolha();
     document.title = `${doc.aba} — ${d.pedido}`;
@@ -1519,7 +1586,7 @@
 
   async function irPara(doc) {
     estado.doc = RENDER[doc] ? doc : 'partes';
-    estado.recado = '';
+    estado.recado = ''; estado.recadoOk = '';
     const u = new URL(window.location.href);
     u.searchParams.set('doc', estado.doc);
     window.history.replaceState(null, '', u.toString());

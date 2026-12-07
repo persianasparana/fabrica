@@ -202,6 +202,23 @@ export function folgasDoLote(dados, conf) {
 }
 
 /**
+ * 07/12/2026 — o ROLO FÍSICO de um rolo do plano (Núcleo v14.106, `rolos[].bobinas[]`): o rolo do ESTOQUE do PCP
+ * (`estoque: { id, codigo, grupo, lote }` + `metros_rolo` = o que ele tinha livre para este pedido) ou um rolo
+ * A COMPRAR (`a_comprar`, com o tamanho do cadastro). null = plano sem rolos físicos (Núcleo anterior).
+ */
+export function roloFisico(b) {
+  if (!b || typeof b !== 'object') return null;
+  const est = b.estoque && typeof b.estoque === 'object' ? b.estoque : null;
+  if (!est && b.comprar !== true) return null;
+  return {
+    ...(est ? { estoque: { id: est.id != null ? Number(est.id) : null, codigo: String(est.codigo || ''), grupo: est.grupo || null, lote: est.lote || null } } : { a_comprar: true }),
+    ...(Number(b.metros_rolo) > 0 ? { metros_rolo: r2(b.metros_rolo) } : {}),
+    ...(Array.isArray(b.comodos) && b.comodos.length ? { comodos: [...b.comodos] } : {}),
+    ...(Number(b.passo) > 0 ? { passo_cm: r1(Number(b.passo) * 100) } : {}),
+  };
+}
+
+/**
  * O tecido se compra em ROLOS INTEIROS: a quantidade a comprar é "rolos × metros do rolo".
  *   · sem saldo do Compras (`falta` ausente): os rolos do plano de corte — o Núcleo já encaixou as faixas
  *     nos rolos, uma faixa nunca emendada entre dois;
@@ -726,6 +743,8 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
         seq += 1;
         const nRolo = temRolos ? (Number(sh.bobina) || 1) : 1;
         if (!grupos.has(nRolo)) grupos.set(nRolo, []);
+        // 07/12/2026 — o ROLO FÍSICO da faixa (Núcleo v14.106): o código do rolo do estoque, ou rolo a comprar
+        const fisico = temRolos ? roloFisico(rolo.bobinas.find((x) => Number(x.n) === nRolo)) : null;
         const pecasDaFaixa = [];
         for (const sp of sh.pecas || []) {
           const [, pecaId] = String(sp.ref || '').split(':');
@@ -734,6 +753,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
           const resv = Number(sp.largura) > 0 ? r1(Number(sp.largura) * 100) : null;
           if (reg) {
             Object.assign(reg.tecido, { rolo_m: larg, rolo_n: temRolos ? nRolo : null, rolos_da_largura: temRolos ? rolo.bobinas.length : null, faixa_n: seq, reservado_cm: resv, altura_plano_cm: altPlano, deitada: !!sp.rotacionado });
+            if (fisico) Object.assign(reg.tecido, fisico.estoque ? { rolo_codigo: fisico.estoque.codigo } : { rolo_a_comprar: true });
             // a altura de corte é a do plano de corte da peça; se ele ainda não sabe do dobro do sheer
             // (Núcleo anterior à v14.101) vale a do plano de consumo — é a que comprou o tecido
             if (!sp.rotacionado && altPlano && (reg.tecido.corte_altura_cm == null || altPlano - reg.tecido.corte_altura_cm > 30)) {
@@ -755,6 +775,12 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
           if (Number(sh.esquadro) > 0) faixa.esquadro_cm = r1(Number(sh.esquadro) * 100);
           if (Number(sh.casar_faixas) > 0) faixa.faixas_cm = r1(Number(sh.casar_faixas) * 100);
         }
+        // v14.106 — tecido com PADRÃO DE FAIXAS (sheer): a manta é um múltiplo do passo (faixa de tecido + faixa de
+        // tela) — corta-se sempre na tela, no mesmo ponto do padrão; `passos` = quantos passos tem a manta
+        if (Number(sh.passo) > 0) {
+          faixa.passo_cm = r1(Number(sh.passo) * 100);
+          faixa.passos = Math.round(Number(sh.comprimento) / Number(sh.passo));
+        }
         // v14.105 — a peça desta faixa é mais larga que a largura útil do rolo: sai SEM o esquadro da largura
         if (sh.sem_esquadro_largura === true) faixa.sem_esquadro_largura = true;
         grupos.get(nRolo).push(faixa);
@@ -766,6 +792,9 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
           usado_m: temRolos ? r2(b.metros) : r2(faixas.reduce((s, f) => s + f.comprimento_m, 0)),
           ponta_m: temRolos && b.ponta != null ? r2(b.ponta) : null,
           excede: !!b.excede,
+          // 07/12/2026 — ROLO FÍSICO (Núcleo v14.106): o rolo do ESTOQUE (código, iguais, lote) com os metros que
+          // ele tinha livres para este pedido, ou um rolo A COMPRAR; os cômodos que saem dele e o passo das faixas
+          ...(roloFisico(b) || {}),
           faixas,
         };
       });
@@ -789,6 +818,13 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
         } : {}),
         ponta_m: res.ponta_m != null ? r2(res.ponta_m) : null,
         comodos: [...(res.ambientes || [])],
+        ...(rolo.rolos_fisicos === true || res.rolos_fisicos === true ? {
+          rolos_fisicos: true,
+          n_rolos_estoque: rolos.filter((r) => r.estoque).length,
+          metros_estoque: r2(rolos.filter((r) => r.estoque).reduce((s, r) => s + (Number(r.usado_m) || 0), 0)),
+          n_rolos_comprar: rolos.filter((r) => r.a_comprar).length,
+          metros_comprar: r2(rolos.filter((r) => r.a_comprar).reduce((s, r) => s + (Number(r.metros_rolo) || 0), 0)),
+        } : {}),
         rolos,
       });
     }
@@ -799,8 +835,30 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       metros: r2(larguras.reduce((s, l) => s + l.metros, 0)),
       n_rolos: larguras.every((l) => l.n_rolos != null) ? larguras.reduce((s, l) => s + l.n_rolos, 0) : null,
       larguras,
-      comodos: (pt.ambientes || []).map((a) => ({ comodo: a.ambiente, largura_rolo: Number(a.largura_rolo), pecas: Number(a.pecas) || 0, partes: a.blocos || [] })),
+      comodos: (pt.ambientes || []).map((a) => ({
+        comodo: a.ambiente, largura_rolo: Number(a.largura_rolo), pecas: Number(a.pecas) || 0, partes: a.blocos || [],
+        // v14.106 — de que rolo(s) físico(s) sai o cômodo; dividido só entre rolos IGUAIS
+        ...(Array.isArray(a.rolos) ? {
+          rolos: a.rolos.map((x) => ({ n: Number(x.n), ...(x.codigo ? { codigo: String(x.codigo) } : {}), ...(x.comprar ? { a_comprar: true } : {}) })),
+          ...(a.dividido ? { dividido: true, iguais: a.iguais === true } : {}),
+          ...(a.sem_iguais ? { sem_iguais: true } : {}),
+        } : {}),
+      })),
       nomes_parecidos: pt.ambientes_parecidos || [],
+      // v14.106 — o plano por ROLO FÍSICO: a regra (o cômodo inteiro num rolo), o estoque que o PCP mandou e o
+      // padrão das faixas da coleção (a manta é múltiplo de tecido + tela)
+      ...(pt.rolos_fisicos === true ? {
+        rolos_fisicos: true,
+        comodo_no_rolo: pt.comodo_no_rolo === true,
+        ...(pt.estoque ? { estoque: {
+          recebidos: Number(pt.estoque.recebidos) || 0, usados: Number(pt.estoque.usados) || 0, metros_usados: r2(pt.estoque.metros_usados),
+          comprar: { rolos: Number(pt.estoque.comprar && pt.estoque.comprar.rolos) || 0, metros: r2(pt.estoque.comprar && pt.estoque.comprar.metros) },
+          ignorados: Array.isArray(pt.estoque.ignorados) ? pt.estoque.ignorados : [],
+        } } : {}),
+      } : {}),
+      ...(pt.faixas_padrao && Number(pt.faixas_padrao.tecido_cm) > 0 && Number(pt.faixas_padrao.tela_cm) > 0 ? {
+        faixas_padrao: { tecido_cm: Number(pt.faixas_padrao.tecido_cm), tela_cm: Number(pt.faixas_padrao.tela_cm), passo_cm: r1(Number(pt.faixas_padrao.tecido_cm) + Number(pt.faixas_padrao.tela_cm)) },
+      } : {}),
     });
   }
   // peças com tecido que NÃO entraram em plano nenhum (Romana, painel, cortina, peça com emenda…): cortar à parte
@@ -1079,7 +1137,12 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     tecido: tecido.flatMap((t) => t.larguras.map((l) => ({
       colecao: t.colecao, cor: t.cor, largura_rolo: l.largura_rolo, tecido_sku: l.tecido_sku,
       metros: l.metros, n_rolos: l.n_rolos, metros_rolo: l.metros_rolo, metros_rolo_origem: l.metros_rolo_origem, ponta_m: l.ponta_m,
-      metros_a_comprar: compraEmRolos({ metros: l.metros, bobinas: l.n_rolos, metros_bobina: l.metros_rolo }).metros,
+      metros_a_comprar: l.rolos_fisicos ? l.metros_comprar : compraEmRolos({ metros: l.metros, bobinas: l.n_rolos, metros_bobina: l.metros_rolo }).metros,
+      // 07/12/2026 — com o ESTOQUE DE TECIDO: quantos rolos saem do estoque (e quais) e quantos faltam comprar
+      ...(l.rolos_fisicos ? {
+        rolos_fisicos: true, n_rolos_estoque: l.n_rolos_estoque, metros_estoque: l.metros_estoque, n_rolos_comprar: l.n_rolos_comprar,
+        rolos_estoque: l.rolos.filter((r) => r.estoque).map((r) => ({ codigo: r.estoque.codigo, grupo: r.estoque.grupo || null, metros_rolo: r.metros_rolo != null ? r.metros_rolo : null, usado_m: r.usado_m })),
+      } : {}),
     }))),
     tecido_fora_do_plano: foraDoPlano.filter((p) => p.tecido.metros != null).reduce((acc, p) => {
       const k = `${p.colecao || ''}|${p.cor || ''}|${p.tecido.largura_rolo_m || ''}`;

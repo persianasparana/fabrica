@@ -149,6 +149,21 @@ tr.grupo, tr.item { break-after: avoid; }
 .rolo-cab .g { font-size: 14px; font-weight: 800; }
 .rolo-cab .d { font-size: 12px; color: var(--texto2); }
 .rolo-cab .dir { margin-left: auto; font-size: 12px; font-weight: 700; }
+/* 07/12/2026 — ROLO FÍSICO (estoque de tecido): o código do rolo, os metros, o grupo de IGUAIS; os cômodos do rolo */
+.rolo-cab { flex-wrap: wrap; }
+.rolo-fis { font-size: 12px; display: inline-flex; align-items: baseline; gap: 8px; }
+.rolo-fis .cod { font-size: 14px; font-weight: 800; padding: 1px 8px; border: 1.6px solid var(--preto); border-radius: 4px; background: #fff; letter-spacing: .3px; }
+.rolo-fis.comprar .cod { border-style: dashed; background: #FFF3D6; }
+.ig { font-size: 10.5px; font-weight: 800; padding: 1px 6px; border-radius: 3px; background: #1D1D1B; color: #fff; white-space: nowrap; }
+.rolo-com { padding: 4px 10px; font-size: 11.5px; border-bottom: 1px solid var(--linha); line-height: 1.5; }
+.rolo td.px .px2.passo { color: #1D1D1B; font-weight: 800; }
+.fis { border: 1.4px solid var(--preto); border-radius: 6px; padding: 8px 12px; margin: 10px 0; break-inside: avoid; }
+.fis-t { font-size: 12.5px; font-weight: 800; margin-bottom: 6px; }
+.fis-d { font-size: 11.5px; margin-top: 6px; line-height: 1.45; }
+.fis-d ul { margin: 3px 0 0 18px; padding: 0; }
+.fis table.mini { width: 100%; }
+.falta { color: #A01515; font-weight: 800; }
+td .ok, .ok { color: #1F6B2E; font-weight: 700; }
 .rolo-dz { padding: 6px 10px 2px; border-bottom: 1px solid var(--linha); }
 .rolo-dz svg { display: block; width: 100%; height: auto; overflow: visible; }
 .rolo table th, .rolo table td { border-left: none; border-right: none; }

@@ -161,7 +161,11 @@
   //  · o plano sai ROLO A ROLO: as faixas de cada largura distribuídas nos rolos de
   //    verdade (nenhuma faixa começa num rolo e termina em outro), com a sobra de cada um.
   // Núcleo anterior: sem `bobinas`/`ambientes_parecidos` — o bloco sai como antes.
-  function blocoPlanoTecido(d) {
+  // 07/12/2026 (Núcleo v14.106 + Estoque de tecido do PCP): o plano por ROLO FÍSICO — cada cômodo inteiro num rolo; o
+  // rolo do estoque com o código, os metros e o grupo de IGUAIS (ou "a comprar"); no tecido com faixas, a manta num
+  // múltiplo do padrão (tecido + tela). `emitido` (`plano_emitido` da rota) diz se este cálculo de agora é o plano
+  // que o lote emitiu (os rolos reservados) — a Ficha calcula na hora, o documento da bancada é o emitido.
+  function blocoPlanoTecido(d, emitido) {
     const planos = (d.plano_tecido || []).filter((t) => t && Array.isArray(t.rolos) && t.rolos.length);
     if (!planos.length) return '';
     const m = (v) => Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -206,7 +210,8 @@
     const cm1 = (v) => { const n = Number(v || 0); const c = Math.abs(Math.round(n * 10) - n * 10) > 1e-6 ? 2 : 1; return n.toLocaleString('pt-BR', { minimumFractionDigits: c, maximumFractionDigits: c }); };
     const util = (ro) => (Number(ro.largura_util) > 0 && Number(ro.esquadro_largura) > 0
       ? ` · útil <b>${Number(ro.largura_util).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 3 })} m</b> <small style="font-weight:400">(${cm1(Number(ro.esquadro_largura) * 100)} cm de esquadro nas laterais)</small>` : '');
-    const faixaTxt = (sh) => `${m(sh.comprimento)} m${sh.corte != null && Number(sh.corte) < Number(sh.comprimento) ? `<br><small style="color:var(--text3)">corte ${m(sh.corte)} + ${m(Number(sh.comprimento) - Number(sh.corte))}</small>` : ''}${sh.sem_esquadro_largura ? '<br><small style="color:var(--red);font-weight:700">SEM esquadro na largura</small>' : ''}`;
+    const passoTxt = (sh) => (Number(sh.passo) > 0 ? `<br><small style="font-weight:700">${Math.round(Number(sh.comprimento) / Number(sh.passo))} × ${cm1(Number(sh.passo) * 100)} cm</small>` : '');
+    const faixaTxt = (sh) => `${m(sh.comprimento)} m${sh.corte != null && Number(sh.corte) < Number(sh.comprimento) ? `<br><small style="color:var(--text3)">corte ${m(sh.corte)} + ${m(Number(sh.comprimento) - Number(sh.corte))}</small>` : ''}${passoTxt(sh)}${sh.sem_esquadro_largura ? '<br><small style="color:var(--red);font-weight:700">SEM esquadro na largura</small>' : ''}`;
     const fg = (d.parametros && d.parametros.folgas_producao) || null;
     const margensDoPlano = (() => {
       if (!fg) return '';
@@ -222,6 +227,36 @@
       if (bater.length) itens.push(`<b>4 · bater as faixas</b> ${bater.join(' / ')} cm — na altura, em cada faixa, só sheer`);
       if (!itens.length) return '';
       return `<div class="alerta" style="background:#FAFAF7;border-color:#B9B9B4">📏 <b>Margens deste plano</b> (Motor de cálculo → Margens de produção): ${itens.join(' · ')}. A coluna "Faixa" traz o que se <b>puxa</b> do rolo e, embaixo, a conta <b>corte + margem</b>.</div>`;
+    })();
+
+    // o ROLO FÍSICO: o código do rolo do estoque (a etiqueta dele), os metros e o grupo de IGUAIS — ou "a comprar"
+    const roloFisicoTxt = (b) => (b.estoque
+      ? `<br><span style="display:inline-block;border:1.5px solid #1D1D1B;border-radius:4px;padding:0 6px;background:#fff">${esc(b.estoque.codigo)}</span><br><small style="font-weight:400;white-space:nowrap">rolo de ${m(b.metros_rolo)} m${b.estoque.grupo ? ` · <b>IGUAIS ${esc(b.estoque.grupo)}</b>` : ' · sem igual'}${b.estoque.lote ? ` · lote ${esc(b.estoque.lote)}` : ''}</small>`
+      : (b.comprar ? `<br><span style="display:inline-block;border:1.5px dashed #1D1D1B;border-radius:4px;padding:0 6px;background:#FFF3D6">A COMPRAR</span><br><small style="font-weight:400;white-space:nowrap">rolo de ${m(b.metros_rolo)} m</small>` : ''));
+    // o que o plano por rolo físico diz ANTES das tabelas: a regra, os cômodos divididos, o padrão das faixas e a
+    // situação diante do plano emitido no lote
+    const blocoFisico = (() => {
+      const fis = planos.filter((t) => t.rolos_fisicos);
+      if (!fis.length) return '';
+      const out = [];
+      const comEstoque = fis.some((t) => t.estoque && Number(t.estoque.recebidos) > 0);
+      const comprar = fis.reduce((n, t) => n + Number((t.estoque && t.estoque.comprar && t.estoque.comprar.rolos) || 0), 0);
+      if (fis.some((t) => t.comodo_no_rolo)) {
+        out.push(`<div class="alerta" style="background:#FAFAF7;border-color:#B9B9B4">🧵 <b>Cada cômodo sai inteiro de UM rolo</b> (rolos diferentes podem dar diferença de tom e de faixa)${comEstoque ? ` — o plano usa os <b>rolos do Estoque de tecido</b>: cada rolo abaixo traz o código, os metros e o grupo de <b>IGUAIS</b>${comprar ? `; faltam <b style="color:var(--red)">${comprar} rolo(s) a comprar</b>` : '; o estoque cobre o pedido'}` : ' — nenhum rolo deste tecido está no Estoque de tecido: o plano supõe rolos novos, do tamanho do cadastro'}.</div>`);
+      }
+      const div = fis.flatMap((t) => (t.ambientes || []).filter((a) => a.dividido || a.sem_iguais));
+      if (div.length) {
+        out.push(`<div class="alerta">⚠ <b>Cômodo maior que um rolo</b> — dividido manta a manta: ${div.map((a) => `«${esc(a.ambiente)}» (${a.pecas} peça(s)): ${(a.rolos || []).map((x) => esc(x.codigo || `rolo ${x.n}${x.comprar ? ' a comprar' : ''}`)).join(' + ')}${a.sem_iguais ? ' — <b style="color:var(--red)">SEM rolos marcados como iguais: confira o tom e a faixa</b>' : (a.iguais ? ' (rolos IGUAIS)' : '')}`).join('; ')}.</div>`);
+      }
+      const fp = fis.map((t) => t.faixas_padrao).find((x) => x && Number(x.tecido_cm) > 0 && Number(x.tela_cm) > 0);
+      if (fp) out.push(`<div class="alerta" style="background:#FAFAF7;border-color:#B9B9B4">📐 <b>Tecido com faixas</b>: ${cm1(fp.tecido_cm)} cm de tecido + ${cm1(fp.tela_cm)} cm de tela = padrão de <b>${cm1(Number(fp.tecido_cm) + Number(fp.tela_cm))} cm</b>. Toda manta termina na <b>tela</b> e mede um múltiplo do padrão (a coluna "Faixa" diz quantos) — comece todas no mesmo ponto do padrão.</div>`);
+      if (emitido && comEstoque) {
+        if (!emitido.emitido) out.push('<div class="alerta so-tela" style="background:#F3F7FF;border-color:#8FB1E6">ℹ Este é o cálculo de <b>agora</b>: os rolos só ficam <b>reservados</b> para o pedido quando o plano é <b>emitido</b> no Lote de produção (Visão geral → Emitir o plano, ou a primeira impressão de um documento).</div>');
+        else if (emitido.baixado) out.push(`<div class="alerta">⚠ O tecido deste pedido <b>já teve baixa no estoque</b> (plano emitido, versão ${emitido.versao}). O plano abaixo é o cálculo de <b>agora</b>, com o que sobrou no estoque — o corte feito é o do documento <b>Corte do tecido</b> emitido no Lote de produção.</div>`);
+        else if (!emitido.confere) out.push(`<div class="alerta">⚠ O cálculo de <b>agora</b> não é igual ao plano <b>emitido</b> (versão ${emitido.versao}, de ${esc(emitido.quando || '')}) — o estoque ou o pedido mudou depois da emissão. Para cortar vale o documento <b>Corte do tecido</b> do Lote de produção; se o pedido mudou, reemita o plano lá. Rolos reservados na emissão: ${(emitido.reservas || []).map((x) => esc(x.codigo)).join(' · ') || '—'}.</div>`);
+        else out.push(`<div class="alerta" style="background:#F1F8F2;border-color:#8CC29A">✔ Plano <b>emitido</b> (versão ${emitido.versao}, de ${esc(emitido.quando || '')}): os ${(emitido.reservas || []).length} rolo(s) abaixo estão <b>reservados</b> para este pedido.</div>`);
+      }
+      return out.join('');
     })();
 
     const tabelaDaLargura = (ro, larg, titulo) => {
@@ -242,7 +277,7 @@
         const faixas = ro.shelves.filter((sh) => Number(sh.bobina) === Number(b.n));
         const cel = b.excede
           ? `Faixa maior que o rolo<br><small style="font-weight:400;color:var(--red)">${m(b.metros)} m — não sai de um rolo de ${m(ro.metros_bobina)} m (pede ${b.bobinas || 2} rolos / emenda)</small>`
-          : `Rolo ${b.n} de ${ro.bobinas.length}<br><small style="font-weight:400;color:var(--text3);white-space:nowrap">${m(b.metros)} m usados<br>sobra ${m(b.ponta)} m</small>`;
+          : `Rolo ${b.n} de ${ro.bobinas.length}${roloFisicoTxt(b)}<br><small style="font-weight:400;color:var(--text3);white-space:nowrap">${m(b.metros)} m usados<br>sobra ${m(b.ponta)} m</small>${Array.isArray(b.comodos) && b.comodos.length && (b.estoque || b.comprar) ? `<br><small style="font-weight:400;color:var(--text3)">${b.comodos.map(esc).join(' · ')}</small>` : ''}`;
         return faixas.map((sh, i) => {
           n += 1;
           return `<tr style="page-break-inside:avoid">
@@ -252,7 +287,9 @@
           </tr>`;
         }).join('');
       }).join('');
-      const resumo = `Largura <b>${m(ro.largura_rolo)} m</b>${util(ro)} — ${m(ro.comprimento)} m de tecido em <b>${total} rolo(s) de ${m(ro.metros_bobina)} m</b>${origem}${larg && larg.ponta_m != null ? ` · sobra nas pontas ${m(larg.ponta_m)} m` : ''}`;
+      const doEst = ro.bobinas.filter((b) => b.estoque).length; const aComprar = ro.bobinas.filter((b) => b.comprar).length;
+      const emRolos = ro.rolos_fisicos ? `<b>${total} rolo(s)</b>: ${doEst} do estoque${aComprar ? ` + <b style="color:var(--red)">${aComprar} a comprar</b> (de ${m(ro.metros_bobina)} m)` : ''}` : `<b>${total} rolo(s) de ${m(ro.metros_bobina)} m</b>${origem}`;
+      const resumo = `Largura <b>${m(ro.largura_rolo)} m</b>${util(ro)} — ${m(ro.comprimento)} m de tecido em ${emRolos}${larg && larg.ponta_m != null ? ` · sobra nas pontas ${m(larg.ponta_m)} m` : ''}`;
       return `<table class="pecas" style="margin-top:8px">
         <thead><tr><th colspan="3" style="text-align:left">✂ Plano de corte — ${titulo} · ${resumo}</th></tr></thead>
         ${cabeca('Rolo')}
@@ -263,7 +300,7 @@
     const roloARolo = planos.some((t) => t.rolos.some((ro) => Array.isArray(ro.bobinas) && ro.bobinas.length));
     const padrao = planos.some((t) => t.rolos.some((ro) => Array.isArray(ro.bobinas) && ro.metros_bobina_origem !== 'cadastro'));
     // a linha das margens vem ANTES das tabelas: o que se lê nela (a largura útil, o "corte + margem") está nos rolos abaixo
-    return margensDoPlano + planos.map((t) => {
+    return margensDoPlano + blocoFisico + planos.map((t) => {
       const titulo = `${esc(t.colecao || '')}${t.cor ? ' · ' + esc(t.cor) : ''}`;
       const fora = (t.fora_do_rolo || []).length
         ? `<div class="alerta">⚠ ${t.fora_do_rolo.length} peça(s) fora do plano (não cabem em nenhuma largura de rolo — corte próprio/emenda): ${t.fora_do_rolo.map(rotulo).join('; ')}</div>` : '';
@@ -280,7 +317,7 @@
       return `<div class="alerta so-tela">📦 Lista de materiais indisponível: ${esc(lm.motivo || 'Núcleo de Produtos fora do ar')}</div>`;
     }
     const d = lm.data;
-    const tecido = (d.tecido || []).map((t) => `<tr><td>${esc(t.colecao)}</td><td>${esc(t.cor || '—')}</td><td>${t.largura_rolo ? fmtQtd(t.largura_rolo) + ' m' : '—'}</td><td style="text-align:right;font-weight:800">${fmtQtd(t.metros)} m</td><td style="text-align:right">${t.bobinas}${t.metros_bobina ? ' × ' + fmtQtd(t.metros_bobina) + ' m' : ''}${t.bobinas_regra === 'rolo_a_rolo' && t.bobinas_por_metros != null && t.bobinas !== t.bobinas_por_metros ? ' <small style="color:var(--text3)">(pelos metros seriam ' + t.bobinas_por_metros + ')</small>' : ''}</td><td style="text-align:right">${fmtQtd(t.sobra)} m</td></tr>`).join('');
+    const tecido = (d.tecido || []).map((t) => `<tr><td>${esc(t.colecao)}</td><td>${esc(t.cor || '—')}</td><td>${t.largura_rolo ? fmtQtd(t.largura_rolo) + ' m' : '—'}</td><td style="text-align:right;font-weight:800">${fmtQtd(t.metros)} m</td><td style="text-align:right">${t.bobinas}${t.metros_bobina ? ' × ' + fmtQtd(t.metros_bobina) + ' m' : ''}${t.bobinas_regra === 'rolos_fisicos' ? ` <small style="color:var(--text3)">(${t.bobinas_estoque || 0} do estoque${t.bobinas_comprar ? ` · <b style="color:var(--red)">${t.bobinas_comprar} a comprar</b>` : ''})</small>` : ''}${t.bobinas_regra === 'rolo_a_rolo' && t.bobinas_por_metros != null && t.bobinas !== t.bobinas_por_metros ? ' <small style="color:var(--text3)">(pelos metros seriam ' + t.bobinas_por_metros + ')</small>' : ''}</td><td style="text-align:right">${fmtQtd(t.sobra)} m</td></tr>`).join('');
     const perfis = (d.perfis || []).map((x) => `<tr><td>${esc(x.componente)}</td><td style="text-align:right">${x.cortes}</td><td style="text-align:right;font-weight:800">${fmtQtd(x.metros)} m</td><td style="text-align:right">${x.barras} × ${fmtQtd(x.barra_m)} m</td><td style="text-align:right">${fmtQtd(x.sobra_m)} m</td></tr>`).join('');
     // os tubos já saem na saída de perfis (mesmo corte) — só entram aqui os que não estão lá
     const nomesPerfis = new Set((d.perfis || []).map((x) => String(x.componente || '').toLowerCase().replace(/\s+/g, '')));
@@ -291,7 +328,7 @@
       <h2 style="font-size:13px;letter-spacing:.04em;border-bottom:2px solid var(--gold);padding-bottom:4px">📦 MATERIAIS DO PEDIDO — separação (pelo Núcleo de Produtos)</h2>
       ${avisos}
       ${tecido ? `<table class="pecas" style="margin-top:8px"><thead><tr><th>Tecido — coleção</th><th>Cor</th><th>Largura do rolo</th><th style="text-align:right">Metros</th><th style="text-align:right">Rolos</th><th style="text-align:right">Sobra</th></tr></thead><tbody>${tecido}</tbody></table>` : ''}
-      ${blocoPlanoTecido(d)}
+      ${blocoPlanoTecido(d, lm.plano_emitido || null)}
       ${perfis || tubos ? `<table class="pecas" style="margin-top:8px"><thead><tr><th>Perfis / tubos (barras)</th><th style="text-align:right">Cortes</th><th style="text-align:right">Metros</th><th style="text-align:right">Barras</th><th style="text-align:right">Sobra</th></tr></thead><tbody>${perfis}${tubos}</tbody></table>` : ''}
       ${comps ? `<table class="pecas" style="margin-top:8px"><thead><tr><th style="width:150px">SKU</th><th>Componentes (consolidado)</th><th style="text-align:right">Qtd</th><th style="width:44px">Un</th><th style="width:120px">Origem</th></tr></thead><tbody>${comps}</tbody></table>` : ''}
     </div>`;

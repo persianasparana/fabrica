@@ -160,14 +160,16 @@ export const listaMateriaisHabilitado = () =>
  * /precificar }, medidas em METROS). Retorna o `data` do Núcleo (sem
  * dinheiro) ou null em qualquer erro.
  */
-export async function buscarListaMateriais(pecas) {
+export async function buscarListaMateriais(pecas, extras = {}) {
   if (!listaMateriaisHabilitado() || !Array.isArray(pecas) || !pecas.length) return null;
   ultimoErroListaMateriais = null;
   try {
     const resp = await fetch(`${base()}/lista-materiais`, {
       method: 'POST',
       headers: { 'X-Service-Key': chave(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pecas }),
+      // 07/12/2026 — `rolos`: os rolos do ESTOQUE DE TECIDO do PCP que o plano deste pedido pode usar (Núcleo
+      // v14.106: o cômodo inteiro num rolo físico, estoque antes da compra). Núcleo anterior ignora a chave.
+      body: JSON.stringify({ pecas, ...(Array.isArray(extras && extras.rolos) ? { rolos: extras.rolos } : {}) }),
       signal: AbortSignal.timeout(60000),
     });
     if (!resp.ok) {

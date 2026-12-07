@@ -12,8 +12,9 @@ import { HttpError } from './util.js';
 import { producaoDoPedido, filaDoPedido, carregarProducaoCfg, impressoesDoPedido, SEQUENCIAS } from './producao-pedido.js';
 import {
   retratoDoPlano, assinaturaDaFila, aplicarAndamento, diferencasDoPlano, linhasPlanejadas, compararConsumo,
-  validarApontamento, resumoDoPlano, ETAPAS,
+  validarApontamento, resumoDoPlano, usoDoEstoqueNoPlano, ETAPAS,
 } from './plano-emitido.js';
+import { gravarReservas, reservasDoPedido } from './tecido-estoque-db.js';
 
 const ORIGENS = ['emissao', 'impressao', 'apontamento', 'implantacao'];
 
@@ -105,6 +106,7 @@ export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', u
   const retrato = retratoDoPlano(agora);
   const { itens, pecas } = await filaDoPedido(codigo);
   const resumo = resumoDoPlano(retrato, assinaturaDaFila(itens, pecas));
+  const usoDoEstoque = usoDoEstoqueNoPlano(retrato);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -119,20 +121,61 @@ export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', u
       await client.query(
         `INSERT INTO pcp_producao_emissoes (pedido, versao, plano, resumo, origem, motivo, por, por_nome) VALUES ($1,$2,$3::jsonb,$4::jsonb,$5,$6,$7,$8)`,
         [codigo, versao, JSON.stringify(retrato), JSON.stringify(resumo), origem, String(motivo || '').trim().slice(0, 500) || null, userId, userNome]);
+      // 07/12/2026 — ESTOQUE DE TECIDO: a emissão RESERVA os rolos que o plano usa (troca as reservas da versão
+      // anterior). Rolo que outro pedido reservou nesse meio-tempo = 409 e nada é emitido (recalcule).
+      const tinhaReserva = (await reservasDoPedido(codigo, (sql, p) => client.query(sql, p))).length > 0;
+      const usava = Number(ult[0].plano && usoDoEstoqueNoPlano(ult[0].plano).rolos) > 0;
+      const reserva = await gravarReservas(client, codigo, versao, usoDoEstoque.usos);
       await client.query('COMMIT');
-      return { emitido: true, versao, diferencas: dif };
+      return {
+        emitido: true, versao, diferencas: dif, ...estoqueDaEmissao(reserva, usoDoEstoque),
+        // a versão anterior usava rolos do estoque e o pedido já não tinha reserva: o tecido já teve baixa (ou a
+        // sobra foi lançada) — a reemissão replaneja o pedido INTEIRO e reserva de novo
+        ...(usava && !tinhaReserva && reserva.reservas.length ? { aviso_estoque: 'O tecido deste pedido já teve BAIXA no estoque (ou a sobra dos rolos foi lançada) depois da versão anterior. Esta reemissão planejou o pedido INTEIRO de novo e reservou os rolos outra vez — se parte já foi cortada, confira as reservas na aba Estoque de tecido.' } : {}),
+      };
     }
     await client.query(
       `INSERT INTO pcp_producao_emissoes (pedido, versao, plano, resumo, origem, motivo, por, por_nome) VALUES ($1,1,$2::jsonb,$3::jsonb,$4,$5,$6,$7)`,
       [codigo, JSON.stringify(retrato), JSON.stringify(resumo), origem, String(motivo || '').trim().slice(0, 500) || null, userId, userNome]);
+    const reserva = await gravarReservas(client, codigo, 1, usoDoEstoque.usos);
     await client.query('COMMIT');
-    return { emitido: true, versao: 1 };
+    return { emitido: true, versao: 1, ...estoqueDaEmissao(reserva, usoDoEstoque) };
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});
     throw e;
   } finally {
     client.release();
   }
+}
+
+/** o que a emissão diz do estoque de tecido: os rolos reservados e o que falta comprar */
+function estoqueDaEmissao(reserva, uso) {
+  return { tecido_estoque: { rolos_reservados: reserva.reservas.length, metros_reservados: reserva.metros, comprar: uso.comprar } };
+}
+
+/**
+ * 07/12/2026 — a situação do plano EMITIDO diante de um cálculo de AGORA (a Ficha de Produção calcula na hora):
+ * `{ emitido, versao?, quando?, reservas: [{ codigo, metros }], usa_estoque, confere, baixado }`.
+ *   · `confere`: os rolos do estoque (e os metros de cada um) do cálculo de agora são os RESERVADOS na emissão;
+ *   · `baixado`: o plano emitido usava rolos do estoque e o pedido não tem mais reserva (baixa feita / sobra lançada).
+ * `planoTecido` = `plano_tecido` da resposta do Núcleo (rolos[].bobinas[].estoque).
+ */
+export async function situacaoDoPlanoEmitido(pedido, planoTecido) {
+  const codigo = String(pedido || '').trim();
+  const agora = new Map();
+  for (const pt of planoTecido || []) {
+    for (const rolo of pt.rolos || []) {
+      for (const b of rolo.bobinas || []) {
+        if (b && b.estoque && b.estoque.id != null) agora.set(Number(b.estoque.id), Math.round(((agora.get(Number(b.estoque.id)) || 0) + (Number(b.metros) || 0)) * 100) / 100);
+      }
+    }
+  }
+  const [emitida, reservas] = await Promise.all([emissaoAtual(codigo), reservasDoPedido(codigo)]);
+  const base = { reservas: reservas.map((x) => ({ codigo: x.codigo, metros: Number(x.metros) })), usa_estoque: agora.size > 0 };
+  if (!emitida) return { emitido: false, ...base, confere: false, baixado: false };
+  const usava = Number(emitida.resumo && emitida.resumo.tecido_estoque && emitida.resumo.tecido_estoque.rolos) > 0;
+  const confere = reservas.length === agora.size && reservas.every((x) => Math.abs((agora.get(Number(x.rolo_id)) || 0) - Number(x.metros)) < 0.011);
+  return { emitido: true, versao: Number(emitida.versao), quando: emitida.quando, ...base, confere, baixado: usava && reservas.length === 0 };
 }
 
 // ── PLANEJADO × CONSUMIDO ──────────────────────────────────────────────────────────────────────
