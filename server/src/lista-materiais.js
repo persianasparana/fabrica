@@ -197,13 +197,20 @@ export async function listaMateriaisDosPedidos(pedidos, opts = {}) {
   // UM pedido num bloco só (dois blocos usariam o mesmo rolo duas vezes); estoque vazio = nada é enviado.
   let extras = null;
   if (opts.rolos && m.pedidos.length === 1) {
-    const rolos = Array.isArray(opts.rolos) ? opts.rolos : await rolosDisponiveisParaPedido(m.pedidos[0]).catch(() => null);
+    // falha ao ler o estoque NÃO vira "estoque vazio": o plano sai sem os rolos, marcado INCOMPLETO (a emissão
+    // recusa com 503 — gravar as reservas de um plano sem estoque apagaria as do pedido)
+    const falhaEstoque = (e) => {
+      out.estoque_incompleto = `não foi possível ler o estoque de tecido (${(e && e.message) || e})`;
+      out.avisos.push(`O plano do tecido saiu SEM os rolos do estoque: ${out.estoque_incompleto}. Recarregue antes de emitir.`);
+      return null;
+    };
+    const rolos = Array.isArray(opts.rolos) ? opts.rolos : await rolosDisponiveisParaPedido(m.pedidos[0]).catch(falhaEstoque);
     if (rolos && rolos.length && blocos.length === 1) {
       extras = { rolos };
       out.estoque_tecido = { rolos_enviados: rolos.length };
       // DIVISÃO À MÃO: o rolo que o PCP escolheu para a peça (cômodo maior que um rolo) vai na própria peça
       // (`rolo_fixo`, Núcleo v14.106) — nos dois corpos (como a venda e a reserva)
-      const divisao = opts.divisao instanceof Map ? opts.divisao : await divisaoDoPedido(m.pedidos[0]).catch(() => new Map());
+      const divisao = opts.divisao instanceof Map ? opts.divisao : await divisaoDoPedido(m.pedidos[0]).catch((e) => { falhaEstoque(e); return new Map(); });
       if (divisao.size) {
         let fixadas = 0;
         for (const c of m.payload) {

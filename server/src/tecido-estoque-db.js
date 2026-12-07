@@ -16,7 +16,7 @@ import { pool, q } from './db.js';
 import { audit } from './auth.js';
 import { HttpError } from './util.js';
 import {
-  validarRolo, lerListaDeMetros, lerMedida, proximoGrupo, conferirMesmoTecido, mesmoTecido, chaveDoRolo,
+  validarRolo, lerListaDeMetros, lerMedida, proximoGrupo, conferirMesmoTecido, conferirDivisaoDoPedido, mesmoTecido, chaveDoRolo,
   situacaoPelosMetros, baixaNoRolo, rolosParaONucleo, filtrarPorTecidos, formatarRolo, normalizar,
   arred2, arred3, fmtNum, erroDeCampo, texto, SITUACOES, MAX_METROS_ROLO,
 } from './tecido-estoque.js';
@@ -259,6 +259,19 @@ export async function gravarDivisao(pedido, escolhas, { userId = null, userNome 
         gravadas += 1;
       }
     }
+    // a divisão do PEDIDO inteiro, como ficou (inclui o que outras gravações já tinham escolhido): a peça no rolo do
+    // tecido dela e o cômodo só entre rolos iguais — se não, nada desta gravação fica (a transação desfaz)
+    const { rows: todas } = await c.query(
+      `SELECT d.peca_id, i.ambiente, COALESCE(NULLIF(i.colecao, ''), i.spec_nucleo->>'colecao') AS colecao,
+              COALESCE(NULLIF(i.cor_tecido, ''), i.spec_nucleo->>'cor') AS cor,
+              r.codigo, r.grupo, r.colecao AS r_colecao, r.cor AS r_cor, r.largura_m
+         FROM pcp_tecido_divisao d JOIN pcp_pecas pp ON pp.id = d.peca_id JOIN pcp_itens i ON i.id = pp.item_id
+         JOIN pcp_tecido_rolos r ON r.id = d.rolo_id
+        WHERE d.pedido = $1`, [codigo]);
+    conferirDivisaoDoPedido(todas.map((x) => ({
+      peca_id: Number(x.peca_id), ambiente: x.ambiente, colecao: x.colecao, cor: x.cor,
+      rolo: { codigo: x.codigo, grupo: x.grupo, colecao: x.r_colecao, cor: x.r_cor, largura_m: x.largura_m },
+    })));
     return { pedido: codigo, gravadas, limpas, rolos: rolos.map((x) => ({ id: Number(x.id), codigo: x.codigo, grupo: x.grupo || null })) };
   });
   await audit(userId, 'pcp', 'tecido.divisao', { entityType: 'pcp_pedido', entityId: codigo, ip });

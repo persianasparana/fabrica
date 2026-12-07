@@ -234,7 +234,7 @@ function estqSelecionarTodos(marcado) {
 }
 
 // ── IGUAIS ───────────────────────────────────────────────────────────────────
-async function estqMarcarIguais() {
+async function estqMarcarIguaisAgora() {
   const rolos = ESTQ.rolos.filter((r) => ESTQ.sel.has(r.id));
   if (rolos.length < 2) { toast('Selecione 2 ou mais rolos do mesmo tecido, cor e largura (caixinha à esquerda de cada rolo).'); return; }
   if (new Set(rolos.map(estqChaveTecido)).size > 1) { toast('Só rolos do mesmo tecido, da mesma cor e da mesma largura podem ser iguais.'); return; }
@@ -246,7 +246,7 @@ async function estqMarcarIguais() {
     await renderEstoque();
   } catch (e) { toast('Erro: ' + e.message); }
 }
-async function estqDesmarcarIguais() {
+async function estqDesmarcarIguaisAgora() {
   const rolos = ESTQ.rolos.filter((r) => ESTQ.sel.has(r.id) && r.grupo);
   if (!rolos.length) { toast('Selecione rolos que estão num grupo de iguais.'); return; }
   if (!confirm(`Tirar ${rolos.length} rolo(s) do grupo de iguais (${rolos.map((r) => `${r.codigo} · ${r.grupo}`).join(', ')})?`)) return;
@@ -455,7 +455,7 @@ function estqMostrarAvisos(titulo, avisos) {
 }
 
 // INATIVAR / REATIVAR · EXCLUIR
-async function estqMudarSituacao(id, situacao) {
+async function estqMudarSituacaoAgora(id, situacao) {
   const r = ESTQ.rolos.find((x) => x.id === id);
   if (!r) return;
   if (situacao === 'inativo' && !confirm(`Inativar o rolo ${r.codigo}? Ele sai do estoque disponível (não entra em novos planos); o histórico fica.${r.reservas.length ? `\n\nAtenção: ele está reservado para ${r.reservas.map((x) => x.pedido).join(', ')} — a reserva fica até a baixa, a sobra ou a reemissão do plano.` : ''}`)) return;
@@ -466,7 +466,7 @@ async function estqMudarSituacao(id, situacao) {
     if (out.avisos && out.avisos.length) estqMostrarAvisos(`Rolo ${r.codigo}`, out.avisos);
   } catch (e) { toast('Erro: ' + e.message); }
 }
-async function estqExcluir(id) {
+async function estqExcluirAgora(id) {
   const r = ESTQ.rolos.find((x) => x.id === id);
   if (!r) return;
   if (!confirm(`Excluir o rolo ${r.codigo} (${r.colecao}${r.cor ? ` · ${r.cor}` : ''} · ${estqLarg(r.largura_m)} · ${estqM(r.metros)})?\n\nUse para rolo cadastrado por engano. Rolo que acabou ou saiu do estoque: Registrar sobra / Inativar.`)) return;
@@ -561,3 +561,16 @@ async function estqConfirmarBaixa() {
     toast('Erro: ' + e.message);
   }
 }
+
+// trava de CLIQUE DUPLO das ações da lista (iguais, inativar/reativar, excluir): o 2º clique — inclusive o que
+// fica na fila enquanto o confirm() está aberto — não repete a ação (o Excluir repetido dava "Erro … 404")
+let ESTQ_ACAO_EM_CURSO = false;
+const estqUmaVez = (fn) => async (...args) => {
+  if (ESTQ_ACAO_EM_CURSO) return;
+  ESTQ_ACAO_EM_CURSO = true;
+  try { await fn(...args); } finally { setTimeout(() => { ESTQ_ACAO_EM_CURSO = false; }, 0); }
+};
+const estqMarcarIguais = estqUmaVez(estqMarcarIguaisAgora);
+const estqDesmarcarIguais = estqUmaVez(estqDesmarcarIguaisAgora);
+const estqMudarSituacao = estqUmaVez(estqMudarSituacaoAgora);
+const estqExcluir = estqUmaVez(estqExcluirAgora);

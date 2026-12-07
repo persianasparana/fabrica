@@ -23,7 +23,7 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
   pedia motivo à toa) — defeito desde o lote de produção.
 - No 2026/1453, com os 20 rolos do cliente: 850,08 m, tudo do estoque, nada a comprar; 59 cômodos inteiros num rolo e 3
   divididos só entre rolos iguais.
-- Migration: no boot (`pcp_tecido_rolos`, `pcp_tecido_reservas`, `pcp_tecido_divisao`). Testes: 159. Deploy:
+- Migration: no boot (`pcp_tecido_rolos`, `pcp_tecido_reservas`, `pcp_tecido_divisao`). Testes: 161. Deploy:
   `deploy/aplicar-estoque-de-tecido.sh` (cumulativo; **Núcleo v14.106 antes** — o script sonda e aborta).
 
 ## 30/11/2026 (4ª entrega) — a data de entrega vem do Comercial; o PCP altera com justificativa (pendente de deploy; depende do Comercial v2.146.0)

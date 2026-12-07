@@ -236,6 +236,43 @@ export function baixaNoRolo(rolo, reservado) {
   return { antes, baixado, depois, situacao: situacaoPelosMetros(rolo && rolo.situacao, depois) };
 }
 
+/** O CÔMODO de uma peça como o Núcleo o lê (v14.100): o Ambiente sem o número da janela do fim ("Galeria - 01"). */
+export const chaveDoComodo = (ambiente) => normalizar(texto(ambiente).replace(/\s*[-–—]\s*\d{1,2}$/, ''));
+
+/**
+ * A DIVISÃO À MÃO do pedido inteiro (depois de gravar), peça a peça: `linhas` = [{ peca_id, ambiente, colecao, cor,
+ * rolo: { codigo, grupo, colecao, cor, largura_m } }] (colecao/cor = o tecido da PEÇA, como a venda cotou).
+ * (1) a peça só vai a rolo do tecido dela (409); (2) o mesmo cômodo do mesmo tecido só fica em mais de um rolo se
+ * TODOS forem iguais entre si e da mesma largura — também quando as escolhas vieram em gravações diferentes (422).
+ */
+export function conferirDivisaoDoPedido(linhas) {
+  const outroTecido = [];
+  const porComodo = new Map();
+  for (const l of linhas || []) {
+    const r = l.rolo || {};
+    if (texto(l.colecao) && (normalizar(l.colecao) !== normalizar(r.colecao)
+      || (texto(l.cor) && texto(r.cor) && normalizar(l.cor) !== normalizar(r.cor)))) {
+      outroTecido.push(`peça ${l.peca_id} (${texto(l.colecao)}${texto(l.cor) ? ` · ${texto(l.cor)}` : ''}) → ${r.codigo} (${texto(r.colecao)}${texto(r.cor) ? ` · ${texto(r.cor)}` : ''})`);
+      continue;
+    }
+    const k = `${chaveDoTecido(r.colecao, r.cor)}|${chaveDoComodo(l.ambiente)}`;
+    if (!porComodo.has(k)) porComodo.set(k, { comodo: texto(l.ambiente).replace(/\s*[-–—]\s*\d{1,2}$/, '') || '(sem ambiente)', rolos: new Map() });
+    porComodo.get(k).rolos.set(r.codigo, r);
+  }
+  if (outroTecido.length) {
+    throw erroDeCampo(`A peça só pode ir a um rolo do tecido dela: ${outroTecido.slice(0, 5).join(' · ')}${outroTecido.length > 5 ? ` (e mais ${outroTecido.length - 5})` : ''}. Recarregue o lote de produção e escolha de novo.`, 'rolo_id', 409);
+  }
+  for (const { comodo, rolos } of porComodo.values()) {
+    const lista = [...rolos.values()];
+    if (lista.length < 2) continue;
+    const grupos = new Set(lista.map((x) => texto(x.grupo).toUpperCase()));
+    const larguras = new Set(lista.map((x) => Number(x.largura_m)));
+    if (grupos.size > 1 || grupos.has('') || larguras.size > 1) {
+      throw erroDeCampo(`O cômodo «${comodo}» ficaria dividido entre rolos que NÃO são iguais entre si (${lista.map((x) => `${x.codigo}: ${x.grupo ? `iguais ${x.grupo}` : 'sem igual'}`).join(' · ')}) — junto com o que já estava gravado. Escolha só rolos iguais (ou volte as outras peças ao automático).`, 'rolo_id');
+    }
+  }
+}
+
 /**
  * Os rolos de um tecido-filtro? `tecidos` = [{ colecao, cor }]; `cor` AUSENTE (null/undefined) = qualquer cor
  * da coleção; `cor: ''` = só os rolos sem cor. `null` = todos.

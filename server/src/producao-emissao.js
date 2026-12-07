@@ -103,6 +103,7 @@ export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', u
   // peças que não têm Estrutura do PCP): não se fotografa um plano pela metade
   if (!agora.fontes || !agora.fontes.lista) throw new HttpError(503, 'O Núcleo de Produtos não respondeu a lista de materiais — o plano NÃO foi emitido (sairia sem o plano do tecido). Tente de novo em instantes.');
   if (!agora.fontes.plano && agora.fontes.estruturas < agora.pecas.filter((p) => !p.so_tecido).length) throw new HttpError(503, 'O Núcleo de Produtos não respondeu o plano de corte por peça — o plano NÃO foi emitido (há peças sem Estrutura do PCP que ficariam sem os cortes). Tente de novo em instantes.');
+  if (agora.fontes.estoque_incompleto) throw new HttpError(503, `O plano NÃO foi emitido: ${agora.fontes.estoque_incompleto} — as reservas de tecido do pedido ficariam erradas. Tente de novo em instantes.`);
   const retrato = retratoDoPlano(agora);
   const { itens, pecas } = await filaDoPedido(codigo);
   const resumo = resumoDoPlano(retrato, assinaturaDaFila(itens, pecas));

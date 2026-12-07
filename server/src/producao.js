@@ -883,10 +883,17 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
         if (l.rolo_a_rolo) l.rolos.sort((a, b) => a.rodada - b.rodada || (Number(a.n) || 0) - (Number(b.n) || 0));
         else for (const r of l.rolos) r.faixas.sort((a, b) => a.rodada - b.rodada || a.n - b.n);
         let seq = 0;
+        const novoN = new Map(); // n do Núcleo → n na ordem de corte (os cômodos apontam o rolo pelo n)
         l.rolos.forEach((r, i) => {
-          if (r.n != null) r.n = i + 1; // rolo 1 = o primeiro a cortar
+          if (r.n != null) { novoN.set(Number(r.n), i + 1); r.n = i + 1; } // rolo 1 = o primeiro a cortar
           for (const f of r.faixas) { seq += 1; f.n = seq; }
         });
+        if (novoN.size) {
+          for (const cm of t.comodos || []) {
+            if (Number(cm.largura_rolo) !== Number(l.largura_rolo) || !Array.isArray(cm.rolos)) continue;
+            for (const x of cm.rolos) if (novoN.has(Number(x.n))) x.n = novoN.get(Number(x.n));
+          }
+        }
       }
       for (const r of l.rolos) {
         for (const f of r.faixas) {
@@ -1188,7 +1195,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     setores_do_pedido: setoresDasPecas(todas, setores, { setoresCorte: conf.setores_de_corte }),
     // o que o Núcleo respondeu (um plano sem a lista de materiais não tem o tecido; sem o plano por peça e sem
     // Estrutura do PCP, não tem os cortes) — a emissão do plano confere isto
-    fontes: { plano: !!plano, lista: !!dados, estruturas: todas.filter((p) => p.pe).length },
+    fontes: { plano: !!plano, lista: !!dados, estruturas: todas.filter((p) => p.pe).length, ...(lista && lista.estoque_incompleto ? { estoque_incompleto: lista.estoque_incompleto } : {}) },
     // a sequência do corte: por rodadas de parte (pedido por partes) ou o pedido inteiro
     sequencia: porRodadas ? 'partes' : 'pedido',
     rodadas,

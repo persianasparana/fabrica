@@ -184,7 +184,7 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
 - `server/test/carga.test.mjs`, `nucleo-spec.test.mjs`, `lista-materiais.test.mjs`, `ambiente.test.mjs`,
   `producao.test.mjs`, `estrutura-peca.test.mjs`, `producao-estrutura.test.mjs` e `plano-emitido.test.mjs` — as
   suítes sem banco (com `sequencia-plano.test.mjs`, `entrega.test.mjs`, `tecido-estoque.test.mjs` e
-  `rolos-fisicos.test.mjs` — `npm test`, 159 casos);
+  `rolos-fisicos.test.mjs` — `npm test`, 161 casos);
   `npm run check` = `node --check` nos módulos principais.
 - `pcp/public/assets/js/` — `app.js` (fila/editar pedido/estrutura), `comercial.js`
   (análise/liberação), `ordem-corte-plano.js` (FFD/desenho/CSV), `ficha-producao.js`,
@@ -289,7 +289,7 @@ menor número de rolos — e (07/12) o PCP pode **escolher à mão** as peças d
   `JSON.stringify` — o retrato volta do banco (JSONB) com as chaves em outra ordem e TODO plano emitido era acusado de
   "N peça(s) com a ESPECIFICAÇÃO alterada" ao conferir com o plano de agora; a reemissão de um plano idêntico pedia motivo.
   Agora compara `[rotulo, texto]` (`detalhesDe`); teste de regressão em `test/rolos-fisicos.test.mjs`.
-- Testes sem banco: `npm test` = **159** (`tecido-estoque.test.mjs`, `rolos-fisicos.test.mjs`). `bin/conferir-lista-materiais.js
+- Testes sem banco: `npm test` = **161** (`tecido-estoque.test.mjs`, `rolos-fisicos.test.mjs`). `bin/conferir-lista-materiais.js
   --sonda-rolos` (Núcleo v14.106 pela versão do `/api/health` e por `parametros.comodo_no_mesmo_rolo`; 0 pronto · 3 Núcleo
   anterior · 5 não deu). `server.js VERSAO = '2026.12.07a'`; páginas em `?v=20261207a`.
 - **Provado na réplica** com os dados de produção (branch `dados-producao`) e os três módulos de verdade (Comercial →
@@ -321,12 +321,19 @@ menor número de rolos — e (07/12) o PCP pode **escolher à mão** as peças d
   gravadas num rolo do sheer; gravação sempre recusada; "Voltar ao automático" apagava o outro tecido; o rolo do blackout
   dizia "dividido: R-0001 + R-0002" do sheer) → o cômodo é tecido + nome (as peças do tecido saem das faixas do plano);
   a lista de cômodos divididos e o alerta da Ficha dizem o tecido; Gravar com trava de clique duplo; (d) o deploy avisa
-  que leva junto o `e981f14 fix(auth)` e confere o `TRUST_PROXY`. **Pendentes (baixos, não corrigidos):** a 1ª impressão
-  emite/reserva e engole a falha (`routes/pcp.js` ~846); falha ao ler o estoque/divisão vira "sem estoque" em silêncio
-  (`lista-materiais.js` ~200/206 — e uma emissão nesse instante apaga as reservas do pedido); no corte por rodadas o
-  `comodos[].rolos[].n` não acompanha a renumeração dos rolos (`producao.js` ~844/881); `gravarDivisao` não confere o
-  tecido da peça contra o do rolo nem os iguais entre chamadas (o Núcleo degrada com aviso); clique duplo nos botões do
-  Estoque de tecido; o "rolo de N m" impresso é o livre para o pedido, não o tamanho do rolo. O algoritmo do Núcleo
+  que leva junto o `e981f14 fix(auth)` e confere o `TRUST_PROXY`. **Pendentes baixos — corrigidos depois (07/12/2026, 2ª rodada):** (1) a 1ª impressão que não
+  consegue emitir devolve `falha_ao_emitir` e o lote avisa ("o plano NÃO foi emitido… sem reservar os rolos") — a
+  permissão segue a da impressão (`fila`/`consumo` ver), como antes; (2) falha ao ler o estoque ou a divisão à mão
+  NÃO vira "sem estoque" em silêncio: a lista sai com `estoque_incompleto` + aviso, `fontes.estoque_incompleto` no lote
+  e `emitirPlano` recusa com 503 (não apaga as reservas do pedido); (3) no corte por rodadas o
+  `comodos[].rolos[].n` acompanha a renumeração dos rolos (teste em `rolos-fisicos.test.mjs`); (4) `gravarDivisao`
+  confere, depois de gravar, a divisão do PEDIDO inteiro (`conferirDivisaoDoPedido`): a peça só num rolo do tecido
+  dela (coleção/cor do item ou da `spec_nucleo`; 409) e o cômodo (Ambiente sem o nº da janela) só entre rolos iguais
+  e da mesma largura, também entre gravações separadas (422; a transação desfaz); (5) trava de clique duplo nas
+  ações da lista do Estoque de tecido (iguais, inativar/reativar, excluir — `estqUmaVez`); (6) o rolo do estoque
+  impresso diz "N m livres para este pedido" (era "rolo de N m"; o tamanho do rolo não vem no plano). **Segue em
+  aberto (observação):** `GET /pcp/pedido/materiais` sem `requirePerm` (já era assim; agora devolve códigos/metros
+  das reservas). O algoritmo do Núcleo
   (`plano-rolos.js`) NÃO foi revisado nesta rodada.
 
 ## Estado (30/11/2026, 4ª entrega) — PENDENTE DE DEPLOY (`aplicar-data-de-entrega.sh`; Comercial v2.146.0 antes): **A DATA DE ENTREGA VEM DO COMERCIAL; O PCP ALTERA COM JUSTIFICATIVA**

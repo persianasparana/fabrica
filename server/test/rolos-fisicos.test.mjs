@@ -137,3 +137,16 @@ test('planejado × consumido detalhado: a linha do rolo diz o código (a chave d
   assert.deepEqual(ls.map((l) => l.descricao), ['Rolo 1 de 3 — R-0001', 'Rolo 2 de 3 — R-0002', 'Rolo 3 de 3 — a comprar']);
   assert.ok(ls.every((l) => /\|rolo \d$/.test(l.chave)), ls.map((l) => l.chave).join(' '));
 });
+
+test('corte por RODADAS: o rolo do cômodo acompanha a renumeração dos rolos (cômodo → rolo certo)', () => {
+  // a Copa é a PARTE 1 (corta primeiro) e a Galeria a PARTE 2: o rolo 3 do Núcleo passa a ser o rolo 1
+  const itens = [{ ...ITENS[0], grupo_pedido: 'PARTE 2' }, { ...ITENS[1], grupo_pedido: 'PARTE 1' }];
+  const d = montarProducao({ pedido: 'PED-1', itens, pecas: PECAS, plano: null, lista: lista(planoTecido()), setores: SETORES, porPartes: true });
+  assert.equal(d.sequencia, 'partes');
+  const rolos = rolosDe(d);
+  const doRolo = (codigoOuNull) => rolos.find((r) => (r.estoque ? r.estoque.codigo : null) === codigoOuNull);
+  const comodos = Object.fromEntries(d.tecido[0].comodos.map((c) => [c.comodo, c.rolos.map((x) => x.n)]));
+  assert.deepEqual(comodos.Copa, [doRolo(null).n]);
+  assert.deepEqual(comodos.Galeria.sort(), [doRolo('R-0001').n, doRolo('R-0002').n].sort());
+  assert.equal(doRolo(null).n, 1);
+});

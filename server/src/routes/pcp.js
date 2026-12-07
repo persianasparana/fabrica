@@ -857,14 +857,14 @@ r.post(
     // a 1ª impressão de qualquer documento EMITE o plano (versão 1): dali em diante os documentos do pedido
     // imprimem esse retrato — é o "planejado" contra o qual se aponta o consumido
     let emissao = await emissaoAtual(pedido);
-    let emitiu = false;
+    let emitiu = false; let falhaAoEmitir = null;
     if (!emissao) {
       try {
         await emitirPlano(pedido, { origem: 'impressao', motivo: 'emitido na primeira impressão', userId: req.session.user.id, userNome: req.session.user.full_name });
         emissao = await emissaoAtual(pedido); emitiu = true;
-      } catch (e) { /* sem emissão o documento sai do mesmo jeito, calculado na hora */ }
+      } catch (e) { falhaAoEmitir = e.message || String(e); /* o documento sai do mesmo jeito, calculado na hora — a tela avisa */ }
     }
-    res.json({ ok: true, ...r2, emitiu, emissao: emissao ? { versao: Number(emissao.versao), quando: emissao.quando, por: emissao.por_nome, origem: emissao.origem } : null });
+    res.json({ ok: true, ...r2, emitiu, ...(falhaAoEmitir ? { falha_ao_emitir: falhaAoEmitir } : {}), emissao: emissao ? { versao: Number(emissao.versao), quando: emissao.quando, por: emissao.por_nome, origem: emissao.origem } : null });
   })
 );
 

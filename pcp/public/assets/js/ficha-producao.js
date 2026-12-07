@@ -231,7 +231,7 @@
 
     // o ROLO FÍSICO: o código do rolo do estoque (a etiqueta dele), os metros e o grupo de IGUAIS — ou "a comprar"
     const roloFisicoTxt = (b) => (b.estoque
-      ? `<br><span style="display:inline-block;border:1.5px solid #1D1D1B;border-radius:4px;padding:0 6px;background:#fff">${esc(b.estoque.codigo)}</span><br><small style="font-weight:400;white-space:nowrap">rolo de ${m(b.metros_rolo)} m${b.estoque.grupo ? ` · <b>IGUAIS ${esc(b.estoque.grupo)}</b>` : ' · sem igual'}${b.estoque.lote ? ` · lote ${esc(b.estoque.lote)}` : ''}</small>`
+      ? `<br><span style="display:inline-block;border:1.5px solid #1D1D1B;border-radius:4px;padding:0 6px;background:#fff">${esc(b.estoque.codigo)}</span><br><small style="font-weight:400">${m(b.metros_rolo)} m livres para este pedido${b.estoque.grupo ? ` · <b>IGUAIS ${esc(b.estoque.grupo)}</b>` : ' · sem igual'}${b.estoque.lote ? ` · lote ${esc(b.estoque.lote)}` : ''}</small>`
       : (b.comprar ? `<br><span style="display:inline-block;border:1.5px dashed #1D1D1B;border-radius:4px;padding:0 6px;background:#FFF3D6">A COMPRAR</span><br><small style="font-weight:400;white-space:nowrap">rolo de ${m(b.metros_rolo)} m</small>` : ''));
     // o que o plano por rolo físico diz ANTES das tabelas: a regra, os cômodos divididos, o padrão das faixas e a
     // situação diante do plano emitido no lote

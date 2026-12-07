@@ -796,7 +796,9 @@
   // o grupo de IGUAIS e o lote; ou "a comprar". Plano sem rolos físicos: nada aparece.
   function etiquetaDoRolo(r) {
     if (r.estoque) {
-      return `<span class="rolo-fis"><b class="cod">${esc(r.estoque.codigo)}</b>${r.metros_rolo != null ? ` <span>rolo de ${num(r.metros_rolo)} m</span>` : ''}${r.estoque.grupo ? ` <span class="ig">IGUAIS ${esc(r.estoque.grupo)}</span>` : ' <span class="sec2">sem igual</span>'}${r.estoque.lote ? ` <span class="sec2">lote ${esc(r.estoque.lote)}</span>` : ''}</span>`;
+      // do estoque, `metros_rolo` é o que o rolo tem LIVRE para este pedido (os metros menos o reservado por outros
+      // pedidos), não o tamanho do rolo
+      return `<span class="rolo-fis"><b class="cod">${esc(r.estoque.codigo)}</b>${r.metros_rolo != null ? ` <span>${num(r.metros_rolo)} m livres para este pedido</span>` : ''}${r.estoque.grupo ? ` <span class="ig">IGUAIS ${esc(r.estoque.grupo)}</span>` : ' <span class="sec2">sem igual</span>'}${r.estoque.lote ? ` <span class="sec2">lote ${esc(r.estoque.lote)}</span>` : ''}</span>`;
     }
     if (r.a_comprar) return `<span class="rolo-fis comprar"><b class="cod">A COMPRAR</b>${r.metros_rolo != null ? ` <span>rolo de ${num(r.metros_rolo)} m</span>` : ''}</span>`;
     return '';
@@ -1401,6 +1403,8 @@
       // a 1ª impressão EMITE o plano (versão 1): recarrega para o papel já sair com a versão e o plano parado
       if (r && r.emitiu) await carregar();
       if (r && r.impressoes) estado.d.impressoes = r.impressoes;
+      // a emissão falhou: o papel sai calculado na hora, SEM plano emitido (nem reserva de rolos) — dizer por quê
+      if (r && r.falha_ao_emitir) estado.recado = `O plano NÃO foi emitido (${r.falha_ao_emitir}) — este documento saiu calculado na hora, sem versão e sem reservar os rolos. Imprima de novo em instantes para emitir.`;
     } catch (e) {
       // sem registro o documento sai do mesmo jeito — a produção não para por causa do log
       estado.recado = `Não consegui registrar a impressão (${e.message}) — o documento foi impresso SEM registro.`;

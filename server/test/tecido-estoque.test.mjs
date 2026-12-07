@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {
   lerListaDeMetros, validarRolo, proximoGrupo, rotuloDoGrupo, rolosParaONucleo, formatarRolo, resumirRolos,
   conferirMesmoTecido, situacaoPelosMetros, baixaNoRolo, filtrarPorTecidos, chaveDoTecido, lerNumero, lerMedida,
-  mesmoTecido, MAX_ROLOS_DE_UMA_VEZ,
+  mesmoTecido, MAX_ROLOS_DE_UMA_VEZ, conferirDivisaoDoPedido, chaveDoComodo,
 } from '../src/tecido-estoque.js';
 
 const erro422 = (campo, msg) => (e) => {
@@ -258,4 +258,22 @@ test('resumo por tecido: rolos, metros, reservado, disponível e os grupos de ig
   const ord = resumirRolos([formatarRolo(linha({ id: 1, grupo: 'AA' })), formatarRolo(linha({ id: 2, grupo: 'Z' }))]);
   assert.deepEqual(ord[0].grupos.map((g) => g.grupo), ['Z', 'AA']);
   assert.deepEqual(resumirRolos([]), []);
+});
+
+test('divisão à mão do PEDIDO: a peça no rolo do tecido dela; o cômodo só entre iguais, também entre gravações', () => {
+  const A1 = { codigo: 'R-0001', grupo: 'A', colecao: 'Sheer X', cor: 'Off', largura_m: 3 };
+  const A2 = { codigo: 'R-0002', grupo: 'a', colecao: 'SHEER X', cor: 'OFF', largura_m: 3 };
+  const S = { codigo: 'R-0003', grupo: null, colecao: 'Sheer X', cor: 'Off', largura_m: 3 };
+  const L = (peca_id, ambiente, rolo, colecao = 'Sheer X', cor = 'Off') => ({ peca_id, ambiente, colecao, cor, rolo });
+  assert.equal(chaveDoComodo('Galeria - 01'), chaveDoComodo('galeria'));
+  assert.notEqual(chaveDoComodo('Bloco B - 101'), chaveDoComodo('Bloco B'));
+  conferirDivisaoDoPedido([L(1, 'Galeria - 01', A1), L(2, 'Galeria - 02', A2), L(3, 'Copa', S)]);
+  // P1 → grupo A e P2 → rolo sem igual, gravadas em chamadas separadas: o pedido inteiro é recusado
+  assert.throws(() => conferirDivisaoDoPedido([L(1, 'Galeria - 01', A1), L(2, 'Galeria - 02', S)]), (e) => e.status === 422 && /Galeria/.test(e.message));
+  // iguais em larguras diferentes não dividem um cômodo
+  assert.throws(() => conferirDivisaoDoPedido([L(1, 'Sala', A1), L(2, 'Sala', { ...A2, largura_m: 2.2 })]), (e) => e.status === 422);
+  // peça de outro tecido num rolo do sheer: 409; peça sem coleção conhecida: não se confere
+  assert.throws(() => conferirDivisaoDoPedido([L(1, 'Sala', A1, 'Blackout Y', 'Off')]), (e) => e.status === 409 && /Blackout Y/.test(e.message));
+  assert.throws(() => conferirDivisaoDoPedido([L(1, 'Sala', A1, 'Sheer X', 'Black')]), (e) => e.status === 409);
+  conferirDivisaoDoPedido([L(1, 'Sala', A1, '', '')]);
 });
