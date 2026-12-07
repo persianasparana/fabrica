@@ -30,7 +30,7 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
 ## Estado atual (07/12/2026)
 - **Pendente de deploy (07/12/2026, 3ª entrega): ETIQUETAS — mais campos, o desenho do modelo e o editor com prévia** —
   `deploy/aplicar-etiquetas-desenho.sh` (versão `2026.12.07c`; cumulativo: leva junto a conferência dos cortes abaixo,
-  que não chegou a ser aplicada, e o estoque de tecido; coluna `pcp_etiqueta_modelos.layout` no boot; não muda preço,
+  que não chegou a ser aplicada — o estoque de tecido já está no ar; coluna `pcp_etiqueta_modelos.layout` no boot; não muda preço,
   plano nem consumo). O tubo no tipo da peça ("Cortina Rolô · tubo 32"), o item e a peça no pedido, o comando, o corte do
   tecido e os cortes de perfil do plano; o código embaixo dos campos; o editor com prévia de peça real; o lado do comando
   passa a sair. O modelo em uso não muda de desenho. Seção "Estado (07/12/2026, 3ª entrega)" abaixo.
@@ -47,9 +47,10 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `(A+20)*2` em produção (editada em 01/12 19:53; a irmã "Soft Sheer Mini — Trilho Plus" segue `2*A + 15`) e o Núcleo
   corta 2 × altura + 15 (folga do tubo 32, decisão de 27/11) — 25 cm a mais por peça no PCP; o documento corta o tecido
   pelo Núcleo (o mesmo número do plano de rolos). Testes 163.
-- **Pendente de deploy (07/12/2026): ESTOQUE DE TECIDO + PLANO DE CORTE POR ROLO FÍSICO** — `deploy/aplicar-estoque-de-tecido.sh`
-  (versão `2026.12.07a`; cumulativo sobre a data de entrega; tabelas no boot; não muda preço). Exige o **Núcleo v14.106
-  ANTES** (`aplicar-v14-106-rolo-fisico.sh`). Aba nova "Estoque de tecido" (os rolos, cada um com os seus metros; iguais;
+- **Em produção desde 07/12/2026 14:10: ESTOQUE DE TECIDO + PLANO DE CORTE POR ROLO FÍSICO** — `deploy/aplicar-estoque-de-tecido.sh`,
+  commit `4c3aadc`, health OK (linha em `deploy/REGISTRO-DEPLOYS.md`; versão `2026.12.07a`; cumulativo sobre a data de
+  entrega; tabelas no boot; não muda preço). O provedor entrou antes — **Núcleo v14.106** às 14:06 (commit `7aa0ac2`). O
+  mesmo deploy levou o `e981f14 fix(auth)` (login sem diferenciar maiúsculas; bloqueio 5 por usuário e 15 por endereço). Aba nova "Estoque de tecido" (os rolos, cada um com os seus metros; iguais;
   sobra; baixa), o plano do pedido por rolo físico (o cômodo inteiro num rolo; rolos a comprar), a reserva dos rolos na
   emissão do plano e a divisão à mão do cômodo maior que um rolo. Seção "Estado (07/12/2026)" abaixo.
 - **Novo (04/12/2026): DADOS DE PRODUÇÃO NA RÉPLICA** — `deploy/coletar-dados-producao.sh` (roda no servidor, só lê os
@@ -94,9 +95,9 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   **P3 do planejamento de produção**, publicado em **10/11/2026** pelo `deploy/aplicar-planejamento-p3.sh`
   (cobre P0–P2) — commit `44bde24` (linha em `deploy/REGISTRO-DEPLOYS.md`). As seções "Estado"
   abaixo de 20/07, 07/08 e 06/11 (P0/P1/P2/P3) estão TODAS no ar.
-- **Pendente de deploy, só na branch de federação** (`claude/persianas-parana-federation-64icd0`):
+- **Em produção desde 07/12/2026 14:10** (levado pelo deploy do estoque de tecido, commit `4c3aadc`):
   `e981f14 fix(auth): login recusava credencial certa — caixa do usuário e bloqueio por IP`
-  (auth.js, server.js, db.js, bin/reset-senha.js). Precisa ser levado à `unified` e publicado.
+  (auth.js, server.js, db.js, bin/reset-senha.js).
 - **Em produção desde 26/11/2026 17:48: LISTA DE MATERIAIS COMO A VENDA COTOU** — `deploy/aplicar-lista-como-a-venda.sh`,
   commit `48f66c6`, health OK (linha em `deploy/REGISTRO-DEPLOYS.md`; seção "Estado (25/11/2026)" abaixo). Os
   provedores entraram antes, no mesmo dia e nesta ordem: **Núcleo v14.97** às 17:45 → **Comercial v2.140.1** às 17:48.
@@ -325,7 +326,7 @@ acionamento" **nunca saía** (o Comercial manda `lado_do_comando` e a etiqueta l
   350); (3) um índice "peça → barras" no fim do Corte dos perfis, para achar um corte que faltou; (4) a prévia é a tela —
   a 1ª impressão de um modelo novo precisa ser conferida na Argox (largura da barra fina, contraste do destaque).
 
-## Estado (07/12/2026) — PENDENTE DE DEPLOY (`aplicar-estoque-de-tecido.sh`; Núcleo v14.106 antes): **ESTOQUE DE TECIDO + PLANO DE CORTE POR ROLO FÍSICO**
+## Estado (07/12/2026) — EM PRODUÇÃO desde 07/12/2026 14:10 (commit 4c3aadc, `aplicar-estoque-de-tecido.sh`; Núcleo v14.106 às 14:06): **ESTOQUE DE TECIDO + PLANO DE CORTE POR ROLO FÍSICO**
 Pedido do cliente (04/12), com o pedido 2026/1453 (PED-2026/0025 — Neodent, 350 peças em 8 partes; SHEAR ELEGANCE
 TRADICIONAL · OFF WHITE): *"preciso que as peças desses ambientes estejam dentro do mesmo rolo (…) em rolos diferentes
 pode dar diferença de tonalidade e até mesmo da faixa"*; *"um controle de rolos que vou usar na produção, pois os rolos
@@ -421,7 +422,7 @@ menor número de rolos — e (07/12) o PCP pode **escolher à mão** as peças d
   das reservas). O algoritmo do Núcleo
   (`plano-rolos.js`) NÃO foi revisado nesta rodada.
 
-## Estado (30/11/2026, 4ª entrega) — PENDENTE DE DEPLOY (`aplicar-data-de-entrega.sh`; Comercial v2.146.0 antes): **A DATA DE ENTREGA VEM DO COMERCIAL; O PCP ALTERA COM JUSTIFICATIVA**
+## Estado (30/11/2026, 4ª entrega) — EM PRODUÇÃO desde 01/12/2026 16:42 (commit 02a570c, `aplicar-data-de-entrega.sh`; Comercial v2.146.0 no mesmo minuto): **A DATA DE ENTREGA VEM DO COMERCIAL; O PCP ALTERA COM JUSTIFICATIVA**
 Pedido do cliente (30/11): *"percebi que eu não consegui selecionar uma data de entrega na hora de virar pedido, só a
 quantidade de dias, eu preciso ter como fazer isso, além do mais o PCP precisa dessa informação, além de poder alterar
 (com justificativa) o prazo de entrega"*. O dono da data é o **Comercial v2.146.0** (`agenda-consultores/CLAUDE.md`):
