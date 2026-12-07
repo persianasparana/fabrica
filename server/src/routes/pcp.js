@@ -57,6 +57,7 @@ import { necessidadeMateriais, necessidadeCsv, requisitarCompras, listarRequisic
 // P3 do planejamento (06/11/2026): requisição ao Compras + baixa de produção (outbox)
 import { materiaisDaPecaParaBaixa } from '../lista-materiais.js';
 import { enviarComOutbox, comprasHabilitado } from '../compras-client.js';
+import { soltarReservasDoPedido } from '../tecido-estoque-db.js'; // 07/12/2026 — pedido excluído solta a reserva dos rolos
 
 const r = Router();
 r.use(requireAuth);
@@ -1069,6 +1070,8 @@ r.delete(
     await q('DELETE FROM pcp_ciclo_pendencias WHERE pedido = $1', [pedido]);
     // outbox do Compras: pendência de peça excluída baixaria estoque de pedido que não existe mais
     await q(`DELETE FROM pcp_compras_pendencias WHERE tipo = 'saida' AND payload->>'pedido' = $1`, [pedido]).catch(() => {});
+    // estoque de tecido: a reserva dos rolos é por texto do pedido (sem cascata) — solta os metros
+    await soltarReservasDoPedido(pedido).catch((e) => console.warn(`[pedido.delete] reservas de tecido do ${pedido} não soltas: ${e.message}`));
     await audit(req.session.user.id, 'pcp', 'pedido.delete', { entityType: 'pcp_pedido' });
     res.json({ ok: true, count: result.rowCount });
   })

@@ -38,6 +38,10 @@ exigiu o Núcleo v14.105 antes; cumulativo: cobre a montagem liberada pelo corte
 `aplicar-estoque-de-tecido.sh`; exige o **Núcleo v14.106 ANTES** — `aplicar-v14-106-rolo-fisico.sh`; cumulativo: cobre a
 data de entrega, o esquadro, a montagem liberada pelo corte e o lote; tabelas no boot). Depois do `git pull` o
 `aplicar-data-de-entrega.sh` aborta nas guardas (procura a versão `2026.11.30c`) e aponta o script atual.
+⚠ **Entra junto** o `e981f14 fix(auth)` (estava só na branch de federação desde 20/08/2026): o login deixa de diferenciar
+maiúsculas/minúsculas no usuário; bloqueio = 5 erros por usuário e 15 por endereço; o login certo limpa os dois contadores.
+Sem variável nova. Sem `TRUST_PROXY=1` no `server/.env`, atrás do Nginx todos vêm de 127.0.0.1 e 15 senhas erradas de
+qualquer pessoa travam o login de todos por 15 min — o script avisa na conferência.
 
 Entrega anterior (em produção desde 01/12/2026 16:42): a **data de entrega vinda do Comercial, alterada pelo PCP com justificativa** (30/11/2026 —
 `aplicar-data-de-entrega.sh`; exige o **Comercial v2.146.0 ANTES** — `aplicar-v2.146.0.sh`; cumulativo: cobre o

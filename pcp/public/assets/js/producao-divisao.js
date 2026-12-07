@@ -14,7 +14,7 @@
   'use strict';
 
   let cx = null; // { api, estado, carregar, render, esc, num, cm, comErro }
-  let ed = null; // o editor aberto: { comodo, rolos[], onde: Map(peca → rolo_id), inicial: Map, sel: Set, carregando, erro }
+  let ed = null; // o editor aberto: { comodo, ti (índice do tecido), rolos[], onde: Map(peca → rolo_id), inicial: Map, sel: Set, carregando, erro }
 
   const norm = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
   const r2 = (v) => Math.round(Number(v) * 100) / 100;
@@ -23,13 +23,24 @@
   function comodosDivididos() {
     const d = cx.estado.d;
     const out = [];
-    for (const t of (d && d.tecido) || []) {
-      if (!t.rolos_fisicos || !t.estoque) continue;
-      for (const c of t.comodos || []) if (c.dividido || c.sem_iguais || c.manual) out.push({ t, c });
-    }
+    ((d && d.tecido) || []).forEach((t, ti) => {
+      if (!t.rolos_fisicos || !t.estoque) return;
+      for (const c of t.comodos || []) if (c.dividido || c.sem_iguais || c.manual) out.push({ t, c, ti });
+    });
     return out;
   }
-  const pecasDoComodo = (comodo) => (cx.estado.d.pecas || []).filter((p) => p.tecido && p.tecido.comodo_plano === comodo);
+  /** as peças (id) que o plano põe nas faixas deste TECIDO: o mesmo nome de cômodo pode existir em outro tecido
+   *  (a "Sala" do sheer e a do blackout) — o cômodo do editor é sempre tecido + nome (revisão 07/12/2026) */
+  function idsDoTecido(t) {
+    const s = new Set();
+    for (const l of (t && t.larguras) || []) for (const r of l.rolos || []) for (const f of r.faixas || []) for (const x of f.pecas || []) s.add(Number(x.id));
+    return s;
+  }
+  const pecasDoComodo = (comodo, t) => {
+    const ids = idsDoTecido(t);
+    return (cx.estado.d.pecas || []).filter((p) => p.tecido && p.tecido.comodo_plano === comodo && ids.has(Number(p.id)));
+  };
+  const tecidoDoEditor = () => (cx.estado.d.tecido || [])[ed.ti];
   /** a parte da peça na manta dela (m): a manta dividida pelas peças lado a lado — a estimativa do que ela ocupa */
   function parteDaPeca() {
     const m = new Map();
@@ -39,8 +50,8 @@
     return m;
   }
   /** rolo do plano (por id do estoque): os metros usados por OUTROS cômodos */
-  function usoDosOutros(comodo) {
-    const ids = new Set(pecasDoComodo(comodo).map((p) => Number(p.id)));
+  function usoDosOutros(comodo, t) {
+    const ids = new Set(pecasDoComodo(comodo, t).map((p) => Number(p.id)));
     const m = new Map();
     for (const t of cx.estado.d.tecido || []) for (const l of t.larguras || []) for (const r of l.rolos || []) {
       if (!r.estoque || r.estoque.id == null) continue;
@@ -63,13 +74,13 @@
     const d = cx.estado.d;
     const emitido = d.emissao && !d.emissao.ao_vivo;
     const avisos = (d.avisos || []).map((a) => a.texto || '').filter((x) => /Divisão à mão/.test(x));
-    const linhas = lista.map(({ c }) => {
+    const linhas = lista.map(({ t, c, ti }) => {
       const rolos = (c.rolos || []).map((x) => esc(x.codigo || (x.a_comprar ? `rolo ${x.n} (a comprar)` : `rolo ${x.n}`))).join(' + ');
       const como = c.sem_iguais ? '<span class="falta">sem rolos iguais que o comportem</span>'
         : (c.manual ? `<span class="ig">À MÃO</span>${c.dividido && !c.iguais ? ' <span class="falta">rolos NÃO iguais</span>' : ''}` : 'automática');
       const pode = !c.sem_iguais && (c.rolos || []).some((x) => x.codigo);
-      return `<tr><td><b>${esc(c.comodo)}</b></td><td class="n">${c.pecas}</td><td>${rolos}</td><td>${como}</td>
-        <td class="c">${pode ? `<button class="btn" data-acao="div-abrir" data-comodo="${esc(c.comodo)}" style="padding:3px 10px;font-size:11px">Escolher as peças de cada rolo</button>` : '<span class="sec2">marque os rolos iguais no Estoque de tecido</span>'}</td></tr>`;
+      return `<tr><td><b>${esc(c.comodo)}</b><div class="sec2">${esc(t.colecao || '')}${t.cor ? ` · ${esc(t.cor)}` : ''}</div></td><td class="n">${c.pecas}</td><td>${rolos}</td><td>${como}</td>
+        <td class="c">${pode ? `<button class="btn" data-acao="div-abrir" data-comodo="${esc(c.comodo)}" data-tecido="${ti}" style="padding:3px 10px;font-size:11px">Escolher as peças de cada rolo</button>` : '<span class="sec2">marque os rolos iguais no Estoque de tecido</span>'}</td></tr>`;
     }).join('');
     return `<div class="divm no-print" id="divm">
       <div class="divm-t">CÔMODOS MAIORES QUE UM ROLO — a divisão das peças entre os rolos</div>
@@ -84,7 +95,7 @@
     const { esc, num } = cx;
     if (ed.carregando) return '<div class="divm-ed"><i>Carregando os rolos do estoque…</i></div>';
     if (ed.erro && !ed.rolos) return `<div class="divm-ed"><div class="divm-av">${esc(ed.erro)}</div><button class="btn" data-acao="div-fechar">Fechar</button></div>`;
-    const pecas = pecasDoComodo(ed.comodo);
+    const pecas = pecasDoComodo(ed.comodo, tecidoDoEditor());
     const parte = ed.parte;
     const colunas = ed.rolos.map((r) => {
       const daqui = pecas.filter((p) => ed.onde.get(Number(p.id)) === r.id);
@@ -114,15 +125,16 @@
   }
   const repintar = () => { const el = document.getElementById('divm-editor'); if (el) el.innerHTML = ed ? editor() : ''; };
 
-  async function abrir(comodo) {
+  async function abrir(comodo, ti) {
     const { api, estado } = cx;
-    ed = { comodo, carregando: true, sel: new Set(), onde: new Map(), inicial: new Map(), rolos: null, erro: '' };
+    if (ed && ed.ocupado) return;
+    ed = { comodo, ti, carregando: true, sel: new Set(), onde: new Map(), inicial: new Map(), rolos: null, erro: '' };
     repintar();
     try {
       const d = estado.d;
-      const alvo = comodosDivididos().find((x) => x.c.comodo === comodo);
+      const alvo = comodosDivididos().find((x) => x.ti === ti && x.c.comodo === comodo);
       if (!alvo) throw new Error('Este cômodo não está mais dividido no plano — recarregue a página.');
-      const pecas = pecasDoComodo(comodo);
+      const pecas = pecasDoComodo(comodo, alvo.t);
       // os rolos do plano em que o cômodo está (com o id do estoque) e o grupo de iguais deles
       const doPlano = new Map();
       for (const l of alvo.t.larguras || []) for (const r of l.rolos || []) if (r.estoque && r.estoque.id != null) doPlano.set(Number(r.estoque.id), { ...r, largura: Number(l.largura_rolo) });
@@ -131,7 +143,7 @@
       const largura = Number(alvo.c.largura_rolo);
       const est = await api('pcp/tecido/rolos?situacao=disponivel&pedido=' + encodeURIComponent(estado.pedido));
       const ponta = Number((d.folgas || {}).rolo_ponta_cm || 0) / 100;
-      const outros = usoDosOutros(comodo);
+      const outros = usoDosOutros(comodo, alvo.t);
       const candidatos = (est.data || []).filter((r) => norm(r.colecao) === norm(alvo.t.colecao) && norm(r.cor) === norm(alvo.t.cor)
         && Math.abs(Number(r.largura_m) - largura) < 0.006 && (usados.includes(Number(r.id)) || (r.grupo && grupos.has(r.grupo))));
       if (!candidatos.length) throw new Error('Não encontrei no Estoque de tecido os rolos deste cômodo (foram excluídos ou inativados?). Recalcule o plano.');
@@ -153,14 +165,16 @@
   }
   async function gravar(limpar) {
     const { api, estado, carregar, render } = cx;
+    if (!ed || !ed.rolos || ed.ocupado) return; // clique duplo: um PUT só
     const eraEmitido = !!estado.d.emissao;
     const comodo = ed.comodo;
     const escolhas = [...ed.onde].map(([peca_id, rolo_id]) => ({ peca_id, rolo_id: limpar ? null : rolo_id }));
+    ed.ocupado = true;
     try {
       await api('pcp/tecido/divisao', { method: 'PUT', body: { pedido: estado.pedido, comodo, escolhas } });
-    } catch (e) { ed.erro = e.message; repintar(); return; }
+    } catch (e) { ed.ocupado = false; ed.erro = e.message; repintar(); return; }
     ed = null;
-    await carregar({ aoVivo: eraEmitido });
+    try { await carregar({ aoVivo: eraEmitido }); } catch (e) { estado.recadoOk = ''; estado.recado = `A divisão foi gravada, mas o plano não recarregou (${e.message}) — recarregue a página.`; render(); return; }
     estado.recadoOk = limpar ? `Divisão à mão do cômodo «${comodo}» apagada: o plano voltou a dividir sozinho.${eraEmitido ? ' Este é o plano de AGORA — reemita na Visão geral para valer.' : ''}`
       : `Divisão à mão do cômodo «${comodo}» gravada e o plano recalculado.${eraEmitido ? ' Este é o plano de AGORA — reemita na Visão geral para valer na bancada (e reservar os rolos).' : ''}`;
     render();
@@ -170,7 +184,7 @@
   function ligar(ctx) {
     cx = ctx;
     Object.assign(ctx.ACOES, {
-      'div-abrir': (el) => abrir(el.getAttribute('data-comodo')),
+      'div-abrir': (el) => abrir(el.getAttribute('data-comodo'), Number(el.getAttribute('data-tecido'))),
       'div-fechar': () => { ed = null; repintar(); },
       'div-mover': (el) => mover([...ed.sel], Number(el.getAttribute('data-rolo'))),
       'div-gravar': () => gravar(false),

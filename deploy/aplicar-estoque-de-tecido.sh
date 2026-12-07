@@ -8,6 +8,11 @@
 #   estoque de rolos fica no PCP, cadastrado à mão, cada rolo com os seus metros; rolos podem ser marcados como
 #   IGUAIS; o cômodo maior que um rolo só se divide entre rolos iguais — e o PCP pode escolher À MÃO as peças de cada
 #   rolo (07/12); usa-se o estoque antes de comprar; "bater as faixas" continua somando antes do arredondamento (07/12).
+# ⚠ ENTRA JUNTO (estava so' na branch de federacao desde 20/08/2026): `e981f14 fix(auth)` — o login deixa de
+#   diferenciar maiusculas/minusculas no usuario; bloqueio = 5 erros por usuario e 15 por endereco; o login certo
+#   limpa os dois contadores; o motivo da falha vai para o log. Sem variavel nova; no boot cria um indice e apaga
+#   tentativas com mais de 2 dias. Atras do Nginx, sem TRUST_PROXY=1 no server/.env o endereco de todos e' 127.0.0.1
+#   (15 erros de qualquer um travam o login de todos por 15 min) — a conferencia avisa.
 # O que entra:
 #   · aba ESTOQUE DE TECIDO (permissão "estoque"; quem vê/edita a fila também): "+ Rolos" (coleção, cor e largura do
 #     Motor de cálculo; os metros de vários rolos de uma vez), código R-0001…, IGUAIS (grupo A, B…), faixa diferente
@@ -259,7 +264,7 @@ grep -q 'data-campo="delta"' pcp/public/assets/js/producao.js \
 grep -q 'id="pc-margens"' pcp/public/assets/js/producao-cadastros.js && grep -q 'id="pc-nivel"' pcp/public/assets/js/producao-cadastros.js \
   || { echo "ERRO: a tela de Parametros do PCP nao mostra as margens de producao / o nivel do quadro"; exit 1; }
 grep -q "producao.js?v=20261207a" pcp/public/producao.html && grep -q "producao-cadastros.js?v=20261130b" pcp/public/index.html \
-  || { echo "ERRO: as paginas nao versionam os scripts em 20261130b (o navegador ficaria com o script antigo)"; exit 1; }
+  || { echo "ERRO: as paginas nao versionam producao.js em 20261207a / producao-cadastros.js em 20261130b (o navegador ficaria com o script antigo)"; exit 1; }
 # ── 3a parte: etiquetas na sequencia do plano
 [ -f server/src/sequencia-plano.js ] || { echo "ERRO: server/src/sequencia-plano.js ausente — rode git pull antes"; exit 1; }
 [ -f server/src/etiquetas-sequencia.js ] || { echo "ERRO: server/src/etiquetas-sequencia.js ausente — rode git pull antes"; exit 1; }
@@ -289,7 +294,7 @@ grep -q 'id="linha-etiquetas"' pcp/public/assets/js/producao.js \
 grep -q "typeof etqAbrirPedido === 'function'" pcp/public/assets/js/app.js \
   || { echo "ERRO: app.js sem o atalho index.html?etiquetas="; exit 1; }
 grep -q "etiquetas.js?v=20261129c" pcp/public/index.html && grep -q "app.js?v=20261207a" pcp/public/index.html \
-  || { echo "ERRO: index.html nao versiona etiquetas.js em 20261129c / app.js em 20261130c"; exit 1; }
+  || { echo "ERRO: index.html nao versiona etiquetas.js em 20261129c / app.js em 20261207a"; exit 1; }
 grep -q "test/sequencia-plano.test.mjs" server/package.json \
   || { echo "ERRO: npm test nao roda o teste da sequencia do plano"; exit 1; }
 grep -q "sonda-margens" server/bin/conferir-lista-materiais.js \
@@ -366,7 +371,7 @@ grep -q "andamento.muitos" pcp/public/producao.html \
 grep -q "oQueOSetorCorta(s.nome)" server/test/producao-estrutura.test.mjs \
   || { echo "ERRO: os testes nao cobrem os setores no formato da producao"; exit 1; }
 grep -q "manual.js?v=20261207a" pcp/public/index.html \
-  || { echo "ERRO: index.html nao versiona o manual em 20261130c (o navegador ficaria com o manual antigo)"; exit 1; }
+  || { echo "ERRO: index.html nao versiona o manual em 20261207a (o navegador ficaria com o manual antigo)"; exit 1; }
 # ── desta entrega (30/11, 2a): o esquadro da largura do rolo e as margens com onde e quando (Nucleo v14.105)
 grep -q "esquadro_largura_lisa_cm: eco.esquadro_largura_lisa_cm != null" server/src/producao.js \
   || { echo "ERRO: producao.js nao le o esquadro da largura do rolo do Nucleo — rode git pull antes"; exit 1; }
@@ -398,7 +403,7 @@ grep -q "function esquadrosDoPlano()" pcp/public/assets/js/producao.js \
 grep -qF "margem que não vale para o pedido não pede reemissão" server/test/plano-emitido.test.mjs \
   || { echo "ERRO: os testes nao cobrem a margem que nao vale para o pedido"; exit 1; }
 grep -Eq "ficha-producao\.js\?v=2026120[7-9][a-z]" pcp/public/ficha-producao.html \
-  || { echo "ERRO: ficha-producao.html nao versiona o script em 20261130b ou depois (o navegador ficaria com o script antigo)"; exit 1; }
+  || { echo "ERRO: ficha-producao.html nao versiona o script em 20261207a ou depois (o navegador ficaria com o script antigo)"; exit 1; }
 # ── desta entrega (30/11, 3a): a DATA DE ENTREGA vem do Comercial; o PCP altera com justificativa; sincronizacao
 [ -f server/src/entrega.js ] && [ -f server/src/entrega-sync.js ] && [ -f server/test/entrega.test.mjs ] \
   || { echo "ERRO: entrega.js / entrega-sync.js / test/entrega.test.mjs ausentes — rode git pull antes"; exit 1; }
@@ -704,9 +709,19 @@ esac
 
 echo "== conferencia =="
 ( cd server && node bin/conferir-lista-materiais.js --lote ) || true
+# o fix(auth) de 20/08 entra junto: o bloqueio por endereco so' e' por pessoa com o IP real (TRUST_PROXY)
+if grep -qE '^TRUST_PROXY=[^[:space:]]' server/.env 2>/dev/null; then
+  echo "== login: TRUST_PROXY definido no server/.env (o bloqueio por endereco usa o IP real) =="
+else
+  echo "AVISO: server/.env sem TRUST_PROXY — atras do Nginx todo acesso vem de 127.0.0.1 e o bloqueio de login por"
+  echo "       endereco (fix(auth) de 20/08: 15 erros em 15 min) fica COMPARTILHADO: 15 senhas erradas de qualquer"
+  echo "       pessoa travam o login de todos. Recomendado: TRUST_PROXY=1 no server/.env e reiniciar o fabrica-server."
+fi
 
 echo
 echo "DEPOIS DO DEPLOY (Ctrl+F5 no PCP):"
+echo " 0. LOGIN (entrou junto o fix(auth) de 20/08): entre com o seu usuario; se alguem ficar bloqueado,"
+echo "    cd /var/www/fabrica/server && node bin/reset-senha.js --listar  (e --desbloquear)."
 echo " 00. ESTOQUE DE TECIDO (aba nova no PCP — de' a permissao 'Estoque de tecido' em Usuarios; quem ve/edita a fila ja' entra):"
 echo "    a) '+ Rolos': escolha a colecao, a cor e a largura e digite os metros de cada rolo (varios de uma vez:"
 echo "       '50 51 47 43' = 4 rolos). Cada rolo ganha um codigo (R-0001...) — escreva-o no rolo."
@@ -747,4 +762,4 @@ echo "    Se a conferencia acima disse ATENCAO (o caminho cita setor que nao exi
 echo "    caminho que sobrou: escreva os setores certos, na ordem (ex.: Cortina, Embalagem) e salve."
 echo " As orientacoes do lote de producao (documentos, plano emitido, etiquetas, margens) continuam em deploy/README.md."
 
-registrar_deploy "estoque de tecido" "ESTOQUE DE TECIDO do PCP + plano de corte por ROLO FISICO (pedido do cliente, 04/12, com o 2026/1453: as pecas de um comodo no mesmo rolo; controle dos rolos da producao, cada um com os seus metros; rolos iguais; usar o estoque antes de comprar): aba Estoque de tecido (rolos R-0001..., iguais, faixa do lote, sobra, baixa pelo plano); o lote de producao e a Ficha planejam com os rolos disponiveis (Nucleo v14.106) e dizem o codigo do rolo de cada faixa, a manta multipla do passo das faixas e os rolos a comprar; a emissao do plano reserva os rolos; divisao A MAO do comodo maior que um rolo (pcp_tecido_divisao, rolo_fixo); correcao: plano identico era acusado como especificacao alterada. Tabelas no boot; nao muda preco. Cobre a data de entrega. Exige o Nucleo v14.106 antes" "fabrica-server"
+registrar_deploy "estoque de tecido" "ESTOQUE DE TECIDO do PCP + plano de corte por ROLO FISICO (pedido do cliente, 04/12, com o 2026/1453: as pecas de um comodo no mesmo rolo; controle dos rolos da producao, cada um com os seus metros; rolos iguais; usar o estoque antes de comprar): aba Estoque de tecido (rolos R-0001..., iguais, faixa do lote, sobra, baixa pelo plano); o lote de producao e a Ficha planejam com os rolos disponiveis (Nucleo v14.106) e dizem o codigo do rolo de cada faixa, a manta multipla do passo das faixas e os rolos a comprar; a emissao do plano reserva os rolos; divisao A MAO do comodo maior que um rolo (pcp_tecido_divisao, rolo_fixo); correcao: plano identico era acusado como especificacao alterada. Tabelas no boot; nao muda preco. Cobre a data de entrega. Leva junto o fix(auth) de 20/08 (login sem diferenciar maiusculas, bloqueio 5 por usuario e 15 por endereco). Exige o Nucleo v14.106 antes" "fabrica-server"

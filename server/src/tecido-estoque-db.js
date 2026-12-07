@@ -381,8 +381,22 @@ export async function marcarIguais(ids, grupo, { userId = null, ip = null } = {}
 }
 
 /**
+ * Solta as reservas de um pedido EXCLUÍDO: `pcp_tecido_reservas.pedido` é texto, sem cascata — sem isto o rolo
+ * ficava com os metros presos para sempre (revisão 07/12/2026). @returns [{ rolo_id, metros }]
+ */
+export async function soltarReservasDoPedido(pedido) {
+  const ped = String(pedido || '').trim();
+  if (!ped) return [];
+  return emTransacao(async (c) => {
+    const { rows } = await c.query('DELETE FROM pcp_tecido_reservas WHERE pedido = $1 RETURNING rolo_id, metros', [ped]);
+    return rows;
+  });
+}
+
+/**
  * Registra a SOBRA medida no rolo depois do corte: o rolo passa a ter `metros` e as reservas dele são limpas —
- * todas, ou só as de `pedido`. Menos de 5 cm = esgotado.
+ * só as de `pedido`; sem `pedido`, as do ÚNICO pedido que reservou (reservado por 2+ pedidos = 422 pedindo o pedido).
+ * Menos de 5 cm = esgotado.
  * @returns { data: rolo, antes, reservas_removidas: [{ pedido, metros }], avisos }
  */
 export async function registrarSobra(id, { metros, pedido = null } = {}, { userId = null, ip = null } = {}) {
@@ -395,6 +409,14 @@ export async function registrarSobra(id, { metros, pedido = null } = {}, { userI
   const avisos = [];
   const out = await emTransacao(async (c) => {
     const atual = await roloTravado(c, rid);
+    if (!ped) {
+      // Sem o pedido, só limpa quando a reserva é de UM pedido: com dois ou mais, soltaria a reserva de quem
+      // ainda vai cortar (revisão 07/12/2026).
+      const { rows: donos } = await c.query('SELECT DISTINCT pedido FROM pcp_tecido_reservas WHERE rolo_id = $1 ORDER BY pedido', [rid]);
+      if (donos.length > 1) {
+        throw erroDeCampo(`O rolo ${atual.codigo} está reservado para ${donos.length} pedidos (${donos.map((d) => d.pedido).join(', ')}) — escolha de qual pedido o corte terminou, para não soltar a reserva dos outros.`, 'pedido');
+      }
+    }
     const { rows: removidas } = await c.query(
       `DELETE FROM pcp_tecido_reservas WHERE rolo_id = $1 ${ped ? 'AND pedido = $2' : ''} RETURNING pedido, metros`,
       ped ? [rid, ped] : [rid],

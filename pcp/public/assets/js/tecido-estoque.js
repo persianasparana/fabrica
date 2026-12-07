@@ -485,7 +485,7 @@ function estqSobra(id) {
   estqAbrirModal(`Registrar sobra — ${r.codigo}`, `
     <div class="estq-larga" style="font-size:12px">${esc(r.colecao)}${r.cor ? ` · ${esc(r.cor)}` : ''} · ${estqLarg(r.largura_m)} — hoje <b>${estqM(r.metros)}</b>${r.reservas.length ? ` · reservado: ${esc(r.reservas.map((x) => `${x.pedido} ${estqM(x.metros)}`).join(', '))}` : ''}</div>
     ${estqCampo('Metros que sobraram no rolo (medidos) *', '<input type="text" id="estq-f-metros" inputmode="decimal" placeholder="ex.: 12,5">', { dica: 'Menos de 5 cm = o rolo fica esgotado.' })}
-    ${r.reservas.length ? estqCampo('Limpar a reserva de', `<select id="estq-f-pedido"><option value="">todos os pedidos</option>${r.reservas.map((x) => `<option value="${esc(x.pedido)}">só do ${esc(x.pedido)}</option>`).join('')}</select>`, { dica: 'O corte do pedido terminou neste rolo: a reserva dele sai.' }) : ''}`,
+    ${r.reservas.length ? estqCampo('Limpar a reserva de', `<select id="estq-f-pedido"><option value="">${new Set(r.reservas.map((x) => x.pedido)).size > 1 ? '— escolha o pedido —' : 'o pedido reservado'}</option>${r.reservas.map((x) => `<option value="${esc(x.pedido)}">só do ${esc(x.pedido)}</option>`).join('')}</select>`, { dica: 'O corte do pedido terminou neste rolo: a reserva dele sai.' }) : ''}`,
   `<button class="btn btn-outline" onclick="closeModal()">Cancelar</button><button class="btn btn-red" id="estq-f-salvar" onclick="estqSalvarSobra(${r.id})">Registrar</button>`);
   setTimeout(() => document.getElementById('estq-f-metros')?.focus(), 60);
 }

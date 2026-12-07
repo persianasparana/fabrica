@@ -313,6 +313,21 @@ menor número de rolos — e (07/12) o PCP pode **escolher à mão** as peças d
 - **Depende de**: **Núcleo v14.106 ANTES** (`aplicar-v14-106-rolo-fisico.sh`; o script daqui sonda e ABORTA;
   `PULAR_SONDAS=1` sobe assim mesmo — aí o estoque pode ser cadastrado, mas o plano ignora os rolos). Comercial,
   Logística e Financeiro: sem deploy. Tabelas no boot; não muda preço.
+- **Revisão adversarial (07/12/2026, antes do deploy) — corrigido:** (a) **sobra sem pedido** num rolo reservado para
+  2+ pedidos soltava a reserva de TODOS (a tela vinha com "todos os pedidos") → agora 422 pedindo o pedido; com UM pedido
+  segue limpando o dele; (b) **excluir o pedido** não soltava as reservas dele (`pcp_tecido_reservas.pedido` é texto, sem
+  cascata) → `soltarReservasDoPedido` no `DELETE /api/pcp/pedido`; (c) o **editor da divisão à mão** e o **cartão impresso
+  do rolo** identificavam o cômodo só pelo NOME — a "Sala" do sheer e a do blackout se misturavam (peças de outro tecido
+  gravadas num rolo do sheer; gravação sempre recusada; "Voltar ao automático" apagava o outro tecido; o rolo do blackout
+  dizia "dividido: R-0001 + R-0002" do sheer) → o cômodo é tecido + nome (as peças do tecido saem das faixas do plano);
+  a lista de cômodos divididos e o alerta da Ficha dizem o tecido; Gravar com trava de clique duplo; (d) o deploy avisa
+  que leva junto o `e981f14 fix(auth)` e confere o `TRUST_PROXY`. **Pendentes (baixos, não corrigidos):** a 1ª impressão
+  emite/reserva e engole a falha (`routes/pcp.js` ~846); falha ao ler o estoque/divisão vira "sem estoque" em silêncio
+  (`lista-materiais.js` ~200/206 — e uma emissão nesse instante apaga as reservas do pedido); no corte por rodadas o
+  `comodos[].rolos[].n` não acompanha a renumeração dos rolos (`producao.js` ~844/881); `gravarDivisao` não confere o
+  tecido da peça contra o do rolo nem os iguais entre chamadas (o Núcleo degrada com aviso); clique duplo nos botões do
+  Estoque de tecido; o "rolo de N m" impresso é o livre para o pedido, não o tamanho do rolo. O algoritmo do Núcleo
+  (`plano-rolos.js`) NÃO foi revisado nesta rodada.
 
 ## Estado (30/11/2026, 4ª entrega) — PENDENTE DE DEPLOY (`aplicar-data-de-entrega.sh`; Comercial v2.146.0 antes): **A DATA DE ENTREGA VEM DO COMERCIAL; O PCP ALTERA COM JUSTIFICATIVA**
 Pedido do cliente (30/11): *"percebi que eu não consegui selecionar uma data de entrega na hora de virar pedido, só a

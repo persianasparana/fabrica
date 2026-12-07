@@ -244,7 +244,7 @@
       if (fis.some((t) => t.comodo_no_rolo)) {
         out.push(`<div class="alerta" style="background:#FAFAF7;border-color:#B9B9B4">🧵 <b>Cada cômodo sai inteiro de UM rolo</b> (rolos diferentes podem dar diferença de tom e de faixa)${comEstoque ? ` — o plano usa os <b>rolos do Estoque de tecido</b>: cada rolo abaixo traz o código, os metros e o grupo de <b>IGUAIS</b>${comprar ? `; faltam <b style="color:var(--red)">${comprar} rolo(s) a comprar</b>` : '; o estoque cobre o pedido'}` : ' — nenhum rolo deste tecido está no Estoque de tecido: o plano supõe rolos novos, do tamanho do cadastro'}.</div>`);
       }
-      const div = fis.flatMap((t) => (t.ambientes || []).filter((a) => a.dividido || a.sem_iguais));
+      const div = fis.flatMap((t) => (t.ambientes || []).filter((a) => a.dividido || a.sem_iguais).map((a) => ({ ...a, ambiente: `${a.ambiente} — ${t.colecao || ''}${t.cor ? ` · ${t.cor}` : ''}` })));
       if (div.length) {
         out.push(`<div class="alerta">⚠ <b>Cômodo maior que um rolo</b> — dividido manta a manta: ${div.map((a) => `«${esc(a.ambiente)}» (${a.pecas} peça(s)): ${(a.rolos || []).map((x) => esc(x.codigo || `rolo ${x.n}${x.comprar ? ' a comprar' : ''}`)).join(' + ')}${a.sem_iguais ? ' — <b style="color:var(--red)">SEM rolos marcados como iguais: confira o tom e a faixa</b>' : (a.iguais ? ' (rolos IGUAIS)' : '')}`).join('; ')}.</div>`);
       }

@@ -801,9 +801,10 @@
     if (r.a_comprar) return `<span class="rolo-fis comprar"><b class="cod">A COMPRAR</b>${r.metros_rolo != null ? ` <span>rolo de ${num(r.metros_rolo)} m</span>` : ''}</span>`;
     return '';
   }
-  function comodosDoRolo(r) {
+  function comodosDoRolo(r, t) {
     if (!(r.estoque || r.a_comprar) || !(r.comodos || []).length) return '';
-    const dividido = new Map(estado.d.tecido.flatMap((t) => (t.comodos || []).filter((c) => c.dividido).map((c) => [c.comodo, c])));
+    // só os cômodos DESTE tecido: a "Sala" do blackout não é a do sheer (revisão 07/12/2026)
+    const dividido = new Map(((t ? [t] : estado.d.tecido) || []).flatMap((tt) => (tt.comodos || []).filter((c) => c.dividido).map((c) => [c.comodo, c])));
     return `<div class="rolo-com"><b>${r.comodos.length === 1 ? 'Cômodo deste rolo' : `Cômodos deste rolo (${r.comodos.length})`}:</b> ${r.comodos.map((c) => {
       const dv = dividido.get(c);
       return `${esc(c)}${dv ? ` <span class="ig" title="cômodo maior que um rolo: dividido entre rolos IGUAIS">dividido: ${dv.rolos.map((x) => esc(x.codigo || (x.a_comprar ? `rolo ${x.n} a comprar` : `rolo ${x.n}`))).join(' + ')}</span>` : ''}`;
@@ -817,13 +818,13 @@
     const linhas = ts.flatMap((t) => t.larguras.map((l) => `<tr><td><b>${esc(t.colecao || '')}</b>${t.cor ? ` · ${esc(t.cor)}` : ''}</td><td class="n forte">${num(l.largura_rolo)} m</td>
       <td class="n forte">${l.n_rolos_estoque || 0}</td><td class="n">${num(l.metros_estoque || 0)} m</td>
       <td class="n forte${l.n_rolos_comprar ? ' falta' : ''}">${l.n_rolos_comprar || 0}</td><td class="n">${l.n_rolos_comprar ? `${num(l.metros_comprar)} m` : '—'}</td></tr>`)).join('');
-    const divididos = ts.flatMap((t) => (t.comodos || []).filter((c) => c.dividido || c.sem_iguais));
+    const divididos = ts.flatMap((t) => (t.comodos || []).filter((c) => c.dividido || c.sem_iguais).map((c) => ({ ...c, tecido: `${t.colecao || ''}${t.cor ? ` · ${t.cor}` : ''}` })));
     const fp = ts.map((t) => t.faixas_padrao).find(Boolean);
     const emEstoque = ts.some((t) => t.estoque);
     return `<div class="fis"><div class="fis-t">ROLOS DESTE PLANO${ts.some((t) => t.comodo_no_rolo) ? ' — cada cômodo sai inteiro de UM rolo' : ''}</div>
       <table class="mini"><thead><tr><th>Tecido</th><th class="n">Largura</th><th class="n">Rolos do estoque</th><th class="n">Metros usados</th><th class="n">Rolos a comprar</th><th class="n">Metros a comprar</th></tr></thead><tbody>${linhas}</tbody></table>
       ${emEstoque ? '' : '<div class="nota">Nenhum rolo deste tecido está cadastrado na aba <b>Estoque de tecido</b>: o plano supõe rolos novos, do tamanho do cadastro. Cadastre os rolos que a fábrica tem (cada um com os seus metros) para o plano usar os rolos reais.</div>'}
-      ${divididos.length ? `<div class="fis-d"><b>Cômodos maiores que um rolo</b> (as peças foram divididas manta a manta — nenhuma manta passa de um rolo para outro):<ul>${divididos.map((c) => `<li><b>${esc(c.comodo)}</b> (${c.pecas} peça(s)) — ${c.rolos.map((x) => esc(x.codigo || (x.a_comprar ? `rolo ${x.n} (a comprar)` : `rolo ${x.n}`))).join(' + ')}${c.sem_iguais ? ' <span class="falta">— SEM rolos marcados como iguais que o comportem: confira o tom e a faixa antes de cortar</span>' : (c.iguais ? ' <span class="ig">rolos IGUAIS</span>' : '')}</li>`).join('')}</ul></div>` : ''}
+      ${divididos.length ? `<div class="fis-d"><b>Cômodos maiores que um rolo</b> (as peças foram divididas manta a manta — nenhuma manta passa de um rolo para outro):<ul>${divididos.map((c) => `<li><b>${esc(c.comodo)}</b> <span class="sec2">${esc(c.tecido)}</span> (${c.pecas} peça(s)) — ${c.rolos.map((x) => esc(x.codigo || (x.a_comprar ? `rolo ${x.n} (a comprar)` : `rolo ${x.n}`))).join(' + ')}${c.sem_iguais ? ' <span class="falta">— SEM rolos marcados como iguais que o comportem: confira o tom e a faixa antes de cortar</span>' : (c.iguais ? ' <span class="ig">rolos IGUAIS</span>' : '')}</li>`).join('')}</ul></div>` : ''}
       ${fp ? `<div class="fis-d"><b>Tecido com faixas:</b> faixa de tecido ${cmM(fp.tecido_cm)} cm + faixa de tela ${cmM(fp.tela_cm)} cm = padrão de <b>${cmM(fp.passo_cm)} cm</b>. Toda manta termina na <b>tela</b> e tem um múltiplo de ${cmM(fp.passo_cm)} cm: comece todas no mesmo ponto do padrão.</div>` : ''}
       ${estado.d.emissao && !estado.d.emissao.ao_vivo ? '' : (emEstoque ? '<div class="nota no-print">Os rolos do estoque só ficam <b>reservados</b> para este pedido quando o plano é <b>emitido</b> (Visão geral → Emitir o plano, ou a primeira impressão).</div>' : '')}</div>`;
   }
@@ -847,11 +848,11 @@
     const cabDaTabela = `<thead><tr><th class="c">Faixa</th><th class="n">Puxar do rolo</th><th style="width:100px">Etiqueta</th><th class="n" style="width:98px">Largura de corte<span class="th2">atravessada no rolo · cm</span></th><th class="n" style="width:98px">Altura de corte<span class="th2">no comprimento do rolo · cm</span></th><th>${temPartes() ? 'Parte · cômodo' : 'Ambiente'}</th><th class="c" style="width:46px">Feito</th></tr></thead>`;
     // o REAL rolo a rolo só no nível detalhado; no resumido (por pedido) a bancada anota no fim só o que saiu do plano
     const detalhado = d.consumo_nivel === 'detalhado';
-    const cartaoDoRolo = (l, r) => `<section class="rolo">
+    const cartaoDoRolo = (l, r, t) => `<section class="rolo">
         <div class="rolo-cab"><span class="g">${r.n != null ? `ROLO ${r.n} <span class="sec2" style="font-weight:600">de ${l.n_rolos != null ? l.n_rolos : l.rolos.length}</span>` : 'FAIXAS'}</span>${etiquetaDoRolo(r)}
           <span class="d">largura ${num(l.largura_rolo)} m${l.largura_util_m ? ` (útil ${m23(l.largura_util_m)} m — ${cmM(l.esquadro_largura_cm)} cm de esquadro nas laterais)` : ''} · ${r.faixas.length} faixa(s) · puxar ao todo ${num(r.usado_m != null ? r.usado_m : r.faixas.reduce((n, f) => n + f.comprimento_m, 0))} m${temPartes() && (r.partes || []).length ? ` · peças de ${r.partes.map((x) => pb(x.parte)).join(' ')}` : ''}</span>
           <span class="dir">${r.excede ? 'FAIXA MAIOR QUE O ROLO' : (r.ponta_m != null ? `sobra no rolo ${num(r.ponta_m)} m` : '')}</span></div>
-        ${comodosDoRolo(r)}
+        ${comodosDoRolo(r, t)}
         <div class="rolo-dz">${desenhoDoRolo(l, r)}</div>
         <table>${cabDaTabela}<tbody>${r.faixas.map(linhasDaFaixa).join('')}</tbody></table>
         ${detalhado ? `<div class="rolo-real"><b>REAL</b>${real('puxado do rolo (m)', 64)}${real('sobra que voltou ao estoque (m)', 64)}${real('visto', 60)}</div>` : ''}
@@ -879,7 +880,7 @@
           if (!rolos.length) return '';
           nRolos += rolos.filter((x) => x.n != null).length;
           metros += rolos.reduce((n, x) => n + x.faixas.reduce((m, f) => m + f.comprimento_m, 0), 0);
-          return `${subDaLargura(t, l, rolos)}${rolos.map((x) => cartaoDoRolo(l, x)).join('')}`;
+          return `${subDaLargura(t, l, rolos)}${rolos.map((x) => cartaoDoRolo(l, x, t)).join('')}`;
         }).join('');
         const foraDaRodada = fora.filter((p) => prioridade.get(p.parte) === r.n);
         return `${cabDaRodada(r, rodadas.indexOf(r), rodadas.length, `${nRolos ? `${nRolos} rolo(s) · ` : ''}${num(metros)} m`, i > 0 && grande)}
@@ -895,7 +896,7 @@
         return `<div class="sec${quebra}"><span class="g">ROLO DE ${num(l.largura_rolo)} m</span><span class="d">${esc(t.colecao || '')}${t.cor ? ` · ${esc(t.cor)}` : ''}</span>
             <span class="dir">${l.rolos_fisicos ? `${l.n_rolos} rolo(s): ${l.n_rolos_estoque} do estoque${l.n_rolos_comprar ? ` + ${l.n_rolos_comprar} a comprar` : ''} · ` : (l.n_rolos != null ? `${l.n_rolos} rolo(s) de ${num(l.metros_rolo, 0)} m · ` : '')}${num(l.metros)} m · ${l.pecas} peça(s)</span></div>
           ${notaDoRolo(l)}
-          ${l.rolos.map((r) => cartaoDoRolo(l, r)).join('')}`;
+          ${l.rolos.map((r) => cartaoDoRolo(l, r, t)).join('')}`;
       }).join('');
       blocoFora = fora.length ? `<div class="sec${grande ? ' quebra' : ''}"><span class="g">PEÇAS FORA DO PLANO</span><span class="d">cortar à parte, cada uma no seu rolo</span><span class="dir">${fora.length} peça(s)</span></div>
         <div class="nota">Peças que não entram no aproveitamento de rolo (Romana, painel, cortina, peça com emenda…).</div>${tabelaDeFora(fora)}` : '';
