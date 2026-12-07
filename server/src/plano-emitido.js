@@ -222,6 +222,16 @@ export function diferencasDoPlano(emitido, agora) {
   let linhasDeParte = 0;
   for (const k of new Set([...QA.keys(), ...QB.keys()])) if ((QA.get(k) || 0) !== (QB.get(k) || 0)) linhasDeParte += 1;
   if (linhasDeParte) itens.push(`Materiais POR PARTE: ${linhasDeParte} linha(s) de componente ou de material de instalação com quantidade diferente (a separação e o planejado × consumido de cada parte mudam).`);
+  // a CONFERÊNCIA DOS CORTES (Estrutura do PCP × Núcleo) sai no papel como aviso: se as regras divergentes mudaram (o
+  // cadastro foi acertado, ou a conferência foi corrigida — 07/12/2026), o documento emitido diz outra coisa que o de agora
+  const conferenciaGrave = (d) => (d && d.conferencia && Array.isArray(d.conferencia.divergencias)
+    ? new Set(d.conferencia.divergencias.filter((x) => ['medida', 'quantidade', 'corte_so_nucleo'].includes(x.tipo))
+      .map((x) => `${txt(x.estrutura)}|${txt(x.linha)}|${x.tipo}|${x.delta_cm == null ? '' : x.delta_cm}`))
+    : null);
+  const CA = conferenciaGrave(emitido); const CB = conferenciaGrave(agora);
+  if (CA && CB && (CA.size !== CB.size || [...CA].some((k) => !CB.has(k)))) {
+    itens.push(`A conferência dos cortes mudou: ${CA.size} → ${CB.size} regra(s) de corte diferente(s) entre a Estrutura do PCP e o Núcleo (o aviso dos documentos muda; reemita para o papel acompanhar).`);
+  }
   const resumo = {
     pecas_novas: novas.length, pecas_tiradas: tiradas.length, com_medida: comMedida.length, com_corte: comCorte.length,
     com_tecido: comTecido.length, de_rolo_ou_faixa: deLugar.length, materiais,

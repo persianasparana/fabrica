@@ -266,6 +266,8 @@ grep -q "igualLivreNosDoisLados" server/src/estrutura-peca.js \
   || { echo "ERRO: estrutura-peca.js sem a correcao da conferencia dos cortes (o rolete seria comparado com a Base Duo)"; exit 1; }
 grep -q "Os perfis saem pelas medidas da Estrutura do PCP; o tecido, pelo plano do Núcleo" server/src/producao.js \
   || { echo "ERRO: producao.js sem o aviso novo da conferencia dos cortes"; exit 1; }
+grep -q "A conferência dos cortes mudou" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js nao compara a conferencia dos cortes (o plano JA EMITIDO nao poderia ser reemitido)"; exit 1; }
 # ── 2a parte: margens de producao, corte do tecido redesenhado, previsto x usado por pedido
 grep -q "export function folgasDoLote(dados, conf)" server/src/producao.js \
   || { echo "ERRO: producao.js nao le as margens de producao do Nucleo"; exit 1; }
@@ -747,9 +749,11 @@ fi
 
 echo
 echo "DEPOIS DO DEPLOY (Ctrl+F5 no PCP):"
-echo " ★ CONFERENCIA DOS CORTES: abra o Lote de producao do PED-2026/0025 -> Visao geral. Na 'Soft Sheer Mini — Bando"
-echo "    Vision' deve sobrar UMA regra diferente: a altura do tecido (PCP '(A+20)*2' x Nucleo 2 x altura + 15). O documento"
-echo "    corta o tecido pelo Nucleo (o mesmo numero dos rolos). Decida qual vale e acerte o cadastro do lado errado."
+echo " ★ CONFERENCIA DOS CORTES: o aviso fica GRAVADO no plano emitido. No Lote de producao do PED-2026/0025 ->"
+echo "    'Conferir com o plano de agora': deve aparecer 'A conferencia dos cortes mudou: 3 -> 1' -> 'Reemitir' (motivo:"
+echo "    conferencia dos cortes corrigida). Nenhum rolo, corte ou faixa muda. Sobra UMA regra diferente na 'Soft Sheer"
+echo "    Mini — Bando Vision': a altura do tecido (PCP '(A+20)*2' x Nucleo 2 x altura + 15). O documento corta o tecido"
+echo "    pelo Nucleo (o mesmo numero dos rolos). Decida qual vale e acerte o cadastro do lado errado."
 echo " 0. LOGIN (entrou junto o fix(auth) de 20/08): entre com o seu usuario; se alguem ficar bloqueado,"
 echo "    cd /var/www/fabrica/server && node bin/reset-senha.js --listar  (e --desbloquear)."
 echo " 00. ESTOQUE DE TECIDO (aba nova no PCP — de' a permissao 'Estoque de tecido' em Usuarios; quem ve/edita a fila ja' entra):"
@@ -792,4 +796,4 @@ echo "    Se a conferencia acima disse ATENCAO (o caminho cita setor que nao exi
 echo "    caminho que sobrou: escreva os setores certos, na ordem (ex.: Cortina, Embalagem) e salve."
 echo " As orientacoes do lote de producao (documentos, plano emitido, etiquetas, margens) continuam em deploy/README.md."
 
-registrar_deploy "conferencia dos cortes" "CONFERENCIA DOS CORTES sem o alarme falso do rolete (relato do cliente, 07/12, PCP-CT-2026/0025: 3 regras diferentes na Soft Sheer Mini — Bando Vision): o Rolete da Base Duo (L - 3,2) era comparado com a Base Duo do Nucleo (L - 2,8, nome parecido) em vez do Tubo rolete (L - 3,2); a comparacao prefere o par de medida igual quando os dois lados o tem; o aviso diz que os perfis saem pela Estrutura do PCP e o tecido pelo plano do Nucleo. Fica a divergencia real da altura do tecido (PCP (A+20)*2 x Nucleo 2A + 15) — cadastro. Nenhum corte, plano, preco ou consumo muda. Cumulativo: cobre o estoque de tecido" "fabrica-server"
+registrar_deploy "conferencia dos cortes" "CONFERENCIA DOS CORTES sem o alarme falso do rolete (relato do cliente, 07/12, PCP-CT-2026/0025: 3 regras diferentes na Soft Sheer Mini — Bando Vision): o Rolete da Base Duo (L - 3,2) era comparado com a Base Duo do Nucleo (L - 2,8, nome parecido) em vez do Tubo rolete (L - 3,2); a comparacao prefere o par de medida igual quando os dois lados o tem; o aviso diz que os perfis saem pela Estrutura do PCP e o tecido pelo plano do Nucleo; o plano emitido acusa a conferencia que mudou (reemitir). Fica a divergencia real da altura do tecido (PCP (A+20)*2 x Nucleo 2A + 15) — cadastro. Nenhum corte, plano, preco ou consumo muda. Cumulativo: cobre o estoque de tecido" "fabrica-server"

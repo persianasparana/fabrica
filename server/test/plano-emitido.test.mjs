@@ -373,3 +373,16 @@ test('diferenças (Núcleo v14.105): margem que não vale para o pedido não ped
   const fina = diferencasDoPlano(comBarra, { ...comBarra, folgas: { ...(comBarra.folgas || {}), barra_ponta_cm: 3.25 } });
   assert.match(fina.itens.join(' '), /ponta da barra 0,0 → 3,25 cm/);
 });
+
+test('diferencasDoPlano — a CONFERÊNCIA DOS CORTES que mudou pede reemissão (o aviso do papel é do plano emitido)', () => {
+  const div = (linha, tipo, delta) => ({ estrutura: 'Soft Sheer Mini — Bandô Vision', linha, tipo, delta_cm: delta });
+  const base = { pecas: [], tecido: [], perfis: [], partes: [] };
+  const antes = { ...base, conferencia: { divergencias: [div('Rolete da Base Duo', 'medida', 0.4), div('Tecido (Altura)', 'medida', -25), div('Tubo rolete', 'corte_so_nucleo', null), div('Base Sheer (Duo)', 'so_estrutura', null)] } };
+  const agora = { ...base, conferencia: { divergencias: [div('Tecido (Altura)', 'medida', -25)] } };
+  const d = diferencasDoPlano(antes, agora);
+  assert.equal(d.iguais, false);
+  assert.ok(d.itens.some((t) => /conferência dos cortes mudou: 3 → 1/.test(t)), d.itens.join(' | '));
+  // as mesmas regras graves (a não grave não conta) = nada a reemitir; plano sem a conferência não acusa
+  assert.equal(diferencasDoPlano(agora, { ...agora, conferencia: { divergencias: [...agora.conferencia.divergencias, div('X', 'so_nucleo', null)] } }).iguais, true);
+  assert.equal(diferencasDoPlano(base, agora).iguais, true);
+});
