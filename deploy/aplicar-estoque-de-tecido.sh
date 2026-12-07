@@ -710,7 +710,8 @@ esac
 echo "== conferencia =="
 ( cd server && node bin/conferir-lista-materiais.js --lote ) || true
 # o fix(auth) de 20/08 entra junto: o bloqueio por endereco so' e' por pessoa com o IP real (TRUST_PROXY)
-if grep -qE '^TRUST_PROXY=[^[:space:]]' server/.env 2>/dev/null; then
+TP_ENV="$(grep -E '^TRUST_PROXY=' server/.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"' | tr -d "'" || true)"
+if [ -n "$TP_ENV" ]; then
   echo "== login: TRUST_PROXY definido no server/.env (o bloqueio por endereco usa o IP real) =="
 else
   echo "AVISO: server/.env sem TRUST_PROXY — atras do Nginx todo acesso vem de 127.0.0.1 e o bloqueio de login por"
