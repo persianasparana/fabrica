@@ -27,7 +27,12 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
 - Coordenação entre conversas: docs no repo `compras` (`PLANO-INTEGRACAO-ERP.md`,
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
-## Estado atual (04/12/2026)
+## Estado atual (07/12/2026)
+- **Pendente de deploy (07/12/2026): ESTOQUE DE TECIDO + PLANO DE CORTE POR ROLO FÍSICO** — `deploy/aplicar-estoque-de-tecido.sh`
+  (versão `2026.12.07a`; cumulativo sobre a data de entrega; tabelas no boot; não muda preço). Exige o **Núcleo v14.106
+  ANTES** (`aplicar-v14-106-rolo-fisico.sh`). Aba nova "Estoque de tecido" (os rolos, cada um com os seus metros; iguais;
+  sobra; baixa), o plano do pedido por rolo físico (o cômodo inteiro num rolo; rolos a comprar), a reserva dos rolos na
+  emissão do plano e a divisão à mão do cômodo maior que um rolo. Seção "Estado (07/12/2026)" abaixo.
 - **Novo (04/12/2026): DADOS DE PRODUÇÃO NA RÉPLICA** — `deploy/coletar-dados-producao.sh` (roda no servidor, só lê os
   CADASTROS do PCP e manda o retrato para a branch `dados-producao`) e `deploy/carregar-dados-producao.sh` (monta a réplica
   local). Não é deploy de código: não reinicia nada. Seção "Dados de produção na réplica" abaixo e `docs/DADOS-PRODUCAO.md`.
@@ -161,6 +166,10 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
   do lote: `pcp_producao_emissoes`) e o **planejado × consumido** (`pcp_consumo_real`, `pcp_motivos_desvio`):
   linhas planejadas, validação do apontamento, tolerância, relatório. Tela do cadastro/relatório:
   `pcp/public/assets/js/producao-cadastros.js` (aba "Planejado × consumido" e "Materiais das estruturas").
+- `server/src/tecido-estoque.js` (puro) + `tecido-estoque-db.js` (banco) + `routes/tecido-estoque.js` — o **ESTOQUE DE
+  TECIDO** (07/12/2026): os rolos (`pcp_tecido_rolos`), os iguais, a sobra, a baixa, as reservas do plano emitido
+  (`pcp_tecido_reservas`), os rolos disponíveis para o plano de um pedido e a divisão à mão (`pcp_tecido_divisao`); telas
+  `pcp/public/assets/js/tecido-estoque.js` (aba) e `producao-divisao.js` (editor no lote).
 - `server/bin/` — `install.js` (schema+seed+admin), `migrate.js` (só o schema), `reset-senha.js`
   (recuperar senha pelo servidor), `limpar-fila.js` (zera a fila, preserva cadastros), `completar-spec-nucleo.js` e
   `completar-ambiente.js` (completam as peças JÁ NA FILA relendo o pedido no Comercial — o segundo relê o AMBIENTE:
@@ -174,7 +183,8 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
   sem banco), `atualizar-horizontais.js`.
 - `server/test/carga.test.mjs`, `nucleo-spec.test.mjs`, `lista-materiais.test.mjs`, `ambiente.test.mjs`,
   `producao.test.mjs`, `estrutura-peca.test.mjs`, `producao-estrutura.test.mjs` e `plano-emitido.test.mjs` — as
-  suítes sem banco (com `sequencia-plano.test.mjs` — `npm test`, 129 casos);
+  suítes sem banco (com `sequencia-plano.test.mjs`, `entrega.test.mjs`, `tecido-estoque.test.mjs` e
+  `rolos-fisicos.test.mjs` — `npm test`, 159 casos);
   `npm run check` = `node --check` nos módulos principais.
 - `pcp/public/assets/js/` — `app.js` (fila/editar pedido/estrutura), `comercial.js`
   (análise/liberação), `ordem-corte-plano.js` (FFD/desenho/CSV), `ficha-producao.js`,
@@ -229,6 +239,80 @@ cd server && node bin/install.js         # schema + seed + admin (admin/Senha123
 COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node src/server.js  # :3021 via .env
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
+
+## Estado (07/12/2026) — PENDENTE DE DEPLOY (`aplicar-estoque-de-tecido.sh`; Núcleo v14.106 antes): **ESTOQUE DE TECIDO + PLANO DE CORTE POR ROLO FÍSICO**
+Pedido do cliente (04/12), com o pedido 2026/1453 (PED-2026/0025 — Neodent, 350 peças em 8 partes; SHEAR ELEGANCE
+TRADICIONAL · OFF WHITE): *"preciso que as peças desses ambientes estejam dentro do mesmo rolo (…) em rolos diferentes
+pode dar diferença de tonalidade e até mesmo da faixa"*; *"um controle de rolos que vou usar na produção, pois os rolos
+que vieram para essa produção são de quantidades diferentes"* (19 rolos de 3,00 m com 14 a 52 m e 1 de 2,20 m com 50 m);
+no sheer, *"a faixa de tecido é 10 cm e a faixa de tela é 6 cm"*. **Decisões dele:** o estoque fica no PCP, cadastrado à
+mão; rolos podem ser marcados como IGUAIS; o cômodo maior que um rolo só se divide entre rolos iguais, manta a manta, no
+menor número de rolos — e (07/12) o PCP pode **escolher à mão** as peças de cada rolo; usa-se o estoque antes de comprar;
+(07/12) "bater as faixas" continua somando antes do arredondamento ao passo. Quem planeja é o **Núcleo v14.106**
+(`produtos/CLAUDE.md` § v14.106); a parte do PCP:
+- **O estoque** — `server/src/tecido-estoque.js` (puro: leitura da lista de metros "50 51 47,5", rótulo dos iguais, situação
+  do rolo, resumo por tecido; `test/tecido-estoque.test.mjs`), `tecido-estoque-db.js` (banco) e `routes/tecido-estoque.js`
+  (`/api/pcp/tecido/*`). Tabelas no boot (`db.js`): **`pcp_tecido_rolos`** (código `R-0001`… pela sequência
+  `pcp_tecido_rolo_seq`; coleção, cor, largura, `metros`, `metros_entrada`, `grupo` = o rótulo de IGUAIS, lote,
+  `faixa_tecido_cm`/`faixa_tela_cm` = padrão do próprio rolo, situação `disponivel|esgotado|inativo`),
+  **`pcp_tecido_reservas`** (rolo × pedido: os metros que o plano EMITIDO do pedido usa) e **`pcp_tecido_divisao`**
+  (pedido × peça → rolo escolhido à mão). Permissão nova **`estoque`** (aba "Estoque de tecido"; quem vê/edita a fila também
+  passa). Tela: `pcp/public/assets/js/tecido-estoque.js` — "+ Rolos" (vários de uma vez), marcar/desmarcar iguais, faixa do
+  lote, reservado × disponível, "Registrar sobra", "Dar baixa pelo plano de um pedido", inativar/excluir.
+- **O plano com os rolos** — `listaMateriaisDosPedidos([pedido], { rolos: true })` (o lote de produção e a Ficha de UM
+  pedido): manda ao Núcleo `rolos` = `rolosDisponiveisParaPedido(pedido)` (cada rolo com o que tem livre: os metros menos o
+  reservado pelos OUTROS pedidos — a reserva do próprio pedido não desconta) e, na peça, `rolo_fixo` (a divisão à mão).
+  Só com UM pedido num bloco só; estoque vazio = nada é enviado (o plano sai por "rolos a comprar"). `producao.js`:
+  `roloFisico(b)` e, no lote, por peça `tecido.rolo_codigo` / `rolo_id` / `rolo_a_comprar` / `comodo_plano`; por faixa
+  `passo_cm` / `passos`; por largura `rolos_fisicos`, `n_rolos_estoque`, `metros_estoque`, `n_rolos_comprar`,
+  `metros_comprar`; por tecido `rolos_fisicos`, `comodo_no_rolo`, `estoque`, `faixas_padrao`, `comodos[].rolos` / `dividido` /
+  `iguais` / `sem_iguais` / `manual`; a **Lista de compra** pede só o que o estoque não cobre (`metros_a_comprar`,
+  `rolos_estoque[]`).
+- **Emitir o plano = RESERVAR os rolos** (`producao-emissao.js emitirPlano` → `gravarReservas(client, pedido, versao,
+  usoDoEstoqueNoPlano(doc).usos)` na MESMA transação; 409 quando outro pedido reservou o rolo antes; trava
+  `pg_advisory_xact_lock(hashtext('pcp_tecido_reservas'))` em toda escrita de reserva ou de metros). Reemitir troca as
+  reservas do pedido; "plano igual ao emitido" não mexe nelas. A resposta traz `tecido_estoque {rolos_reservados,
+  metros_reservados, comprar}` e `aviso_estoque` (a versão anterior usava estoque e o pedido já não tinha reservas — baixa
+  ou sobra registrada antes). **A Ficha** (`GET /pcp/pedido/materiais` de um pedido) devolve `plano_emitido {emitido,
+  versao, quando, reservas[], usa_estoque, confere, baixado}` (`situacaoDoPlanoEmitido`) e diz, no plano de corte: não
+  emitido · emitido e conferindo (rolos reservados) · NÃO confere com o emitido · já baixado.
+- **Divisão à mão** — `gravarDivisao(pedido, escolhas[{peca_id, rolo_id|null}])`: as peças têm de ser do pedido (422), os
+  rolos disponíveis e do mesmo tecido (409), e mais de um rolo só com o MESMO grupo de iguais (422). Rotas `GET|PUT
+  /api/pcp/tecido/divisao`. Tela: `pcp/public/assets/js/producao-divisao.js` (`window.PCPDivisao`) — no Corte do tecido,
+  o quadro **"Cômodos maiores que um rolo"** → "Escolher as peças de cada rolo" (clicar/arrastar as peças entre os rolos
+  iguais, estimativa de metros por rolo e "NÃO CABE", "Gravar e recalcular o plano", "Voltar ao automático"). O que o
+  Núcleo não consegue respeitar volta como AVISO ("Divisão à mão: …") e a peça segue o automático.
+- **Documentos** (`producao.js` da página, `ficha-producao.js`): cada rolo com o CÓDIGO, os metros do rolo, o grupo de
+  iguais e os cômodos; "rolo a comprar" quando não é do estoque; a manta com "N × 16,0 cm" quando há padrão de faixas;
+  quadro dos rolos físicos e o COMO LER com as duas regras.
+- **Correção (defeito antigo, em produção desde o lote):** `diferencasDoPlano` comparava os `detalhes` da peça com
+  `JSON.stringify` — o retrato volta do banco (JSONB) com as chaves em outra ordem e TODO plano emitido era acusado de
+  "N peça(s) com a ESPECIFICAÇÃO alterada" ao conferir com o plano de agora; a reemissão de um plano idêntico pedia motivo.
+  Agora compara `[rotulo, texto]` (`detalhesDe`); teste de regressão em `test/rolos-fisicos.test.mjs`.
+- Testes sem banco: `npm test` = **159** (`tecido-estoque.test.mjs`, `rolos-fisicos.test.mjs`). `bin/conferir-lista-materiais.js
+  --sonda-rolos` (Núcleo v14.106 pela versão do `/api/health` e por `parametros.comodo_no_mesmo_rolo`; 0 pronto · 3 Núcleo
+  anterior · 5 não deu). `server.js VERSAO = '2026.12.07a'`; páginas em `?v=20261207a`.
+- **Provado na réplica** com os dados de produção (branch `dados-producao`) e os três módulos de verdade (Comercial →
+  Fábrica → Núcleo v14.106), o pedido 2026/1453 liberado e os 20 rolos do cliente cadastrados (16 de 43–52 m marcados
+  iguais "A"): **850,08 m, os 20 rolos, nada a comprar** (sobram 56,92 m); 62 cômodos — 59 inteiros num rolo e 3
+  divididos só entre rolos iguais; 172 mantas, todas múltiplas de 16 cm. Sem estoque cadastrado: 845,28 m em 18 rolos a
+  comprar. Estoque pela API 11 · lote/emissão/reserva/Ficha/baixa 33 · navegador (aba, Corte do tecido, Lista de compra,
+  emissão, Ficha) 18 · divisão à mão pela API 23 e no navegador 17. Roteiros no scratchpad da sessão (não versionados).
+- ⚠ **Para quem for mexer:** (a) o estoque é do PCP — o Núcleo nunca grava rolo e nenhum outro módulo lê estas tabelas;
+  (b) quem pedir a lista de materiais com `rolos` manda UM pedido (dois pedidos usariam o mesmo rolo duas vezes) — a
+  Necessidade (vários pedidos) não manda; (c) reserva e metros só mudam dentro da trava (`comTrava` /
+  `gravarReservas`); (d) chave nova do rolo no lote entra no RETRATO do plano — pense em `diferencasDoPlano` (`lugarDe`)
+  e em `usoDoEstoqueNoPlano`; (e) texto que vem do cadastro (código, lote, obs, cômodo) passa por `esc()` nas telas.
+- ⚠ **Limites conhecidos (não mexidos):** (1) reemitir depois da BAIXA replaneja o pedido inteiro e reserva de novo o que
+  o plano usar do que sobrou (a emissão avisa — `aviso_estoque`); (2) o apontamento do consumido e a baixa pelo plano são
+  coisas separadas (a baixa desconta o PLANEJADO; a sobra medida corrige); (3) pedido com mais de 2.000 peças (dois
+  blocos) sai sem os rolos, com aviso; (4) a divisão à mão é por peça — peça que sai do pedido leva a escolha junto; rolo
+  excluído apaga as escolhas dele (a peça volta ao automático); (5) o Compras não é avisado dos "rolos a comprar" (a
+  Lista de compra do lote é o documento; a requisição ao Compras segue pela Necessidade); (6) a baixa de estoque de
+  COMPONENTES na 1ª bipagem não tem relação com estes rolos.
+- **Depende de**: **Núcleo v14.106 ANTES** (`aplicar-v14-106-rolo-fisico.sh`; o script daqui sonda e ABORTA;
+  `PULAR_SONDAS=1` sobe assim mesmo — aí o estoque pode ser cadastrado, mas o plano ignora os rolos). Comercial,
+  Logística e Financeiro: sem deploy. Tabelas no boot; não muda preço.
 
 ## Estado (30/11/2026, 4ª entrega) — PENDENTE DE DEPLOY (`aplicar-data-de-entrega.sh`; Comercial v2.146.0 antes): **A DATA DE ENTREGA VEM DO COMERCIAL; O PCP ALTERA COM JUSTIFICATIVA**
 Pedido do cliente (30/11): *"percebi que eu não consegui selecionar uma data de entrega na hora de virar pedido, só a

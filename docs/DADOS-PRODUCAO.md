@@ -74,7 +74,7 @@ bash deploy/carregar-dados-producao.sh --substituir
 |---|---|---|
 | Núcleo (`produtos_db`) | todo o cadastro: tecidos, coleções, cores, componentes, receitas, produtos, famílias e limites, motores, acionamentos, parâmetros (`parametros_json` inteiro: margens de produção, cortinaCfg…), custo_fonte, apelidos, junções | `usuarios`, `audit_log` |
 | Comercial (`agenda_consultores`) | orçamentos e pedidos (itens, ambientes, taxas, pagamento, aprovação de desconto, sequências), clientes, usuários e empreendimentos **anonimizados**, configuração da venda (empresa, emissoras, formas e templates de pagamento, tipos de peça e campos, `produto_catalogo`), catálogo legado, kits, receitas, `_prisma_migrations` | agenda, visitas, medições, fotos e desenhos, eventos/históricos (têm o "antes/depois" com dados do cliente), filas de integração (`financeiro_pendencias`…), notificações, LGPD, sessões e logs |
-| Fábrica (`fabrica_db`) | status, tipos, setores, Estruturas do Produto (`pcp_produtos`) e regras, gavetas, modelos de etiqueta, categorias de coleção, motivos de desvio, `pcp_config` | fila, peças, pedidos, bipagens, emissões, consumo, usuários e logs |
+| Fábrica (`fabrica_db`) | status, tipos, setores, Estruturas do Produto (`pcp_produtos`) e regras, gavetas, modelos de etiqueta, categorias de coleção, motivos de desvio, `pcp_config` e — desde 07/12/2026 — os rolos do estoque de tecido (`pcp_tecido_rolos`, sem o nome de quem cadastrou) | fila, peças, pedidos, bipagens, emissões, consumo, reservas e divisão dos rolos, usuários e logs |
 
 O `LEIA-ME.md` de cada retrato lista:
 

@@ -193,6 +193,32 @@ dentro da transação da emissão (troca as reservas do pedido; 409 rolo inexist
 reservado acima do que tem). Toda escrita em reserva ou metros usa a mesma trava
 (`pg_advisory_xact_lock(hashtext('pcp_tecido_reservas'))`).
 
+### O estoque no plano do pedido, a reserva e a divisão à mão (07/12/2026 — Núcleo v14.106)
+
+| Método | Caminho | Quem pode | CSRF | O que faz | Erros |
+|---|---|---|---|---|---|
+| GET | `/pcp/tecido/divisao?pedido=` | estoque:ver ou fila:ver | não | A divisão À MÃO do pedido: `{ pedido, data: [{ peca_id, rolo_id }] }` (peça sem linha = o plano escolhe) | 400 sem pedido |
+| PUT | `/pcp/tecido/divisao` `{ pedido, escolhas: [{ peca_id, rolo_id \| null }] }` | estoque:editar ou fila:editar | sim | Grava (ou apaga, com `rolo_id: null`) o rolo escolhido para cada peça → `{ pedido, gravadas, limpas, rolos: [{ id, codigo, grupo }] }`. As peças têm de ser do pedido; os rolos, `disponivel` e do mesmo tecido; mais de um rolo só com o MESMO grupo de iguais. Auditado (`tecido.divisao`) | 400 · 409 rolo inexistente / fora de `disponivel` / de outro tecido · 422 peça de outro pedido · 422 rolos não marcados como iguais |
+
+- **`GET /pcp/pedido/producao`** (lote): com rolos no estoque, o plano volta por rolo físico — por peça
+  `tecido.rolo_codigo` / `rolo_id` / `rolo_a_comprar` / `comodo_plano`; por faixa `passo_cm` / `passos`; por rolo
+  `estoque {id, codigo, grupo, lote}` ou `a_comprar`, `metros_rolo`, `comodos[]`; por largura `rolos_fisicos`,
+  `n_rolos_estoque`, `metros_estoque`, `n_rolos_comprar`, `metros_comprar`; por tecido `rolos_fisicos`, `comodo_no_rolo`,
+  `estoque`, `faixas_padrao {tecido_cm, tela_cm, passo_cm}`, `comodos[] {rolos[{n, codigo?, a_comprar?}], dividido, iguais,
+  sem_iguais, manual}`; em `compra.tecido[]` `metros_a_comprar` (só o que o estoque não cobre), `n_rolos_estoque`,
+  `metros_estoque`, `n_rolos_comprar`, `rolos_estoque[{codigo, grupo, metros_rolo, usado_m}]`. Sem estoque: as chaves do
+  rolo físico vêm do Núcleo com `a_comprar`. Tudo entra no retrato do plano emitido.
+- **`POST /pcp/pedido/producao/emitir`** e a 1ª impressão: gravam as **reservas** dos rolos na mesma transação. A
+  resposta ganha `tecido_estoque {rolos_reservados, metros_reservados, comprar {rolos, metros}}` e, se for o caso,
+  `aviso_estoque`. **409** quando um rolo do plano já foi reservado por outro pedido (ou saiu de `disponivel`) entre o
+  cálculo e a emissão — recalcule ("Conferir com o plano de agora") e emita de novo.
+- **`GET /pcp/pedido/materiais?pedido=`** (Ficha, um pedido): `estoque_tecido {rolos_enviados, pecas_com_rolo_escolhido?}` e
+  **`plano_emitido`** `{emitido, versao?, quando?, reservas[{codigo, metros}], usa_estoque, confere, baixado}` — se o
+  cálculo de agora é o plano que foi emitido. Com `pedidos=a,b` (Necessidade) os rolos NÃO são enviados.
+- **Corpo que vai ao Núcleo** (`POST /lista-materiais`): `rolos: [{ id, codigo, colecao, cor, largura, metros, grupo, lote,
+  faixa_tecido_cm, faixa_tela_cm }]` (os disponíveis; `metros` = o rolo menos o reservado pelos outros pedidos) e, na
+  peça, `rolo_fixo` (id do rolo da divisão à mão). Núcleo anterior à v14.106 ignora as duas chaves.
+
 ## `/api/pcp/fotos-ecommerce` (`routes/fotos-ecommerce.js`) — mini-PWA `/pcp/fotos/`
 
 | Método | Caminho | Quem pode | CSRF | O que faz | Erros |

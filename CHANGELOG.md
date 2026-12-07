@@ -7,6 +7,25 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 07/12/2026 — estoque de tecido do PCP + plano de corte por rolo físico (pendente de deploy; depende do Núcleo v14.106)
+- Pedido do cliente (04/12), com o pedido 2026/1453: *"preciso que as peças desses ambientes estejam dentro do mesmo rolo
+  (…) em rolos diferentes pode dar diferença de tonalidade e até mesmo da faixa"*; *"um controle de rolos que vou usar na
+  produção, pois os rolos que vieram para essa produção são de quantidades diferentes"*.
+- **Aba "Estoque de tecido"** (permissão nova `estoque`; quem vê/edita a fila também): os rolos da fábrica, cada um com os
+  seus metros e um código (R-0001…); "+ Rolos" cadastra vários de uma vez; rolos **iguais** (sem diferença de tom nem de
+  faixa); faixa do lote diferente do padrão; reservado × disponível; "Registrar sobra"; "Dar baixa pelo plano de um pedido".
+- **O plano do pedido por rolo físico** (Lote de produção e Ficha): cada cômodo sai inteiro de UM rolo; o cômodo maior que
+  um rolo só é dividido entre rolos iguais; usa-se o estoque antes de comprar e o que falta sai como "rolo a comprar" (Lista
+  de compra); no sheer a manta é múltipla do passo das faixas. Cada faixa do Corte do tecido diz o código do rolo.
+- **Emitir o plano reserva os rolos** para o pedido (outro pedido não pode usá-los); a baixa e a sobra limpam a reserva.
+- **Divisão à mão**: no Corte do tecido, "Cômodos maiores que um rolo" → "Escolher as peças de cada rolo".
+- **Correção:** "conferir com o plano de agora" acusava "peças com a ESPECIFICAÇÃO alterada" em plano idêntico (e a reemissão
+  pedia motivo à toa) — defeito desde o lote de produção.
+- No 2026/1453, com os 20 rolos do cliente: 850,08 m, tudo do estoque, nada a comprar; 59 cômodos inteiros num rolo e 3
+  divididos só entre rolos iguais.
+- Migration: no boot (`pcp_tecido_rolos`, `pcp_tecido_reservas`, `pcp_tecido_divisao`). Testes: 159. Deploy:
+  `deploy/aplicar-estoque-de-tecido.sh` (cumulativo; **Núcleo v14.106 antes** — o script sonda e aborta).
+
 ## 30/11/2026 (4ª entrega) — a data de entrega vem do Comercial; o PCP altera com justificativa (pendente de deploy; depende do Comercial v2.146.0)
 - Pedido do cliente: *"percebi que eu não consegui selecionar uma data de entrega na hora de virar pedido, só a quantidade
   de dias, eu preciso ter como fazer isso, além do mais o PCP precisa dessa informação, além de poder alterar (com
