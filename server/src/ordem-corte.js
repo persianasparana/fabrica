@@ -29,6 +29,13 @@ function inferirSetor(nomeCorte, setores) {
   return match || null;
 }
 
+/** A quantidade de um corte: a fórmula (`qtdFormula`, em cm) quando há e calcula; senão o número fixo. */
+function qtdDoCorte(cfg, fixa, escopoCm) {
+  const f = cfg && cfg.qtdFormula != null ? String(cfg.qtdFormula).trim() : '';
+  if (!f) return fixa;
+  try { const n = Math.max(0, Math.round(avaliarFormula(f, escopoCm))); return Number.isFinite(n) ? n : fixa; } catch { return fixa; }
+}
+
 function escopoPeca(peca, item) {
   // Medidas são ARMAZENADAS sempre em cm (convenção do preenchimento), mas as
   // fórmulas usam a unidade do PRODUTO: horizontais (unidade 'm', como as
@@ -141,7 +148,9 @@ export async function calcularOrdem(pedidos, { setorId = null } = {}) {
           largura: escopo.largura || null, altura: escopo.altura || null,  // na unidade do produto
           comando: escopo.comando || null,   // altura do comando/bastão (idem)
           corte: r.nome, valor: Number.isFinite(r.valor) ? Math.round(r.valor * 1000) / 1000 : null,
-          unidade: r.unidade || item.unidade || 'cm', qtd: r.qtd,
+          // 29/11/2026 — quantidade por FÓRMULA no corte (varetas da Romana pela altura): o editor da Estrutura
+          // sempre aceitou e a conta nunca era feita (saía 1 por peça). As funções de quantidade trabalham em cm.
+          unidade: r.unidade || item.unidade || 'cm', qtd: qtdDoCorte(cfg, r.qtd, escopoCm),
           barra: cfg.barra != null && Number.isFinite(Number(cfg.barra)) && Number(cfg.barra) > 0 ? Number(cfg.barra) : null,
         });
       }

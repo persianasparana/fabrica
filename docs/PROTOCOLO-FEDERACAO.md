@@ -14,7 +14,7 @@
 > outra conversa ler e seguir. Isso vale para todos os módulos e é importante sempre deixar esses
 > arquivos atualizados."*
 >
-> **Versão 1.2 — 16/11/2026** (histórico em §9). Fonte: leitura direta dos 8 repositórios (código dos clientes HTTP,
+> **Versão 1.3 — 04/12/2026** (histórico em §9). Fonte: leitura direta dos 8 repositórios (código dos clientes HTTP,
 > middlewares de `X-Service-Key`, `.env.example`, scripts de deploy, `REGISTRO-DEPLOYS.md`, `CLAUDE.md`)
 > e das branches remotas nesta data. Se este arquivo divergir do código, **o código manda** e
 > este arquivo deve ser corrigido no mesmo commit.
@@ -62,6 +62,11 @@ chave de serviço, sem tocar no banco do outro, deployada do provedor para o con
   federação, e **nunca recrie a partir do `main`** (incidente da Logística em 16/06/2026).
 - **Divergiu?** `merge` preservando os dois lados. Nunca `reset`/recriar. Nunca `checkout` de outra
   branch no servidor (incidente da Fábrica em 16/07/2026 derrubou login/abas).
+- **Branch `dados-producao`** (04/12/2026 — Núcleo, Comercial e Fábrica): **retrato dos DADOS de produção**
+  (CSV + `schema.sql`, clientes anonimizados), gerado NO SERVIDOR por `deploy/coletar-dados-producao.sh`
+  e carregado na réplica local por `deploy/carregar-dados-producao.sh`. **Não é código**: sem ancestral
+  comum com a produção, nunca checkout no servidor, nunca merge. Detalhes: `docs/DADOS-PRODUCAO.md`
+  nesses três repos.
 - **Portas reservadas:** 3000 · 3001 (admin da Agenda, interno) · 3010 · 3011 · 3020 · 3030 · 3040 ·
   3050 · 3060 · 3070 · **3080 (Solicitações)** · **3090 (Credenciais)** · 5432. App novo: próxima livre a
   partir de 3100, e entra nesta tabela. Os dois módulos novos moram no repo da Logística (é o repo do
@@ -398,3 +403,4 @@ faz as transições do seu setor (tabela `pedidos.service.ts`); toda transição
 | 1.0 | 24/09/2026 | Criação. Mapa dos 8 módulos (portas, PM2, bancos, branch de produção × federação × `main`, deploy); matriz de integração A–L com rotas, envs dos dois lados e comportamento sem o provedor; regras 1–10; checklist de mudança de contrato; regras por módulo (Logística em detalhe, por ser o próximo repo a ser alterado); índice do conhecimento; pendências 1–6. Fonte: código e branches lidos nesta data. |
 | 1.1 | 06/11/2026 | Planejamento de produção P0–P6 (linhas D e M e nota em J já entraram em 06/11; esta versão fecha o conjunto): módulos **Credenciais** (:3090) e **Solicitações** (:3080) no mapa (pasta no repo da Logística); matriz ganha N (Logística → Credenciais), O (Solicitações → Credenciais), P (Logística → Solicitações, app do técnico), Q (Solicitações → Compras, espelho das SCs), R (qualquer módulo → Solicitações); K com o write-back do estoque próprio (P6); §5.1 com os módulos e envs novos; portas reservadas 3080/3090. Replicado nos 8 repos. |
 | 1.2 | 16/11/2026 | Revisão de documentação e boas práticas dos 8 repos. Matriz corrigida pelo código: B (+`/integracao/expedicao`, `X-API-Key` como exceção), C (sem `/checklist`, +`?status=`), E (catálogo completo, `/precificar/lote`), G (empresa emissora v2.135.0), I (rotas reais do Fiscal: `distribuicao/sincronizar`, `layout/status`; `FISCAL_SERVICE_KEY`), K (sem env `BLING_WRITEBACK_ENABLED`), N (+`GET /integracao/usuarios`), nova S (APIs públicas de CEP/CNPJ do Comercial). §5 com o estado real (Fábrica P0–P3 em produção, Fiscal realinhado, Compras provedor de M/Q, RH com `migrate`). §6 com o padrão de documentação para humanos. §8 com as pendências 7–10. Cabeçalho que ainda dizia 1.0 corrigido. Depois da rodada dos corretores: linha F com os campos por conta; §5.6 (autorização rota a rota, `AGENDA_API_BASE` não lida, `update.sh` obsoleto), §5.7 (chave única, rotas sem consumidor, 503 com `SEFAZ_MODE=real`, v0.2.0), §5.8 (RH isolado, relógio); `DEPLOY-INTEGRACOES.md` em `produtos/docs/historico/`; §8-7 (015 deployada em 11/11). Replicado nos 8 repos. |
+| 1.3 | 04/12/2026 | Branch **`dados-producao`** em `produtos`, `agenda-consultores` e `fabrica` (§1): retrato anonimizado dos dados de produção para as réplicas locais e simulações, gerado no servidor sem tocar no checkout (`deploy/coletar-dados-producao.sh`, biblioteca idêntica `deploy/lib-dados-producao.sh`, `docs/DADOS-PRODUCAO.md`). Replicado nos 8 repos. |

@@ -16,7 +16,10 @@ const COR_RE = /^#[0-9a-fA-F]{6}$/;
 const NIVEIS = ['none', 'ver', 'editar'];
 // Abas governadas pela matriz de permissões (as de admin não entram aqui)
 // P0 do planejamento (06/11/2026): a aba 'novo' (entrada manual) saiu — a entrada é só pelo Comercial
-export const ABAS = ['painel', 'fila', 'alertas', 'carga', 'necessidade', 'busca', 'pedido', 'indicadores', 'bipagem', 'estrutura', 'tipos', 'comercial', 'etiquetas', 'expedicao'];
+// 29/11/2026: 'consumo' = o planejado × consumido (ver = relatório e leitura dos documentos; editar = apontar)
+// 04/12/2026: 'estoque' = o estoque de tecido (ver = os rolos; editar = cadastrar, iguais, sobra, baixa) — quem
+// tem a fila (ver/editar) também passa (routes/tecido-estoque.js)
+export const ABAS = ['painel', 'fila', 'alertas', 'carga', 'necessidade', 'estoque', 'consumo', 'busca', 'pedido', 'indicadores', 'bipagem', 'estrutura', 'tipos', 'comercial', 'etiquetas', 'expedicao'];
 
 // ─── Setores de produção ─────────────────────────────────────────────────────
 

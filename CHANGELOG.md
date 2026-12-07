@@ -7,6 +7,230 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 30/11/2026 (4ª entrega) — a data de entrega vem do Comercial; o PCP altera com justificativa (pendente de deploy; depende do Comercial v2.146.0)
+- Pedido do cliente: *"percebi que eu não consegui selecionar uma data de entrega na hora de virar pedido, só a quantidade
+  de dias, eu preciso ter como fazer isso, além do mais o PCP precisa dessa informação, além de poder alterar (com
+  justificativa) o prazo de entrega"*. O dono da data é o Comercial (v2.146.0).
+- **Liberação:** a data do cliente dos itens é a data de entrega do pedido no Comercial (sem ela, a aprovação do
+  Financeiro + o prazo, agora na data LOCAL — em UTC, a aprovação depois das 21h pulava um dia); a data fica guardada em
+  `pcp_pedido_info.data_entrega` (coluna nova, no boot). O vendedor do pedido passou a vir (chegava vazio).
+- **Editar Pedido:** bloco "Entrega" com a data e **"Alterar data de entrega"** (nova data + justificativa) — grava no
+  Comercial primeiro (com o nome de quem alterou; vai para o histórico do pedido, que o Financeiro vê) e depois nos
+  itens. O pedido do Comercial não aceita mais a data livre no Editar Pedido nem no item (409 dizendo o caminho).
+  Pedido manual/legado: data livre, como sempre.
+- **Sincronização:** a cada `ENTREGA_SYNC_MS` (padrão 15 min; 0 desliga) o PCP relê a data dos pedidos em produção no
+  Comercial e muda os itens que seguiam a data antiga.
+- **Revisão de 01/12:** o PCP manda ao Comercial a data que conhece — se ela mudou lá e a sincronização ainda não trouxe,
+  o Comercial recusa (409), a Fábrica traz a data de lá e a tela recarrega com ela (nada por cima); a tela manda a data
+  que mostrou; repetir a mesma alteração dá certo (o Comercial responde "inalterado"). A aba Comercial do PCP mostra a data
+  gravada no pedido; a Ficha diz "prazo negociado: N dias úteis".
+- `POST /api/pcp/pedido/entrega` (`data_atual` opcional); `GET /pcp/pedido` com `data_entrega` e `entrega_pelo_comercial`.
+  `/healthz` versão `2026.11.30c`. Testes sem banco: 136.
+- **2ª revisão adversarial (01/12, antes do deploy):** data de calendário na tela (`parseDate`: '2026-12-20' não vira 19/12 em Curitiba — conserta também a coluna da fila); o modal "Ver" não manda a data travada (salvar outro campo dava 409 com a fila velha); o plano EMITIDO mostra a data prometida de agora; a tela manda a data que MOSTROU; item movido para pedido do Comercial leva a data do destino; "hoje" de Curitiba no servidor e a conta antiga da liberação pelo dia UTC (igual ao Comercial); pedido encerrado no Comercial = 422 (não reabre o formulário); a sincronização guarda em `pcp_pedido_info.data_entrega` a data dos pedidos liberados antes (sem mexer nos itens).
+- Muda preço? Não. Migration: no boot (`pcp_pedido_info.data_entrega`). Deploy: **`deploy/aplicar-data-de-entrega.sh`**
+  (cumulativo; Comercial v2.146.0 antes).
+
+## 30/11/2026 (3ª entrega) — o esquadro da largura do rolo e as margens (onde e quando) no Corte do tecido · deploy 30/11 19:14 (`aplicar-esquadro-da-largura.sh`; Núcleo v14.105 às 19:13)
+- Pedido do cliente, na tela de Margens de produção do Motor de cálculo: *"na sheer temos a margem da ponta do rolo, e na
+  largura do rolo para esquadrejar. na peça temos o corte entre mantas na altura. (…) especificar na tela onde esse
+  desconto vai ser dado, se na largura ou na altura, se no rolo ou no corte individual de uma tela. além do mais precisa
+  atualizar no planejamento de corte do tecido essas margens devem aparecer lá"*.
+- O Núcleo v14.105 encaixa as peças lado a lado na **largura útil** do rolo (a largura menos o esquadro das duas
+  laterais). O documento **Corte do tecido** passa a mostrar: as **tiras laterais** do esquadro no desenho de cada rolo, a
+  **largura útil** no cabeçalho do rolo ("largura 2,20 m (útil 2,16 m — 4,0 cm de esquadro nas laterais)"), a faixa da peça
+  mais larga que a largura útil marcada **"SEM esquadro na largura"** e o quadro **MARGENS DESTE PLANO** — cada margem com
+  o número da tela do Motor (1 ponta do rolo · 2 esquadro da largura · 3 corte entre mantas · 4 bater as faixas · 5/6
+  folgas da peça), onde é descontada (largura × altura), quando (por rolo, por faixa, por peça) e o valor que valeu. O
+  "esquadro de cada faixa" passa a se chamar **corte entre mantas** (a chave é a mesma).
+- **Ficha de Produção** (plano de corte do tecido do pedido): cada largura com a largura útil, cada faixa com o que se
+  puxa e a conta "corte + margem", a faixa sem esquadro marcada e a linha "Margens deste plano" (número, valor, onde e
+  quando). Margens em zero = a Ficha de antes.
+- **Parâmetros do PCP**: o cartão das margens com o número, onde e quando de cada uma e o esquadro da largura (lisos e
+  sheer). **Plano emitido**: mudou o esquadro da largura depois da emissão, "conferir com o plano de agora" acusa. Manual
+  atualizado.
+- No 2026/1348 (sheer, rolos de 2,20 e 2,90 m), só com o esquadro da largura: o custo do tecido sobe a cada passo; os
+  metros podem cair (com menos largura útil o plano passa cômodos ao rolo de 2,90 m — mais caro por metro, menos faixas).
+  Com todas as margens de exemplo (ponta 30 · entre mantas 4 · faixas 8 · esquadro 4 cm): 958,38 m / 33 rolos → 974,31 m /
+  34 rolos. Em casos raros o plano com esquadro sai até mais barato (o encaixe do Núcleo não é monótono na largura).
+- **Revisão adversarial (mesma entrega):** as peças do desenho do rolo em escala na largura útil (a última peça da faixa não
+  é mais espremida); "conferir com o plano de agora" só acusa a margem que vale para o pedido e compara o esquadro rolo a
+  rolo (o esquadro dos lisos não pede reemissão de um pedido só de sheer); o plano emitido antes da v14.105 diz que a margem
+  não existia quando ele foi emitido; na Ficha a linha das margens vem antes das tabelas; o COMO LER numera 3 e 4 certo e
+  diz o esquadro de cada tecido; margem em cm com 2 casas quando existe; os scripts superados apontam o atual; o
+  verificador de guardas lê `grep -qF`.
+- Sem migration. Não muda preço. Com o esquadro em zero (como chega) nada muda. `npm test` 132. Deploy
+  `aplicar-esquadro-da-largura.sh` (cumulativo: cobre a montagem liberada pelo corte e o lote; exige o Núcleo v14.105 ANTES).
+
+## 30/11/2026 (2ª entrega) — montagem liberada pelo corte com o cadastro real de setores + caminho das linhas sem Estrutura (em produção desde 30/11/2026 12:53)
+- **No servidor (conferência do deploy):** o roteiro está cadastrado em 31 das 34 Estruturas — o defeito da montagem
+  atingia as 3 sem roteiro e a troca de tela; o caminho das linhas cortina e cortina fixa cita o setor "Corte", que
+  não existe lá (vale Montagem → Embalagem) — o cliente acerta em Parâmetros.
+- Origem: a conferência que o cliente rodou no servidor depois do deploy do lote mostrou os setores da fábrica — 9,
+  com quatro **células** (PH50, Cortina, Bandô Vertical, PH25mm) marcadas "imprime ordem de corte" junto com o Corte
+  Perfil e o Corte Tecido RL. A réplica tinha quatro setores e nenhum marcado; as provas do lote rodaram assim.
+- **A montagem nunca era liberada**: sem roteiro na Estrutura, a peça só contava como cortada com a etapa concluída
+  nos SEIS setores de corte — e a peça de rolô nunca passa pelas células. Agora a peça conta como cortada pelo que ela
+  **tem para cortar** (tecido e/ou perfis, do plano do lote): o tecido num setor que corta tecido e os perfis num setor
+  que corta perfis (o nome do setor diz; a célula corta o que a peça levar). Com o roteiro cadastrado valem os setores
+  de corte do roteiro. A troca de tela e a cortina não esperam o corte de perfil.
+- **O quadro do andamento** mostra só os setores por onde as peças do pedido passam (com os 9 passava da folha A4); os
+  demais ficam numa nota e a coluna volta quando uma peça é bipada no setor.
+- **Peças sem Estrutura** (cortina, cortina fixa, celular, vertical, toldo): o caminho delas na fábrica ganhou tela nos
+  Parâmetros. O cadastro original cita um setor "Corte" que a fábrica não tem — o caminho virava Montagem → Embalagem e
+  a bipagem recusava a cortina na célula "Cortina".
+- Parâmetros: o cartão dos setores de corte mostra o que cada um corta e quantas Estruturas têm roteiro. A conferência
+  do deploy diz o mesmo.
+- Muda preço? Não. Muda plano de corte ou consumo? Não. Migration: nenhuma. Deploy: `aplicar-corte-libera-montagem.sh`
+  (cumulativo: cobre o lote de produção). Testes sem banco: 129.
+
+## 30/11/2026 — etiquetas na sequência do plano (em produção desde 30/11/2026 03:38 — mesmo script do lote)
+- Pedido do cliente: "é importante na impressão da etiqueta seguir a sequência do plano". As etiquetas saíam na ordem dos
+  itens do pedido; no lote o corte segue o aproveitamento (rolo → faixa → peça) e a bancada teria de procurar cada uma.
+- **Cada setor imprime na ordem das linhas do documento que segue**: corte do tecido (rodada → largura → rolo → faixa →
+  peça), corte dos perfis (barra a barra) ou montagem (parte → cômodo → peça). Automático pelo setor (setor de corte →
+  corte do tecido; os demais → montagem), parametrizável por setor (Parâmetros → Etiquetas) e trocável só numa impressão.
+- O plano é o emitido (o do papel); imprimir as etiquetas do pedido emite a versão 1 quando ele ainda não foi emitido.
+  Pedido que já teve o Plano de corte por peça (antigo) impresso continua na ordem dos itens — a etiqueta acompanha o
+  papel que está na bancada.
+- A aba Etiquetas mostra a sequência de cada setor, a posição de cada peça no plano ("2,20 m · rolo 1 · faixa 1") e a
+  ordem de saída; a Visão geral do lote lista as etiquetas entre os documentos e avisa quando o plano mudou de ordem
+  depois da impressão. Campos opcionais de etiqueta: sequência (nº/total) e rolo · faixa.
+- Muda preço? Não. Migration: no boot (`pcp_etiqueta_log.detalhe`). Deploy: `aplicar-lote-de-producao.sh` (o mesmo; o
+  Núcleo v14.104 antes). Testes sem banco: 125.
+
+## 29/11/2026 (2ª parte) — margens de produção, corte do tecido legível e previsto × usado por pedido (em produção desde 30/11/2026 03:38 — mesmo script do lote)
+- Retorno do cliente ao ver as folhas do 2026/1348: a sobra de 0,2 cm na barra é impossível (as pontas têm defeito);
+  o previsto × usado tem de ser resumido, geral por pedido; um lugar centralizado para as margens de produção; no
+  plano de corte do tecido não dava para ver a orientação, o esquadro, nem o que é altura e o que é largura; fichas
+  claras, não confusas.
+- **Margens de produção** (ponta da barra, serra, ponta do rolo, esquadro de cada faixa, faixas do sheer): cadastradas
+  no **Motor de cálculo** (Núcleo v14.104 → Regras gerais → Margens de produção) e LIDAS pelo PCP — o plano de barras
+  desconta a ponta e a serra (a ponta aparece escura no fim da barra; sobra pequena sai como "retalho"), o tecido vem
+  com o que se puxa de cada faixa e o rolo útil. A tela de Parâmetros do PCP mostra as margens; a "perda da serra"
+  saiu dela.
+- **Corte do tecido**: o rolo à esquerda, a direção de puxar, a largura do rolo, cada peça com "L × A", colunas
+  "Largura de corte — atravessada no rolo" e "Altura de corte — no comprimento do rolo", "Puxar do rolo" com a conta
+  (corte + margem), o quadro COMO LER e, no fim, "cortou a mais que o plano?".
+- **Previsto × usado resumido por pedido** (parâmetro "Nível do quadro"; o detalhado continua): tecido por coleção ×
+  cor × largura do rolo, perfil por perfil, componente no pedido inteiro — 23 linhas e 2 folhas no 1348 (eram 121 e
+  14). O PCP digita a diferença ("a mais / a menos") e o resto "saiu conforme o plano".
+- Muda preço? Não. Migration: no boot (nada novo). Deploy: `aplicar-lote-de-producao.sh`, com o **Núcleo v14.104
+  ANTES** (`aplicar-v14-104-margens-producao.sh`, que leva a v14.103). Testes sem banco: 115.
+
+## 29/11/2026 — LOTE DE PRODUÇÃO: cortes pela Estrutura do PCP, separação produção × instalação, rodadas por parte, plano emitido e planejado × consumido (em produção desde 30/11/2026 03:38)
+- Pedido do cliente com o pedido 2026/1348 (Neodent, 350 peças em 8 partes): cruzar os cortes com as fórmulas de
+  desconto do PCP para gerar as ordens de produção certas, o mais didático possível; separar o material da
+  produção do material da instalação (que só é separado na instalação); planejado × efetivamente consumido; tudo
+  parametrizável. E: o lote de produção = plano de corte do tecido + plano de corte dos perfis + lista de
+  materiais para descer + ficha de montagem por parte, sincronizados (a montagem só depois do corte; prioridade =
+  fechar cada parte para a logística agendar).
+- **Cortes pela Estrutura do Produto do PCP** (as fórmulas de desconto do cadastro), conferidos medida a medida
+  com o plano de corte do Núcleo — no 1348: 350 peças, 2.100 medidas, todas iguais. Divergência aparece na Visão
+  geral com as duas contas; a regra do desconto sai escrita no documento. Parâmetro "fonte dos cortes".
+- **Lote** (`producao.html`): Visão geral (sincronismo por parte) · S Separação de materiais · 1 Corte do tecido ·
+  2 Corte dos perfis · 3 Montagem · 4 Entrega e instalação · Planejado × consumido · Lista de compra.
+- **Rodadas do corte por parte**, na ordem de entrega (editável por pedido); a montagem de uma parte só é
+  liberada quando o corte dela terminou (setores de corte). Alternativa: o pedido inteiro, uma largura de rolo /
+  um perfil por vez (padrão da fábrica ou por pedido). O plano e o consumo são os mesmos — muda a ordem.
+- **Separação produção × instalação** pelo destino de cada componente da Estrutura (padrão por palavra); o
+  material de instalação sai no documento 4, por parte.
+- **Plano emitido** (versão): a 1ª impressão emite a versão 1; "conferir com o plano de agora" mostra a
+  diferença; reemitir pede o motivo. Pedido que já tinha papel impresso recebe, no deploy, a versão 1 no modo
+  compatível (igual ao papel).
+- **Planejado × consumido**: apontamento por rolo (m), perfil (barras), componente da parte e material de
+  instalação; tolerância por tipo; motivo do desvio; relatório por período e CSV. Permissão nova "Planejado ×
+  consumido".
+- **Cadastro**: editor da Estrutura com destino / unidade / código do componente, material da barra por corte e
+  variantes do Núcleo; revisão em massa dos materiais; Parâmetros da produção; Motivos de desvio.
+- **Correção única no boot**: a altura do tecido das 8 Estruturas sheer passa de "A + folga" para "2*A + folga"
+  (decisão do cliente de 27/11) — só a fórmula que ainda é a do cadastro original.
+- Revisão das contas antes do deploy: invariantes em 132 pedidos × 2 modos (0 violação); em pedido com duas cores
+  de perfil o tubo natural era separado por cor (barras a mais) → parâmetro "perfis sem cor" (padrão "natural");
+  consumido só com espaços não conta mais como zero.
+- **Revisão independente (3 revisores, 24 apontamentos — todos tratados antes do deploy)**: fórmula de quantidade
+  com divisão por zero derrubava o servidor (agora é erro na peça, com teto); "plano igual" quando a peça trocava
+  de parte, de cômodo, de cor de perfil ou de atributo (a comparação e a assinatura da fila passam a ver); o
+  lançamento do consumo feito numa versão anterior do plano era comparado com o rolo errado depois da reemissão
+  (volta a pendente, mostrando o antigo); chave de linha repetida (um apontamento valia por duas linhas);
+  tolerância decidida pelo % arredondado (2501 sobre 2500 passava com 0 %); "1.250" virava 1,25; CSV com fórmula;
+  "conferir com o plano de agora" com o Núcleo fora listava diferenças falsas; a montagem nunca era liberada para
+  peça que não passa por todos os setores de corte (agora pelo roteiro dela); a conferência PCP × Núcleo casava
+  um nome parecido antes do mesmo nome; corte que só o Núcleo descreve sumia em silêncio (agora é divergência
+  grave, com aviso no papel); "Cortina" contava como setor de corte; barra a mais por erro de ponto flutuante (o
+  mesmo ajuste foi para o Núcleo v14.103); a revisão em massa gravava unidade/código juntados ("un / pc") em
+  todas as Estruturas e perdia o que estava digitado noutra linha; ordem de entrega não gravada vazava para o
+  papel; o digitado durante a gravação sumia; duplo clique imprimia duas vias; parâmetro fora da faixa virava o
+  padrão em silêncio; cabeçalho das etapas não cabia no A4.
+- Migration: no boot (`variantes_nucleo`, `ordem_partes`, `sequencia_corte`, `pcp_producao_emissoes`,
+  `pcp_motivos_desvio`, `pcp_consumo_real`, `pcp_config.producao_cfg`). `/healthz` passa a dizer a `versao`.
+  `npm test` = 108. Deploy: `aplicar-lote-de-producao.sh` (ensaiado nos quatro caminhos). **Depende do Núcleo
+  v14.103 ANTES** (a Soft lisa sem trilho plus sai pela variante certa). Logística e Comercial: sem deploy.
+
+## 27/11/2026 — a Necessidade de materiais não soma o tubo duas vezes (em produção desde 28/11/2026 03:53)
+- Achado na auditoria do Relatório de custo do pedido 2026/1348 (o cliente perguntou se o aproveitamento de tecido
+  estava certo — o tecido está): a métrica "Perfis / tubos" e o CSV da Necessidade de materiais contavam o tubo de
+  enrolar duas vezes — ele vem do Núcleo na linha do perfil ("Tubo 32mm") e de novo na lista de tubos por diâmetro
+  (que, até o Núcleo v14.102, ainda levava o tubo rolete: 118 barras de 32 mm no 1348, quando são 59). A Necessidade
+  passa a devolver só o tubo que não tem linha própria nos perfis (a mesma regra da Ficha e da tabela da tela).
+- Muda preço? não · migration: não · deploy: `aplicar-necessidade-sem-tubo-dobrado.sh` (não depende de versão do Núcleo).
+
+## 27/11/2026 — produção por etapas: corte do tecido, corte dos perfis e montagem em documentos separados (em produção desde 27/11/2026 19:14)
+- **Pedido do cliente** (27/11), com um pedido de 350 peças que será instalado em 8 partes: imprimir o corte do
+  tecido separado do corte dos perfis e, no fim, a montagem; cortar o tecido concentrado por largura; saber quando
+  cada parte fica pronta para avisar a expedição; ver a compra dos materiais. E o layout: claro, objetivo, visual e
+  dentro de padrões internacionais.
+- **O que muda para a fábrica** — a página **Produção por etapas** (Editar Pedido, aba Pedidos Comercial, Plano de
+  Corte, Necessidade e Ficha levam a ela), com cinco documentos, cada um impresso em separado para o seu setor:
+  - **1 Corte do tecido** — o pedido inteiro, uma largura de rolo por vez: cada rolo com o **desenho das faixas** e
+    uma linha por peça (faixa, quanto puxar do rolo, etiqueta, largura × altura de corte, parte e cômodo, "feito");
+  - **2 Corte dos perfis** — o pedido inteiro, um perfil por vez: **cada barra desenhada** com os cortes na ordem, a
+    etiqueta e a parte de cada corte, e a sobra;
+  - **3 Montagem** — uma parte por vez (dá para imprimir uma parte só), cômodo a cômodo, com as medidas para
+    conferir e os componentes da parte;
+  - **Visão geral** — o andamento de cada parte por setor, embaladas e na expedição; a parte fica **"Pronta"** quando
+    a última peça dela recebe a baixa da embalagem;
+  - **Lista de compra** — tecido em **rolos inteiros**, perfis em **barras**, componentes.
+- **Padrão dos documentos**: bloco de identificação (pedido, cliente, nº do documento, emissão, emitido por, via),
+  "Folha x / y" em toda folha, QR do documento, **via registrada** (reimpressão sai escrita no papel), instruções
+  numeradas, caixa de "feito" e visto; a parte é um número num quadro e a sobra é hachura — imprime igual em preto e
+  branco. Campos do bloco pela ISO 7200; controle de emissão pela ISO 9001 (7.5); A4. As medidas de corte seguem em
+  **centímetros** (decisão do cliente: a convenção das planilhas da fábrica, não o milímetro da ISO).
+- **Pedido por partes × pedido comum**: o sistema decide sozinho (dois grupos ou mais no pedido e o cômodo escrito na
+  maioria das peças) e o PCP pode corrigir na Visão geral. No pedido comum os blocos são os cômodos e o pedido é uma
+  parte só.
+- **Compra**: a Necessidade de materiais e o "Requisitar ao Compras" passam a sugerir o tecido em rolos inteiros
+  (com saldo do Compras, a falta arredondada para cima em rolos).
+- **Correções que vieram junto**: o Plano de corte por peça mostrava o tecido do pedido somando peça a peça (no
+  pedido do relato, 1.613 m contra 958 m do plano de corte) — agora mostra o plano do pedido; pedido com mais de
+  500 peças ficava sem plano de corte; a troca de tela não entra mais no corte dos perfis.
+- **Para a Logística (fase 2)**: a integração passa a dizer se o pedido é por partes, o andamento de cada parte e a
+  parte de cada peça (chaves novas, nada muda para quem não lê). A expedição e a agenda por parte ficaram prontas na
+  **Logística v5.47** (27/11/2026): ela lê essas chaves, avisa quando a fábrica conclui uma parte e só dá o pedido
+  como ENTREGUE na última parte.
+- `bin/conferir-lista-materiais.js --sonda-corte-sheer` e `--producao`; `npm test` = 59.
+- Deploy: `deploy/aplicar-producao-por-etapas.sh` — ⚠ **Núcleo v14.101 ANTES** (o script sonda e aborta dizendo o que
+  aplicar). Migration: no boot (uma coluna em `pcp_ordem_corte_log`, uma em `pcp_pedido_info`). Muda preço? Não.
+
+## 27/11/2026 — o cômodo é o Ambiente escrito na peça + plano de corte rolo a rolo (em produção desde 27/11/2026 12:49)
+- **Pedido do cliente** (27/11), com um pedido de 350 peças lançado em 8 "partes" e o cômodo escrito no campo
+  Ambiente de cada peça: calcular os materiais com o aproveitamento de tecido certo, o mais preciso possível.
+  Desde 26/11 o PCP gravava como ambiente da peça o nome do ambiente do pedido — aqui, "PARTE 3" —, e o plano de
+  corte prendia a parte inteira numa largura de rolo (na réplica: 1.360,58 m de tecido; pelos cômodos, 958,38 m).
+- **O que muda para a fábrica**:
+  - a Ficha e a etiqueta mostram o **cômodo escrito na peça**; a parte aparece como **"Grupo no pedido"**. Peça sem
+    o campo preenchido segue com o ambiente do pedido;
+  - nos materiais do pedido, a tabela **"Largura do rolo → cômodos"** diz de qual largura sai cada cômodo, e um aviso
+    aponta **nomes parecidos que saíram de larguras diferentes** (uma letra de diferença; o mesmo nome mudando só o
+    número) — se for o mesmo cômodo, corrige-se o Ambiente da peça no modal "Ver" e a Ficha refaz o plano;
+  - o **plano de corte sai rolo a rolo**: quantos rolos de cada largura, as faixas de cada rolo na ordem de corte
+    e a sobra de cada um (nenhuma faixa começa num rolo e termina em outro). A tabela de tecido conta esses rolos.
+- **Pedidos já na fila**: `bin/completar-ambiente.js` relê cada pedido no Comercial e troca o ambiente só onde ele
+  está vazio ou é o nome da parte (o que a própria liberação gravou); o que alguém digitou no PCP fica.
+- Quem calcula o cômodo (sem o número da janela), os nomes parecidos e os rolos é o Núcleo de Produtos **v14.100**.
+- `bin/conferir-lista-materiais.js --sonda-comodo`; etiqueta com o campo opcional "Grupo no pedido"; `npm test` = 29.
+- Deploy: `deploy/aplicar-comodo-da-peca.sh` — ⚠ **Núcleo v14.100 ANTES** (o script sonda e aborta dizendo o que
+  aplicar). Migration: no boot (duas colunas em `pcp_itens`). Muda preço? Não.
+
 ## 26/11/2026 — plano de corte do tecido na Ficha + ambiente da peça (em produção desde 26/11/2026 19:06)
 - **Pedido do cliente** (26/11): o consumo de tecido tem de sair do melhor aproveitamento do pedido — larguras
   de rolo diferentes entre ambientes, nunca no mesmo ambiente. Quem calcula é o Núcleo de Produtos **v14.98**;

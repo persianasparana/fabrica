@@ -23,15 +23,33 @@
  *   DELETE /api/pcp/estrutura?id=N     desativa produto        (CSRF)
  */
 import { Router } from 'express';
-import { requireAuth, requireAdmin, requireCsrf, requirePerm, audit } from '../auth.js';
+import { requireAuth, requireAdmin, requireCsrf, requirePerm, nivelPerm, audit } from '../auth.js';
 import { q, pool } from '../db.js';
 import { ah, HttpError } from '../util.js';
 // Fase C do ciclo — avanço automático do pedido federado (fire-and-forget)
 import { avancarPedidoSilencioso, ehPedidoComercial } from '../comercial-client.js';
+// 30/11/2026 — data de entrega: pedido do Comercial muda só pelo Comercial, com justificativa
+import { entregaPeloComercial } from '../entrega.js';
+import { alterarEntregaDoPedido } from '../entrega-sync.js';
 // P0 do planejamento (06/11/2026): lista de materiais pelo Núcleo + roteiro por linha
 import { listaMateriaisDosPedidos } from '../lista-materiais.js';
-import { linhaDoSku, semEstruturaLocal } from '../nucleo-spec.js';
-import { roteiroDaLinha } from '../roteiro.js';
+import { registrarImpressaoDoDocumento, definirPorPartes, definirOrdemDasPartes, definirSequenciaDoCorte, estruturasDoPcp, carregarProducaoCfg } from '../producao-pedido.js';
+// 29/11/2026 — plano EMITIDO (o retrato do plano de produção) e planejado × consumido
+import {
+  producaoDoPedidoEmitida, emitirPlano, emissaoAtual, emissoesDoPedido, consumoDoPedido, apontarConsumo, desfazerApontamento,
+  motivosDeDesvio, relatorioDeConsumo, relatorioDeConsumoCsv,
+} from '../producao-emissao.js';
+import {
+  PRODUCAO_CFG_PADRAO, producaoCfg, materiaisDasEstruturas, validarMudancaEmMassa, aplicarMudancaEmMassa,
+  ORDENS_DAS_ETIQUETAS, DOCUMENTOS_DO_SETOR,
+} from '../estrutura-peca.js';
+// 29/11/2026 — as etiquetas saem na sequência do plano de produção (o documento que cada setor segue)
+import { sequenciaDoSetor } from '../sequencia-plano.js';
+import { setoresDeCorte, oQueOSetorCorta } from '../producao.js';
+import { etiquetasImpressas, OPCOES_DE_SEQUENCIA } from '../etiquetas-sequencia.js';
+import { buscarVariantesCorte, buscarMargensProducao } from '../produtos-client.js';
+import { linhaDoSku, semEstruturaLocal, LINHAS_SEM_ESTRUTURA_LOCAL } from '../nucleo-spec.js';
+import { roteiroDaLinha, roteirosDasLinhas, gravarRoteirosDasLinhas } from '../roteiro.js';
 // P2 do planejamento (06/11/2026): carga por setor (capacidade × fila sequenciada)
 import { carregarCarga, cargaCfg, CARGA_CFG_PADRAO } from '../carga.js';
 // P1 do planejamento (06/11/2026): necessidade de materiais do horizonte
@@ -42,6 +60,14 @@ import { enviarComOutbox, comprasHabilitado } from '../compras-client.js';
 
 const r = Router();
 r.use(requireAuth);
+
+/** Passa quem tem UMA das permissões (aba, nível) — ex.: apontar o consumo vale para quem edita a fila OU o consumo. */
+const NIVEL = { none: 0, ver: 1, editar: 2 };
+const requireUmaDe = (...pares) => (req, res, next) => {
+  if (!req.session?.user) return res.status(401).json({ error: 'Não autenticado' });
+  if (pares.some(([aba, nivel]) => NIVEL[nivelPerm(req.session.user, aba)] >= NIVEL[nivel])) return next();
+  return res.status(403).json({ error: `Sem permissão para ${pares[0][1]} em "${pares[0][0]}"` });
+};
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -54,7 +80,7 @@ const SELECT_ITEM = `
          to_char(i.data_cliente, 'YYYY-MM-DD') AS data_cliente,
          i.tipo, i.motivo_atraso, i.observacoes, i.especial,
          i.cliente, i.colecao, i.cor_tecido, i.cor_perfil, i.acionamento,
-         i.ambiente, i.atributos, i.comercial_item_id, i.produto_sku,
+         i.ambiente, i.grupo_pedido, i.ambiente_origem, i.atributos, i.comercial_item_id, i.produto_sku,
          i.spec_nucleo, (i.spec_nucleo IS NOT NULL) AS tem_spec, i.prioridade,
          i.status_id, st.nome AS status_nome, st.cor AS status_cor,
          COALESCE(pi.desenho_fabricacao, FALSE) AS desenho_fabricacao,
@@ -99,7 +125,7 @@ export function validarItem(d, partial = false) {
     throw new HttpError(422, 'Etiqueta muito longa (máx. 64 caracteres)');
   // Spec estruturada (F1) — todos opcionais
   if (d.cliente != null && String(d.cliente).length > 160) throw new HttpError(422, 'Nome de cliente muito longo');
-  for (const f of ['colecao', 'cor_tecido', 'cor_perfil', 'acionamento', 'ambiente']) {
+  for (const f of ['colecao', 'cor_tecido', 'cor_perfil', 'acionamento', 'ambiente', 'grupo_pedido']) {
     if (d[f] != null && String(d[f]).length > 120) throw new HttpError(422, `Campo ${f} muito longo (máx. 120)`);
   }
   if (d.atributos !== undefined && d.atributos !== null &&
@@ -166,11 +192,11 @@ export async function inserirItem(client, d, userId) {
        (produto, produto_id, pedido, qnt, chegada_pcp, prev_inicial, prev_producao,
         conclusao, data_cliente, tipo, motivo_atraso, observacoes, especial, created_by,
         cliente, colecao, cor_tecido, cor_perfil, acionamento, ambiente, atributos, comercial_item_id,
-        produto_sku, spec_nucleo)
+        produto_sku, spec_nucleo, grupo_pedido, ambiente_origem)
      VALUES ($1,$2,$3,$4,
              COALESCE($5::date, CASE WHEN $15::varchar IS NOT NULL THEN CURRENT_DATE END),
              $6,$7,$8,$9,$10,$11,$12,$13,$14,
-             $16,$17,$18,$19,$20,$21,COALESCE($22::jsonb,'{}'::jsonb),$23,$24,$25::jsonb)
+             $16,$17,$18,$19,$20,$21,COALESCE($22::jsonb,'{}'::jsonb),$23,$24,$25::jsonb,$26,$27)
      RETURNING id`,
     [
       String(d.produto).trim(), orNull(d.produto_id), String(d.pedido).trim(),
@@ -185,6 +211,9 @@ export async function inserirItem(client, d, userId) {
       orNull(d.comercial_item_id),
       orNull(d.produto_sku),
       d.spec_nucleo && typeof d.spec_nucleo === 'object' && !Array.isArray(d.spec_nucleo) ? JSON.stringify(d.spec_nucleo) : null,
+      // 27/11/2026 — o bloco do pedido em que a peça foi lançada e de onde veio o `ambiente`
+      orNull(d.grupo_pedido),
+      ['peca', 'bloco'].includes(d.ambiente_origem) ? d.ambiente_origem : null,
     ]
   );
   const id = Number(rows[0].id);
@@ -284,6 +313,30 @@ r.put(
     if (!id) throw new HttpError(400, 'ID obrigatório');
     const d = req.body || {};
     validarItem(d, true);
+    // DATA DE ENTREGA de pedido do Comercial (2ª revisão, 01/12/2026):
+    //   • item que MUDA de pedido para um pedido do Comercial leva a data DO DESTINO (a conferência era contra o
+    //     pedido de origem e o item entrava com data livre — e deixava de acompanhar a data do pedido);
+    //   • no mesmo pedido, a data só passa se for a de agora — e não é regravada (a sincronização pode tê-la mudado
+    //     entre a conferência e o UPDATE, e o COALESCE gravaria a velha de volta).
+    const { rows: it } = await q(`SELECT pedido, to_char(data_cliente, 'YYYY-MM-DD') AS data_cliente FROM pcp_itens WHERE id = $1`, [id]);
+    const origem = it[0] ? it[0].pedido : null;
+    const destino = d.pedido != null && String(d.pedido).trim() !== '' ? String(d.pedido).trim() : origem;
+    if (origem && destino && destino !== origem) {
+      const dest = await dataDoPedidoNaFila(destino);
+      if (dest.comercial) {
+        // a data que veio é a que o item já tinha (o formulário manda o campo inteiro) → o item passa à do destino;
+        // uma data DIFERENTE das duas foi escolhida de propósito → recusa (a data do pedido do Comercial não é livre)
+        const enviada = d.data_cliente === undefined ? undefined : (d.data_cliente ? String(d.data_cliente).slice(0, 10) : null);
+        if (enviada !== undefined && dest.data && enviada !== dest.data && enviada !== (it[0].data_cliente || null)) {
+          throw new HttpError(409, `O item vai para o pedido ${destino}, do Comercial: a data de entrega é a do pedido (${dest.data ? dest.data.split('-').reverse().join('/') : 'sem data'}) — ela muda só pelo "Alterar data de entrega", com a justificativa.`);
+        }
+        if (dest.data) d.data_cliente = dest.data; else delete d.data_cliente;
+      }
+    } else if (origem && d.data_cliente !== undefined) {
+      await recusarDataLivre(origem, [id], d.data_cliente);
+      const { rows: info } = await q(`SELECT comercial_id FROM pcp_pedido_info WHERE pedido = $1`, [origem]);
+      if (entregaPeloComercial(origem, info[0] || null)) delete d.data_cliente;
+    }
 
     await emTransacao(async (exec) => {
       await assertStatus(exec, d.status_id);
@@ -309,6 +362,13 @@ r.put(
            cor_perfil    = COALESCE($24, cor_perfil),
            acionamento   = COALESCE($25, acionamento),
            ambiente      = COALESCE($26, ambiente),
+           -- 27/11/2026: quem ESCREVE o ambiente no modal "Ver" está dizendo o cômodo da peça
+           -- ('peca' — é ele que o plano de corte do tecido usa); se digitou o nome do próprio
+           -- grupo do pedido, volta a ser 'bloco'. Sem mexer no ambiente, a origem fica.
+           ambiente_origem = CASE
+             WHEN $26::varchar IS NULL OR btrim($26::varchar) = btrim(COALESCE(ambiente, '')) THEN ambiente_origem
+             WHEN grupo_pedido IS NOT NULL AND lower(btrim($26::varchar)) = lower(btrim(grupo_pedido)) THEN 'bloco'
+             ELSE 'peca' END,
            prioridade    = COALESCE($27::smallint, prioridade),
            updated_at    = now()
          WHERE id = $1`,
@@ -563,6 +623,288 @@ r.get(
   })
 );
 
+// 27/11/2026 — PRODUÇÃO POR ETAPAS: os documentos SEPARADOS do pedido (corte do tecido por largura →
+// rolo → faixa; corte dos perfis com o plano de barras; montagem por PARTE), o quadro das partes e a
+// lista de compra em rolos/barras/unidades. Só leitura; a regra é `producao.js` (puro).
+r.get(
+  '/pedido/producao',
+  requireUmaDe(['fila', 'ver'], ['consumo', 'ver']),
+  ah(async (req, res) => {
+    const pedido = String(req.query.pedido || '').trim();
+    if (!pedido) throw new HttpError(400, 'Parâmetro "pedido" obrigatório');
+    // pedido EMITIDO: os documentos mostram o retrato da emissão (com o andamento de agora); `ao_vivo=1`
+    // recalcula e diz o que mudou em relação ao emitido. Pedido não emitido: o cálculo de agora.
+    const doc = await producaoDoPedidoEmitida(pedido, { aoVivo: String(req.query.ao_vivo || '') === '1' });
+    // as ETIQUETAS do pedido: em que sequência cada setor imprimiu e se essa ordem ainda é a deste plano
+    res.json({ ...doc, etiquetas: await etiquetasImpressas(pedido, doc).catch(() => null) });
+  })
+);
+
+// EMITIR o plano de produção: fotografa o plano de agora como a próxima versão (o "planejado")
+r.post(
+  '/pedido/producao/emitir',
+  requireCsrf,
+  requirePerm('fila', 'editar'),
+  ah(async (req, res) => {
+    const pedido = String(req.body?.pedido || '').trim();
+    if (!pedido) throw new HttpError(400, 'Envie { pedido, motivo? }');
+    const out = await emitirPlano(pedido, {
+      motivo: req.body?.motivo || null, origem: 'emissao', seIgual: req.body?.mesmo_igual === true ? 'emitir' : 'pular',
+      userId: req.session.user.id, userNome: req.session.user.full_name,
+    });
+    if (out.emitido) await audit(req.session.user.id, 'pcp', `producao.emitir.v${out.versao}`, { entityType: 'pcp_pedido', entityId: pedido });
+    res.json({ ok: true, ...out, emissoes: await emissoesDoPedido(pedido) });
+  })
+);
+r.get('/pedido/producao/emissoes', requirePerm('fila', 'ver'), ah(async (req, res) => {
+  const pedido = String(req.query.pedido || '').trim();
+  if (!pedido) throw new HttpError(400, 'Parâmetro "pedido" obrigatório');
+  res.json({ data: await emissoesDoPedido(pedido) });
+}));
+
+// PLANEJADO × CONSUMIDO do pedido: o quadro (leitura) e o apontamento (um lançamento por linha do plano)
+r.get('/pedido/producao/consumo', requireUmaDe(['fila', 'ver'], ['consumo', 'ver']), ah(async (req, res) => {
+  const pedido = String(req.query.pedido || '').trim();
+  if (!pedido) throw new HttpError(400, 'Parâmetro "pedido" obrigatório');
+  res.json(await consumoDoPedido(pedido));
+}));
+r.put(
+  '/pedido/producao/consumo',
+  requireCsrf,
+  requireUmaDe(['consumo', 'editar'], ['fila', 'editar']),
+  ah(async (req, res) => {
+    const pedido = String(req.body?.pedido || '').trim();
+    if (!pedido) throw new HttpError(400, 'Envie { pedido, lancamentos: [{ etapa, chave, consumido, sobra?, motivo_id?, obs? }] }');
+    const out = await apontarConsumo(pedido, req.body?.lancamentos, { userId: req.session.user.id, userNome: req.session.user.full_name });
+    await audit(req.session.user.id, 'pcp', `producao.consumo.${out.gravados}`, { entityType: 'pcp_pedido', entityId: pedido });
+    res.json({ ok: true, ...out });
+  })
+);
+r.delete(
+  '/pedido/producao/consumo',
+  requireCsrf,
+  requireUmaDe(['consumo', 'editar'], ['fila', 'editar']),
+  ah(async (req, res) => {
+    const pedido = String(req.body?.pedido || req.query.pedido || '').trim();
+    const out = await desfazerApontamento(pedido, req.body?.etapa || req.query.etapa, req.body?.chave || req.query.chave);
+    await audit(req.session.user.id, 'pcp', 'producao.consumo.desfazer', { entityType: 'pcp_pedido', entityId: pedido });
+    res.json({ ok: true, ...out });
+  })
+);
+// o relatório do período (todos os pedidos apontados), em JSON ou CSV
+r.get('/producao/consumo/relatorio', requireUmaDe(['fila', 'ver'], ['consumo', 'ver']), ah(async (req, res) => {
+  const rel = await relatorioDeConsumo({ de: req.query.de, ate: req.query.ate });
+  if (String(req.query.formato || '') === 'csv') {
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="planejado-x-consumido${rel.de ? `-${rel.de}` : ''}${rel.ate ? `-a-${rel.ate}` : ''}.csv"`);
+    return res.send(relatorioDeConsumoCsv(rel));
+  }
+  return res.json(rel);
+}));
+
+// MOTIVOS do desvio (cadastro) — qualquer usuário lê; admin mantém
+r.get('/producao/motivos', ah(async (req, res) => {
+  res.json({ data: await motivosDeDesvio({ soAtivos: String(req.query.todos || '') !== '1' }) });
+}));
+r.post('/producao/motivos', requireAdmin, requireCsrf, ah(async (req, res) => {
+  const nome = String(req.body?.nome || '').trim();
+  if (!nome || nome.length > 120) throw new HttpError(422, 'Informe o motivo (até 120 caracteres)');
+  const { rows } = await q(
+    `INSERT INTO pcp_motivos_desvio (nome, ordem) VALUES ($1, COALESCE((SELECT MAX(ordem) FROM pcp_motivos_desvio), 0) + 10)
+     ON CONFLICT (nome) DO UPDATE SET ativo = TRUE RETURNING id`, [nome]);
+  await audit(req.session.user.id, 'pcp', 'producao.motivo.create', { entityType: 'pcp_motivo_desvio', entityId: Number(rows[0].id) });
+  res.status(201).json({ ok: true, id: Number(rows[0].id), data: await motivosDeDesvio({ soAtivos: false }) });
+}));
+r.put('/producao/motivos', requireAdmin, requireCsrf, ah(async (req, res) => {
+  const id = Number(req.query.id || 0);
+  if (!id) throw new HttpError(400, 'ID obrigatório');
+  const d = req.body || {};
+  const nome = d.nome !== undefined ? String(d.nome || '').trim() : null;
+  if (nome !== null && (!nome || nome.length > 120)) throw new HttpError(422, 'Informe o motivo (até 120 caracteres)');
+  const ordem = d.ordem !== undefined && d.ordem !== null && String(d.ordem).trim() !== '' ? Number(d.ordem) : null;
+  if (d.ordem !== undefined && (ordem === null || !Number.isInteger(ordem) || ordem < 0 || ordem > 100000)) throw new HttpError(422, 'Ordem inválida — use um número inteiro (0 a 100000)');
+  const ativo = d.ativo === true || d.ativo === false ? d.ativo : null;
+  try {
+    const out = await q(
+      `UPDATE pcp_motivos_desvio SET nome = COALESCE($2, nome), ordem = COALESCE($3, ordem), ativo = COALESCE($4, ativo) WHERE id = $1`,
+      [id, nome, ordem, ativo]);
+    if (!out.rowCount) throw new HttpError(404, 'Motivo não encontrado');
+  } catch (e) {
+    if (e.code === '23505') throw new HttpError(409, 'Já existe um motivo com esse nome');
+    throw e;
+  }
+  await audit(req.session.user.id, 'pcp', 'producao.motivo.update', { entityType: 'pcp_motivo_desvio', entityId: id });
+  res.json({ ok: true, data: await motivosDeDesvio({ soAtivos: false }) });
+}));
+
+// PARÂMETROS da produção (fonte dos cortes, tolerâncias, palavras do material de instalação)
+// `folgas_nucleo` = as margens de produção em vigor no Núcleo de Produtos (somente leitura aqui; null = Núcleo
+// fora do ar ou anterior à v14.104) — a tela de Parâmetros mostra junto, para ficar tudo à vista num lugar
+// `etiquetas_setores` = o documento do lote que as etiquetas de cada setor seguem (o que vale agora e o que o
+// automático escolheria) e `sequencias` = as opções — a tela de Parâmetros monta o cartão das etiquetas com isto
+r.get('/producao/cfg', ah(async (req, res) => {
+  const [cfg, folgasNucleo, setores] = await Promise.all([
+    carregarProducaoCfg(), buscarMargensProducao(),
+    q('SELECT id, nome, ordem, ordem_corte FROM pcp_setores WHERE ativo = TRUE ORDER BY ordem, id').then((x) => x.rows),
+  ]);
+  const semEscolha = { ...cfg, etiquetas: { sequencia: 'plano', setores: {} } };
+  // os setores de corte EM VIGOR (parâmetro › cadastro › nome) e o que cada um corta; quantas Estruturas têm o
+  // roteiro cadastrado; e o caminho das linhas sem Estrutura (pelo Núcleo) — a tela explica a regra "peça cortada"
+  const emVigor = setoresDeCorte(setores, cfg.setores_de_corte);
+  const [estruturas, linhas] = await Promise.all([
+    q(`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE jsonb_typeof(roteiro) = 'array' AND jsonb_array_length(roteiro) > 0)::int AS com_roteiro
+         FROM pcp_produtos WHERE ativo = TRUE`).then((x) => x.rows[0]),
+    roteirosDasLinhas(q, LINHAS_SEM_ESTRUTURA_LOCAL),
+  ]);
+  res.json({
+    cfg, padrao: PRODUCAO_CFG_PADRAO, folgas_nucleo: folgasNucleo,
+    corte: { pelo: emVigor.pelo, setores: emVigor.ids.map((id, i) => ({ id, nome: emVigor.nomes[i], corta: oQueOSetorCorta(emVigor.nomes[i]) })) },
+    setores_o_que: setores.map((s) => ({ id: Number(s.id), nome: s.nome, corta: oQueOSetorCorta(s.nome) })),
+    roteiros: { estruturas: Number(estruturas.total) || 0, com_roteiro: Number(estruturas.com_roteiro) || 0, linhas },
+    sequencias: OPCOES_DE_SEQUENCIA,
+    etiquetas_setores: setores.map((s) => ({
+      id: Number(s.id), nome: s.nome,
+      automatico: sequenciaDoSetor(s, { cfg: semEscolha, setores }).tipo,
+      escolhido: cfg.etiquetas.setores[String(s.id)] || null,
+      ...sequenciaDoSetor(s, { cfg, setores }),
+    })),
+  });
+}));
+// O CAMINHO NA FÁBRICA das linhas SEM Estrutura do Produto (pelo Núcleo): os setores, na ordem — é o roteiro
+// que a bipagem, o planejamento de carga e o andamento do lote usam para essas peças. Só as linhas enviadas mudam.
+r.put('/producao/roteiro-linhas', requireAdmin, requireCsrf, ah(async (req, res) => {
+  const d = req.body && req.body.linhas;
+  try {
+    await gravarRoteirosDasLinhas(q, d, LINHAS_SEM_ESTRUTURA_LOCAL);
+  } catch (e) {
+    if (e && e.conferencia) throw new HttpError(422, e.message);
+    throw e;
+  }
+  await audit(req.session.user.id, 'pcp', 'producao.roteiro_linhas', { entityType: 'pcp_config', entityId: 0 });
+  res.json({ ok: true, linhas: await roteirosDasLinhas(q, LINHAS_SEM_ESTRUTURA_LOCAL) });
+}));
+r.put('/producao/cfg', requireAdmin, requireCsrf, ah(async (req, res) => {
+  const d = req.body || {};
+  if (typeof d !== 'object' || Array.isArray(d)) throw new HttpError(422, 'Envie os parâmetros como objeto');
+  const atual = await carregarProducaoCfg();
+  // só o que veio muda; o que não veio fica como está (tela antiga em cache não apaga parâmetro novo)
+  const junto = {
+    ...atual, ...d,
+    consumo: {
+      ...atual.consumo, ...(d.consumo || {}),
+      tolerancia_pct: { ...atual.consumo.tolerancia_pct, ...((d.consumo && d.consumo.tolerancia_pct) || {}) },
+      sobra_minima: { ...atual.consumo.sobra_minima, ...((d.consumo && d.consumo.sobra_minima) || {}) },
+    },
+    // etiquetas: a ordem geral e o documento de cada setor — a lista de setores que vem SUBSTITUI a gravada
+    // (setor sem documento = automático); sem a chave, nada muda
+    etiquetas: { ...atual.etiquetas, ...((d.etiquetas && typeof d.etiquetas === 'object' && !Array.isArray(d.etiquetas)) ? d.etiquetas : {}) },
+  };
+  if (d.etiquetas !== undefined) {
+    const e = d.etiquetas;
+    if (!e || typeof e !== 'object' || Array.isArray(e)) throw new HttpError(422, 'etiquetas: envie { sequencia, setores }');
+    if (e.sequencia !== undefined && !ORDENS_DAS_ETIQUETAS.includes(e.sequencia)) throw new HttpError(422, 'A ordem das etiquetas deve ser "plano" (a sequência do plano de produção) ou "pedido" (a ordem dos itens do pedido)');
+    if (e.setores !== undefined) {
+      if (!e.setores || typeof e.setores !== 'object' || Array.isArray(e.setores)) throw new HttpError(422, 'etiquetas.setores: envie { idDoSetor: documento }');
+      for (const [id, doc] of Object.entries(e.setores)) {
+        if (doc === null || doc === '') continue; // vazio = automático
+        if (!DOCUMENTOS_DO_SETOR.includes(doc)) throw new HttpError(422, `Etiquetas do setor ${id}: escolha um de ${DOCUMENTOS_DO_SETOR.join(', ')} (vazio = automático)`);
+      }
+    }
+  }
+  if (d.fonte_cortes !== undefined && !['estrutura', 'nucleo'].includes(d.fonte_cortes)) throw new HttpError(422, 'fonte_cortes deve ser "estrutura" ou "nucleo"');
+  if (d.sequencia_de_corte !== undefined && !['partes', 'pedido'].includes(d.sequencia_de_corte)) throw new HttpError(422, 'sequencia_de_corte deve ser "partes" ou "pedido"');
+  if (d.consumo && d.consumo.nivel !== undefined && !['pedido', 'detalhado'].includes(d.consumo.nivel)) throw new HttpError(422, 'O nível do planejado × consumido deve ser "pedido" (resumido) ou "detalhado" (rolo a rolo e parte a parte)');
+  // número fora da faixa NÃO vira o padrão em silêncio: recusa dizendo o campo
+  const faixa = (valor, nome, min, max) => {
+    if (valor === undefined) return;
+    const n = typeof valor === 'number' ? valor : Number(String(valor == null ? '' : valor).trim().replace(',', '.'));
+    if (valor === null || valor === '' || !Number.isFinite(n) || n < min || n > max) throw new HttpError(422, `${nome}: informe um número de ${String(min).replace('.', ',')} a ${String(max).replace('.', ',')}`);
+  };
+  const dc = (d.consumo && typeof d.consumo === 'object') ? d.consumo : {};
+  const dt = (dc.tolerancia_pct && typeof dc.tolerancia_pct === 'object') ? dc.tolerancia_pct : {};
+  const ds = (dc.sobra_minima && typeof dc.sobra_minima === 'object') ? dc.sobra_minima : {};
+  faixa(d.tolerancia_cm, 'Diferença tolerada na conferência (cm)', 0, 5);
+  faixa(d.serra_mm, 'Perda da serra por corte (mm)', 0, 20);
+  faixa(dt.tecido, 'Tolerância do tecido (%)', 0, 100);
+  faixa(dt.perfil, 'Tolerância dos perfis (%)', 0, 100);
+  faixa(dt.componente, 'Tolerância dos componentes (%)', 0, 100);
+  faixa(ds.tecido_m, 'Sobra mínima do tecido (m)', 0, 50);
+  faixa(ds.perfil_cm, 'Sobra mínima do perfil (cm)', 0, 600);
+  const novo = producaoCfg(junto);
+  await q(`INSERT INTO pcp_config (chave, valor) VALUES ('producao_cfg', $1) ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor`, [JSON.stringify(novo)]);
+  await audit(req.session.user.id, 'pcp', 'producao.cfg', { entityType: 'pcp_config', entityId: 0 });
+  res.json({ ok: true, cfg: novo });
+}));
+
+// cada documento registra a própria impressão (controle de reimpressão por documento; a montagem,
+// também por parte) — o mesmo log do Plano de corte (`pcp_ordem_corte_log`, modo 'prod-<documento>')
+r.post(
+  '/pedido/producao/impressao',
+  requireCsrf,
+  requireUmaDe(['fila', 'ver'], ['consumo', 'ver']),
+  ah(async (req, res) => {
+    const pedido = String(req.body?.pedido || '').trim();
+    if (!pedido) throw new HttpError(400, 'Envie { pedido, doc }');
+    const r2 = await registrarImpressaoDoDocumento(pedido, String(req.body?.doc || '').trim(), {
+      parte: req.body?.parte || null, userId: req.session.user.id, userNome: req.session.user.full_name,
+    });
+    // a 1ª impressão de qualquer documento EMITE o plano (versão 1): dali em diante os documentos do pedido
+    // imprimem esse retrato — é o "planejado" contra o qual se aponta o consumido
+    let emissao = await emissaoAtual(pedido);
+    let emitiu = false;
+    if (!emissao) {
+      try {
+        await emitirPlano(pedido, { origem: 'impressao', motivo: 'emitido na primeira impressão', userId: req.session.user.id, userNome: req.session.user.full_name });
+        emissao = await emissaoAtual(pedido); emitiu = true;
+      } catch (e) { /* sem emissão o documento sai do mesmo jeito, calculado na hora */ }
+    }
+    res.json({ ok: true, ...r2, emitiu, emissao: emissao ? { versao: Number(emissao.versao), quando: emissao.quando, por: emissao.por_nome, origem: emissao.origem } : null });
+  })
+);
+
+// o PCP diz se o pedido é produzido e instalado POR PARTES (true/false) ou deixa no automático (null)
+r.put(
+  '/pedido/producao/por-partes',
+  requireCsrf,
+  requirePerm('fila', 'editar'),
+  ah(async (req, res) => {
+    const pedido = String(req.body?.pedido || '').trim();
+    if (!pedido) throw new HttpError(400, 'Envie { pedido, por_partes }');
+    const v = req.body?.por_partes;
+    const out = await definirPorPartes(pedido, v === undefined ? null : v);
+    await audit(req.session.user.id, 'pcp', `producao.por_partes.${out.por_partes == null ? 'auto' : (out.por_partes ? 'sim' : 'nao')}`, { entityType: 'pcp_pedido', entityId: pedido });
+    res.json({ ok: true, ...out });
+  })
+);
+
+// a ORDEM DE PRIORIDADE das partes (a ordem de entrega): o corte segue por rodadas nessa ordem. null = natural
+r.put(
+  '/pedido/producao/ordem-partes',
+  requireCsrf,
+  requirePerm('fila', 'editar'),
+  ah(async (req, res) => {
+    const pedido = String(req.body?.pedido || '').trim();
+    if (!pedido) throw new HttpError(400, 'Envie { pedido, ordem_partes: [nomes] | null }');
+    const out = await definirOrdemDasPartes(pedido, req.body?.ordem_partes === undefined ? null : req.body.ordem_partes);
+    await audit(req.session.user.id, 'pcp', 'producao.ordem_partes', { entityType: 'pcp_pedido', entityId: pedido });
+    res.json({ ok: true, ...out });
+  })
+);
+
+// a SEQUÊNCIA DO CORTE deste pedido: 'partes' (rodadas por parte) | 'pedido' (inteiro) | null = padrão da fábrica
+r.put(
+  '/pedido/producao/sequencia',
+  requireCsrf,
+  requirePerm('fila', 'editar'),
+  ah(async (req, res) => {
+    const pedido = String(req.body?.pedido || '').trim();
+    if (!pedido) throw new HttpError(400, 'Envie { pedido, sequencia: "partes" | "pedido" | null }');
+    const out = await definirSequenciaDoCorte(pedido, req.body?.sequencia === undefined ? null : req.body.sequencia);
+    await audit(req.session.user.id, 'pcp', 'producao.sequencia', { entityType: 'pcp_pedido', entityId: pedido });
+    res.json({ ok: true, ...out });
+  })
+);
+
 r.get(
   '/pedido',
   ah(async (req, res) => {
@@ -575,9 +917,59 @@ r.get(
     const { rows: info } = await q(
       `SELECT cliente, vendedor, modalidade, observacoes, prazo_dias,
               to_char(aprovado_fin, 'YYYY-MM-DD') AS aprovado_fin,
+              to_char(data_entrega, 'YYYY-MM-DD') AS data_entrega,
               desenho_fabricacao, desenho_instalacao, comercial_id
        FROM pcp_pedido_info WHERE pedido = $1`, [pedido]);
-    res.json({ pedido, itens: rows, info: info[0] || null });
+    // 30/11/2026 — pedido do Comercial: a data de entrega muda pelo botão "Alterar data de entrega"
+    // (com justificativa, gravada no Comercial); manual/legado: livre, como sempre
+    res.json({ pedido, itens: rows, info: info[0] || null, entrega_pelo_comercial: entregaPeloComercial(pedido, info[0] || null) });
+  })
+);
+
+/**
+ * A data de entrega de um pedido JÁ NA FILA: `{ comercial, data }` — `comercial` = a data é do Comercial (muda só
+ * pelo "Alterar data de entrega"); `data` = a guardada em pcp_pedido_info ou, sem ela, a comum dos itens (null quando
+ * varia ou não há).
+ */
+async function dataDoPedidoNaFila(pedido) {
+  const { rows: info } = await q(`SELECT comercial_id, to_char(data_entrega, 'YYYY-MM-DD') AS data_entrega FROM pcp_pedido_info WHERE pedido = $1`, [pedido]);
+  const comercial = entregaPeloComercial(pedido, info[0] || null);
+  if (!comercial) return { comercial: false, data: null };
+  if (info[0].data_entrega) return { comercial: true, data: info[0].data_entrega };
+  const { rows } = await q(`SELECT DISTINCT to_char(data_cliente, 'YYYY-MM-DD') AS d FROM pcp_itens WHERE pedido = $1`, [pedido]);
+  return { comercial: true, data: rows.length === 1 ? rows[0].d : null };
+}
+
+/**
+ * 30/11/2026 — pedido do Comercial: a DATA DO CLIENTE (data de entrega) muda só pelo "Alterar data de
+ * entrega" (com justificativa, gravada no Comercial — o dono da data). Mandar a MESMA data que já está
+ * (o formulário manda o campo inteiro) passa; mudar ou apagar → 409.
+ */
+async function recusarDataLivre(pedido, itemIds, novaData) {
+  if (novaData === undefined) return;
+  const { rows: info } = await q(`SELECT comercial_id FROM pcp_pedido_info WHERE pedido = $1`, [pedido]);
+  if (!entregaPeloComercial(pedido, info[0] || null)) return;
+  const { rows } = await q(
+    `SELECT DISTINCT to_char(data_cliente, 'YYYY-MM-DD') AS d FROM pcp_itens WHERE pedido = $1 ${itemIds ? 'AND id = ANY($2::bigint[])' : ''}`,
+    itemIds ? [pedido, itemIds] : [pedido]);
+  const atual = rows.map((r) => r.d);
+  const nova = novaData === null || novaData === '' ? null : String(novaData).slice(0, 10);
+  if (atual.length === 1 && atual[0] === nova) return;
+  throw new HttpError(409, `A data de entrega do pedido ${pedido} é do Comercial — mude pelo botão "Alterar data de entrega" (com a justificativa; ela vai para o histórico do pedido).`);
+}
+
+// POST /api/pcp/pedido/entrega — { pedido, data: 'YYYY-MM-DD', motivo, data_atual? } — ALTERA A DATA DE ENTREGA com
+// justificativa. Pedido do Comercial: grava no Comercial (PATCH /pedidos/:id/entrega, chave do PCP) e só
+// então nos itens; manual/legado: só aqui. (entrega-sync.js)
+r.post(
+  '/pedido/entrega',
+  requireCsrf,
+  requirePerm('pedido', 'editar'),
+  ah(async (req, res) => {
+    const d = req.body || {};
+    const u = req.session.user || {};
+    const r2 = await alterarEntregaDoPedido(d.pedido, { data: d.data, motivo: d.motivo, dataAtual: d.data_atual }, { id: u.id, nome: u.full_name || u.username });
+    res.json({ ok: true, ...r2 });
   })
 );
 
@@ -597,6 +989,7 @@ r.put(
     if (acao && !['concluir', 'reabrir'].includes(acao)) throw new HttpError(422, 'Ação inválida');
     if (acao === 'concluir' && d.conclusao && !DATE_RE.test(d.conclusao))
       throw new HttpError(422, 'Data de conclusão inválida (use YYYY-MM-DD)');
+    await recusarDataLivre(pedido, null, d.data_cliente);
 
     const n = await emTransacao(async (exec) => {
       await assertStatus(exec, d.status_id);
@@ -970,10 +1363,48 @@ r.get(
   ah(async (req, res) => {
     const { rows } = await q(
       `SELECT id, chave, nome, familia, tubo, unidade, cortes, componentes,
-              calculo_extra_fonte, roteiro, produto_sku, ativo
+              calculo_extra_fonte, roteiro, produto_sku, variantes_nucleo, ativo
        FROM pcp_produtos WHERE ativo = TRUE ORDER BY familia, nome`
     );
     res.json({ data: rows });
+  })
+);
+
+// as variantes do plano de corte do Núcleo (para o editor dizer a que variante a Estrutura corresponde)
+r.get('/estrutura/variantes-nucleo', ah(async (req, res) => {
+  res.json({ data: await buscarVariantesCorte() });
+}));
+
+// OS MATERIAIS DE TODAS AS ESTRUTURAS, por nome: o que é de PRODUÇÃO e o que é de INSTALAÇÃO (componentes) e de
+// que perfil sai cada corte de barra — para rever o cadastro de uma vez, sem abrir estrutura por estrutura
+r.get('/estrutura/materiais', requirePerm('estrutura', 'ver'), ah(async (req, res) => {
+  const [estruturas, cfg] = await Promise.all([estruturasDoPcp(), carregarProducaoCfg()]);
+  res.json({ ...materiaisDasEstruturas(estruturas, cfg.instalacao_palavras), palavras: cfg.instalacao_palavras });
+}));
+r.put(
+  '/estrutura/materiais',
+  requireCsrf,
+  requirePerm('estrutura', 'editar'),
+  ah(async (req, res) => {
+    let m;
+    try { m = validarMudancaEmMassa(req.body); } catch (e) { throw new HttpError(422, e.message); }
+    const client = await pool.connect();
+    let mudadas = 0;
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query('SELECT id, nome, cortes, componentes FROM pcp_produtos WHERE ativo = TRUE ORDER BY id FOR UPDATE');
+      for (const e of rows) {
+        const novo = aplicarMudancaEmMassa(e, m);
+        if (!novo) continue;
+        mudadas += 1;
+        if (novo.componentes) await client.query('UPDATE pcp_produtos SET componentes = $2::jsonb, updated_at = now() WHERE id = $1', [e.id, JSON.stringify(novo.componentes)]);
+        if (novo.cortes) await client.query('UPDATE pcp_produtos SET cortes = $2::jsonb, updated_at = now() WHERE id = $1', [e.id, JSON.stringify(novo.cortes)]);
+      }
+      await client.query('COMMIT');
+    } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
+    await audit(req.session.user.id, 'pcp', `estrutura.materiais.${m.tipo}`, { entityType: 'pcp_produto', entityId: 0 });
+    const [estruturas, cfg] = await Promise.all([estruturasDoPcp(), carregarProducaoCfg()]);
+    res.json({ ok: true, estruturas_alteradas: mudadas, ...materiaisDasEstruturas(estruturas, cfg.instalacao_palavras), palavras: cfg.instalacao_palavras });
   })
 );
 
@@ -987,7 +1418,17 @@ function validarProduto(d, partial = false) {
       throw new HttpError(422, `Campo ${f} deve ser uma lista`);
   }
   if (d.unidade && !['cm', 'm'].includes(d.unidade)) throw new HttpError(422, "Unidade deve ser 'cm' ou 'm'");
+  if (d.variantes_nucleo !== undefined && d.variantes_nucleo !== null) {
+    if (!Array.isArray(d.variantes_nucleo) || d.variantes_nucleo.some((v) => typeof v !== 'string' || !v.trim() || v.length > 64))
+      throw new HttpError(422, 'variantes_nucleo deve ser uma lista de códigos de variante do Núcleo');
+  }
+  for (const c of (Array.isArray(d.componentes) ? d.componentes : [])) {
+    if (c && c.destino !== undefined && !['producao', 'instalacao'].includes(c.destino))
+      throw new HttpError(422, `Componente "${c.nome || ''}": destino deve ser "producao" ou "instalacao"`);
+  }
 }
+/** a lista de variantes como vai ao banco: sem repetição; lista vazia fica '[]' (decisão do PCP), nunca NULL */
+const variantesParaOBanco = (v) => JSON.stringify([...new Set((v || []).map((x) => String(x).trim()).filter(Boolean))]);
 
 const slug = (s) =>
   String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -1002,8 +1443,8 @@ r.post(
     validarProduto(d);
     const chave = d.chave ? slug(d.chave) : slug(d.nome);
     const { rows } = await q(
-      `INSERT INTO pcp_produtos (chave, nome, familia, tubo, unidade, cortes, componentes, roteiro, produto_sku)
-       VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb,$9)
+      `INSERT INTO pcp_produtos (chave, nome, familia, tubo, unidade, cortes, componentes, roteiro, produto_sku, variantes_nucleo)
+       VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb,$9,$10::jsonb)
        ON CONFLICT (chave) DO NOTHING
        RETURNING id`,
       [
@@ -1014,6 +1455,8 @@ r.post(
         // F3/v2.29 — SKU canônico do Núcleo de Produtos (BOM/custo + seleção
         // de estrutura pelo SKU do pedido). Opcional; N estruturas → 1 SKU.
         d.produto_sku ? String(d.produto_sku).trim().slice(0, 64) : null,
+        // a que variantes do plano de corte do Núcleo a Estrutura corresponde ('[]' = nenhuma, por decisão)
+        variantesParaOBanco(d.variantes_nucleo),
       ]
     );
     if (!rows[0]) throw new HttpError(409, 'Já existe um produto com essa chave/nome');
@@ -1042,6 +1485,7 @@ r.put(
          componentes = COALESCE($7::jsonb, componentes),
          roteiro     = COALESCE($9::jsonb, roteiro),
          produto_sku = CASE WHEN $11 THEN NULL ELSE COALESCE($10, produto_sku) END,
+         variantes_nucleo = COALESCE($12::jsonb, variantes_nucleo),
          updated_at  = now()
        WHERE id = $1 AND ativo = TRUE`,
       [
@@ -1054,6 +1498,8 @@ r.put(
         // F3/v2.29 — SKU canônico do Núcleo ($10 valor, $11 = limpar)
         d.produto_sku ? String(d.produto_sku).trim().slice(0, 64) : null,
         d.produto_sku === null,
+        // chave ausente no corpo (tela antiga em cache) preserva o gravado; lista vazia grava '[]'
+        d.variantes_nucleo !== undefined && d.variantes_nucleo !== null ? variantesParaOBanco(d.variantes_nucleo) : null,
       ]
     );
     if (result.rowCount === 0) throw new HttpError(404, 'Produto não encontrado');

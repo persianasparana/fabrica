@@ -21,7 +21,7 @@ export async function calcularPlanoNucleo(pedido, overrides = {}) {
   if (!codigo) throw new HttpError(422, 'Informe o pedido');
 
   const { rows: itens } = await q(
-    `SELECT i.id, i.produto, i.colecao, i.acionamento, i.ambiente, i.atributos,
+    `SELECT i.id, i.produto, i.colecao, i.acionamento, i.ambiente, i.grupo_pedido, i.atributos, i.spec_nucleo,
             i.produto_sku, p.produto_sku AS estrutura_sku
      FROM pcp_itens i LEFT JOIN pcp_produtos p ON p.id = i.produto_id
      WHERE i.pedido = $1 ORDER BY i.id`, [codigo]);
@@ -57,8 +57,21 @@ export async function calcularPlanoNucleo(pedido, overrides = {}) {
     // v10/08 — dois kits do box: "somente box"/"sem guias"/"só box" no
     // acabamento = SOMENTE BOX → o Núcleo tira as linhas de guia do plano.
     if (p.box && /somente\s*box|sem\s*guia|s[oó]\s*box/.test(acab)) p.box_guias = false;
-    if (overrides && overrides[peca.id] != null && String(overrides[peca.id]).trim())
-      p.variante = String(overrides[peca.id]).trim();
+    // 29/11/2026 — TRILHO PLUS da peça (a barra estabilizadora): a venda põe ou tira (`nucleoTrilhoPlus` da
+    // especificação) e o Núcleo v14.103 escolhe a variante de corte por isso — a Soft lisa sem a barra sai
+    // pela variante "sem Trilho Plus". Sem a escolha da venda, vale a receita do produto (o Núcleo decide).
+    const spec = (item.spec_nucleo && typeof item.spec_nucleo === 'object') ? item.spec_nucleo : {};
+    if (spec.nucleoTrilhoPlus === true || spec.nucleoTrilhoPlus === false) p.trilho_plus = spec.nucleoTrilhoPlus;
+    else if (/trilho\s*plus/.test(acab) && !/sem\s*trilho/.test(acab)) p.trilho_plus = true; // item antigo: só o texto do acabamento
+    // override por peça: o texto da variante (o operador trocou na tela do Plano de corte) ou, 29/11/2026,
+    // { variante, produto_sku, modo } — a peça COMO A VENDA COTOU (a lista de materiais resolveu assim: tubo
+    // equiparado, box que não coube…), para o plano por peça não resolver outra estrutura por conta própria
+    const ov = overrides ? overrides[peca.id] : null;
+    if (ov && typeof ov === 'object') {
+      if (String(ov.variante || '').trim()) p.variante = String(ov.variante).trim();
+      if (String(ov.produto_sku || '').trim()) p.produto_sku = String(ov.produto_sku).trim();
+      if (ov.modo === 'motor' || ov.modo === 'manual') p.modo = ov.modo;
+    } else if (ov != null && String(ov).trim()) p.variante = String(ov).trim();
     return p;
   });
   if (!payload.length) throw new HttpError(422, 'Pedido sem peças cadastradas');
@@ -76,9 +89,13 @@ export async function calcularPlanoNucleo(pedido, overrides = {}) {
     const r = porRef.get(String(peca.id)) || {};
     const aviso = r.ok === false ? (r.message || 'Peça não resolvida pelo Núcleo') : (r.aviso || null);
     if (aviso) avisos.push(`Peça nº ${peca.numero} (${item.produto || 'item'}): ${aviso}`);
-    const amb = item.ambiente || '(sem ambiente)';
+    // 27/11/2026 — a página agrupa pelo GRUPO do pedido (o bloco em que a peça foi lançada: "PARTE 1");
+    // quando o cômodo foi escrito na peça ele é o `ambiente` do item e sai na linha da peça. Item sem
+    // grupo (liberado antes, ou pedido sem blocos): o ambiente do item, como sempre.
+    const amb = item.grupo_pedido || item.ambiente || '(sem ambiente)';
     if (!grupos.has(amb)) grupos.set(amb, { ambiente: amb, pecas: [] });
     grupos.get(amb).pecas.push({
+      ambiente: item.ambiente && item.ambiente !== amb ? item.ambiente : null,
       item_id: Number(peca.item_id),
       peca_id: Number(peca.id),
       numero: peca.numero,

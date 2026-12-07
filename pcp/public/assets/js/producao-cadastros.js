@@ -1,0 +1,377 @@
+// ─── PRODUÇÃO: PLANEJADO × CONSUMIDO, PARÂMETROS E CADASTROS (29/11/2026) ────
+// Pedido do cliente: *"na produção preciso ter um procedimento muito importante usado em grandes indústrias,
+// o que foi planejado X o que foi efetivamente consumido (...) temos que ter o cuidado de que possamos usar em
+// diversas situações esses procedimentos, portanto parametrizáveis"*.
+//
+// Esta página (aba "Planejado × consumido") tem:
+//   · o RELATÓRIO do período — todos os pedidos apontados, por etapa, por pedido e por motivo (com CSV);
+//   · os PARÂMETROS da produção (admin) — de onde saem os cortes, a sequência do corte, a perda da serra, os
+//     setores que contam como corte, as tolerâncias do consumo, as palavras do material de instalação;
+//   · os MOTIVOS de desvio (admin).
+// E, na aba Estrutura do Produto, a revisão EM MASSA dos materiais: o que é de produção × de instalação e de
+// que perfil (material da barra) sai cada corte — sem abrir estrutura por estrutura.
+//
+// O apontamento em si é feito no pedido (producao.html?pedido=…&doc=consumo). Rotas: /api/pcp/producao/*
+// e /api/pcp/estrutura/materiais. Arquivo novo de propósito (regra: arquivo novo > editar o app.js).
+
+let PCD = { rel: null, cfg: null, padrao: null, motivos: null, mat: null, aba: 'relatorio', filtroMat: '', matVisiveis: { comps: [], perfis: [] },
+  // o que foi digitado e ainda não salvo (por nome do material / id do motivo) — sobrevive ao redesenho da tabela
+  editMat: { comps: new Map(), perfis: new Map() }, editMotivos: new Map() };
+const pcdNum = (v, casas) => (v == null || v === '' || Number.isNaN(Number(v)) ? '—' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: casas == null ? 2 : casas, maximumFractionDigits: casas == null ? 2 : casas }));
+const pcdCasas = (un) => (un === 'm' ? 2 : 0);
+const PCD_ETAPA = { tecido: 'Corte do tecido', perfis: 'Corte dos perfis', producao: 'Montagem (componentes)', instalacao: 'Instalação (materiais)' };
+const pcdDesvio = (g) => `${g.desvio > 0 ? '+' : (g.desvio < 0 ? '−' : '')}${pcdNum(Math.abs(g.desvio), pcdCasas(g.unidade))}${g.desvio_pct != null ? ` (${g.desvio > 0 ? '+' : (g.desvio < 0 ? '−' : '')}${pcdNum(Math.abs(g.desvio_pct), 1)}%)` : ''}`;
+const pcdCorDoDesvio = (g) => (g.desvio > 0 ? 'var(--red)' : (g.desvio < 0 ? 'var(--amber)' : 'var(--green)'));
+
+function pcdAba(qual) { PCD.aba = qual; renderConsumoPagina(); }
+
+async function renderConsumoPagina() {
+  const el = document.getElementById('consumo-conteudo');
+  if (!el) return;
+  const abas = [['relatorio', 'Relatório do período'], ...(ehAdmin() ? [['parametros', 'Parâmetros da produção'], ['motivos', 'Motivos de desvio']] : [])];
+  document.getElementById('consumo-abas').innerHTML = abas.map(([k, rot]) => `<button class="btn ${PCD.aba === k ? 'btn-black' : 'btn-outline'}" onclick="pcdAba('${k}')">${rot}</button>`).join('');
+  if (!abas.some(([k]) => k === PCD.aba)) PCD.aba = 'relatorio';
+  document.getElementById('consumo-filtro').style.display = PCD.aba === 'relatorio' ? '' : 'none';
+  el.innerHTML = '<div style="color:var(--text3);font-size:12px;padding:8px 0">Carregando…</div>';
+  try {
+    if (PCD.aba === 'relatorio') await pcdRelatorio();
+    else if (PCD.aba === 'parametros') await pcdParametros();
+    else await pcdMotivos();
+  } catch (e) {
+    el.innerHTML = `<div class="card" style="border-left:4px solid var(--red);font-size:12px">Erro: ${esc(e.message)}</div>`;
+  }
+}
+
+// ── o RELATÓRIO do período ──────────────────────────────────────────────────
+function pcdQuery() {
+  const qs = new URLSearchParams();
+  const de = document.getElementById('consumo-de').value; const ate = document.getElementById('consumo-ate').value;
+  if (de) qs.set('de', de);
+  if (ate) qs.set('ate', ate);
+  return qs.toString();
+}
+function pcdCsv() { window.location.href = '../api/pcp/producao/consumo/relatorio?' + pcdQuery() + (pcdQuery() ? '&' : '') + 'formato=csv'; }
+async function pcdRelatorio() {
+  const el = document.getElementById('consumo-conteudo');
+  const r = await api('pcp/producao/consumo/relatorio?' + pcdQuery());
+  PCD.rel = r;
+  if (!r.lancamentos) {
+    el.innerHTML = `<div class="card" style="font-size:12px">Nenhum consumo apontado ${r.de || r.ate ? 'neste período' : 'ainda'}.<br><span style="color:var(--text3)">O apontamento é feito no pedido: fila → pedido → <b>Lote de produção</b> → aba <b>Planejado × consumido</b>. Lá o “planejado” é o plano emitido do pedido (rolo a rolo, perfil a perfil, componente a componente).</span></div>`;
+    return;
+  }
+  const linhaGrupo = (g, primeira) => `<tr>${primeira}<td>${esc(PCD_ETAPA[g.etapa] || g.etapa)}</td><td style="text-align:right">${g.linhas}</td>
+    <td style="text-align:right">${pcdNum(g.planejado, pcdCasas(g.unidade))} ${esc(g.unidade)}</td><td style="text-align:right;font-weight:700">${pcdNum(g.consumido, pcdCasas(g.unidade))} ${esc(g.unidade)}</td>
+    <td style="text-align:right;font-weight:700;color:${pcdCorDoDesvio(g)}">${pcdDesvio(g)}</td><td style="text-align:right">${g.sobra ? `${pcdNum(g.sobra, pcdCasas(g.unidade))} ${esc(g.unidade === 'barra' ? 'cm' : g.unidade)}` : '—'}</td></tr>`;
+  const cab = (primeira) => `<thead><tr>${primeira}<th>Etapa</th><th style="text-align:right">Lançamentos</th><th style="text-align:right">Planejado</th><th style="text-align:right">Consumido</th><th style="text-align:right" title="consumido − planejado">Desvio</th><th style="text-align:right">Sobra que voltou</th></tr></thead>`;
+  const tecido = r.por_etapa.find((g) => g.etapa === 'tecido' && g.unidade === 'm');
+  const perfis = r.por_etapa.find((g) => g.etapa === 'perfis');
+  const comMotivo = r.por_motivo.reduce((n, g) => n + g.linhas, 0);
+  el.innerHTML = `
+    <div class="metrics">
+      <div class="metric"><div class="metric-label">Pedidos apontados</div><div class="metric-value">${r.pedidos}</div><div class="metric-sub">${r.lancamentos} lançamento(s)</div></div>
+      <div class="metric ${tecido && tecido.desvio > 0 ? 'danger' : 'ok'}"><div class="metric-label">Tecido</div><div class="metric-value">${tecido ? pcdDesvio(tecido).split(' ')[0] + ' m' : '—'}</div><div class="metric-sub">${tecido ? `${pcdNum(tecido.consumido)} m consumidos de ${pcdNum(tecido.planejado)} m planejados${tecido.desvio_pct != null ? ` · ${pcdNum(Math.abs(tecido.desvio_pct), 1)}%` : ''}` : 'nenhum rolo apontado'}</div></div>
+      <div class="metric ${perfis && perfis.desvio > 0 ? 'danger' : 'ok'}"><div class="metric-label">Perfis</div><div class="metric-value">${perfis ? pcdDesvio(perfis).split(' ')[0] + ' barra(s)' : '—'}</div><div class="metric-sub">${perfis ? `${pcdNum(perfis.consumido, 0)} de ${pcdNum(perfis.planejado, 0)} barra(s) planejada(s)` : 'nenhum perfil apontado'}</div></div>
+      <div class="metric"><div class="metric-label">Desvios com motivo</div><div class="metric-value">${comMotivo}</div><div class="metric-sub">${r.por_motivo.length} motivo(s) diferentes</div></div>
+    </div>
+    <div class="card"><h3 style="font-size:13px;margin-bottom:8px">Por etapa</h3><table>${cab('')}<tbody>${r.por_etapa.map((g) => linhaGrupo(g, '')).join('')}</tbody></table>
+      <div style="font-size:10px;color:var(--text3);margin-top:6px">Planejado = o plano EMITIDO de cada pedido (só as linhas já apontadas entram na conta). Desvio positivo = gastou mais que o plano.</div></div>
+    ${r.por_motivo.length ? `<div class="card"><h3 style="font-size:13px;margin-bottom:8px">Por motivo do desvio</h3><table>${cab('<th>Motivo</th>')}<tbody>${r.por_motivo.map((g) => linhaGrupo(g, `<td><b>${esc(g.motivo)}</b></td>`)).join('')}</tbody></table></div>` : ''}
+    <div class="card"><h3 style="font-size:13px;margin-bottom:8px">Por pedido</h3><table>${cab('<th>Pedido</th>')}<tbody>${r.por_pedido.map((g) => linhaGrupo(g, `<td><a href="producao.html?pedido=${encodeURIComponent(g.pedido)}&doc=consumo" target="_blank" rel="noopener"><b>${esc(g.pedido)}</b></a></td>`)).join('')}</tbody></table></div>
+    <div class="card"><h3 style="font-size:13px;margin-bottom:8px">Lançamentos (${r.linhas.length})</h3>
+      <table><thead><tr><th>Pedido</th><th>Etapa</th><th>Material</th><th style="text-align:right">Planejado</th><th style="text-align:right">Consumido</th><th style="text-align:right">Desvio</th><th>Motivo · observação</th><th>Lançado por</th></tr></thead>
+      <tbody>${r.linhas.slice(0, 500).map((l) => { const dv = l.planejado != null ? Math.round((l.consumido - l.planejado) * 1000) / 1000 : null; return `<tr><td>${esc(l.pedido)}</td><td>${esc(PCD_ETAPA[l.etapa] || l.etapa)}</td><td>${esc(l.descricao)}</td>
+        <td style="text-align:right">${l.planejado != null ? pcdNum(l.planejado, pcdCasas(l.unidade)) : '—'} ${esc(l.unidade)}</td><td style="text-align:right;font-weight:700">${pcdNum(l.consumido, pcdCasas(l.unidade))} ${esc(l.unidade)}</td>
+        <td style="text-align:right;color:${dv > 0 ? 'var(--red)' : (dv < 0 ? 'var(--amber)' : 'var(--text3)')}">${dv == null || dv === 0 ? '—' : `${dv > 0 ? '+' : '−'}${pcdNum(Math.abs(dv), pcdCasas(l.unidade))}`}</td>
+        <td style="font-size:11px">${esc([l.motivo, l.obs].filter(Boolean).join(' · '))}</td><td style="font-size:11px;color:var(--text3)">${esc(l.por || '')}<br>${esc(l.quando || '')}</td></tr>`; }).join('')}</tbody></table>
+      ${r.linhas.length > 500 ? `<div style="font-size:11px;color:var(--text3);margin-top:6px">Mostrando os 500 primeiros — o CSV traz todos os ${r.linhas.length}.</div>` : ''}</div>`;
+}
+
+// ── os PARÂMETROS da produção (admin) ───────────────────────────────────────
+async function pcdParametros() {
+  const el = document.getElementById('consumo-conteudo');
+  const r = await api('pcp/producao/cfg');
+  PCD.cfg = r.cfg; PCD.padrao = r.padrao;
+  const c = r.cfg; const k = c.consumo;
+  // MARGENS DE PRODUÇÃO: o dono é o Motor de cálculo (Núcleo de Produtos) — aqui só se LEEM, para ficar tudo à vista
+  const fn = r.folgas_nucleo || null;
+  const brn = (v, casas = 1) => (v == null || !Number.isFinite(Number(v)) ? '—' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: casas }));
+  const linhaM = (rot, valor, obs, ondeQuando) => `<tr><td style="padding:4px 10px 4px 0">${rot}${ondeQuando ? `<div style="font-size:10px;color:var(--text3)">${ondeQuando}</div>` : ''}</td><td style="padding:4px 10px;text-align:right;font-weight:700;white-space:nowrap">${valor}</td><td style="padding:4px 0;font-size:11px;color:var(--text3)">${obs}</td></tr>`;
+  const semValor = (v) => !(Number(v) > 0);
+  // o número de cada margem do tecido é o MESMO da tela do Motor de cálculo e do documento "Corte do tecido"
+  const nM = (n) => `<b style="display:inline-block;min-width:16px;text-align:center;border-radius:8px;background:#C6B784;color:#1D1D1B;font-size:10px;margin-right:4px">${n}</b>`;
+  const largNaoSabe = fn && fn.esquadro_largura_lisa_cm == null && fn.esquadro_largura_sheer_cm == null;
+  const cartaoMargens = fn ? `<div class="card" id="pc-margens"><h3 style="font-size:13px;margin-bottom:4px">Margens de produção <span style="font-weight:500;color:var(--text3)">— cadastradas no Motor de cálculo</span></h3>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:8px">As folgas e perdas do corte ficam <b>num lugar só</b>: no Motor de cálculo (Núcleo de Produtos) → <b>Regras gerais → Margens de produção</b>. O plano de corte, a compra e o planejado × consumido usam estes números. Cada uma diz <b>onde</b> é descontada (largura × altura) e <b>quando</b> (por rolo, por faixa, por peça). Mudou lá? O plano já emitido não muda sozinho: confira “com o plano de agora” e reemita.</div>
+      <table style="border-collapse:collapse;font-size:12px;width:100%;max-width:760px">
+        <tr><th colspan="3" style="text-align:left;font-size:10px;letter-spacing:.06em;color:var(--text3);padding:2px 0">PERFIS (BARRAS)</th></tr>
+        ${linhaM('Barra padrão', `${brn(fn.barra_padrao_m, 2)} m`, 'cada perfil pode ter a sua (campo “Barra (m)” do corte, na Estrutura do Produto)')}
+        ${linhaM('Ponta da barra que não se aproveita', `${brn(fn.barra_ponta_cm)} cm`, semValor(fn.barra_ponta_cm) ? '<b style="color:var(--amber)">sem margem: o plano conta a barra inteira</b>' : `a barra padrão tem ${brn(Number(fn.barra_padrao_m) - Number(fn.barra_ponta_cm) / 100, 3)} m úteis`, 'no comprimento da barra · uma vez por barra')}
+        ${linhaM('Espessura da serra', `${brn(fn.serra_mm)} mm`, semValor(fn.serra_mm) ? 'sem perda de serra na conta' : 'gasta a cada corte', 'no comprimento da barra · em cada corte')}
+        <tr><th colspan="3" style="text-align:left;font-size:10px;letter-spacing:.06em;color:var(--text3);padding:8px 0 2px">TECIDO (ROLOS)</th></tr>
+        ${linhaM('Metros por rolo — padrão', `${brn(fn.rolo_padrao_m, 2)} m`, 'vale para a largura sem o “m por rolo” no cadastro de tecidos')}
+        ${linhaM(`${nM(1)}Ponta do rolo que não se aproveita`, `${brn(fn.rolo_ponta_cm)} cm`, semValor(fn.rolo_ponta_cm) ? '<b style="color:var(--amber)">sem margem: o plano enche o rolo até o fim</b>' : 'o plano enche cada rolo só até o rolo menos a ponta', 'no COMPRIMENTO do rolo · uma vez por ROLO')}
+        ${linhaM(`${nM(2)}Esquadro da largura do rolo`, largNaoSabe ? '—' : `lisos ${brn(fn.esquadro_largura_lisa_cm)} cm · sheer ${brn(fn.esquadro_largura_sheer_cm)} cm`, largNaoSabe ? '<b style="color:var(--amber)">o Motor de cálculo no ar ainda não tem esta margem (Núcleo anterior à v14.105)</b>' : (semValor(fn.esquadro_largura_lisa_cm) && semValor(fn.esquadro_largura_sheer_cm) ? '<b style="color:var(--amber)">sem margem: o plano usa a largura inteira do rolo</b>' : 'a largura útil do rolo é a largura menos este valor (as duas laterais somadas)'), 'na LARGURA do rolo, as duas laterais · uma vez por ROLO')}
+        ${linhaM(`${nM(3)}Corte entre mantas`, `${brn(fn.faixa_esquadro_cm)} cm`, semValor(fn.faixa_esquadro_cm) ? '<b style="color:var(--amber)">sem margem entre as faixas</b>' : 'entra no “puxar do rolo” de cada faixa', 'na ALTURA · em cada FAIXA puxada')}
+        ${linhaM(`${nM(4)}Tecido com faixas (sheer) — para bater as faixas`, `${brn(fn.sheer_faixas_cm)} cm`, semValor(fn.sheer_faixas_cm) ? 'sem perda para bater as faixas' : 'a mais em cada faixa de tecido sheer', 'na ALTURA · em cada FAIXA · só sheer')}
+        ${linhaM(`${nM(5)}Folga da LARGURA do tecido`, `lisas ${brn(fn.largura_lisa_cm)} cm · sheer ${brn(fn.largura_sheer_cm)} cm`, 'o que cada peça reserva na largura do rolo — já está na medida de corte', 'na LARGURA · em cada PEÇA')}
+        ${linhaM(`${nM(6)}Folga da ALTURA do tecido, por tubo`, Object.entries(fn.altura_por_tubo_cm || {}).map(([d, v]) => `${d} mm: ${brn(v)}`).join(' · ') || '—', 'cm somados à altura da peça (sheer: 2 × altura + folga) — esta entra no preço', 'na ALTURA · em cada PEÇA')}
+      </table></div>`
+    : `<div class="card" id="pc-margens"><h3 style="font-size:13px;margin-bottom:4px">Margens de produção</h3><div style="font-size:11px;color:var(--amber)">Não consegui ler as margens de produção no Motor de cálculo (Núcleo de Produtos fora do ar, ou anterior à v14.104). Elas se cadastram lá, em <b>Regras gerais → Margens de produção</b>.</div></div>`;
+  const campo = (id, rot, valor, dica, extra) => `<div class="form-group"><label>${rot}</label><input type="text" id="${id}" value="${esc(String(valor).replace('.', ','))}" ${extra || ''} style="max-width:140px"><div style="font-size:10px;color:var(--text3);margin-top:2px">${dica}</div></div>`;
+  // ETIQUETAS: em que ordem saem — a do documento do lote que cada setor segue (29/11/2026)
+  const et = c.etiquetas || { sequencia: 'plano', setores: {} };
+  const seqs = r.sequencias || [];
+  const nomeSeq = (tipo) => { const o = seqs.find((x) => x.tipo === tipo); return o ? `${o.nome} — ${o.como}` : tipo; };
+  const cartaoEtiquetas = `<div class="card" id="pc-etiquetas"><h3 style="font-size:13px;margin-bottom:4px">Etiquetas — a sequência de impressão</h3>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:8px">As etiquetas de cada setor saem <b>na mesma ordem das linhas do documento que o setor segue</b> no lote de produção — a bancada pega a próxima etiqueta da pilha a cada peça, sem procurar. Na aba <b>Etiquetas</b> dá para trocar a sequência só de uma impressão.</div>
+      <div class="form-group" style="max-width:640px"><label>Ordem das etiquetas</label>
+        <select id="pc-etq-ordem"><option value="plano" ${et.sequencia !== 'pedido' ? 'selected' : ''}>Na sequência do plano de produção — o documento de cada setor</option><option value="pedido" ${et.sequencia === 'pedido' ? 'selected' : ''}>Na ordem dos itens do pedido (como era antes)</option></select></div>
+      <table style="border-collapse:collapse;font-size:12px;width:100%;max-width:760px">
+        <thead><tr><th style="text-align:left;padding:4px 10px 4px 0">Setor</th><th style="text-align:left;padding:4px 0">O documento que as etiquetas do setor seguem</th></tr></thead>
+        <tbody>${(r.etiquetas_setores || []).map((x) => `<tr><td style="padding:4px 10px 4px 0;font-weight:700">${esc(x.nome)}</td>
+          <td style="padding:4px 0"><select class="pc-etq-setor" data-setor="${x.id}" style="font-size:12px;max-width:440px">
+            <option value="" ${!x.escolhido ? 'selected' : ''}>Automático: ${esc(nomeSeq(x.automatico))}</option>
+            ${seqs.map((o) => `<option value="${esc(o.tipo)}" ${x.escolhido === o.tipo ? 'selected' : ''}>${esc(o.nome)} — ${esc(o.como)}</option>`).join('')}
+          </select></td></tr>`).join('') || '<tr><td colspan="2" style="color:var(--text3)">Cadastre os setores primeiro.</td></tr>'}</tbody>
+      </table>
+      <div style="font-size:10px;color:var(--text3);margin-top:6px"><b>Automático</b>: setor de corte → corte do tecido (é onde a etiqueta é colada); setor com “perfil”, “alumínio” ou “serra” no nome → corte dos perfis; os demais → montagem (parte → cômodo → peça). No corte dos perfis a peça entra na primeira barra em que aparece. Pedido sem plano de produção: a ordem dos itens, com aviso.</div></div>`;
+  const marcados = new Set((c.setores_de_corte || []).map(Number));
+  // o que cada setor corta (pelo nome), os setores de corte em vigor e a situação dos roteiros — vêm do servidor
+  const oQue = new Map((r.setores_o_que || []).map((x) => [Number(x.id), x.corta]));
+  const NOME_DO_CORTE = { tecido: 'o tecido', perfis: 'os perfis', tudo: 'o que a peça levar' };
+  const emVigor = (r.corte && r.corte.setores) || [];
+  const rot = r.roteiros || { estruturas: 0, com_roteiro: 0, linhas: [] };
+  const NOME_DA_LINHA = { cortina: 'Cortina de tecido', fixa: 'Cortina fixa', celular: 'Celular', vertical: 'Vertical', toldo: 'Toldo / por m²' };
+  const cartaoLinhas = `<div class="card" id="pc-linhas"><h3 style="font-size:13px;margin-bottom:4px">Peças sem Estrutura do Produto (pelo Núcleo) — o caminho de cada linha</h3>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:8px">Estas linhas não têm Estrutura do Produto no PCP: o caminho delas na fábrica é o cadastrado aqui — os setores <b>na ordem</b> em que a peça passa, separados por vírgula. A bipagem <b>recusa</b> a peça em setor fora do caminho; em branco, a peça aceita qualquer setor.</div>
+      <table style="border-collapse:collapse;font-size:12px;width:100%;max-width:860px">
+        <thead><tr><th style="text-align:left;padding:4px 10px 4px 0;width:140px">Linha</th><th style="text-align:left;padding:4px 10px 4px 0;width:340px">Setores, na ordem</th><th style="text-align:left;padding:4px 0">Situação</th></tr></thead>
+        <tbody>${(rot.linhas || []).map((x) => `<tr><td style="padding:4px 10px 4px 0;font-weight:700">${esc(NOME_DA_LINHA[x.linha] || x.linha)}</td>
+          <td style="padding:4px 10px 4px 0"><input type="text" class="pc-linha" data-linha="${esc(x.linha)}" data-original="${esc((x.nomes || []).join(', '))}" value="${esc((x.nomes || []).join(', '))}" placeholder="qualquer setor" style="width:100%;font-size:12px"></td>
+          <td style="padding:4px 0">${(x.faltam || []).length ? `<b style="color:var(--amber)">ATENÇÃO:</b> ${x.faltam.map((n) => `“${esc(n)}”`).join(', ')} não existe no cadastro de setores — hoje vale só ${x.setores.length ? `<b>${esc(x.setores.join(' → '))}</b>` : 'qualquer setor'}` : (x.setores.length ? esc(x.setores.join(' → ')) : '<span style="color:var(--text3)">sem caminho — aceita qualquer setor</span>')}</td></tr>`).join('')}</tbody>
+      </table>
+      <div style="font-size:10px;color:var(--text3);margin-top:6px">Setores cadastrados: ${esc(SETORES.map((s) => s.nome).join(' · ')) || '—'}.</div>
+      <div style="margin-top:8px"><button class="btn" id="pc-linhas-salvar" onclick="pcdSalvarLinhas()">Salvar os caminhos</button></div></div>`;
+  const cartaoCorteEmVigor = emVigor.length ? `<table id="pc-corte-vigor" style="border-collapse:collapse;font-size:12px;margin:2px 0 8px">
+        <thead><tr><th style="text-align:left;padding:3px 16px 3px 0">Setor de corte em vigor</th><th style="text-align:left;padding:3px 0">O que ele corta</th></tr></thead>
+        <tbody>${emVigor.map((x) => `<tr><td style="padding:3px 16px 3px 0;font-weight:700">${esc(x.nome)}</td><td style="padding:3px 0">${esc(NOME_DO_CORTE[x.corta] || x.corta)}${x.corta === 'tudo' ? ' <span style="color:var(--text3)">(célula de um produto, ou corte geral)</span>' : ''}</td></tr>`).join('')}</tbody></table>` : '';
+  const automatico = SETORES.filter((s) => s.ordem_corte).length ? SETORES.filter((s) => s.ordem_corte).map((s) => s.nome) : SETORES.filter((s) => /(^|[^a-z])cort/.test(String(s.nome).toLowerCase())).map((s) => s.nome);
+  el.innerHTML = `
+    ${cartaoMargens}
+    <div class="card"><h3 style="font-size:13px;margin-bottom:4px">Cortes</h3>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 24px">
+        <div class="form-group"><label>De onde saem as medidas de corte dos perfis</label>
+          <select id="pc-fonte"><option value="estrutura" ${c.fonte_cortes === 'estrutura' ? 'selected' : ''}>Estrutura do Produto (PCP) — conferida com o Núcleo</option><option value="nucleo" ${c.fonte_cortes === 'nucleo' ? 'selected' : ''}>Plano de corte do Núcleo de Produtos</option></select>
+          <div style="font-size:10px;color:var(--text3);margin-top:2px">Vale quando a peça tem as duas fontes. A outra confere: toda diferença aparece na Visão geral do pedido. O corte do TECIDO é sempre o do plano de consumo do Núcleo.</div></div>
+        <div class="form-group"><label>Sequência do corte no pedido por partes</label>
+          <select id="pc-sequencia"><option value="partes" ${c.sequencia_de_corte === 'partes' ? 'selected' : ''}>Por rodadas de parte — fecha cada parte o quanto antes</option><option value="pedido" ${c.sequencia_de_corte === 'pedido' ? 'selected' : ''}>Pedido inteiro — uma largura de rolo / um perfil por vez</option></select>
+          <div style="font-size:10px;color:var(--text3);margin-top:2px">O consumo é o MESMO; muda a ordem. Cada pedido pode ter a sua (Lote de produção → Visão geral).</div></div>
+        ${campo('pc-tol-cm', 'Diferença tolerada na conferência (cm)', c.tolerancia_cm, 'Até este valor, a medida do PCP e a do Núcleo contam como iguais.')}
+        <div class="form-group"><label style="display:flex;gap:8px;align-items:center;text-transform:none"><input type="checkbox" id="pc-cor" ${c.barras_por_cor ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--red)"> Cada cor de perfil tem as suas barras</label>
+          <div style="font-size:10px;color:var(--text3);margin-top:2px">Pedido com perfil branco e preto: os cortes não dividem a mesma barra.</div></div>
+        <div class="form-group"><label>Perfis SEM COR (não são separados por cor)</label>
+          <input type="text" id="pc-sem-cor" value="${esc((c.barras_sem_cor_palavras || []).join(', '))}" placeholder="natural">
+          <div style="font-size:10px;color:var(--text3);margin-top:2px">Palavras do nome do perfil, separadas por vírgula. Ex.: “natural” — o “Tubo 32mm Natural” serve à peça branca e à preta, numa fila de barras só.</div></div>
+      </div></div>
+    <div class="card" id="pc-corte"><h3 style="font-size:13px;margin-bottom:4px">Setores que contam como CORTE</h3>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:8px">A montagem de uma parte só fica <b>liberada</b> quando o <b>tecido</b> e os <b>perfis</b> de todas as peças dela foram cortados — etapa concluída na bipagem nestes setores. Sem nenhum marcado vale o automático: ${automatico.length ? `<b>${esc(automatico.join(', '))}</b>` : '<b style="color:var(--amber)">nenhum setor identificado — marque abaixo</b>'}.</div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">${SETORES.map((s) => `<label style="display:flex;align-items:center;gap:5px;font-size:12px;border:1px solid var(--border);border-radius:6px;padding:5px 9px;cursor:pointer"><input type="checkbox" class="pc-setor" value="${s.id}" ${marcados.has(Number(s.id)) ? 'checked' : ''} style="accent-color:var(--red)"> ${esc(s.nome)}</label>`).join('') || '<span style="font-size:11px;color:var(--text3)">Cadastre os setores primeiro.</span>'}</div>
+      ${cartaoCorteEmVigor}
+      <div style="font-size:11px;color:var(--text3)">O <b>nome</b> do setor diz o que ele corta: “tecido” ou “tela” → o tecido; “perfil”, “alumínio”, “serra” ou “barra” → os perfis; qualquer outro nome → o que a peça levar.</div>
+      <div id="pc-corte-roteiro" style="font-size:11px;color:var(--text3);margin-top:6px"><b>Roteiro:</b> ${rot.com_roteiro} de ${rot.estruturas} Estrutura(s) do Produto com o roteiro cadastrado. <b>Com</b> o roteiro, a peça precisa de <b>todos</b> os setores de corte do roteiro dela que cortam algo que ela tem. <b>Sem</b> roteiro, basta <b>um</b> setor de corte para o tecido e <b>um</b> para os perfis — a peça de rolô não passa pela célula de outro produto. A peça que não tem perfil para cortar (troca de tela, cortina) não espera o corte de perfil.</div></div>
+    ${cartaoLinhas}
+    ${cartaoEtiquetas}
+    <div class="card"><h3 style="font-size:13px;margin-bottom:4px">Produção × instalação</h3>
+      <div class="form-group"><label>Palavras que marcam um componente como de INSTALAÇÃO quando o cadastro não diz</label>
+        <input type="text" id="pc-palavras" value="${esc((c.instalacao_palavras || []).join(', '))}" placeholder="garra, parafuso, bucha">
+        <div style="font-size:10px;color:var(--text3);margin-top:2px">Separadas por vírgula. É só o padrão: o que vale é o <b>destino</b> de cada componente na Estrutura do Produto (ou na revisão em massa, na aba Estrutura do Produto). O material de instalação não desce para a produção: só é separado quando o pedido — ou a parte — sai para instalar.</div></div></div>
+    <div class="card"><h3 style="font-size:13px;margin-bottom:4px">Planejado × consumido</h3>
+      <div class="form-group" style="max-width:640px"><label>Nível do quadro</label>
+        <select id="pc-nivel"><option value="pedido" ${k.nivel !== 'detalhado' ? 'selected' : ''}>Resumido — por pedido (uma linha por material)</option><option value="detalhado" ${k.nivel === 'detalhado' ? 'selected' : ''}>Detalhado — rolo a rolo e parte a parte</option></select>
+        <div style="font-size:10px;color:var(--text3);margin-top:2px"><b>Resumido</b>: o tecido por coleção, cor e largura do rolo; o perfil por perfil; o componente no pedido inteiro. O PCP lança o que a produção informar — em geral, só o que passou do planejado. <b>Detalhado</b>: uma linha por rolo e por parte, com o “REAL” em cada rolo do documento de corte.</div></div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px 24px">
+        ${campo('pc-tol-tecido', 'Tolerância do tecido (%)', k.tolerancia_pct.tecido, 'Desvio além disso pede o motivo.')}
+        ${campo('pc-tol-perfil', 'Tolerância dos perfis (%)', k.tolerancia_pct.perfil, 'Em barras inteiras.')}
+        ${campo('pc-tol-comp', 'Tolerância dos componentes (%)', k.tolerancia_pct.componente, '0 = qualquer diferença pede o motivo.')}
+        ${campo('pc-sobra-tecido', 'Sobra mínima de tecido (m)', k.sobra_minima.tecido_m, 'Menor que isso não volta ao estoque: é perda.')}
+        ${campo('pc-sobra-perfil', 'Sobra mínima de perfil (cm)', k.sobra_minima.perfil_cm, 'Ponta de barra que vale guardar.')}
+        <div class="form-group"><label style="display:flex;gap:8px;align-items:center;text-transform:none"><input type="checkbox" id="pc-motivo" ${k.exigir_motivo ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--red)"> Exigir o motivo fora da tolerância</label></div>
+      </div></div>
+    <div style="display:flex;gap:8px;align-items:center"><button class="btn btn-red" onclick="pcdSalvarParametros()">Salvar parâmetros</button><span style="font-size:11px;color:var(--text3)">Valem para os planos emitidos daqui em diante; plano já emitido não muda sozinho (reemita o pedido).</span></div>`;
+}
+// O caminho das linhas sem Estrutura: só vai ao servidor a linha que foi MEXIDA (texto ≠ o que veio)
+async function pcdSalvarLinhas() {
+  const linhas = {};
+  for (const el of document.querySelectorAll('.pc-linha')) {
+    if (el.value.trim() !== (el.dataset.original || '').trim()) linhas[el.dataset.linha] = el.value;
+  }
+  if (!Object.keys(linhas).length) { toast('Nenhum caminho foi alterado.'); return; }
+  const botao = document.getElementById('pc-linhas-salvar');
+  if (botao) botao.disabled = true;
+  try {
+    await api('pcp/producao/roteiro-linhas', { method: 'PUT', body: { linhas } });
+    toast('Caminhos das linhas salvos.');
+    await pcdParametros();
+  } catch (e) { toast('Erro ao salvar os caminhos: ' + e.message); if (botao) botao.disabled = false; }
+}
+
+async function pcdSalvarParametros() {
+  const n = (id) => { const t = document.getElementById(id).value.trim().replace(',', '.'); const v = Number(t); if (t === '' || !Number.isFinite(v) || v < 0) throw new Error('Número inválido em “' + document.querySelector(`#${id}`).closest('.form-group').querySelector('label').textContent + '”'); return v; };
+  let corpo;
+  try {
+    corpo = {
+      fonte_cortes: document.getElementById('pc-fonte').value,
+      sequencia_de_corte: document.getElementById('pc-sequencia').value,
+      tolerancia_cm: n('pc-tol-cm'),
+      barras_por_cor: document.getElementById('pc-cor').checked,
+      barras_sem_cor_palavras: document.getElementById('pc-sem-cor').value.split(',').map((x) => x.trim()).filter(Boolean),
+      setores_de_corte: [...document.querySelectorAll('.pc-setor:checked')].map((x) => Number(x.value)),
+      instalacao_palavras: document.getElementById('pc-palavras').value.split(',').map((x) => x.trim()).filter(Boolean),
+      // etiquetas: a ordem geral e o documento de cada setor (vazio = automático)
+      etiquetas: {
+        sequencia: document.getElementById('pc-etq-ordem').value,
+        setores: Object.fromEntries([...document.querySelectorAll('.pc-etq-setor')].map((x) => [x.dataset.setor, x.value || null])),
+      },
+      consumo: {
+        tolerancia_pct: { tecido: n('pc-tol-tecido'), perfil: n('pc-tol-perfil'), componente: n('pc-tol-comp') },
+        sobra_minima: { tecido_m: n('pc-sobra-tecido'), perfil_cm: n('pc-sobra-perfil') },
+        exigir_motivo: document.getElementById('pc-motivo').checked,
+        nivel: document.getElementById('pc-nivel').value,
+      },
+    };
+  } catch (e) { toast(e.message); return; }
+  try {
+    await api('pcp/producao/cfg', { method: 'PUT', body: corpo });
+    toast('Parâmetros da produção salvos.');
+    EP_PALAVRAS_INSTALACAO = null; // o editor da Estrutura relê as palavras
+    await pcdParametros();
+  } catch (e) { toast('Erro ao salvar: ' + e.message); }
+}
+
+// ── os MOTIVOS de desvio (admin) ────────────────────────────────────────────
+async function pcdMotivos() {
+  const el = document.getElementById('consumo-conteudo');
+  const r = await api('pcp/producao/motivos?todos=1');
+  PCD.motivos = r.data || [];
+  el.innerHTML = `<div class="card"><h3 style="font-size:13px;margin-bottom:4px">Motivos de desvio</h3>
+    <div style="font-size:11px;color:var(--text3);margin-bottom:8px">É a lista que aparece no apontamento quando o consumido foge do planejado além da tolerância. Motivo desativado some da lista, mas continua nos lançamentos já feitos.</div>
+    <table><thead><tr><th style="width:70px">Ordem</th><th>Motivo</th><th style="width:90px">Situação</th><th style="width:170px"></th></tr></thead>
+    <tbody>${PCD.motivos.map((m) => `<tr>
+      <td><input type="text" id="pm-ordem-${m.id}" value="${esc((PCD.editMotivos.get(String(m.id)) || {}).ordem !== undefined ? PCD.editMotivos.get(String(m.id)).ordem : m.ordem)}" oninput="pcdEditMotivo(${m.id}, 'ordem', this.value)" style="width:54px;font-size:11px"></td>
+      <td><input type="text" id="pm-nome-${m.id}" value="${esc((PCD.editMotivos.get(String(m.id)) || {}).nome !== undefined ? PCD.editMotivos.get(String(m.id)).nome : m.nome)}" oninput="pcdEditMotivo(${m.id}, 'nome', this.value)" maxlength="120" style="width:100%;font-size:12px"></td>
+      <td>${m.ativo ? '<span class="st st-ok">ativo</span>' : '<span class="st st-gray">desativado</span>'}</td>
+      <td style="white-space:nowrap"><button class="btn btn-outline" style="font-size:10px;padding:3px 8px" onclick="pcdMotivoSalvar(${m.id})">Salvar</button> <button class="btn btn-outline" style="font-size:10px;padding:3px 8px" onclick="pcdMotivoAtivar(${m.id}, ${m.ativo ? 'false' : 'true'})">${m.ativo ? 'Desativar' : 'Reativar'}</button></td></tr>`).join('')}</tbody></table>
+    <div style="display:flex;gap:8px;margin-top:10px"><input type="text" id="pm-novo" placeholder="Novo motivo (ex.: Tecido com emenda de fábrica)" maxlength="120" style="flex:1;max-width:460px"><button class="btn btn-red" onclick="pcdMotivoNovo()">+ Adicionar</button></div></div>`;
+}
+async function pcdMotivoNovo() {
+  const nome = document.getElementById('pm-novo').value.trim();
+  if (!nome) { toast('Escreva o motivo.'); return; }
+  try { await api('pcp/producao/motivos', { method: 'POST', body: { nome } }); toast('Motivo adicionado.'); await pcdMotivos(); } catch (e) { toast('Erro: ' + e.message); }
+}
+async function pcdMotivoSalvar(id) {
+  const txtOrdem = document.getElementById('pm-ordem-' + id).value.trim();
+  if (txtOrdem && !/^\d+$/.test(txtOrdem)) { toast('A ordem é um número inteiro (ex.: 10, 20, 30).'); return; }
+  const corpo = { nome: document.getElementById('pm-nome-' + id).value.trim() };
+  if (txtOrdem) corpo.ordem = Number(txtOrdem); // vazio = a ordem fica como está
+  try { await api('pcp/producao/motivos?id=' + id, { method: 'PUT', body: corpo }); PCD.editMotivos.delete(String(id)); toast('Motivo salvo.'); await pcdMotivos(); } catch (e) { toast('Erro: ' + e.message); }
+}
+// [20] o que foi digitado noutra linha não some quando UMA linha é salva (a tabela é redesenhada)
+function pcdEditMotivo(id, campo, valor) { const k = String(id); const ed = PCD.editMotivos.get(k) || {}; ed[campo] = valor; PCD.editMotivos.set(k, ed); }
+async function pcdMotivoAtivar(id, ativo) {
+  try { await api('pcp/producao/motivos?id=' + id, { method: 'PUT', body: { ativo } }); await pcdMotivos(); } catch (e) { toast('Erro: ' + e.message); }
+}
+
+// ── ESTRUTURA DO PRODUTO: os materiais de todas as estruturas, de uma vez ───
+// produção × instalação (componentes) e o material da barra (perfil) de cada corte
+async function renderMateriaisEstrutura() {
+  const el = document.getElementById('estrutura-materiais');
+  if (!el) return;
+  if (!podeVer('estrutura')) { el.innerHTML = ''; return; }
+  try { PCD.mat = await api('pcp/estrutura/materiais'); } catch (e) { el.innerHTML = `<div class="card" style="border-left:4px solid var(--red);font-size:12px">Materiais das estruturas: ${esc(e.message)}</div>`; return; }
+  pintarMateriaisEstrutura();
+}
+function pcdFiltrarMateriais(v) { PCD.filtroMat = String(v || '').toLowerCase(); pintarMateriaisEstrutura(true); }
+function pintarMateriaisEstrutura(manterFoco) {
+  const el = document.getElementById('estrutura-materiais');
+  const m = PCD.mat; if (!el || !m) return;
+  const pode = podeEditar('estrutura');
+  const f = PCD.filtroMat;
+  const casa = (nome, onde) => !f || String(nome).toLowerCase().includes(f) || (onde || []).some((x) => String(x).toLowerCase().includes(f));
+  const comps = m.componentes.filter((c) => casa(c.nome, c.onde));
+  const perfis = m.perfis.filter((c) => casa(c.corte, c.onde) || casa(c.perfil, []));
+  const nInst = m.componentes.filter((c) => c.destino === 'instalacao').length;
+  const onde = (c) => `<span title="${esc((c.onde || []).join('\n'))}" style="font-size:11px;color:var(--text3)">${c.estruturas} estrutura(s)</span>`;
+  // perfis "parecidos": o mesmo material com nomes diferentes não divide barra — a tela sugere
+  const html = `<div class="card">
+    <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap"><h3 style="font-size:13px">Materiais das estruturas — produção × instalação · material das barras</h3>
+      <span style="font-size:11px;color:var(--text3)">${m.componentes.length} componente(s), ${nInst} de instalação · ${m.perfis.length} corte(s) de barra</span>
+      <input type="text" id="mat-busca" placeholder="Filtrar por nome ou estrutura…" value="${esc(PCD.filtroMat)}" oninput="pcdFiltrarMateriais(this.value)" style="margin-left:auto;width:230px;font-size:11px"></div>
+    <div style="font-size:11px;color:var(--text3);margin:4px 0 10px">A mudança vale para <b>todas as estruturas</b> que usam o material. <b>Instalação</b> = não desce para a produção: só é separado quando o pedido (ou a parte) sai para instalar. “Automático” segue as palavras dos Parâmetros da produção (${esc((m.palavras || []).join(', '))}).</div>
+    <table><thead><tr><th>Componente</th><th style="width:150px">Destino</th><th style="width:70px">Un.</th><th style="width:130px">Código</th><th style="width:120px">Onde</th>${pode ? '<th style="width:70px"></th>' : ''}</tr></thead>
+    <tbody>${comps.map((c, i) => { const ed = PCD.editMat.comps.get(c.nome) || {}; const dest = ed.destino !== undefined ? ed.destino : c.destino; const sujo = Object.keys(ed).length > 0; return `<tr${sujo ? ' style="background:rgba(198,183,132,.16)"' : ''}>
+      <td><b>${esc(c.nome)}</b>${c.misto ? ' <span class="st st-atencao" style="font-size:9px" title="o destino está diferente entre as estruturas — salvar aqui unifica">misto</span>' : ''}${sujo ? ' <span class="st st-atencao" style="font-size:9px">por salvar</span>' : ''}</td>
+      <td>${pode ? `<select id="mt-dest-${i}" onchange="pcdEditMat('comps', ${i}, 'destino', this.value)" style="font-size:11px"><option value="producao" ${dest === 'producao' ? 'selected' : ''}>Produção</option><option value="instalacao" ${dest === 'instalacao' ? 'selected' : ''}>Instalação</option></select>` : (c.destino === 'instalacao' ? 'Instalação' : 'Produção')}${!c.do_cadastro ? ' <span style="font-size:9px;color:var(--text3)" title="o cadastro não diz: vale a regra das palavras">auto</span>' : ''}</td>
+      <td>${pode ? `<input type="text" id="mt-un-${i}" value="${esc(ed.un !== undefined ? ed.un : (c.un || ''))}" oninput="pcdEditMat('comps', ${i}, 'un', this.value)" maxlength="12" ${c.un_varios ? `placeholder="vários" title="hoje: ${esc(c.un_varios.join(' / '))} — deixe vazio para não mexer"` : ''} style="width:54px;font-size:11px">` : esc(c.un_varios ? c.un_varios.join(' / ') : (c.un || ''))}</td>
+      <td>${pode ? `<input type="text" id="mt-sku-${i}" value="${esc(ed.sku !== undefined ? ed.sku : (c.sku || ''))}" oninput="pcdEditMat('comps', ${i}, 'sku', this.value)" maxlength="64" ${c.sku_varios ? `placeholder="vários" title="hoje: ${esc(c.sku_varios.join(' / '))} — deixe vazio para não mexer"` : ''} style="width:112px;font-size:11px;font-family:monospace">` : esc(c.sku_varios ? c.sku_varios.join(' / ') : (c.sku || '—'))}</td>
+      <td>${onde(c)}</td>${pode ? `<td><button class="btn btn-outline" style="font-size:10px;padding:3px 8px" onclick="pcdSalvarComponente(${i})">Salvar</button></td>` : ''}</tr>`; }).join('') || '<tr><td colspan="6" style="color:var(--text3);font-size:12px">Nenhum componente com este filtro.</td></tr>'}</tbody></table>
+    <h3 style="font-size:13px;margin:16px 0 4px">Cortes de barra — de que material (perfil) sai cada um</h3>
+    <div style="font-size:11px;color:var(--text3);margin-bottom:8px">Cortes de <b>nomes diferentes</b> que saem do <b>mesmo perfil</b> devem ter o mesmo “material da barra”: aí dividem a barra no plano de corte (ex.: “Rolete da Base Duo” e “Tubo Rolete Duo”). Vazio = o nome do corte.</div>
+    <table><thead><tr><th>Corte (como está nas estruturas)</th><th style="width:260px">Material da barra</th><th style="width:90px">Barra</th><th style="width:120px">Onde</th>${pode ? '<th style="width:70px"></th>' : ''}</tr></thead>
+    <tbody>${perfis.map((c, i) => { const ed = PCD.editMat.perfis.get(c.corte) || {}; const sujo = Object.keys(ed).length > 0; return `<tr${sujo ? ' style="background:rgba(198,183,132,.16)"' : ''}>
+      <td><b>${esc(c.corte)}</b>${c.misto ? ' <span class="st st-atencao" style="font-size:9px" title="o material está diferente entre as estruturas — escolha um e salve para unificar">misto</span>' : ''}${sujo ? ' <span class="st st-atencao" style="font-size:9px">por salvar</span>' : ''}</td>
+      <td>${pode ? `<input type="text" id="mp-perfil-${i}" value="${esc(ed.perfil !== undefined ? ed.perfil : (c.perfil || ''))}" oninput="pcdEditMat('perfis', ${i}, 'perfil', this.value)" maxlength="120" list="mat-perfis" ${c.perfil_varios ? `placeholder="vários — escolha um" title="hoje: ${esc(c.perfil_varios.join(' / '))}"` : ''} style="width:240px;font-size:11px">` : esc(c.perfil_varios ? c.perfil_varios.join(' / ') : (c.perfil || c.corte))}</td>
+      <td style="font-size:11px">${(c.barras || []).length ? (c.barras || []).map((b) => `${pcdNum(b)} m`).join(' / ') : '—'}${(c.barras || []).length > 1 ? ' <span class="st st-atencao" style="font-size:9px" title="comprimentos de barra diferentes entre as estruturas">difere</span>' : ''}</td>
+      <td>${onde(c)}</td>${pode ? `<td><button class="btn btn-outline" style="font-size:10px;padding:3px 8px" onclick="pcdSalvarPerfil(${i})">Salvar</button></td>` : ''}</tr>`; }).join('') || '<tr><td colspan="5" style="color:var(--text3);font-size:12px">Nenhum corte de barra com este filtro.</td></tr>'}</tbody></table>
+    <datalist id="mat-perfis">${[...new Set(m.perfis.flatMap((c) => (c.perfil_varios || [c.perfil])).filter(Boolean))].map((x) => `<option value="${esc(x)}">`).join('')}</datalist></div>`;
+  el.innerHTML = html;
+  PCD.matVisiveis = { comps, perfis };
+  if (manterFoco) { const b = document.getElementById('mat-busca'); if (b) { b.focus(); b.setSelectionRange(b.value.length, b.value.length); } }
+}
+async function pcdRecarregarEstruturas(r, msg) {
+  PCD.mat = { componentes: r.componentes, perfis: r.perfis, palavras: r.palavras };
+  const estrutura = await api('pcp/estrutura');
+  ESTRUTURA = (estrutura.data || []).map((p) => Object.assign({}, p, { id: Number(p.id) }));
+  renderEstrutura();
+  pintarMateriaisEstrutura();
+  toast(`${msg} — ${r.estruturas_alteradas} estrutura(s) alterada(s).`);
+}
+// [20] cada campo mexido fica guardado pelo NOME do material: salvar uma linha (ou filtrar) redesenha a tabela
+// e as outras linhas continuam com o que foi digitado, marcadas "por salvar"
+function pcdEditMat(qual, i, campo, valor) {
+  const c = (PCD.matVisiveis[qual] || [])[i]; if (!c) return;
+  const chave = qual === 'comps' ? c.nome : c.corte;
+  const ed = PCD.editMat[qual].get(chave) || {};
+  ed[campo] = valor;
+  PCD.editMat[qual].set(chave, ed);
+}
+async function pcdSalvarComponente(i) {
+  const c = PCD.matVisiveis.comps[i]; if (!c) return;
+  // o DESTINO do select vai sempre (clicar em Salvar confirma o que está escolhido — é assim que se unifica um
+  // "misto"); a UNIDADE e o CÓDIGO só vão quando foram MEXIDOS — senão o que está em cada Estrutura fica como está
+  const corpo = { tipo: 'componente', nome: c.nome, destino: document.getElementById('mt-dest-' + i).value };
+  const un = document.getElementById('mt-un-' + i).value.trim(); const sku = document.getElementById('mt-sku-' + i).value.trim();
+  if (un !== (c.un_varios ? '' : (c.un || ''))) corpo.un = un;
+  if (sku !== (c.sku || '')) corpo.sku = sku;
+  try {
+    const r = await api('pcp/estrutura/materiais', { method: 'PUT', body: corpo });
+    PCD.editMat.comps.delete(c.nome);
+    await pcdRecarregarEstruturas(r, `“${c.nome}” salvo`);
+  } catch (e) { toast('Erro: ' + e.message); }
+}
+async function pcdSalvarPerfil(i) {
+  const c = PCD.matVisiveis.perfis[i]; if (!c) return;
+  const perfil = document.getElementById('mp-perfil-' + i).value.trim();
+  if (!perfil && c.perfil_varios) { toast(`Escolha o material da barra de “${c.corte}” (hoje está diferente entre as estruturas: ${c.perfil_varios.join(' / ')}).`); return; }
+  try {
+    const r = await api('pcp/estrutura/materiais', { method: 'PUT', body: { tipo: 'perfil', nome: c.corte, perfil } });
+    PCD.editMat.perfis.delete(c.corte);
+    await pcdRecarregarEstruturas(r, `Material da barra de “${c.corte}” salvo`);
+  } catch (e) { toast('Erro: ' + e.message); }
+}
+
+// o link "Relatório do período" do apontamento abre o PCP direto nesta aba (index.html#consumo)
+window.addEventListener('load', () => {
+  if (window.location.hash !== '#consumo') return;
+  const tenta = (n) => { if (typeof usuario !== 'undefined' && usuario && document.getElementById('sec-consumo')) { if (podeVer('consumo') || podeVer('fila')) goTo('consumo'); } else if (n > 0) setTimeout(() => tenta(n - 1), 250); };
+  tenta(40);
+});

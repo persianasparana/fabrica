@@ -65,6 +65,10 @@ async function renderComercial() {
 }
 
 function comPrazo(p) {
+  // 30/11/2026 — a data de entrega GRAVADA no pedido (Comercial v2.146.0: combinada com o cliente, da aprovação
+  // ou alterada com justificativa); sem ela (pedido aprovado antes), aprovação + dias, como sempre
+  const gravada = p.dataEntregaPrometida ? String(p.dataEntregaPrometida).slice(0, 10) : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(gravada)) return `${gravada.slice(8, 10)}/${gravada.slice(5, 7)}/${gravada.slice(0, 4)}`;
   if (!p.aprovadoFinanceiroEm || p.prazoEntregaDias == null) return '—';
   const d = new Date(p.aprovadoFinanceiroEm);
   d.setDate(d.getDate() + Number(p.prazoEntregaDias));
@@ -110,7 +114,8 @@ function comLinhaProducao(p) {
     : '';
   const fichas = p.pedidoCodigo
     ? `<button class="btn btn-outline" style="font-size:10px" title="Ficha de produção (specs completas pra bancada)" onclick="abrirFichaProducao('${esc(p.pedidoCodigo)}')">🗒 Ficha</button>
-       <button class="btn btn-outline" style="font-size:10px" title="Plano de corte calculado pelo Núcleo de Produtos" onclick="abrirPlanoCorteNucleo('${esc(p.pedidoCodigo)}')">📐 Plano de corte</button>`
+       <button class="btn btn-outline" style="font-size:10px" title="Plano de corte calculado pelo Núcleo de Produtos" onclick="abrirPlanoCorteNucleo('${esc(p.pedidoCodigo)}')">📐 Plano de corte</button>
+       <button class="btn btn-outline" style="font-size:10px" title="Corte do tecido, corte dos perfis e montagem em documentos separados + andamento das partes" onclick="abrirProducaoPorEtapas('${esc(p.pedidoCodigo)}')">🏭 Produção</button>`
     : '';
   return `<tr>
     <td><b>${esc(p.pedidoCodigo || '—')}</b>${comBadgesDesenho(p)}</td>
@@ -161,8 +166,16 @@ async function comDetalhe(id) {
 
     // 26/11/2026 — o ambiente vem de `ambientes[]` pelo `ambienteId` do item (a coluna de texto do
     // item é legada e nula nos pedidos montados com ambientes) — mesma regra da liberação
-    const ambPorId = new Map((p.ambientes || []).map((a) => [String(a.id), String(a.nome || '').trim()]));
-    const ambienteDe = (it) => (it.ambienteId != null && ambPorId.get(String(it.ambienteId))) || String(it.ambiente || '').trim() || '—';
+    // 27/11/2026 — o que foi ESCRITO na peça é o cômodo dela; o ambiente do pedido em que ela foi
+    // lançada ("PARTE 1") aparece ao lado, como grupo — a mesma regra da liberação (`ambienteDaPecaComercial`)
+    const ambPorId = new Map((p.ambientes || []).map((a) => [String(a.id), String(a.nome || '').replace(/\s+/g, ' ').trim()]));
+    const semCaixa = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const ambienteDe = (it) => {
+      const bloco = (it.ambienteId != null && ambPorId.get(String(it.ambienteId))) || '';
+      const texto = String(it.ambiente || '').replace(/\s+/g, ' ').trim();
+      if (texto && (!bloco || semCaixa(texto) !== semCaixa(bloco))) return bloco ? `${texto} (${bloco})` : texto;
+      return bloco || '—';
+    };
     const linhas = (p.itens || []).map((it) => {
       const med = Number(it.larguraCm) > 0
         ? `${(Number(it.larguraCm) / 100).toFixed(2)}×${(Number(it.alturaCm) / 100).toFixed(2)}m`

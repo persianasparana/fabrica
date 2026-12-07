@@ -29,20 +29,37 @@ export const planoCorteHabilitado = () =>
  * modo?, box?, bando?, variante? }]. Retorna o array `data` do Núcleo ou
  * null em qualquer erro (o chamador decide o que fazer — aqui vira 502).
  */
+// 27/11/2026 — o Núcleo aceita até 500 peças por chamada do /plano-corte: pedido maior vai em blocos
+// (antes voltava "Núcleo indisponível" e o pedido grande ficava sem plano de corte nenhum).
+const PLANO_CORTE_BLOCO = 500;
+async function planoCorteDoBloco(pecas) {
+  const resp = await fetch(`${base()}/plano-corte`, {
+    method: 'POST',
+    headers: { 'X-Service-Key': chave(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pecas }),
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!resp.ok) return null;
+  const j = await resp.json();
+  if (!Array.isArray(j && j.data)) return null;
+  return { pecas: j.data, resumoTecido: Array.isArray(j.resumo_tecido) ? j.resumo_tecido : [] };
+}
 export async function buscarPlanoCorte(pecas) {
   if (!planoCorteHabilitado() || !Array.isArray(pecas) || !pecas.length) return null;
   try {
-    const resp = await fetch(`${base()}/plano-corte`, {
-      method: 'POST',
-      headers: { 'X-Service-Key': chave(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pecas }),
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!resp.ok) return null;
-    const j = await resp.json();
-    if (!Array.isArray(j && j.data)) return null;
-    // v09/08 — o Núcleo passou a mandar também o resumo de tecido/bobinas
-    return { pecas: j.data, resumoTecido: Array.isArray(j.resumo_tecido) ? j.resumo_tecido : [] };
+    const out = { pecas: [], resumoTecido: [] };
+    for (let i = 0; i < pecas.length; i += PLANO_CORTE_BLOCO) {
+      const r = await planoCorteDoBloco(pecas.slice(i, i + PLANO_CORTE_BLOCO));
+      if (!r) return null;
+      out.pecas.push(...r.pecas);
+      // v09/08 — o Núcleo manda também o resumo de tecido/bobinas (estimativa peça a peça, sem aproveitamento)
+      for (const t of r.resumoTecido) {
+        const g = out.resumoTecido.find((x) => x.colecao === t.colecao && Number(x.largura_rolo) === Number(t.largura_rolo));
+        if (!g) out.resumoTecido.push({ ...t });
+        else { g.pecas = (Number(g.pecas) || 0) + (Number(t.pecas) || 0); g.metros = Math.round(((Number(g.metros) || 0) + (Number(t.metros) || 0)) * 100) / 100; g.bobinas = (Number(g.bobinas) || 0) + (Number(t.bobinas) || 0); }
+      }
+    }
+    return out;
   } catch {
     return null;
   }
@@ -67,6 +84,68 @@ export async function buscarVariantesCorte() {
   } catch {
     return [];
   }
+}
+
+/**
+ * MARGENS DE PRODUÇÃO (Núcleo v14.104: Regras gerais → Margens de produção) — a ponta da barra, a serra, a
+ * ponta do rolo, o esquadro da faixa, as faixas do sheer e as folgas de altura/largura do tecido. O PCP só LÊ
+ * (a tela de Parâmetros mostra de onde vem cada número; edita-se no painel do Núcleo). Sem cache: é uma tela
+ * de cadastro. `null` = Núcleo fora do ar ou anterior à v14.104.
+ */
+export async function buscarMargensProducao() {
+  if (!chave()) return null;
+  try {
+    const resp = await fetch(`${base()}/catalogo/margens-producao`, {
+      headers: { 'X-Service-Key': chave() },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!resp.ok) return null;
+    const j = await resp.json();
+    return j && j.data && typeof j.data === 'object' ? j.data : null;
+  } catch {
+    return null;
+  }
+}
+
+// ─── Coleções do catálogo — ESTOQUE DE TECIDO (04/12/2026) ──────────────────
+// O cadastro dos rolos escolhe coleção, cor e largura do catálogo do Núcleo (`GET /catalogo/colecoes`) e
+// mostra a FAIXA PADRÃO do sheer (`faixa_padrao: { tecido_cm, tela_cm } | null`, repassada como vier).
+// Sem dinheiro (preço mínimo/máximo do catálogo ficam fora). Cache de 60 s no processo; Núcleo fora = a
+// última lista boa (se houver) com `nucleo: false` — nunca lança.
+const COLECOES_TTL = 60 * 1000;
+let colecoesCache = null; // { em, data }
+function colecaoDoNucleo(item) {
+  const larguras = (Array.isArray(item.larguras) ? item.larguras : [])
+    .map(Number).filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b);
+  const cores = (Array.isArray(item.cores) ? item.cores : []).map((c) => String(c ?? '').trim()).filter(Boolean);
+  const faixa = item.faixa_padrao && typeof item.faixa_padrao === 'object' && !Array.isArray(item.faixa_padrao) ? item.faixa_padrao : null;
+  return { colecao: String(item.colecao).trim(), familia: item.familia ? String(item.familia) : null, larguras, cores, faixa_padrao: faixa };
+}
+/** `{ data: [{ colecao, familia, larguras[], cores[], faixa_padrao }], nucleo: bool, motivo? }` */
+export async function consultarColecoesNucleo() {
+  if (!chave()) {
+    return { data: colecoesCache ? colecoesCache.data : [], nucleo: false, motivo: 'Integração com o Núcleo de Produtos não configurada (PRODUTOS_SERVICE_KEY)' };
+  }
+  if (colecoesCache && Date.now() - colecoesCache.em < COLECOES_TTL) return { data: colecoesCache.data, nucleo: true };
+  try {
+    const resp = await fetch(`${base()}/catalogo/colecoes`, {
+      headers: { 'X-Service-Key': chave() },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const j = await resp.json();
+    if (!Array.isArray(j && j.data)) throw new Error('resposta sem a lista de coleções');
+    const data = j.data.filter((x) => x && x.colecao != null && String(x.colecao).trim() !== '').map(colecaoDoNucleo);
+    colecoesCache = { em: Date.now(), data };
+    return { data, nucleo: true };
+  } catch (e) {
+    const motivo = e && e.name === 'TimeoutError' ? 'tempo esgotado (5 s)' : (e && e.message) || 'falha de rede';
+    return { data: colecoesCache ? colecoesCache.data : [], nucleo: false, motivo: `Núcleo de Produtos não respondeu as coleções: ${motivo}` };
+  }
+}
+/** As coleções do catálogo (fail-soft: [] com o Núcleo fora e sem lista anterior). */
+export async function buscarColecoesNucleo() {
+  return (await consultarColecoesNucleo()).data;
 }
 
 // ─── Lista de materiais de produção (v14.88 do Núcleo) — P0 do planejamento ─

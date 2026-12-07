@@ -33,7 +33,12 @@ async function api(path, opts) {
     throw new Error('Não autenticado');
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Erro na requisição');
+  if (!res.ok) {
+    const erro = new Error(data.error || 'Erro na requisição');
+    erro.status = res.status; // quem chama pode decidir pelo status (ex.: 409 = o pedido mudou, recarregar)
+    if (data.campo) erro.campo = data.campo; // validação com o campo (Estoque de tecido): a tela marca o campo
+    throw erro;
+  }
   return data;
 }
 
@@ -68,7 +73,7 @@ function normalizarItem(i) {
 
 function ehAdmin() { return !!usuario && usuario.role === 'admin'; }
 
-const ABAS_PERM = ['painel','fila','alertas','carga','necessidade','busca','pedido','indicadores','bipagem','estrutura','tipos','comercial','etiquetas','expedicao'];
+const ABAS_PERM = ['painel','fila','alertas','carga','necessidade','estoque','consumo','busca','pedido','indicadores','bipagem','estrutura','tipos','comercial','etiquetas','expedicao'];
 function nivelAba(aba) {
   if (ehAdmin()) return 'editar';
   return (usuario && usuario.permissoes && usuario.permissoes[aba]) || 'none';
@@ -82,6 +87,8 @@ function aplicarPermissoes() {
     const aba = a.dataset.page;
     if (a.hasAttribute('data-admin')) return; // abas de admin já tratadas acima
     if (aba === 'manual') return; // o Manual é visível pra todos os logados
+    // Estoque de tecido (04/12/2026): quem vê a fila também vê o estoque (o servidor aceita os dois)
+    if (aba === 'estoque') { a.style.display = podeVer('estoque') || podeVer('fila') ? '' : 'none'; return; }
     a.style.display = podeVer(aba) ? '' : 'none';
   });
 }
@@ -152,7 +159,11 @@ const todayStr = hojeISO();
 
 function parseDate(s) {
   if (!s) return null;
-  const d = new Date(s); d.setHours(0,0,0,0); return isNaN(d) ? null : d;
+  // 'AAAA-MM-DD' (as datas do banco vêm assim) é a data de CALENDÁRIO: new Date('2026-12-20') seria a meia-noite
+  // UTC — 19/12 às 21h em Curitiba — e a data aparecia um dia antes (2ª revisão, 01/12/2026)
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s));
+  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(s);
+  d.setHours(0,0,0,0); return isNaN(d) ? null : d;
 }
 function fmtDate(s) {
   if (!s) return '—';
@@ -226,7 +237,7 @@ function esc(s) {
 }
 
 // ─── NAVIGATION ──────────────────────────────────────────────────────────────
-const titles = {painel:'Painel',fila:'Fila de Produção',alertas:'Alertas',carga:'Planejamento de carga',necessidade:'Necessidade de materiais',busca:'Buscar Pedido',pedido:'Editar Pedido',indicadores:'Indicadores',bip:'Bipagem',estrutura:'Estrutura do Produto',ordemcorte:'Plano de Corte',etiquetas:'Etiquetas',expedicao:'Expedição (gavetas)',status:'Status de Produção',tipos:'Tipos de Produção',setores:'Setores',usuarios:'Usuários',comercial:'Pedidos Comercial',manual:'Manual do usuário'};
+const titles = {painel:'Painel',fila:'Fila de Produção',alertas:'Alertas',carga:'Planejamento de carga',necessidade:'Necessidade de materiais',estoque:'Estoque de tecido',consumo:'Planejado × consumido',busca:'Buscar Pedido',pedido:'Editar Pedido',indicadores:'Indicadores',bip:'Bipagem',estrutura:'Estrutura do Produto',ordemcorte:'Plano de Corte',etiquetas:'Etiquetas',expedicao:'Expedição (gavetas)',status:'Status de Produção',tipos:'Tipos de Produção',setores:'Setores',usuarios:'Usuários',comercial:'Pedidos Comercial',manual:'Manual do usuário'};
 function goTo(page) {
   currentPage = page;
   document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
@@ -238,10 +249,12 @@ function goTo(page) {
   if (page === 'alertas') renderAlertas();
   if (page === 'carga') renderCarga();
   if (page === 'necessidade') renderNecessidade();
+  if (page === 'estoque') renderEstoque();
+  if (page === 'consumo') renderConsumoPagina();
   if (page === 'comercial') renderComercial();
   if (page === 'busca') { document.getElementById('busca-input').focus(); renderBusca(); }
   if (page === 'indicadores') renderIndicadores();
-  if (page === 'estrutura') { renderEstrutura(); renderRegrasEstrutura(); }
+  if (page === 'estrutura') { renderEstrutura(); renderMateriaisEstrutura(); renderRegrasEstrutura(); }
   if (page === 'ordemcorte') { ocInit(); setTimeout(()=>document.getElementById('oc-pedidos')?.focus(), 80); }
   if (page === 'etiquetas') { renderEtiquetas(); setTimeout(()=>document.getElementById('etq-pedidos')?.focus(), 80); }
   if (page === 'expedicao') { renderExpedicao(); setTimeout(()=>document.getElementById('exp-codigo')?.focus(), 80); }
@@ -737,7 +750,7 @@ async function excluirSetor(id, nome) {
 }
 
 // ─── USUÁRIOS (admin) ────────────────────────────────────────────────────────
-const ABA_LABELS = {painel:'Painel',fila:'Fila de Produção',alertas:'Alertas',busca:'Buscar Pedido',pedido:'Editar Pedido',indicadores:'Indicadores',bipagem:'Bipagem',estrutura:'Estrutura do Produto',novo:'Novo Pedido',tipos:'Tipos de Produção (cadastrar/editar)',comercial:'Pedidos Comercial',etiquetas:'Etiquetas (ver/imprimir)',expedicao:'Expedição (gavetas)'};
+const ABA_LABELS = {painel:'Painel',fila:'Fila de Produção',alertas:'Alertas',carga:'Planejamento de carga',necessidade:'Necessidade de materiais',estoque:'Estoque de tecido (ver os rolos / cadastrar, iguais, sobra e baixa)',consumo:'Planejado × consumido (ver o relatório / apontar o consumo)',busca:'Buscar Pedido',pedido:'Editar Pedido',indicadores:'Indicadores',bipagem:'Bipagem',estrutura:'Estrutura do Produto',novo:'Novo Pedido',tipos:'Tipos de Produção (cadastrar/editar)',comercial:'Pedidos Comercial',etiquetas:'Etiquetas (ver/imprimir)',expedicao:'Expedição (gavetas)'};
 let usuariosCache = [];
 
 async function renderUsuariosAdmin() {
@@ -1167,7 +1180,7 @@ function renderPedidoEditor() {
 
       <div class="card-title">Dados do pedido (aplica a todos os produtos)</div>
       <div class="form-grid">
-        <div class="form-group"><label>Data do cliente</label><input type="date" id="ped-data-cliente" value="${comum(itens,'data_cliente')}"></div>
+        ${pedidoCarregado.entrega_pelo_comercial ? blocoEntregaComercial(itens) : `<div class="form-group"><label>Data do cliente</label><input type="date" id="ped-data-cliente" value="${comum(itens,'data_cliente')}"></div>`}
         <div class="form-group"><label>Prev. produção</label><input type="date" id="ped-prev-prod" value="${comum(itens,'prev_producao')}"></div>
         <div class="form-group"><label>Chegada PCP</label><input type="date" id="ped-chegada" value="${comum(itens,'chegada_pcp')}"></div>
         <div class="form-group"><label>Tipo</label><select id="ped-tipo">${tiposOpts}</select></div>
@@ -1196,6 +1209,7 @@ function renderPedidoEditor() {
         <button class="btn btn-outline" onclick="carregarPedido()">Recarregar</button>
         <button class="btn btn-black" onclick="abrirFichaProducao()" title="Documento completo pra bancada: specs, cores, medidas, observações e etiquetas por item">🗒 Ficha de produção</button>
         <button class="btn btn-outline" onclick="abrirPlanoCorteNucleo()" title="Planejamento de corte do pedido calculado pelo Núcleo de Produtos (variante + medidas de corte por componente)">📐 Plano de corte</button>
+        <button class="btn btn-outline" onclick="abrirProducaoPorEtapas()" title="O lote de produção do pedido: separação de materiais, corte do tecido, corte dos perfis, montagem por parte, entrega e instalação, planejado × consumido">🏭 Lote de produção</button>
         <button class="btn btn-outline" id="ped-baixa-materiais" onclick="baixarMateriaisPedido()" title="Dá baixa no estoque do Compras dos materiais das peças deste pedido que ainda não foram baixadas (a 1ª bipagem faz isso sozinha). Idempotente.">📦 Baixar materiais no Compras</button>
         <button class="btn btn-outline" style="margin-left:auto;color:var(--red);border-color:var(--red)" onclick="excluirPedido()">Excluir pedido inteiro</button>
       </div>
@@ -1212,6 +1226,14 @@ function abrirPlanoCorteNucleo(pedido) {
   const alvo = pedido || (pedidoCarregado && pedidoCarregado.pedido);
   if (!alvo) return;
   window.open('plano-corte-nucleo.html?pedido=' + encodeURIComponent(alvo), '_blank');
+}
+
+// 27/11/2026 — PRODUÇÃO POR ETAPAS: corte do tecido, corte dos perfis e montagem em documentos
+// separados, o quadro das partes e a lista de compra (producao.html; a regra é server/src/producao.js)
+function abrirProducaoPorEtapas(pedido, doc) {
+  const alvo = pedido || (pedidoCarregado && pedidoCarregado.pedido);
+  if (!alvo) return;
+  window.open('producao.html?pedido=' + encodeURIComponent(alvo) + (doc ? '&doc=' + encodeURIComponent(doc) : ''), '_blank');
 }
 
 // ── Medidas por peça (largura/altura + furos/modelo p/ horizontais) ──────────
@@ -1326,7 +1348,8 @@ async function salvarMedidaPeca(pecaId, horiz) {
 }
 
 function aplicarPedidoResposta(r) {
-  pedidoCarregado = { pedido: r.pedido, itens: r.itens };
+  // (mantém `info` e `entrega_pelo_comercial` do GET — a resposta do PUT só traz os itens)
+  pedidoCarregado = { ...(pedidoCarregado || {}), pedido: r.pedido, itens: r.itens };
   (r.itens || []).forEach(it => aplicarItemAtualizado(it));
   renderPedidoEditor();
   renderAll();
@@ -1349,11 +1372,93 @@ async function pedidoAcao(acao) {
   } catch (e) { toast('Erro: ' + e.message); }
 }
 
+// 30/11/2026 — DATA DE ENTREGA do pedido do Comercial: o dono da data é o Comercial; aqui ela muda só pelo
+// "Alterar data de entrega", com a justificativa (vai para o histórico do pedido lá). Pedido manual: livre.
+function blocoEntregaComercial(itens) {
+  const info = pedidoCarregado.info || {};
+  const data = info.data_entrega || comum(itens, 'data_cliente');
+  const diverge = !info.data_entrega && new Set(itens.map((i) => i.data_cliente || '')).size > 1;
+  return `<div class="form-group" style="grid-column:1/-1">
+      <label>Data de entrega (prometida ao cliente)</label>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <b id="ped-entrega-atual">${data ? fmtDate(data) : (diverge ? 'varia entre os itens' : '—')}</b>
+        <button type="button" class="btn btn-outline" style="padding:4px 10px;font-size:11px" onclick="abrirAlterarEntrega()">Alterar data de entrega</button>
+      </div>
+      <div style="font-size:11px;color:var(--text3);margin-top:3px">A data é do Comercial (escolhida ao virar pedido ou na aprovação do Financeiro). Aqui ela muda só com a justificativa — vai para o histórico do pedido no Comercial e o vendedor é avisado.</div>
+      <div id="ped-entrega-form" style="display:none;margin-top:8px;padding:10px;border:1px solid var(--border);border-radius:8px">
+        <div class="form-grid">
+          <div class="form-group"><label>Nova data de entrega *</label><input type="date" id="ped-entrega-nova" min="${todayStr}"></div>
+          <div class="form-group" style="grid-column:1/-1"><label>Justificativa *</label><textarea id="ped-entrega-motivo" rows="2" maxlength="500" placeholder="Ex.: falta de tecido no fornecedor; cliente pediu para adiar a instalação…"></textarea></div>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:6px">
+          <button type="button" class="btn btn-black" id="ped-entrega-salvar" onclick="salvarEntrega()">Salvar nova data</button>
+          <button type="button" class="btn btn-outline" onclick="document.getElementById('ped-entrega-form').style.display='none'">Cancelar</button>
+        </div>
+      </div>
+    </div>`;
+}
+function abrirAlterarEntrega() {
+  const f = document.getElementById('ped-entrega-form');
+  if (!f) return;
+  f.style.display = '';
+  const info = (pedidoCarregado && pedidoCarregado.info) || {};
+  const atual = info.data_entrega || comum((pedidoCarregado && pedidoCarregado.itens) || [], 'data_cliente') || '';
+  document.getElementById('ped-entrega-nova').value = atual && atual >= todayStr ? atual : '';
+  document.getElementById('ped-entrega-motivo').value = '';
+  document.getElementById('ped-entrega-nova').focus();
+}
+let salvandoEntrega = false;
+async function salvarEntrega() {
+  if (!pedidoCarregado || salvandoEntrega) return;
+  const ped = pedidoCarregado.pedido;
+  const data = document.getElementById('ped-entrega-nova').value;
+  const motivo = document.getElementById('ped-entrega-motivo').value.trim();
+  if (!data) { toast('Escolha a nova data de entrega.'); return; }
+  if (motivo.length < 5) { toast('Escreva a justificativa da alteração.'); return; }
+  salvandoEntrega = true;
+  const btn = document.getElementById('ped-entrega-salvar');
+  if (btn) btn.disabled = true;
+  // a data que a tela MOSTRA (a mesma do bloco: a guardada do Comercial ou, no pedido liberado antes desta versão, a
+  // dos itens): se outra pessoa (gestão, vendedor, outra tela do PCP) mudou a data depois que o pedido foi aberto
+  // aqui, nada é gravado por cima — a tela recarrega com a data de agora
+  const info = pedidoCarregado.info || {};
+  const mostrada = info.data_entrega || comum(pedidoCarregado.itens || [], 'data_cliente') || null;
+  try {
+    const r = await api('pcp/pedido/entrega', { method: 'POST', body: { pedido: ped, data, motivo, data_atual: mostrada } });
+    toast(r.inalterado
+      ? `A data de entrega do ${ped} já era ${fmtDate(r.data)} no Comercial — nada mudou lá; os itens daqui ficaram com ela.`
+      : `Data de entrega do ${ped} alterada para ${fmtDate(r.data)}${r.pelo_comercial ? ' — gravada no Comercial, com a justificativa' : ''}.`);
+    await carregarPedido();
+    // a fila (DB) acompanha: os itens do pedido com a data nova
+    ((pedidoCarregado && pedidoCarregado.itens) || []).forEach((it) => aplicarItemAtualizado(it));
+    renderAll();
+  } catch (e) {
+    toast('Erro ao alterar a data de entrega: ' + e.message);
+    if (e.status === 409) {
+      // o pedido mudou: recarrega (a data de agora aparece) — a nova data e a justificativa digitadas não se perdem
+      const motivoDigitado = motivo;
+      const dataDigitada = data;
+      await carregarPedido().catch(() => {});
+      ((pedidoCarregado && pedidoCarregado.itens) || []).forEach((it) => aplicarItemAtualizado(it));
+      renderAll();
+      abrirAlterarEntrega();
+      const m = document.getElementById('ped-entrega-motivo');
+      if (m) m.value = motivoDigitado;
+      const n = document.getElementById('ped-entrega-nova');
+      if (n) n.value = dataDigitada;
+    }
+  } finally {
+    salvandoEntrega = false;
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function salvarPedido() {
   if (!pedidoCarregado) return;
   const ped = pedidoCarregado.pedido;
+  const campoData = document.getElementById('ped-data-cliente'); // ausente no pedido do Comercial (data pelo Comercial)
   const body = {
-    data_cliente: document.getElementById('ped-data-cliente').value || undefined,
+    data_cliente: campoData ? (campoData.value || undefined) : undefined,
     prev_producao: document.getElementById('ped-prev-prod').value || undefined,
     chegada_pcp: document.getElementById('ped-chegada').value || undefined,
     tipo: document.getElementById('ped-tipo').value || undefined,
@@ -1485,11 +1590,11 @@ function openDetail(id) {
     <div class="form-group"><label>Cor do tecido</label><input type="text" id="ed-cor-tecido" value="${esc(item.cor_tecido || '')}" maxlength="120"></div>
     <div class="form-group"><label>Cor do perfil</label><input type="text" id="ed-cor-perfil" value="${esc(item.cor_perfil || '')}" maxlength="120"></div>
     <div class="form-group"><label>Acionamento</label><input type="text" id="ed-acionamento" value="${esc(item.acionamento || '')}" maxlength="120"></div>
-    <div class="form-group"><label>Ambiente</label><input type="text" id="ed-ambiente" value="${esc(item.ambiente || '')}" maxlength="120"></div>
+    <div class="form-group"><label>Ambiente (o cômodo da peça)</label><input type="text" id="ed-ambiente" value="${esc(item.ambiente || '')}" maxlength="120">${item.grupo_pedido && item.grupo_pedido !== item.ambiente ? `<div style="font-size:11px;color:var(--text3);margin-top:3px">Grupo no pedido: <b>${esc(item.grupo_pedido)}</b></div>` : ''}<div style="font-size:11px;color:var(--text3);margin-top:3px">É o cômodo que o plano de corte do tecido usa (uma largura de rolo por cômodo; o nº da janela no fim — "Sala - 01" — não separa).</div></div>
     ${item.tem_spec ? '<div class="form-group" style="grid-column:1/-1;font-size:11px;color:var(--text3)">✔ Especificação da venda recebida do Comercial (tecido, cores, acabamento, motorização, cortina/PH50/painel…) — alimenta a lista de materiais da Ficha de Produção.</div>' : '<div class="form-group" style="grid-column:1/-1;font-size:11px;color:var(--amber,#b45309)">⚠ Item sem a especificação do Comercial (anterior ao planejamento ou entrada antiga): a lista de materiais usa só produto/coleção/medidas.</div>'}
     <div class="form-group"><label>Nº Pedido</label><input type="text" id="ed-pedido" value="${esc(item.pedido)}"></div>
     <div class="form-group"><label>Quantidade</label><input type="number" id="ed-qnt" value="${item.qnt}" min="1"></div>
-    <div class="form-group"><label>Data do cliente</label><input type="date" id="ed-data-cliente" value="${item.data_cliente||''}"></div>
+    <div class="form-group"><label>Data do cliente</label><input type="date" id="ed-data-cliente" value="${item.data_cliente||''}" ${/^PED-/i.test(String(item.pedido || '')) ? 'disabled title="Data de entrega do Comercial — altere em Editar Pedido (com a justificativa)"' : ''}>${/^PED-/i.test(String(item.pedido || '')) ? '<div style="font-size:11px;color:var(--text3);margin-top:3px">Do Comercial — muda em Editar Pedido → "Alterar data de entrega".</div>' : ''}</div>
     <div class="form-group"><label>Chegada PCP</label><input type="date" id="ed-chegada" value="${item.chegada_pcp||''}"></div>
     <div class="form-group"><label>Prev. produção</label><input type="date" id="ed-prev-prod" value="${item.prev_producao||''}"></div>
     <div class="form-group"><label>Conclusão</label><input type="date" id="ed-conclusao" value="${item.conclusao||''}"></div>
@@ -1575,6 +1680,7 @@ function reabrirPeca(id) {
 
 function closeModal() {
   document.getElementById('modal-overlay').classList.remove('open');
+  document.getElementById('modal').classList.remove('largo');
   editingId = null;
 }
 document.getElementById('modal-overlay').addEventListener('click', e => {
@@ -1601,7 +1707,10 @@ async function salvarEdicao() {
     ambiente: document.getElementById('ed-ambiente').value.trim() || undefined,
     pedido: document.getElementById('ed-pedido').value.trim(),
     qnt: parseInt(document.getElementById('ed-qnt').value) || 1,
-    data_cliente: document.getElementById('ed-data-cliente').value || null,
+    // a data de entrega do pedido do Comercial (campo travado) não vai: ela muda só por "Alterar data de entrega" — e a
+    // fila desta tela pode estar com a data velha (a sincronização ou outra tela mudou), o que recusaria o salvar
+    // de qualquer outro campo (2ª revisão, 01/12)
+    data_cliente: document.getElementById('ed-data-cliente').disabled ? undefined : (document.getElementById('ed-data-cliente').value || null),
     chegada_pcp: document.getElementById('ed-chegada').value || null,
     prev_producao: document.getElementById('ed-prev-prod').value || null,
     conclusao: document.getElementById('ed-conclusao').value || null,
@@ -1841,6 +1950,7 @@ function renderEstrutura() {
                   <code style="background:var(--gray-bg);padding:1px 5px;border-radius:4px">${esc(c.formula)}</code>
                   ${c.qtd && c.qtd > 1 ? `<span style="color:var(--text3)"> ×${c.qtd}</span>` : ''}
                   ${c.qtdFormula ? `<span style="color:var(--text3)"> ×(${esc(c.qtdFormula)})</span>` : ''}
+                  ${c.perfil && c.perfil !== c.nome ? `<span style="color:var(--text3);font-size:10px"> · barra de ${esc(c.perfil)}</span>` : ''}
                   ${c.setor_id ? `<span class="st-prod" style="margin-left:4px;background:var(--gray-bg);color:var(--text2);border:1px solid var(--border)">${esc(setorNome(c.setor_id))}</span>` : '<span style="color:var(--amber);font-size:9px;margin-left:4px">sem setor</span>'}
                 </li>`).join('')}
               ${(p.roteiro && p.roteiro.length) ? `<div style="margin-top:8px;font-size:10px;color:var(--text3)">Roteiro: ${p.roteiro.map(r=>{const dep=(r.depende_de||[]).map(d=>setorNome(d)).join(', ');return esc(setorNome(r.setor_id))+(dep?` (após ${esc(dep)})`:'');}).join(' · ')}</div>` : ''}
@@ -1852,9 +1962,11 @@ function renderEstrutura() {
                 ${(p.componentes||[]).map(c => `<li>
                   <span style="color:var(--red)">▸</span> ${esc(c.nome)}
                   <span style="color:var(--text3)">${esc(fmtQtdComponente(c))}</span>
+                  ${c.destino === 'instalacao' ? '<span class="st st-gray" style="font-size:9px;margin-left:4px" title="só é separado quando o pedido sai para instalar">instalação</span>' : ''}
                   ${c.obs ? `<span style="color:var(--amber);font-size:10px"> — ${esc(c.obs)}</span>` : ''}
                 </li>`).join('')}
               </ul>
+              <div style="margin-top:8px;font-size:10px;color:var(--text3)">Variante do Núcleo: ${(p.variantes_nucleo || []).length ? (p.variantes_nucleo || []).map((v) => `<code style="background:var(--gray-bg);padding:1px 5px;border-radius:4px">${esc(v)}</code>`).join(' ') : '<span style="color:var(--amber)">nenhuma — a peça vendida não acha esta estrutura sozinha</span>'}</div>
               ${p.calculo_extra_fonte ? '<div style="margin-top:8px;font-size:10px;color:var(--text3)">ℹ Este produto tem cálculo especial (cordas/furos/lâminas) preservado da planilha original.</div>' : ''}
               <div style="margin-top:10px;display:flex;gap:6px">
                 <button class="btn btn-outline" style="font-size:10px" onclick="abrirProdutoModal(${p.id})">✎ Editar</button>
@@ -1903,17 +2015,23 @@ function setorOptions(sel) {
   return '<option value="">— sem setor —</option>' +
     SETORES.map(s => `<option value="${s.id}" ${String(sel)===String(s.id)?'selected':''}>${esc(s.nome)}</option>`).join('');
 }
+// as chaves do corte que o editor conhece; QUALQUER outra chave do cadastro volta intacta no salvar
+const EP_CHAVES_DO_CORTE = ['nome', 'formula', 'dim', 'qtd', 'qtdFormula', 'barra', 'key', 'unidade', 'setor_id', 'perfil'];
 function corteParaEstado(c) {
+  const extras = {};
+  for (const k of Object.keys(c || {})) if (!EP_CHAVES_DO_CORTE.includes(k)) extras[k] = c[k];
   return { nome: c.nome||'', formula: c.formula||'', dim: (c.dim==='A'?'A':'L'),
            qtdRaw: c.qtdFormula ? c.qtdFormula : (c.qtd && c.qtd>1 ? String(c.qtd) : ''),
            barraRaw: c.barra != null ? String(c.barra).replace('.', ',') : '',
+           // o MATERIAL da barra (29/11/2026): cortes de nomes diferentes que saem do mesmo perfil dividem a barra
+           perfilRaw: c.perfil || '',
            // key/unidade não aparecem no editor mas NÃO podem se perder no salvar:
            // as fórmulas dos horizontais referenciam cortes pela key (furos, modelo...).
            key: c.key || null, unidade: c.unidade || null,
-           setor_id: c.setor_id!=null ? Number(c.setor_id) : null };
+           setor_id: c.setor_id!=null ? Number(c.setor_id) : null, extras };
 }
 function estadoParaCorte(e) {
-  const c = { nome: e.nome.trim(), formula: e.formula.trim(), dim: e.dim==='A'?'A':'L' };
+  const c = Object.assign({}, e.extras || {}, { nome: e.nome.trim(), formula: e.formula.trim(), dim: e.dim==='A'?'A':'L' });
   if (e.key) c.key = e.key;
   if (e.unidade) c.unidade = e.unidade;
   if (e.setor_id) c.setor_id = Number(e.setor_id);
@@ -1921,12 +2039,93 @@ function estadoParaCorte(e) {
   if (q) { if (/^\d+$/.test(q)) { if (Number(q)>1) c.qtd = Number(q); } else c.qtdFormula = q; }
   const b = parseFloat(String(e.barraRaw||'').replace(',', '.'));
   if (Number.isFinite(b) && b > 0) c.barra = b;   // metragem da barra (m) — habilita o plano de corte
+  const pf = String(e.perfilRaw||'').trim();
+  if (pf) c.perfil = pf;
   return c;
+}
+
+// ── Componentes (BOM) em grade: nome · qtd · un · destino (produção × instalação) · código · obs ──
+// 29/11/2026 — o destino diz o que DESCE para a produção e o que só é separado na instalação; antes o campo
+// era um texto "nome | qtd | obs" e qualquer outra informação do componente se perdia ao salvar.
+let epComps = [];     // [{nome, qtdRaw, un, destino, sku, obs, extras}]
+let epVariantes = []; // códigos de variante do Núcleo a que a estrutura corresponde
+let EP_VARIANTES_NUCLEO = null; // [{id, nome, grupo}] — lista do Núcleo (uma vez por sessão)
+let EP_PALAVRAS_INSTALACAO = null; // palavras que marcam instalação quando o cadastro não diz
+const EP_CHAVES_DO_COMP = ['nome', 'qtd', 'qtdFormula', 'un', 'destino', 'sku', 'obs'];
+function compParaEstado(c) {
+  const extras = {};
+  for (const k of Object.keys(c || {})) if (!EP_CHAVES_DO_COMP.includes(k)) extras[k] = c[k];
+  return { nome: c.nome || '', qtdRaw: c.qtdFormula ? c.qtdFormula : String(c.qtd != null ? c.qtd : 1), un: c.un || '',
+           destino: c.destino === 'producao' || c.destino === 'instalacao' ? c.destino : '', sku: c.sku || '', obs: c.obs || '', extras };
+}
+function estadoParaComp(e) {
+  const nome = String(e.nome || '').trim();
+  if (!nome) throw new Error('Há componente sem nome — preencha ou remova a linha.');
+  const c = Object.assign({}, e.extras || {}, { nome });
+  const q = String(e.qtdRaw || '').trim() || '1';
+  if (/^\d+([\.,]\d+)?$/.test(q)) c.qtd = Number(q.replace(',', '.')); else c.qtdFormula = q;
+  if (String(e.un || '').trim()) c.un = String(e.un).trim();
+  if (e.destino === 'producao' || e.destino === 'instalacao') c.destino = e.destino;
+  if (String(e.sku || '').trim()) c.sku = String(e.sku).trim();
+  if (String(e.obs || '').trim()) c.obs = String(e.obs).trim();
+  return c;
+}
+const epSemAcento = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+/** o destino que vale quando o cadastro não diz: instalação se o nome tem uma das palavras dos parâmetros */
+function epDestinoAutomatico(nome) {
+  const n = epSemAcento(nome);
+  return (EP_PALAVRAS_INSTALACAO || ['garra', 'parafuso', 'bucha']).some((p) => p && n.includes(p)) ? 'instalacao' : 'producao';
+}
+function epCompSet(i, campo, val) { if (epComps[i]) { epComps[i][campo] = val; if (campo === 'nome') { const o = document.getElementById('ep-comp-auto-' + i); if (o) o.textContent = `Automático (${epDestinoAutomatico(val) === 'instalacao' ? 'instalação' : 'produção'})`; } } }
+function epCompAdd() { epComps.push({ nome: '', qtdRaw: '1', un: '', destino: '', sku: '', obs: '', extras: {} }); renderEpComps(); }
+function epCompDel(i) { epComps.splice(i, 1); renderEpComps(); }
+function renderEpComps() {
+  const el = document.getElementById('ep-comps-lista'); if (!el) return;
+  const GRID = '1.6fr 74px 46px 148px 92px 1fr 22px';
+  const cab = epComps.length ? `<div style="display:grid;grid-template-columns:${GRID};gap:4px;font-size:9px;color:var(--text3);text-transform:uppercase;letter-spacing:.03em;margin-bottom:3px">
+      <span>Componente</span><span title="número ou fórmula (ex.: garrasPorLargura(L))">Qtd</span><span>Un.</span><span title="Produção = desce para a bancada de montagem. Instalação = só é separado quando o pedido (ou a parte) sai para instalar.">Destino</span><span title="código do material (opcional)">Código</span><span>Obs.</span><span></span>
+    </div>` : '';
+  el.innerHTML = cab + (epComps.length ? epComps.map((c, i) => `
+    <div style="display:grid;grid-template-columns:${GRID};gap:4px;align-items:center;margin-bottom:5px">
+      <input type="text" value="${esc(c.nome)}" placeholder="Comando Mini" oninput="epCompSet(${i},'nome',this.value)" style="font-size:11px">
+      <input type="text" value="${esc(c.qtdRaw)}" placeholder="1" oninput="epCompSet(${i},'qtdRaw',this.value)" style="font-size:11px" title="número ou fórmula (ex.: garrasPorLargura(L))">
+      <input type="text" value="${esc(c.un)}" placeholder="un" oninput="epCompSet(${i},'un',this.value)" style="font-size:11px" maxlength="8">
+      <select onchange="epCompSet(${i},'destino',this.value)" style="font-size:11px">
+        <option value="" id="ep-comp-auto-${i}" ${!c.destino ? 'selected' : ''}>Automático (${epDestinoAutomatico(c.nome) === 'instalacao' ? 'instalação' : 'produção'})</option>
+        <option value="producao" ${c.destino === 'producao' ? 'selected' : ''}>Produção</option>
+        <option value="instalacao" ${c.destino === 'instalacao' ? 'selected' : ''}>Instalação</option>
+      </select>
+      <input type="text" value="${esc(c.sku)}" placeholder="—" oninput="epCompSet(${i},'sku',this.value)" style="font-size:11px;font-family:monospace" maxlength="64">
+      <input type="text" value="${esc(c.obs)}" placeholder="" oninput="epCompSet(${i},'obs',this.value)" style="font-size:11px">
+      <button class="btn btn-outline" style="padding:2px 0;font-size:10px;color:var(--red);border-color:var(--red)" onclick="epCompDel(${i})" title="remover">✕</button>
+    </div>`).join('') : '<div style="font-size:11px;color:var(--text3)">Nenhum componente. Adicione o que a peça leva (comando, tampas, suportes, garras…).</div>');
+}
+// ── a que VARIANTE de corte do Núcleo a estrutura corresponde (é por ela que a peça vendida acha a estrutura) ──
+function epVarianteNome(id) { const v = (EP_VARIANTES_NUCLEO || []).find((x) => x.id === id); return v ? v.nome : id; }
+function epVarianteAdd() { const s = document.getElementById('ep-variante-add'); const v = s ? s.value : ''; if (v && !epVariantes.includes(v)) epVariantes.push(v); renderEpVariantes(); }
+function epVarianteDel(id) { epVariantes = epVariantes.filter((x) => x !== id); renderEpVariantes(); }
+function renderEpVariantes() {
+  const el = document.getElementById('ep-variantes'); if (!el) return;
+  const lista = (EP_VARIANTES_NUCLEO || []).filter((v) => !epVariantes.includes(v.id));
+  const usadas = (id) => ESTRUTURA.filter((p) => p.id !== produtoEditandoId && (p.variantes_nucleo || []).includes(id)).map((p) => p.nome);
+  el.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+      ${epVariantes.map((id) => { const outras = usadas(id); return `<span class="st st-gray" style="font-size:10px;display:inline-flex;align-items:center;gap:6px" title="${esc(id)}${outras.length ? ' — também em: ' + esc(outras.join(', ')) : ''}">${esc(epVarianteNome(id))}${outras.length ? ' <b style="color:var(--amber)">· repetida</b>' : ''} <a style="cursor:pointer;color:var(--red);font-weight:700" onclick="epVarianteDel('${esc(id)}')">✕</a></span>`; }).join('') || '<span style="font-size:11px;color:var(--text3)">nenhuma — a peça só usa esta estrutura quando o PCP a escolhe no item</span>'}
+    </div>
+    <div style="margin-top:5px;display:flex;gap:6px;align-items:center">
+      <select id="ep-variante-add" style="font-size:11px;max-width:340px"><option value="">+ variante do Núcleo…</option>${lista.map((v) => `<option value="${esc(v.id)}">${esc(v.grupo ? v.grupo + ' — ' : '')}${esc(v.nome)}</option>`).join('')}</select>
+      <button class="btn btn-outline" style="padding:3px 8px;font-size:10px" onclick="epVarianteAdd()">adicionar</button>
+      ${EP_VARIANTES_NUCLEO === null ? '<span style="font-size:10px;color:var(--text3)">carregando a lista do Núcleo…</span>' : (!EP_VARIANTES_NUCLEO.length ? '<span style="font-size:10px;color:var(--amber)">Núcleo de Produtos fora do ar: a lista não veio (o que está gravado fica).</span>' : '')}
+    </div>`;
+}
+async function epCarregarApoio() {
+  // a lista de variantes do Núcleo e as palavras de instalação: uma vez; se falhar, o editor segue sem elas
+  if (EP_VARIANTES_NUCLEO === null) { try { EP_VARIANTES_NUCLEO = (await api('pcp/estrutura/variantes-nucleo')).data || []; } catch (e) { EP_VARIANTES_NUCLEO = []; } renderEpVariantes(); }
+  if (EP_PALAVRAS_INSTALACAO === null) { try { EP_PALAVRAS_INSTALACAO = ((await api('pcp/producao/cfg')).cfg || {}).instalacao_palavras || null; } catch (e) { EP_PALAVRAS_INSTALACAO = null; } renderEpComps(); }
 }
 
 function epSet(i, campo, val) { if (epCortes[i]) epCortes[i][campo] = val; }
 function epSetSetor(i, val) { if (epCortes[i]) { epCortes[i].setor_id = val ? Number(val) : null; renderEpRoteiro(); } }
-function epAddCorte() { epCortes.push({ nome:'', formula:'', dim:'L', qtdRaw:'', barraRaw:'', setor_id:null }); renderEpCortes(); }
+function epAddCorte() { epCortes.push({ nome:'', formula:'', dim:'L', qtdRaw:'', barraRaw:'', perfilRaw:'', setor_id:null, extras:{} }); renderEpCortes(); }
 function epDelCorte(i) { epCortes.splice(i,1); renderEpCortes(); renderEpRoteiro(); }
 // Reordena um corte (a ordem aqui = ordem das colunas na Ordem de Corte)
 function epMoveCorte(i, dir) {
@@ -1938,9 +2137,9 @@ function epMoveCorte(i, dir) {
 
 function renderEpCortes() {
   const el = document.getElementById('ep-cortes-lista'); if (!el) return;
-  const GRID = '34px 1.3fr 1fr 38px 50px 56px 1fr 22px';
+  const GRID = '34px 1.2fr 1fr 38px 50px 56px .9fr .9fr 22px';
   const cab = epCortes.length ? `<div style="display:grid;grid-template-columns:${GRID};gap:4px;font-size:9px;color:var(--text3);text-transform:uppercase;letter-spacing:.03em;margin-bottom:3px">
-      <span title="posição — define a ordem das colunas na Ordem de Corte">Pos.</span><span>Parte</span><span>Fórmula</span><span>Dim</span><span>Qtd</span><span title="metragem da barra em metros — preencha só para materiais cortados de barra (tubo, perfil). Habilita o plano de corte.">Barra (m)</span><span>Setor</span><span></span>
+      <span title="posição — define a ordem das colunas na Ordem de Corte">Pos.</span><span>Parte</span><span>Fórmula</span><span>Dim</span><span>Qtd</span><span title="metragem da barra em metros — preencha só para materiais cortados de barra (tubo, perfil). Habilita o plano de corte.">Barra (m)</span><span title="o MATERIAL da barra: cortes de nomes diferentes que saem do mesmo perfil (em qualquer estrutura) dividem a barra no plano de corte. Vazio = o nome da parte.">Material da barra</span><span>Setor</span><span></span>
     </div>` : '';
   el.innerHTML = cab + (epCortes.length ? epCortes.map((c,i)=>`
     <div style="display:grid;grid-template-columns:${GRID};gap:4px;align-items:center;margin-bottom:5px">
@@ -1953,6 +2152,7 @@ function renderEpCortes() {
       <select onchange="epSet(${i},'dim',this.value)" style="font-size:11px"><option ${c.dim==='L'?'selected':''}>L</option><option ${c.dim==='A'?'selected':''}>A</option></select>
       <input type="text" value="${esc(c.qtdRaw)}" placeholder="qtd" oninput="epSet(${i},'qtdRaw',this.value)" style="font-size:11px" title="número ou fórmula (ex: garrasPorLargura(L))">
       <input type="text" value="${esc(c.barraRaw)}" placeholder="—" oninput="epSet(${i},'barraRaw',this.value)" style="font-size:11px;text-align:right" title="metragem da barra em metros (ex: 4,90). Deixe vazio se o corte não vem de barra (tecido, corda).">
+      <input type="text" value="${esc(c.perfilRaw||'')}" placeholder="= parte" oninput="epSet(${i},'perfilRaw',this.value)" style="font-size:11px" title="o material da barra (ex.: Tubo 32mm Natural). Vazio = o nome da parte.">
       <select onchange="epSetSetor(${i},this.value)" style="font-size:11px">${setorOptions(c.setor_id)}</select>
       <button class="btn btn-outline" style="padding:2px 0;font-size:10px;color:var(--red);border-color:var(--red)" onclick="epDelCorte(${i})" title="remover">✕</button>
     </div>`).join('') : '<div style="font-size:11px;color:var(--text3)">Nenhum corte. Adicione as partes fabricadas (cada uma com seu setor).</div>');
@@ -2007,6 +2207,8 @@ function abrirProdutoModal(id) {
   const familias = Object.keys(FAMILIA_META);
   epCortes = (p && p.cortes ? p.cortes : []).map(corteParaEstado);
   epRoteiro = (p && p.roteiro ? p.roteiro : []).map(r=>({ setor_id:Number(r.setor_id), depende_de:(r.depende_de||[]).map(Number) }));
+  epComps = (p && p.componentes ? p.componentes : []).map(compParaEstado);
+  epVariantes = (p && Array.isArray(p.variantes_nucleo) ? p.variantes_nucleo : []).slice();
 
   document.getElementById('modal-title').textContent = p ? `Estrutura — ${p.nome}` : 'Novo produto na estrutura';
   document.getElementById('modal-body-content').innerHTML = `
@@ -2029,8 +2231,15 @@ function abrirProdutoModal(id) {
       <div id="ep-cortes-lista"></div>
       <button class="btn btn-outline" style="margin-top:4px;font-size:11px" onclick="epAddCorte()">+ adicionar corte</button>
     </div>
-    <div class="form-group" style="grid-column:1/-1"><label>Componentes (BOM) — só separam material do estoque (sem fabricação) — um por linha: nome | qtd | obs</label>
-      <textarea id="ep-componentes" rows="4" style="font-family:monospace;font-size:11px" placeholder="Comando Mini | 1">${p ? esc(componentesParaTexto(p.componentes)) : ''}</textarea>
+    <div class="form-group" style="grid-column:1/-1">
+      <label>Componentes (BOM) — o que a peça leva: componente · qtd · un · destino · código · obs</label>
+      <div id="ep-comps-lista"></div>
+      <button class="btn btn-outline" style="margin-top:4px;font-size:11px" onclick="epCompAdd()">+ adicionar componente</button>
+      <div style="font-size:10px;color:var(--text3);margin-top:3px"><strong>Destino:</strong> <em>Produção</em> desce para a bancada de montagem (lista de Separação); <em>Instalação</em> só é separado quando o pedido — ou a parte — sai para instalar (documento Entrega e instalação). “Automático” segue as palavras dos Parâmetros da produção.</div>
+    </div>
+    <div class="form-group" style="grid-column:1/-1">
+      <label>Variante de corte do Núcleo de Produtos a que esta estrutura corresponde <span style="color:var(--text3);font-weight:400">(é por ela que a peça vendida acha a estrutura e que os cortes são conferidos)</span></label>
+      <div id="ep-variantes"></div>
     </div>
     <div class="form-group" style="grid-column:1/-1">
       <label>Roteiro de produção — setores e dependências (este produto pode passar por vários setores)</label>
@@ -2046,9 +2255,13 @@ function abrirProdutoModal(id) {
     <button class="btn btn-outline" onclick="closeModal()">Cancelar</button>
     <button class="btn btn-red" onclick="salvarProduto()">${p ? 'Salvar alterações' : 'Adicionar produto'}</button>
   `;
+  document.getElementById('modal').classList.add('largo');
   document.getElementById('modal-overlay').classList.add('open');
   renderEpCortes();
+  renderEpComps();
+  renderEpVariantes();
   renderEpRoteiro();
+  epCarregarApoio();
 }
 
 async function salvarProduto() {
@@ -2058,7 +2271,7 @@ async function salvarProduto() {
     if (!c.nome.trim() || !c.formula.trim()) { toast('Cada corte precisa de “parte” e “fórmula”.'); return; }
   }
   let componentes;
-  try { componentes = textoParaComponentes(document.getElementById('ep-componentes').value); }
+  try { componentes = epComps.map(estadoParaComp); }
   catch (e) { toast(e.message); return; }
 
   const payload = {
@@ -2070,6 +2283,8 @@ async function salvarProduto() {
     unidade: document.getElementById('ep-unidade').value,
     cortes: epCortes.map(estadoParaCorte),
     componentes,
+    // a que variante(s) de corte do Núcleo a estrutura corresponde ([] = nenhuma: só pela escolha do PCP no item)
+    variantes_nucleo: epVariantes.slice(),
     roteiro: epRoteiro.map(r => ({ setor_id: Number(r.setor_id), depende_de: (r.depende_de||[]).map(Number) })),
   };
   try {
@@ -2332,8 +2547,9 @@ async function ocPreview() {
       <div style="display:flex;align-items:center;gap:12px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px 14px">
         <div style="flex:1;font-size:13px;font-weight:700">Pedido ${esc(p)}</div>
         <button class="btn btn-red" onclick="ocAbrirPlanoNucleo('${esc(p).replace(/'/g, "\\'")}')">📐 Abrir plano de corte</button>
+        <button class="btn btn-outline" title="Corte do tecido, corte dos perfis e montagem em documentos separados (pedido grande ou instalado por partes)" onclick="abrirProducaoPorEtapas('${esc(p).replace(/'/g, "\\'")}')">🏭 Lote de produção</button>
       </div>`).join('')}</div>
-      <div style="font-size:10px;color:var(--text3);margin-top:10px">O plano abre em outra aba, por pedido — confira as variantes (dá pra trocar por peça na tela) e use o botão <b>Imprimir e registrar</b> do documento: é ele que grava o “já impresso”.</div>`;
+      <div style="font-size:10px;color:var(--text3);margin-top:10px">O plano abre em outra aba, por pedido — confira as variantes (dá pra trocar por peça na tela) e use o botão <b>Imprimir e registrar</b> do documento: é ele que grava o “já impresso”. Em pedido grande ou instalado por partes, use a <b>Produção por etapas</b>: o tecido do pedido inteiro por largura de rolo, os perfis por perfil e a montagem por parte, cada um no seu papel.</div>`;
     // um pedido só → já abre direto (clique = gesto do usuário, sem bloqueio)
     if (pedidos.length === 1) ocAbrirPlanoNucleo(pedidos[0]);
   } catch (e) {
@@ -2764,6 +2980,9 @@ document.getElementById('btn-sair').addEventListener('click', sair);
     // Deep-link do QR das etiquetas próprias (leitura por celular)
     const codigoQR = new URLSearchParams(location.search).get('codigo');
     if (codigoQR) abrirPecaPorCodigo(codigoQR.trim());
+    // Atalho do Lote de produção: index.html?etiquetas=PED-… abre a aba Etiquetas com a prévia do pedido
+    const pedidoEtq = new URLSearchParams(location.search).get('etiquetas');
+    if (pedidoEtq && typeof etqAbrirPedido === 'function' && podeVer('etiquetas')) etqAbrirPedido(pedidoEtq.trim());
   } catch (e) {
     // 401 já redirecionou para o login; demais erros ficam visíveis
     console.error(e);

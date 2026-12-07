@@ -24,6 +24,7 @@ export const CAMPOS_ETIQUETA = [
   { chave: 'cor_perfil',   rotulo: 'Cor do perfil' },
   { chave: 'acionamento',  rotulo: 'Acionamento' },
   { chave: 'ambiente',     rotulo: 'Ambiente' },
+  { chave: 'grupo_pedido', rotulo: 'Grupo no pedido (parte/bloco do orçamento)' },
   { chave: 'chegada_pcp',  rotulo: 'Entrada no PCP' },
   { chave: 'data_cliente', rotulo: 'Prazo do cliente' },
   { chave: 'tipo',         rotulo: 'Tipo de produção' },
@@ -35,6 +36,9 @@ export const CAMPOS_ETIQUETA = [
   { chave: 'janela',       rotulo: 'Janela/vão' },
   { chave: 'atributos',    rotulo: 'Demais atributos do formulário' },
   { chave: 'marca',        rotulo: 'Marca (Persianas Paraná)' },
+  // 29/11/2026 — a posição da peça no plano de produção (opcionais; vazios quando o pedido não tem plano)
+  { chave: 'sequencia',    rotulo: 'Sequência no plano (nº/total)' },
+  { chave: 'corte_tecido', rotulo: 'Corte do tecido no plano (rolo · faixa)' },
 ];
 
 const SELECT_PECAS = `
@@ -42,7 +46,7 @@ const SELECT_PECAS = `
          to_char(pp.conclusao, 'YYYY-MM-DD') AS conclusao,
          i.id AS item_id, i.pedido, i.produto, i.qnt, i.tipo, i.observacoes,
          i.cliente, i.colecao, i.cor_tecido, i.cor_perfil, i.acionamento,
-         i.ambiente, i.atributos,
+         i.ambiente, i.grupo_pedido, i.atributos,
          to_char(i.chegada_pcp,  'YYYY-MM-DD') AS chegada_pcp,
          to_char(i.data_cliente, 'YYYY-MM-DD') AS data_cliente,
          (SELECT COUNT(*)::int FROM pcp_pecas t WHERE t.item_id = i.id) AS peca_total
@@ -84,7 +88,9 @@ export async function gerarCodigosFaltantes(pedidos) {
 
 /**
  * Monta os dados de impressão: um grupo por SETOR (na ordem dos setores),
- * cada um com seu modelo e uma etiqueta por peça.
+ * cada um com seu modelo e uma etiqueta por peça — aqui, na ordem dos ITENS do pedido. Quem põe cada grupo na
+ * sequência do plano de produção (corte do tecido, corte dos perfis, montagem) é
+ * `etiquetas-sequencia.js ordenarEtiquetasPeloPlano`, chamado pelas rotas logo depois.
  * @param pedidos lista de códigos de pedido (PED-… ou nº da fila)
  * @param opts { setorIds: [..] | null, pecaIds: [..] | null }
  */
@@ -131,6 +137,8 @@ export async function dadosEtiquetas(pedidos, { setorIds = null, pecaIds = null 
     cor_perfil: p.cor_perfil,
     acionamento: p.acionamento,
     ambiente: p.ambiente,
+    // 27/11/2026 — o bloco do pedido, só quando não é o próprio ambiente (cômodo escrito na peça)
+    grupo_pedido: p.grupo_pedido && p.grupo_pedido !== p.ambiente ? p.grupo_pedido : null,
     chegada_pcp: p.chegada_pcp,
     data_cliente: p.data_cliente,
     tipo: p.tipo,
@@ -156,8 +164,12 @@ export async function dadosEtiquetas(pedidos, { setorIds = null, pecaIds = null 
   return { grupos, pedidos: lista, avisos };
 }
 
-/** Registra a impressão e informa se é reimpressão (mesmas peças já impressas). */
-export async function registrarImpressao(pedidos, pecas, { setorIds = null, userId, userNome } = {}) {
+/**
+ * Registra a impressão e informa se é reimpressão (mesmas peças já impressas).
+ * `detalhe` (29/11/2026): em que SEQUÊNCIA cada setor saiu e a ordem do plano usado — é por ele que a Visão geral
+ * do lote sabe se as etiquetas ainda estão na ordem do plano (`etiquetas-sequencia.js etiquetasImpressas`).
+ */
+export async function registrarImpressao(pedidos, pecas, { setorIds = null, userId, userNome, detalhe = null } = {}) {
   const lista = [...new Set((pedidos || []).map((p) => String(p).trim()).filter(Boolean))];
   const ids = (pecas || []).map((p) => Number(p.peca_id ?? p.id ?? p)).filter(Boolean);
   const { rows: ant } = await q(
@@ -170,8 +182,8 @@ export async function registrarImpressao(pedidos, pecas, { setorIds = null, user
   );
   const reimpressao = ant[0].c > 0;
   await q(
-    `INSERT INTO pcp_etiqueta_log (pedido, pedidos, setor_id, pecas, tipo, por, por_nome)
-     VALUES ($1, $2::jsonb, $3, $4::jsonb, $5, $6, $7)`,
+    `INSERT INTO pcp_etiqueta_log (pedido, pedidos, setor_id, pecas, tipo, por, por_nome, detalhe)
+     VALUES ($1, $2::jsonb, $3, $4::jsonb, $5, $6, $7, $8::jsonb)`,
     [
       lista.length === 1 ? lista[0] : null,
       JSON.stringify(lista),
@@ -180,6 +192,7 @@ export async function registrarImpressao(pedidos, pecas, { setorIds = null, user
       reimpressao ? 'reimpressao' : 'impressao',
       userId || null,
       userNome || null,
+      detalhe ? JSON.stringify(detalhe) : null,
     ]
   );
   return { reimpressao };

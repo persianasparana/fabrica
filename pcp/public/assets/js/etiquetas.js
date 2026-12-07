@@ -9,9 +9,15 @@
  * setor, cada um com seu modelo) → imprimir tudo (uma janela por formato de
  * etiqueta) ou um setor por vez. Reimpressão avulsa por peça. O admin edita
  * os modelos (formato em mm, campos, tipo de código) no fim da página.
+ *
+ * 29/11/2026 — as etiquetas de cada setor saem NA SEQUÊNCIA DO PLANO de produção: a ordem das linhas do
+ * documento que o setor segue no lote (corte do tecido: rolo → faixa → peça · corte dos perfis: barra a barra ·
+ * montagem: parte → cômodo → peça). Quem ordena é o servidor (`sequencia-plano.js`); a tela mostra a sequência
+ * de cada setor, a posição de cada peça no plano e deixa trocar a sequência só para esta impressão.
  */
 
-let etqDados = null;      // última prévia { grupos, pedidos, avisos }
+let etqDados = null;      // última prévia { grupos, pedidos, avisos, planos, sequencias }
+let etqEscolhas = {};     // a sequência escolhida na hora, por setor: { [setorId]: 'tecido' | 'perfis' | 'montagem' | 'pedido' }
 let etqPedidos = [];
 let etqModelos = [];
 let etqCampos = [];       // dicionário de campos do backend
@@ -80,6 +86,12 @@ function etqFmtData(iso) {
   return (d && m && a) ? `${d}/${m}/${a.slice(2)}` : String(iso);
 }
 
+/** "2026-11-29 14:02" → "29/11/26 14:02" */
+function etqFmtQuando(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2})$/.exec(String(s || ''));
+  return m ? `${m[3]}/${m[2]}/${m[1].slice(2)} ${m[4]}` : String(s || '');
+}
+
 function etqValor(chave, e) {
   if (chave.startsWith('attr:')) {
     const v = (e.atributos || {})[chave.slice(5)];
@@ -101,6 +113,7 @@ function etqValor(chave, e) {
     case 'cor_perfil': return e.cor_perfil || '';
     case 'acionamento': return e.acionamento || '';
     case 'ambiente': return e.ambiente || '';
+    case 'grupo_pedido': return e.grupo_pedido || '';
     case 'chegada_pcp': return etqFmtData(e.chegada_pcp);
     case 'data_cliente': return etqFmtData(e.data_cliente);
     case 'tipo': return e.tipo || '';
@@ -118,6 +131,9 @@ function etqValor(chave, e) {
         .join(' · ');
     }
     case 'marca': return 'Persianas Paraná · Produzido no Brasil';
+    // a posição da peça no plano de produção (vazio quando o pedido não tem plano)
+    case 'sequencia': return e.seq ? `${String(e.seq).padStart(3, '0')}/${e.seq_total || '?'}` : '';
+    case 'corte_tecido': return e.corte_tecido || '';
     default: return '';
   }
 }
@@ -178,15 +194,38 @@ async function etqPreview() {
   if (!pedidos.length) { toast('Informe ao menos um pedido.'); return; }
   cont.innerHTML = '<div style="color:var(--text3);font-size:12px;padding:8px 0">Carregando prévia...</div>';
   document.getElementById('etq-avisos').innerHTML = '';
+  // pedidos diferentes dos da prévia anterior: a escolha de sequência feita na hora não vale mais
+  if (pedidos.join(',') !== etqPedidos.join(',')) etqEscolhas = {};
   etqPedidos = pedidos;
   try {
-    const dados = await api('pcp/etiquetas/dados?pedidos=' + encodeURIComponent(pedidos.join(',')));
+    const dados = await api('pcp/etiquetas/dados?pedidos=' + encodeURIComponent(pedidos.join(',')) + etqSeqParam());
     etqDados = dados;
     etqRenderAvisos(dados.avisos || []);
     etqRenderPreview(dados);
   } catch (e) {
     cont.innerHTML = `<div style="color:var(--red);font-size:12px;padding:8px 0">${esc(e.message)}</div>`;
   }
+}
+
+/** a sequência escolhida na hora, para a URL da prévia: "&seq=1:tecido,2:montagem" */
+function etqSeqParam() {
+  const pares = Object.entries(etqEscolhas).filter(([, t]) => t).map(([id, t]) => `${id}:${t}`);
+  return pares.length ? '&seq=' + encodeURIComponent(pares.join(',')) : '';
+}
+
+/** troca a sequência de um setor só para esta prévia/impressão ('' = volta ao padrão) */
+function etqMudarSequencia(setorId, tipo) {
+  if (tipo) etqEscolhas[String(setorId)] = tipo; else delete etqEscolhas[String(setorId)];
+  etqPreview();
+}
+
+/** abre a aba com o pedido já na prévia (atalho do Lote de produção: index.html?etiquetas=PED-…) */
+function etqAbrirPedido(pedido) {
+  if (!pedido) return;
+  if (typeof goTo === 'function') goTo('etiquetas');
+  const campo = document.getElementById('etq-pedidos');
+  if (campo) campo.value = pedido;
+  etqPreview();
 }
 
 function etqRenderAvisos(avisos) {
@@ -210,28 +249,53 @@ function etqRenderPreview(dados) {
   const podeImp = ehAdmin() || podeEditar('etiquetas');
   const totalPecas = new Set(grupos.flatMap((g) => g.etiquetas.map((e) => e.peca_id))).size;
 
-  const cabecalho = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+  // o plano de produção que dá a ordem (o emitido — o mesmo do papel da bancada —, ou o calculado agora)
+  const planos = (dados.planos || []).map((pl) => {
+    const qual = pl.papel_antigo ? 'segue o Plano de corte por peça já impresso — ordem dos itens'
+      : pl.sem_plano ? 'sem plano de produção — ordem dos itens'
+      : (pl.ao_vivo ? 'plano calculado agora (ainda não emitido)' : `plano emitido · versão ${pl.versao}${pl.quando ? ` de ${etqFmtQuando(pl.quando)}` : ''}`);
+    return `<span id="etq-plano-${esc(String(pl.pedido).replace(/[^A-Za-z0-9]/g, '_'))}" style="display:inline-block;font-size:11px;border:1px solid var(--border);border-radius:6px;padding:2px 8px;margin:0 6px 4px 0;background:var(--surface)"><b>${esc(pl.pedido)}</b>: ${esc(qual)}</span>`;
+  }).join('');
+  const cabecalho = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:${planos ? 6 : 12}px">
     <div style="font-size:13px;font-weight:700">Prévia — ${totalPecas} peça(s) × ${grupos.length} setor(es): ${esc((dados.pedidos || etqPedidos).join(', '))}</div>
     ${podeImp ? `<button class="btn btn-black" style="margin-left:auto" onclick="etqImprimir(null)">🖨 Imprimir tudo</button>` : ''}
-  </div>`;
+  </div>
+  ${planos ? `<div id="etq-planos" style="margin-bottom:12px">${planos}</div>` : ''}`;
 
+  const opcoes = dados.sequencias || [];
+  const ORIGEM = { automatico: 'automático', parametro: 'definido nos Parâmetros da produção', escolha: 'escolhido agora — vale só para esta impressão' };
   const secoes = grupos.map((g) => {
     const cor = g.setor.cor || '#606060';
     const amostra = g.etiquetas.slice(0, ETQ_PREVIA_MAX);
     const resto = g.etiquetas.length - amostra.length;
+    const sq = g.sequencia || null;
+    // a sequência do setor: o documento do lote que ele segue; dá para trocar só nesta impressão
+    const seletor = sq ? `<div class="etq-seq" data-setor="${g.setor.id}" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;margin-bottom:8px">
+        <b>Sequência das etiquetas:</b>
+        <select onchange="etqMudarSequencia(${g.setor.id}, this.value)" style="font-size:11px;padding:3px 6px">
+          ${opcoes.map((o) => `<option value="${esc(o.tipo)}" ${sq.tipo === o.tipo ? 'selected' : ''}>${esc(o.nome)} — ${esc(o.como)}</option>`).join('')}
+        </select>
+        <span style="color:var(--text3)">${esc(ORIGEM[sq.origem] || '')}</span>
+        ${sq.origem === 'escolha' ? `<button class="btn btn-outline" style="font-size:10px;padding:1px 8px" onclick="etqMudarSequencia(${g.setor.id}, '')">voltar ao padrão</button>` : ''}
+      </div>` : '';
+    const saida = g.etiquetas.slice(0, 10).map((e) => esc(e.codigo)).join(' → ');
+    const ordem = sq && g.etiquetas.length > 1 ? `<div class="etq-ordem" style="font-size:11px;color:var(--text2);margin-top:6px"><b>Saem nesta ordem:</b> ${saida}${g.etiquetas.length > 10 ? ` → … (${g.etiquetas.length} etiquetas)` : ''}</div>` : '';
     return `<div class="card" style="margin-bottom:14px;border-left:4px solid ${cor}">
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
         <span class="st-prod" style="background:${cor}22;color:${cor};border:1px solid ${cor}66;font-size:12px">${esc(g.setor.nome)}</span>
         <span style="font-size:11px;color:var(--text3)">${g.etiquetas.length} etiqueta(s) · modelo “${esc(g.modelo.nome)}” (${g.modelo.largura_mm}×${g.modelo.altura_mm} mm)</span>
         ${podeImp ? `<button class="btn btn-outline" style="margin-left:auto;font-size:10px" onclick="etqImprimir(${g.setor.id})">🖨 Imprimir só este setor</button>` : ''}
       </div>
+      ${seletor}
       <style>${etqCSS(g.modelo, false)}</style>
       <div style="display:flex;flex-wrap:wrap;overflow-x:auto">
         ${amostra.map((e) => `<div style="position:relative">${etqHTML(e, g.modelo)}
           ${podeImp ? `<button class="btn btn-outline" title="Reimprimir só esta peça" style="position:absolute;top:2px;right:10px;font-size:9px;padding:1px 6px" onclick="etqReimprimirPeca(${e.peca_id}, ${g.setor.id})">↻</button>` : ''}
+          ${sq ? `<div class="etq-pos" style="font-size:11px;color:var(--text2);margin:-5px 8px 8px 2px">${e.seq ? `<b>${e.seq}ª</b>` : (e.fora_do_plano ? '<b>fora do plano</b>' : '')}${e.onde ? ` · ${esc(e.onde)}` : ''}</div>` : ''}
         </div>`).join('')}
       </div>
       ${resto > 0 ? `<div style="font-size:11px;color:var(--text3);margin-top:4px">… e mais ${resto} etiqueta(s) deste setor (saem todas na impressão).</div>` : ''}
+      ${ordem}
     </div>`;
   }).join('');
 
@@ -253,11 +317,12 @@ async function etqCarregarHistorico() {
     rs.flat().forEach((l) => { if (!vistos.has(l.id)) { vistos.add(l.id); linhas.push(l); } });
     if (!linhas.length) { el.innerHTML = '<div style="color:var(--text3)">Nenhuma impressão registrada ainda.</div>'; return; }
     el.innerHTML = `<div class="tbl-wrap"><table style="font-size:11px">
-      <thead><tr><th>Pedido(s)</th><th>Tipo</th><th>Peças</th><th>Por</th><th>Quando</th></tr></thead>
+      <thead><tr><th>Pedido(s)</th><th>Tipo</th><th>Peças</th><th>Sequência</th><th>Por</th><th>Quando</th></tr></thead>
       <tbody>${linhas.map((l) => `<tr>
         <td>${esc((l.pedidos || []).join(', ') || l.pedido || '—')}</td>
         <td>${String(l.tipo || '').includes('reimp') ? '<span class="st st-atencao" style="font-size:9px">reimpressão</span>' : '<span class="st st-ok" style="font-size:9px">impressão</span>'}</td>
         <td>${l.qtd_pecas != null ? l.qtd_pecas : '—'}</td>
+        <td>${esc(l.sequencia || '—')}</td>
         <td>${esc(l.por_nome || '—')}</td>
         <td>${esc(l.quando || '—')}</td>
       </tr>`).join('')}</tbody></table></div>`;
@@ -276,12 +341,17 @@ async function etqImprimir(setorId, pecaIds) {
     body.pedidos = etqPedidos;
   }
   if (setorId != null) body.setor_ids = [setorId];
+  // a sequência escolhida na hora (por setor); sem escolha vale o parâmetro da produção / o automático
+  if (Object.keys(etqEscolhas).length) body.sequencias = etqEscolhas;
   try {
     const r = await api('pcp/etiquetas/imprimir', { method: 'POST', body });
     if (r.codigos_gerados > 0) toast(`${r.codigos_gerados} peça(s) ganharam código próprio agora.`);
     if (r.reimpressao) toast('Atenção: REIMPRESSÃO (estas peças já tiveram etiqueta impressa).');
+    const emitidos = (r.planos || []).filter((pl) => pl.emitiu);
+    if (emitidos.length) toast(`Plano de produção emitido (versão ${emitidos[0].versao}) junto com as etiquetas: ${emitidos.map((pl) => pl.pedido).join(', ')}.`);
     etqAbrirImpressao(r.grupos || []);
-    etqCarregarHistorico();
+    // a prévia é lida de novo (com TODOS os setores): o plano pode ter sido emitido agora, e os avisos mudam
+    if (!(pecaIds && pecaIds.length)) await etqPreview(); else etqCarregarHistorico();
   } catch (e) { toast('Erro ao imprimir: ' + e.message); }
 }
 

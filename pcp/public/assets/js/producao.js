@@ -1,0 +1,1607 @@
+/**
+ * O LOTE DE PRODUÇÃO DO PEDIDO — um documento por aba e um por impressão (27/11/2026; revisto em 29/11/2026).
+ * Uso: producao.html?pedido=PED-2026/0002[&doc=partes|separacao|tecido|perfis|montagem|entrega|consumo|compra][&parte=PARTE 3]
+ *
+ * O que o cliente pediu (27 e 29/11): o corte do TECIDO separado do corte dos PERFIS, a lista de MATERIAIS para
+ * separar e descer para a produção (o que é da instalação só se separa na instalação), a MONTAGEM seguindo as
+ * PARTES do pedido — para a logística saber de quem é cada coisa —, tudo na ordem e sincronizado (só se monta o
+ * que já teve o tecido e os perfis cortados; a prioridade é fechar cada parte) e o PLANEJADO × CONSUMIDO.
+ *
+ * A ordem de trabalho (as etapas do cabeçalho de cada documento):
+ *   S  Separação de materiais — o que desce: rolos, barras e os componentes da produção, por rodada/parte;
+ *   1  Corte do tecido   e   2  Corte dos perfis — num pedido por partes, em RODADAS: primeiro os rolos e as
+ *      barras que têm peça da 1ª parte, depois os da 2ª… (o plano e o consumo são os mesmos; só a ordem muda);
+ *   3  Montagem e embalagem — uma parte por vez, depois do corte da rodada dela;
+ *   4  Entrega e instalação — o romaneio da parte e o material que só sai do almoxarifado na instalação.
+ * E os de quem planeja: Visão geral (sincronismo por parte, plano emitido, conferência dos cortes),
+ * Planejado × consumido (o apontamento do que foi gasto de verdade) e Lista de compra.
+ *
+ * O padrão dos documentos (o CSS está em producao.html):
+ *   · bloco de identificação com os campos da ISO 7200 — dono (logo), tipo e título do documento, número
+ *     de identificação, emissão, emitente, via, versão do plano; a folha x/y sai no rodapé de cada página;
+ *   · controle de emissão e reimpressão por documento (ISO 9001, 7.5): a via impressa fica registrada, e o
+ *     PLANO é emitido (congelado) por versão — o papel da bancada e a tela mostram o mesmo plano;
+ *   · A4 (ISO 216); unidade sempre escrita (m, cm), vírgula decimal;
+ *   · gestão visual: desenho do rolo com as faixas, a barra com os cortes em escala, andamento em barras,
+ *     caixa de "feito" por linha, visto no fim. A cor nunca vai sozinha: a PARTE é um número num quadro.
+ *
+ * Tudo vem de GET /api/pcp/pedido/producao (server/src/producao.js — a regra mora lá, com teste); esta
+ * página só desenha. Nada de dinheiro.
+ */
+(function () {
+  'use strict';
+
+  const $ = (s) => document.querySelector(s);
+  const esc = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const num = (v, c) => (v == null || v === '' || Number.isNaN(Number(v)) ? '—' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: c == null ? 2 : c, maximumFractionDigits: c == null ? 2 : c }));
+  const cm = (v) => num(v, 1);
+  /** MARGEM em cm: 1 casa, ou 2 quando a 2ª existe (um esquadro de 3,25 cm não vira "3,3") — as medidas de corte seguem com 1 casa */
+  const cmM = (v) => num(v, Math.abs(Math.round(Number(v) * 10) - Number(v) * 10) > 1e-6 ? 2 : 1);
+  /** metros com 2 casas, ou 3 quando a 3ª existe (a largura útil de 2,20 − 3,5 cm é 2,165 m; a de 2,20 − 4 cm, 2,16 m) */
+  const m23 = (v) => num(v, Math.abs(Math.round(Number(v) * 100) - Number(v) * 100) > 1e-6 ? 3 : 2);
+  const qtd = (v) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 2 }));
+  const pct = (a, b) => (Number(b) > 0 ? Math.round((Number(a) / Number(b)) * 100) : 0);
+  const dataBR = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; };
+  const quando = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2})$/.exec(String(s || '')); return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}` : String(s || ''); };
+  const agora = () => { const d = new Date(); const z = (n) => String(n).padStart(2, '0'); return `${z(d.getDate())}/${z(d.getMonth() + 1)}/${d.getFullYear()} ${z(d.getHours())}:${z(d.getMinutes())}`; };
+
+  let csrfToken = '';
+  async function api(path, opts) {
+    opts = opts || {};
+    opts.credentials = 'same-origin';
+    opts.headers = opts.headers || {};
+    if (opts.method && opts.method !== 'GET') {
+      opts.headers['X-CSRF-Token'] = csrfToken;
+      if (opts.body && typeof opts.body !== 'string') {
+        opts.body = JSON.stringify(opts.body);
+        opts.headers['Content-Type'] = 'application/json';
+      }
+    }
+    const res = await fetch('../api/' + path, opts);
+    if (res.status === 401) { window.location.href = 'login.html'; throw new Error('Não autenticado'); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Erro na requisição');
+    return data;
+  }
+
+  // os documentos do LOTE DE PRODUÇÃO, na ordem das abas; `etapa` = a ordem de trabalho na fábrica:
+  // separar o material e descer → cortar o tecido → cortar os perfis → montar (parte a parte) → entregar/instalar
+  const DOCS = [
+    { k: 'partes', aba: 'Visão geral', titulo: 'ANDAMENTO DO PEDIDO', tipo: 'Acompanhamento da produção', cod: 'AP', sub: 'Sincronismo por parte · conferência dos cortes · documentos do pedido' },
+    { k: 'separacao', aba: 'Separação', curto: 'Separar', titulo: 'SEPARAÇÃO DE MATERIAIS', tipo: 'Lista de separação', cod: 'SM', etapa: 'S', sub: 'O que desce para a produção: rolos, barras e componentes', porParte: true },
+    { k: 'tecido', aba: 'Corte do tecido', curto: 'Tecido', titulo: 'CORTE DO TECIDO', tipo: 'Plano de corte', cod: 'CT', etapa: 1, sub: 'Rolo a rolo, na ordem de corte' },
+    { k: 'perfis', aba: 'Corte dos perfis', curto: 'Perfis', titulo: 'CORTE DOS PERFIS', tipo: 'Plano de corte', cod: 'CP', etapa: 2, sub: 'Barra a barra, na ordem de corte' },
+    { k: 'montagem', aba: 'Montagem', curto: 'Montagem', titulo: 'MONTAGEM E EMBALAGEM', tipo: 'Ordem de montagem', cod: 'MT', etapa: 3, sub: 'Uma parte por vez · cômodo a cômodo', porParte: true },
+    { k: 'entrega', aba: 'Entrega e instalação', curto: 'Entrega', titulo: 'ENTREGA E INSTALAÇÃO', tipo: 'Romaneio e material de instalação', cod: 'EI', etapa: 4, sub: 'O que é de cada parte · material que só sai na instalação', porParte: true },
+    { k: 'consumo', aba: 'Planejado × consumido', titulo: 'PLANEJADO × CONSUMIDO', tipo: 'Apontamento do consumo', cod: 'PC', sub: 'O que o plano previa e o que foi gasto de verdade' },
+    { k: 'compra', aba: 'Lista de compra', titulo: 'LISTA DE COMPRA', tipo: 'Lista de materiais do pedido', cod: 'LC', sub: 'Tecido em rolos · perfis em barras · componentes em unidades' },
+  ];
+  const DOC = (k) => DOCS.find((x) => x.k === k) || DOCS[0];
+  const ETAPAS = DOCS.filter((x) => x.etapa);
+  const estado = {
+    pedido: '', doc: 'partes', parte: '', d: null, porId: new Map(), usuario: '', emissao: '', quadro: new Map(), quadroPeloNome: false,
+    rodadas: [],        // as rodadas do corte que têm o que cortar ou liberar (pedido por partes)
+    ordem: null,        // a ordem de entrega das partes sendo editada na Visão geral (null = a gravada)
+    recado: '',         // aviso de tela (erro de uma ação)
+    consumo: null, linhasConsumo: new Map(), sujo: new Map(), msgConsumo: null, // o planejado × consumido e o que está digitado
+  };
+
+  const peca = (id) => estado.porId.get(Number(id)) || null;
+  /** "PP961-1" ou, sem etiqueta, "Item 3 · #2" */
+  const idDaPeca = (p) => `<span class="etq">${p && p.etiqueta ? esc(p.etiqueta) : `Item ${p && p.item_seq != null ? p.item_seq : '?'} · #${p && p.numero != null ? p.numero : '?'}`}</span>`;
+
+  // ── a PARTE num quadro com número: "PARTE 3" → 3; outros nomes → a ordem da parte no pedido ──
+  function montarQuadros(partes) {
+    const nomes = (partes || []).map((p) => p.parte);
+    const pelosNomes = nomes.map((n) => { const m = /^parte\s+(\d{1,3})$/i.exec(String(n).trim()); return m ? m[1] : null; });
+    const usaONome = pelosNomes.every(Boolean) && new Set(pelosNomes).size === pelosNomes.length;
+    estado.quadroPeloNome = usaONome;
+    estado.quadro = new Map(nomes.map((n, i) => [n, usaONome ? pelosNomes[i] : String(i + 1)]));
+  }
+  const temPartes = () => estado.quadro.size > 1;
+  /** no pedido por partes o que fica dentro da parte é o CÔMODO; no pedido comum, o ambiente */
+  const rotComodo = () => (temPartes() ? 'Cômodo' : 'Ambiente');
+  const pb = (parte) => (temPartes() && estado.quadro.has(parte) ? `<i class="pb" title="${esc(parte)}">${esc(estado.quadro.get(parte))}</i>` : '');
+  function legendaDasPartes() {
+    if (!temPartes()) return '';
+    const exemplo = [...estado.quadro.entries()][0];
+    const itens = estado.quadroPeloNome
+      ? `<span><i class="pb">${esc(exemplo[1])}</i> = ${esc(exemplo[0])} — o número no quadro é a <b>parte</b> do pedido a que a peça pertence</span>`
+      : [...estado.quadro.entries()].map(([nome, q]) => `<span><i class="pb">${esc(q)}</i> ${esc(nome)}</span>`).join('');
+    return `<div class="legenda"><span class="rot">Parte</span>${itens}</div>`;
+  }
+
+  // ── o que já foi impresso deste documento (a montagem, também por parte) ──
+  function registroDoDoc(k, parte) {
+    const imp = (estado.d && estado.d.impressoes) || {};
+    const reg = imp[k];
+    if (!reg) return null;
+    if (DOC(k).porParte) return (reg.partes || {})[parte || ''] || null;
+    return reg;
+  }
+
+  // ── bloco de identificação (campos da ISO 7200) ──
+  const versaoDoPlano = () => (estado.d && estado.d.emissao && !estado.d.emissao.ao_vivo ? Number(estado.d.emissao.versao) : null);
+  const idDoDocumento = (doc) => `PCP-${doc.cod}-${String(estado.pedido).replace(/^PED-/i, '')}${versaoDoPlano() > 1 ? ` v${versaoDoPlano()}` : ''}${doc.porParte && estado.parte ? ` · ${estado.parte}` : ''}`;
+  function qrDoDocumento() {
+    try {
+      if (typeof qrcode !== 'function') return '';
+      const u = new URL(window.location.href);
+      u.searchParams.set('doc', estado.doc);
+      const qr = qrcode(0, 'M');
+      qr.addData(u.toString());
+      qr.make();
+      const n = qr.getModuleCount();
+      const celulas = [];
+      for (let r = 0; r < n; r += 1) for (let c = 0; c < n; c += 1) if (qr.isDark(r, c)) celulas.push(`<rect x="${c}" y="${r}" width="1" height="1"/>`);
+      return `<svg viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="crispEdges" fill="#000" role="img" aria-label="Código QR: abre este documento atualizado"><title>Abre este documento atualizado</title>${celulas.join('')}</svg>`;
+    } catch (e) { return ''; }
+  }
+  function bloco(opts) {
+    const d = estado.d; const doc = DOC(estado.doc); const o = opts || {};
+    const reg = registroDoDoc(doc.k, estado.parte);
+    const via = !reg || !reg.vezes ? '<dd>ainda não impresso</dd>'
+      : reg.vezes === 1 ? '<dd>1ª via</dd>' : `<dd class="reimp">REIMPRESSÃO · ${reg.vezes}ª via</dd>`;
+    const etapas = doc.etapa
+      ? `<div class="etapas">${ETAPAS.map((e, i) => `${i ? '<span class="seta"></span>' : ''}<span class="e${e.k === doc.k ? ' atual' : ''}"><i>${esc(e.etapa)}</i><span class="rot" data-abrev="${esc(String(e.curto).slice(0, 4))}.">${esc(e.curto)}</span></span>`).join('')}</div>`
+      : `<div class="tb-tipo">${esc(doc.tipo)}</div>`;
+    return `<header class="tb">
+      <div class="tb-logo"><img src="assets/brand/logos/logo-preto.png" alt="Persianas Paraná"></div>
+      <div class="tb-titulo">${etapas}<h1>${esc(o.titulo || doc.titulo)}</h1><div class="tb-sub">${esc(o.sub || doc.sub)}</div></div>
+      <div class="tb-pedido"><span class="rot">Pedido</span><b>${esc(d.pedido)}</b><span class="cli">${esc(d.cliente || '')}</span><span class="qt">${d.resumo.pecas} peça(s) · ${d.resumo.itens} item(ns)${d.resumo.partes > 1 ? ` · ${d.resumo.partes} partes` : ''}</span></div>
+      <div class="tb-qr">${qrDoDocumento()}</div>
+      <dl class="tb-campos">
+        <div><dt>Documento nº</dt><dd>${esc(idDoDocumento(doc))}</dd></div>
+        <div><dt>Emissão</dt><dd>${esc(estado.emissao)}</dd></div>
+        <div><dt>Emitido por</dt><dd>${esc(estado.usuario || '—')}</dd></div>
+        <div><dt>Via</dt>${via}</div>
+        <div><dt>Plano</dt><dd>${d.emissao && !d.emissao.ao_vivo ? `versão ${d.emissao.versao} · ${esc(quando(d.emissao.quando))}` : (d.emissao ? 'de AGORA (não emitido)' : 'não emitido')}</dd></div>
+        <div><dt>Data prometida</dt><dd>${esc(dataBR(d.data_cliente) || '—')}</dd></div>
+      </dl>
+    </header>`;
+  }
+  /** rodapé de TODA folha impressa: documento · emissão, e "Folha x / y" */
+  function cssDaFolha() {
+    const doc = DOC(estado.doc);
+    const s = (v) => String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]+/g, ' ');
+    const esq = `${idDoDocumento(doc)}  ·  ${doc.titulo}  ·  emissão ${estado.emissao}  ·  Persianas Paraná — PCP`;
+    const st = $('#css-folha');
+    if (st) {
+      st.textContent = `@page { size: A4; margin: 10mm 9mm 13mm 9mm;
+        @bottom-left { content: "${s(esq)}"; font: 600 8px Manrope, Arial, sans-serif; color: #4B4B48; }
+        @bottom-right { content: "Folha " counter(page) " / " counter(pages); font: 800 9px Manrope, Arial, sans-serif; color: #1D1D1B; } }`;
+    }
+  }
+
+  // ── avisos (palavra de sinal), instruções numeradas, visto ──
+  const atencao = (html) => `<div class="nt atencao"><span class="sinal">ATENÇÃO</span><div>${html}</div></div>`;
+  /**
+   * Os avisos do pedido. Cada um diz em que documentos IMPRIME (`docs`); o aviso geral (`docs: null`) é de
+   * quem planeja: imprime na Visão geral e na Lista de compra e, nos documentos da bancada, fica só na tela.
+   */
+  function avisos(lista) {
+    const l = (lista || []).map((a) => (typeof a === 'string' ? { texto: a, docs: null } : a));
+    if (!l.length) return '';
+    const geral = estado.doc === 'partes' || estado.doc === 'compra';
+    const imprime = (a) => (a.docs ? a.docs.includes(estado.doc) : geral);
+    const noPapel = l.filter(imprime); const soNaTela = l.filter((a) => !imprime(a));
+    const caixa = (a, classe) => `<div class="nt atencao${classe}"><span class="sinal">ATENÇÃO</span><div>${esc(a.texto)}</div></div>`;
+    return noPapel.slice(0, 8).map((a) => caixa(a, '')).join('')
+      + (noPapel.length > 8 ? atencao(`… e mais ${noPapel.length - 8} aviso(s) — veja a Visão geral do pedido.`) : '')
+      + soNaTela.slice(0, 6).map((a) => caixa(a, ' no-print')).join('')
+      + (soNaTela.length > 6 ? `<div class="nt atencao no-print"><span class="sinal">ATENÇÃO</span><div>… e mais ${soNaTela.length - 6} aviso(s) do pedido na Visão geral.</div></div>` : '');
+  }
+  const comoFazer = (passos) => `<div class="nt instr"><span class="sinal">COMO FAZER</span><ol>${passos.map((p) => `<li>${p}</li>`).join('')}</ol></div>`;
+  const visto = (campos) => `<div class="visto">${campos.map((c) => `<div>${esc(c)}</div>`).join('')}</div>`;
+  const fim = () => `<div class="fim"><span>PCP — Persianas Paraná · medidas e materiais pelo Núcleo de Produtos</span><span>${esc(idDoDocumento(DOC(estado.doc)))}</span></div>`;
+  const kpi = (rot, valor, det) => `<div class="kpi"><div class="rot">${esc(rot)}</div><b>${valor}</b>${det ? `<div class="det">${det}</div>` : ''}</div>`;
+
+
+  // ── as RODADAS do corte (pedido por partes) ──────────────────────────────────────────────────
+  // Rodada = os rolos e as barras que têm peça da parte de prioridade k e ainda não foram cortados nas
+  // rodadas anteriores; ao fim dela, a(s) parte(s) que ela "libera" está(ão) toda(s) cortada(s). Só entram as
+  // rodadas que têm o que cortar ou liberar; o número mostrado é a sequência delas (1, 2, 3… sem buraco).
+  const rodadasDoCorte = () => estado.rodadas || [];
+  const porRodadas = () => rodadasDoCorte().length > 0;
+  const nRodada = (n) => { const i = rodadasDoCorte().findIndex((r) => r.n === n); return i >= 0 ? i + 1 : n; };
+  const emLista = (nomes) => { const l = (nomes || []).map((x) => esc(x)); return l.length <= 1 ? l.join('') : `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}`; };
+  /** "libera a montagem da PARTE 1" — o que a rodada destrava */
+  const oQueLibera = (r) => ((r.libera || []).length ? `libera a montagem ${r.libera.length > 1 ? 'das partes' : 'da'} ${emLista(r.libera)}` : `adianta o corte da ${esc(r.parte)}`);
+  /** "1, 2, 3" → "1 a 3" (números em sequência viram faixa) */
+  function faixasDeNumeros(nums) {
+    const u = [...new Set((nums || []).filter((n) => n != null).map(Number))].sort((a, b) => a - b);
+    const out = []; let ini = u[0]; let ant = u[0];
+    for (let i = 1; i <= u.length; i += 1) {
+      if (u[i] === ant + 1) { ant = u[i]; continue; }
+      if (ini != null) out.push(ini === ant ? `${ini}` : (ant === ini + 1 ? `${ini} e ${ant}` : `${ini} a ${ant}`));
+      ini = u[i]; ant = u[i];
+    }
+    return out.join(', ');
+  }
+  // `previa`: só a Visão geral mostra a ordem que está sendo editada (▲▼) e ainda NÃO foi gravada; os documentos
+  // e o seletor de parte usam sempre a ordem do plano (a gravada) — senão a Montagem saía numa ordem que não é a do corte
+  const partesNaOrdem = (previa = false) => {
+    const p = (estado.d && estado.d.partes) || [];
+    if (!previa || !estado.ordem) return p;
+    return [...p].sort((a, b) => estado.ordem.indexOf(a.parte) - estado.ordem.indexOf(b.parte));
+  };
+  const sit = (classe, texto) => `<span class="sit${classe ? ` ${classe}` : ''}">${esc(texto)}</span>`;
+  /** campo para escrever à mão no papel (o REAL do planejado × consumido) */
+  const real = (rotulo, largura) => `<span class="real"><span class="rot">${esc(rotulo)}</span><span class="linha" style="width:${largura || 70}px"></span></span>`;
+
+  // ── o PLANO emitido: a faixa que abre todo documento ─────────────────────────────────────────
+  function faixaDoPlano() {
+    const d = estado.d; const e = d.emissao;
+    if (!e) {
+      return `<div class="nt instr no-print"><span class="sinal">PLANO NÃO EMITIDO</span><div>Os documentos mostram o plano calculado <b>agora</b>. A <b>primeira impressão</b> de qualquer documento emite a <b>versão 1</b>: dali em diante a tela e o papel mostram o mesmo plano parado — é o <b>planejado</b>, contra o qual se aponta o consumido.</div></div>`;
+    }
+    if (e.ao_vivo) {
+      return `<div class="nt atencao"><span class="sinal">PLANO DE AGORA</span><div>Você está vendo o plano <b>calculado agora</b>, que <b>não foi emitido</b>. O plano em vigor é a <b>versão ${e.versao}</b>, de ${esc(quando(e.quando))}. Este não é o documento da bancada: para valer, reemita o plano na Visão geral.</div></div>`;
+    }
+    return e.fila_mudou
+      ? atencao(`<b>O PEDIDO MUDOU depois da emissão do plano</b> (versão ${e.versao}, de ${esc(quando(e.quando))}): peça incluída, excluída ou com medida, coleção ou parte alterada. Este documento é o plano <b>emitido</b> — confira com o PCP antes de cortar.`)
+      : '';
+  }
+
+  // ── VISÃO GERAL — o sincronismo por parte, o plano emitido, a conferência e os documentos ────
+  function painelDoPlano() {
+    const d = estado.d; const e = d.emissao;
+    const botao = (acao, texto, classe) => `<button class="btn${classe ? ` ${classe}` : ''}" data-acao="${acao}" style="padding:5px 12px;font-size:11.5px">${esc(texto)}</button>`;
+    const motivo = '<input id="in-motivo" type="text" maxlength="300" placeholder="Motivo da reemissão (obrigatório quando o plano mudou)" style="flex:1;min-width:260px;font-family:inherit;font-size:12px;padding:5px 8px;border:1px solid var(--linha);border-radius:4px">';
+    if (!e) {
+      return `<div class="painel no-print"><div class="pn-t">Plano de produção</div>
+        <div class="pn-c"><b>Ainda não emitido.</b> A primeira impressão emite a versão 1; se preferir, emita agora (os documentos passam a mostrar o plano parado).</div>
+        <div class="pn-a">${botao('emitir', 'Emitir o plano agora', 'btn-red')}</div></div>`;
+    }
+    if (e.ao_vivo && !e.diferencas) {
+      return `<div class="painel no-print"><div class="pn-t">Plano de agora × plano emitido</div>
+        <div class="pn-c"><b>NÃO DEU PARA COMPARAR AGORA.</b> ${esc(e.nao_comparavel || 'O plano de agora está incompleto.')}</div>
+        <div class="pn-a">${botao('ver-agora', 'Tentar de novo')}${botao('ver-emitido', `Voltar ao plano emitido (versão ${e.versao})`)}</div></div>`;
+    }
+    if (e.ao_vivo) {
+      const dif = e.diferencas || { iguais: true, itens: [] };
+      const corpo = dif.iguais
+        ? `<b>O plano de agora é IGUAL ao emitido</b> (versão ${e.versao}). Nada a reemitir.`
+        : `<b>O plano de agora DIFERE do emitido</b> (versão ${e.versao}, de ${esc(quando(e.quando))}):<ul>${dif.itens.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>
+           Reemitir cria a <b>versão ${e.versao + 1}</b>: os documentos já impressos ficam <b>desatualizados</b> — recolha-os da bancada e imprima de novo.${d.etiquetas && d.etiquetas.vezes ? ' As <b>etiquetas</b> deste pedido já foram impressas: se a ordem do corte mudar, a pilha deixa de seguir as linhas — a Visão geral avisa, e é só reimprimir.' : ''}`;
+      return `<div class="painel no-print"><div class="pn-t">Plano de agora × plano emitido</div>
+        <div class="pn-c">${corpo}</div>
+        <div class="pn-a">${dif.iguais ? '' : `${motivo}${botao('reemitir', `Reemitir como versão ${e.versao + 1}`, 'btn-red')}`}${botao('ver-emitido', `Voltar ao plano emitido (versão ${e.versao})`)}</div></div>`;
+    }
+    const origem = { impressao: 'emitido na 1ª impressão', apontamento: 'emitido no 1º apontamento do consumo', implantacao: 'emitido na implantação (igual ao papel que já estava na bancada)', emissao: 'emitido pelo PCP' }[e.origem] || '';
+    return `<div class="painel"><div class="pn-t">Plano de produção</div>
+      <div class="pn-c"><b>PLANO EMITIDO — versão ${e.versao}</b> · ${esc(quando(e.quando))}${e.por ? ` · por ${esc(e.por)}` : ''}${origem ? ` · ${origem}` : ''}${e.motivo ? `<br><span class="sec2">Motivo: ${esc(e.motivo)}</span>` : ''}
+        <div class="sec2">Os documentos e o planejado × consumido usam este plano, parado. Mudou o pedido, o cadastro ou a ordem das partes? Confira com o plano de agora e reemita.</div>
+        ${e.origem === 'implantacao' ? `<div class="nota no-print"><b>Este pedido já tinha documento de produção impresso quando o lote de produção entrou no ar.</b> Por isso o plano em vigor é o do papel: cortes pelo plano do Núcleo, o pedido inteiro, sem rodadas por parte. Para passar o pedido às regras novas (cortes pela Estrutura do PCP, rodadas por parte, separação de materiais), clique em <b>Conferir com o plano de agora</b> e reemita — e recolha os papéis antigos da bancada.</div>` : ''}</div>
+      <div class="pn-a no-print">${botao('ver-agora', 'Conferir com o plano de agora')}</div></div>`;
+  }
+
+  function painelDaConferencia() {
+    const c = estado.d.conferencia;
+    if (!c || !c.pecas) return '';
+    const L = c.linhas || {};
+    const fonte = c.fonte === 'estrutura'
+      ? 'As medidas de corte dos perfis saem da <b>Estrutura do Produto do PCP</b> (as fórmulas de desconto do cadastro) e cada uma é <b>conferida com o plano de corte do Núcleo de Produtos</b>.'
+      : 'As medidas de corte saem do <b>plano de corte do Núcleo de Produtos</b>; a Estrutura do Produto do PCP confere.';
+    const tudoIgual = !c.divergencias.length && !c.sem_estrutura.length && !c.estrutura_do_item_difere.length;
+    const tipo = { medida: 'MEDIDA DIFERENTE', quantidade: 'QUANTIDADE DIFERENTE', corte_so_nucleo: 'CORTE SÓ NO NÚCLEO (fora deste plano)', so_estrutura: 'Só no PCP', so_nucleo: 'Só no Núcleo', texto: 'Núcleo sem medida (só texto)' };
+    const GRAVES = ['medida', 'quantidade', 'corte_so_nucleo'];
+    const linhaDiv = (x) => {
+      const ex = x.exemplo;
+      const nomes = [x.estrutura, x.plano && x.plano !== x.estrutura ? x.plano : null].filter(Boolean);
+      return `<tr><td><b>${esc(tipo[x.tipo] || x.tipo)}</b></td><td>${esc(nomes[0] || x.variante || '—')}${nomes[1] ? `<div class="sec2">Núcleo: ${esc(nomes[1])}</div>` : ''}</td><td><b>${esc(x.linha || '')}</b></td>
+        <td class="quebra-texto">${x.pcp != null ? esc(x.pcp) : '—'}</td><td class="quebra-texto">${x.nucleo != null ? esc(x.nucleo) : '—'}</td><td class="n forte">${x.delta_cm != null ? `${cm(x.delta_cm)} cm` : '—'}</td><td class="n">${x.pecas}</td>
+        <td class="sec2">${ex ? `${esc(ex.peca || '')} (${cm(ex.largura_cm)} × ${cm(ex.altura_cm)})${ex.pcp_cm != null || ex.nucleo_cm != null ? `: PCP ${ex.pcp_cm != null ? cm(ex.pcp_cm) : '—'} · Núcleo ${ex.nucleo_cm != null ? cm(ex.nucleo_cm) : '—'}` : ''}` : ''}</td></tr>`;
+    };
+    const cabDiv = '<thead><tr><th style="width:112px">O que</th><th style="width:170px">Estrutura do PCP</th><th style="width:120px">Corte</th><th>Pelo PCP</th><th>Pelo Núcleo</th><th class="n" style="width:74px">Diferença</th><th class="n" style="width:48px">Peças</th><th style="width:170px">Exemplo</th></tr></thead>';
+    const graves = c.divergencias.filter((x) => GRAVES.includes(x.tipo));
+    const leves = c.divergencias.filter((x) => !GRAVES.includes(x.tipo));
+    const div = `${graves.length ? `<h2 class="h3">Diferenças que mudam o corte — decidir qual vale</h2>
+      <table class="conf">${cabDiv}<tbody>${graves.map(linhaDiv).join('')}</tbody></table>
+      <div class="nota">Divergência nunca é resolvida em silêncio: este pedido usa as medidas ${c.fonte === 'estrutura' ? 'da <b>Estrutura do PCP</b>' : 'do <b>Núcleo</b>'} (Parâmetros da produção → fonte dos cortes). Acerte a fórmula na Estrutura do Produto (PCP) ou o padrão de corte no Núcleo, e emita o plano de novo.</div>` : ''}
+      ${leves.length ? `<details class="conf-mais"${leves.length <= 6 && !graves.length ? ' open' : ''}><summary>Linhas que só um dos cadastros tem (${leves.length}) — informativo: cordas, lâminas e itens que o outro cadastro não descreve</summary>
+      <table class="conf">${cabDiv}<tbody>${leves.map(linhaDiv).join('')}</tbody></table></details>` : ''}`;
+    const sem = c.sem_estrutura.length ? `<table><thead><tr><th>Peças sem Estrutura do Produto no PCP (plano do Núcleo)</th><th class="n" style="width:70px">Peças</th><th>O que fazer</th></tr></thead>
+      <tbody>${c.sem_estrutura.map((x) => `<tr><td><b>${esc(x.plano || x.variante || '—')}</b> <span class="sec2">${esc(x.variante || '')}</span></td><td class="n forte">${x.pecas}</td><td class="sec2">${x.motivo === 'ambigua' ? `Mais de uma Estrutura diz corresponder a esta variante (${(x.candidatas || []).map((n) => esc(n)).join(', ')}): escolha a Estrutura no item (fila → Ver).` : 'Cadastre a Estrutura do Produto, ou diga na Estrutura a que variante do Núcleo ela corresponde. Enquanto isso os cortes e os materiais saem só pelo Núcleo, sem conferência.'}</td></tr>`).join('')}</tbody></table>` : '';
+    const dif = c.estrutura_do_item_difere.length ? `<div class="nota">O PCP escolheu no item uma Estrutura que não é a da variante vendida — vale a escolha do PCP, sem comparação: ${c.estrutura_do_item_difere.map((x) => `<b>${esc(x.estrutura)}</b> (venda: ${esc(x.variante || '—')}) · ${x.pecas} peça(s)`).join('; ')}.</div>` : '';
+    return `<h2>Conferência dos cortes — Estrutura do PCP × Núcleo de Produtos</h2>
+      <div class="nota">${fonte}</div>
+      <div class="kpis">
+        ${kpi('Peças com Estrutura do PCP', `${c.com_estrutura}<small> / ${c.pecas}</small>`, `${c.conferidas} conferida(s) com o Núcleo`)}
+        ${kpi('Medidas comparadas', L.comparadas || 0, `${L.iguais || 0} igual(is)`)}
+        ${kpi('Medidas diferentes', L.diferentes || 0, (L.diferentes || 0) ? `${c.divergentes} peça(s) — ver a tabela` : 'nenhuma')}
+        ${kpi('Só num dos cadastros', (L.so_estrutura || 0) + (L.so_nucleo || 0), `${L.so_estrutura || 0} só no PCP · ${L.so_nucleo || 0} só no Núcleo`)}
+      </div>
+      ${tudoIgual ? `<div class="nt instr"><span class="sinal">CONFERE</span><div>Todas as medidas de corte calculadas pela Estrutura do PCP são <b>iguais</b> às do plano de corte do Núcleo de Produtos.</div></div>` : ''}
+      ${div}${sem}${dif}`;
+  }
+
+  function docPartes() {
+    const d = estado.d;
+    // as colunas: só os setores por onde as peças DESTE pedido passam (o servidor diz — `no_pedido`); a fábrica
+    // com células tem setores que um pedido de rolô nunca usa, e com todos a tabela não cabe na folha
+    const todosOsSetores = d.setores || [];
+    const setores = todosOsSetores.filter((s) => s.no_pedido !== false);
+    const foraDoPedido = todosOsSetores.filter((s) => s.no_pedido === false).map((s) => s.nome);
+    const partes = partesNaOrdem(true);
+    const prog = (feitas, total, emCurso) => `<div class="pg"><span class="v">${feitas}<small> / ${total}</small></span><div class="trilho"><span style="width:${pct(feitas, total)}%"></span></div></div>${emCurso > 0 ? `<div class="sec2">+ ${emCurso} em curso</div>` : ''}`;
+    const iniciou = (a) => a.embaladas > 0 || a.setores.some((s) => s.iniciadas > 0);
+    const situacao = (a) => {
+      if (a.na_expedicao) return `${sit('expedicao', 'Na expedição')}`;
+      if (a.pronta) return `${sit('pronta', 'Pronta')}<div class="sec2">avisar a expedição</div>`;
+      const corte = a.pode_montar === true ? '<div class="sec2">corte concluído</div>' : (a.cortadas != null ? `<div class="sec2">cortadas ${a.cortadas}</div>` : '');
+      if (a.pode_montar === true && !a.setores.some((s) => s.iniciadas > 0 && s.concluidas < s.iniciadas) && a.embaladas === 0) return `${sit('pronta', 'Liberada p/ montar')}`;
+      if (iniciou(a)) return `${sit('andando', 'Em produção')}${corte}`;
+      return `${sit('', a.pode_montar === false ? 'Aguarda o corte' : 'Aguardando')}`;
+    };
+    const editavel = temPartes();
+    const linha = (p, i) => {
+      const a = p.andamento;
+      const nComodos = p.comodos.filter((c) => c.comodo).length;
+      const c = p.corte || {};
+      const corte = temPartes() && porRodadas()
+        ? `<td><b>Rodada ${nRodada(p.cortada_na_rodada)}</b><div class="sec2">${c.rolos || 0} rolo(s) · ${c.barras || 0} barra(s)${c.fora_do_plano ? ` · ${c.fora_do_plano} fora do plano` : ''}</div></td>` : '';
+      const ordem = temPartes() ? `<td class="c"><span class="forte">${i + 1}ª</span>${editavel ? `<div class="no-print" style="white-space:nowrap;margin-top:2px"><button class="mini" data-acao="ordem-subir" data-parte="${esc(p.parte)}" title="Entregar antes"${i === 0 ? ' disabled' : ''}>▲</button><button class="mini" data-acao="ordem-descer" data-parte="${esc(p.parte)}" title="Entregar depois"${i === partes.length - 1 ? ' disabled' : ''}>▼</button></div>` : ''}</td>` : '';
+      return `<tr>
+        ${ordem}
+        <td class="parte"><div class="onde">${pb(p.parte)}<b>${esc(p.parte)}</b></div>${nComodos ? `<div class="sec2">${nComodos} ${rotComodo().toLowerCase()}(s)</div>` : ''}</td>
+        <td class="n forte">${p.pecas}</td>
+        ${corte}
+        ${setores.map((s) => { const x = a.setores.find((y) => y.setor_id === s.id) || {}; return `<td>${prog(x.concluidas || 0, p.pecas, (x.iniciadas || 0) - (x.concluidas || 0))}</td>`; }).join('')}
+        <td>${prog(a.embaladas, p.pecas, 0)}</td>
+        <td>${prog(a.guardadas, p.pecas, 0)}</td>
+        <td>${situacao(a)}</td></tr>`;
+    };
+    const imp = d.impressoes || {};
+    const impressao = (k) => {
+      const reg = imp[k];
+      if (!reg || !reg.vezes) return '<span class="sec2">ainda não impresso</span>';
+      const ps = DOC(k).porParte ? Object.keys(reg.partes || {}).filter(Boolean) : [];
+      return `<b>impresso ${reg.vezes}×</b> · última em ${esc(quando(reg.ultima))}${reg.por ? ` · ${esc(reg.por)}` : ''}${ps.length ? `<br><span class="sec2">partes já impressas: ${ps.map((x) => esc(x)).join(', ')}</span>` : ''}`;
+    };
+    const paraQuem = { separacao: 'Almoxarifado', tecido: 'Mesa de corte do tecido', perfis: 'Serra dos perfis', montagem: 'Bancada de montagem · embalagem', entrega: 'Expedição · instalação', consumo: 'PCP · encarregados', compra: 'Compras · almoxarifado' };
+    const oQue = {
+      separacao: `O que desce para a produção${porRodadas() ? ', rodada a rodada' : ''}: os rolos de tecido, as barras de perfil e os componentes da montagem. O material de instalação não desce.`,
+      tecido: porRodadas() ? 'O tecido em rodadas: os rolos que liberam a 1ª parte, depois os da 2ª… Dentro da rodada, uma largura de rolo por vez.' : 'O tecido do pedido inteiro: largura de rolo → rolo → faixa → peças.',
+      perfis: porRodadas() ? 'Os perfis em rodadas, junto com o tecido: as barras que liberam a 1ª parte, depois as da 2ª…' : 'Os perfis do pedido inteiro: perfil → barra → cortes.',
+      montagem: temPartes() ? 'Parte a parte, na ordem de entrega: cômodo → peça, com as medidas para conferir e os componentes da parte.' : 'Ambiente a ambiente, peça a peça, com as medidas e os componentes do pedido.',
+      entrega: temPartes() ? 'Por parte: o romaneio (de quem é cada peça, cômodo a cômodo) e o material de instalação, separado só quando a parte sai.' : 'O romaneio do pedido e o material de instalação, separado só quando o pedido sai.',
+      consumo: 'O que o plano previa × o que foi gasto de verdade: rolo a rolo, perfil a perfil, componente a componente — com o motivo do desvio.',
+      compra: 'O que o pedido consome: tecido em rolos, perfis em barras, componentes.',
+    };
+    // as ETIQUETAS: saem na ordem das linhas do documento que cada setor segue; aqui, em que sequência cada
+    // setor já imprimiu e se essa ordem ainda é a do plano (reemitir o plano pode mudar a ordem do corte)
+    const etq = d.etiquetas || null;
+    const linkEtiquetas = `index.html?etiquetas=${encodeURIComponent(estado.pedido)}`;
+    const impressaoDasEtiquetas = () => {
+      if (!etq || !etq.vezes) return '<span class="sec2">ainda não impressas</span>';
+      const setoresEtq = (etq.setores || []).map((x) => `${esc(x.setor)}: ${x.nome ? esc(x.nome.toLowerCase()) : 'ordem dos itens'}${x.versao != null ? ` (plano v${x.versao})` : ''}${x.em_dia === false ? ' — <b>FORA DA ORDEM do plano</b>' : ''}`);
+      return `<b>impressas ${etq.vezes}×</b> · última em ${esc(quando(etq.ultima))}${etq.por ? ` · ${esc(etq.por)}` : ''}${setoresEtq.length ? `<br><span class="sec2">${setoresEtq.join('<br>')}</span>` : ''}`;
+    };
+    const foraDeOrdem = etq && etq.desatualizadas ? (etq.setores || []).filter((x) => x.em_dia === false) : [];
+    const avisoDasEtiquetas = foraDeOrdem.length
+      ? atencao(`<b>ETIQUETAS FORA DA ORDEM DO PLANO.</b> As etiquetas de ${foraDeOrdem.map((x) => `<b>${esc(x.setor)}</b>${x.versao != null ? ` (impressas na ordem da versão ${x.versao})` : ''}`).join(', ')} foram impressas numa sequência que <b>não é mais a deste plano</b> — a ordem do corte mudou depois. Reimprima as etiquetas (PCP → Etiquetas) antes de entregar os documentos à bancada, ou avise que a pilha não segue mais as linhas.`)
+      : '';
+    const t = d.tecido || [];
+    const pp = d.por_partes || { ativo: temPartes(), automatico: temPartes(), forcado: null };
+    const escolha = pp.forcado == null ? 'auto' : (pp.forcado ? 'sim' : 'nao');
+    const se = d.sequencia_escolha || { do_pedido: null, da_fabrica: 'partes' };
+    const nomeSeq = (v) => (v === 'pedido' ? 'pedido inteiro, uma largura / um perfil por vez' : 'por rodadas de parte');
+    // só de tela: o PCP confirma (ou corrige) como o pedido é produzido
+    const chaves = `<div class="nt instr no-print"><span class="sinal">COMO PRODUZIR</span><div>
+        <div>Este pedido está sendo tratado como <b>${pp.ativo ? `instalado por partes (${d.resumo.partes})` : 'um pedido só'}</b> — ${pp.forcado == null ? 'decisão automática' : 'definido aqui pelo PCP'}.
+        <select id="sel-por-partes" class="sel">
+          <option value="auto"${escolha === 'auto' ? ' selected' : ''}>Automático (${pp.automatico ? 'por partes' : 'pedido inteiro'})</option>
+          <option value="sim"${escolha === 'sim' ? ' selected' : ''}>Por partes</option>
+          <option value="nao"${escolha === 'nao' ? ' selected' : ''}>Pedido inteiro</option>
+        </select></div>
+        ${pp.ativo ? `<div style="margin-top:4px">Sequência do corte: <b>${nomeSeq(d.sequencia)}</b>
+        <select id="sel-sequencia" class="sel">
+          <option value=""${se.do_pedido == null ? ' selected' : ''}>Padrão da fábrica (${nomeSeq(se.da_fabrica)})</option>
+          <option value="partes"${se.do_pedido === 'partes' ? ' selected' : ''}>Por rodadas de parte — fecha cada parte o quanto antes</option>
+          <option value="pedido"${se.do_pedido === 'pedido' ? ' selected' : ''}>Pedido inteiro — menos trocas de rolo, as partes só fecham no fim do corte</option>
+        </select></div>` : ''}
+        <div class="sec2" style="margin-top:3px">Por partes (automático): dois grupos ou mais no pedido e o cômodo escrito na maioria das peças. Vale para os documentos, para o andamento e para a expedição. O consumo de tecido e de barras é o MESMO nas duas sequências — só a ordem do corte muda.</div>
+      </div></div>`;
+    const unica = d.partes.length === 1 ? d.partes[0].andamento : null;
+    const a0 = (d.partes[0] && d.partes[0].andamento) || {};
+    const cortadasTotal = d.partes.every((p) => p.andamento.cortadas != null) ? d.partes.reduce((n, p) => n + p.andamento.cortadas, 0) : null;
+    // a regra "peça cortada", em palavras: o que cada setor de corte corta e o que vale sem roteiro cadastrado
+    const oQueCorta = (a0.corte && a0.corte.o_que) || [];
+    const quemCorta = (tipo) => oQueCorta.filter((x) => x.corta === tipo).map((x) => x.setor);
+    const frasesDoCorte = [
+      quemCorta('tecido').length ? `o <b>tecido</b> em ${emLista(quemCorta('tecido'))}` : '',
+      quemCorta('perfis').length ? `os <b>perfis</b> em ${emLista(quemCorta('perfis'))}` : '',
+      quemCorta('tudo').length ? `${emLista(quemCorta('tudo'))} ${quemCorta('tudo').length > 1 ? 'cortam' : 'corta'} o que a peça levar` : '',
+    ].filter(Boolean);
+    const semRoteiro = d.partes.reduce((n, p) => n + ((p.andamento.corte && p.andamento.corte.sem_roteiro) || 0), 0);
+    const origemDoCorte = { parametro: 'setores escolhidos nos Parâmetros da produção', cadastro: 'setores marcados "imprime ordem de corte" no cadastro', nome: 'setores de nome "Corte…" — escolha os setores certos nos Parâmetros da produção' };
+    const regraDoCorte = a0.corte && a0.corte.pelo
+      ? `Peça <b>cortada</b> = o que ela tem para cortar com a etapa concluída na bipagem: ${frasesDoCorte.length ? frasesDoCorte.join(' · ') : `em <b>${emLista(a0.corte.setores)}</b>`} (${origemDoCorte[a0.corte.pelo]}).${semRoteiro ? ` ${semRoteiro === d.pecas.length ? 'As peças deste pedido não têm' : `${semRoteiro} peça(s) não têm`} roteiro cadastrado na Estrutura do Produto: basta <b>um</b> setor de corte para o tecido e <b>um</b> para os perfis.` : ''}`
+      : 'Nenhum setor da fábrica está identificado como de <b>corte</b>: escolha os setores de corte nos Parâmetros da produção para o quadro dizer quando a montagem de cada parte está liberada.';
+    const ordemSuja = !!estado.ordem;
+    const rodadas = porRodadas() ? `<h2>Rodadas do corte — o que cortar para liberar cada parte</h2>
+      <table><thead><tr><th class="c" style="width:62px">Rodada</th><th>Tecido — rolos (por largura)</th><th>Perfis — barras</th><th style="width:210px">Ao fim da rodada</th></tr></thead>
+      <tbody>${rodadasDoCorte().map((r, i) => `<tr><td class="c forte">${i + 1}</td>
+        <td>${(r.tecido || []).map((x) => `<b>${num(x.largura_rolo)} m</b>: ${x.rolos.length ? `rolo(s) ${faixasDeNumeros(x.rolos)}` : `${x.faixas} faixa(s)`} <span class="sec2">(${num(x.metros)} m${d.tecido.length > 1 ? ` · ${esc(x.colecao || '')}` : ''})</span>`).join('<br>') || '<span class="sec2">—</span>'}${r.fora_do_plano ? `<br><span class="sec2">+ ${r.fora_do_plano} peça(s) fora do plano</span>` : ''}</td>
+        <td>${(r.perfis || []).map((x) => `${esc(x.perfil)}: <b>${x.barras.length}</b> <span class="sec2">(barra ${faixasDeNumeros(x.barras)})</span>`).join('<br>') || '<span class="sec2">—</span>'}</td>
+        <td>${(r.libera || []).length ? `<div class="onde">${r.libera.map((x) => pb(x)).join('')}<span><b>${emLista(r.libera)}</b> toda cortada — montar</span></div>` : '<span class="sec2">nenhuma parte fecha nesta rodada</span>'}</td></tr>`).join('')}</tbody></table>
+      <div class="nota">Um rolo (ou uma barra) entra na rodada da <b>primeira</b> parte que tem peça nele; as peças das outras partes que estão no mesmo rolo já saem cortadas. O plano de corte e o consumo são os do pedido inteiro — a rodada só diz <b>por onde começar</b>.</div>` : '';
+    return `${bloco()}
+      ${faixaDoPlano()}
+      ${avisos(d.avisos)}
+      ${avisoDasEtiquetas}
+      <div class="kpis">
+        ${kpi('Peças', d.resumo.pecas, `${d.resumo.itens} item(ns)${temPartes() ? ` · ${d.resumo.partes} parte(s)` : ''}`)}
+        ${cortadasTotal != null ? kpi('Cortadas', `${cortadasTotal}<small> / ${d.resumo.pecas}</small>`, `${pct(cortadasTotal, d.resumo.pecas)}% do pedido`) : kpi('Na expedição (gaveta)', `${d.resumo.guardadas}<small> / ${d.resumo.pecas}</small>`, `${pct(d.resumo.guardadas, d.resumo.pecas)}% do pedido`)}
+        ${kpi('Embaladas', `${d.resumo.embaladas}<small> / ${d.resumo.pecas}</small>`, `${pct(d.resumo.embaladas, d.resumo.pecas)}% do pedido`)}
+        ${temPartes()
+    ? kpi('Partes prontas', `${d.resumo.partes_prontas}<small> / ${d.resumo.partes}</small>`, 'pronta = todas as peças embaladas')
+    : kpi('Situação do pedido', unica && unica.na_expedicao ? 'Na expedição' : (unica && unica.pronta ? 'Pronto' : (unica && iniciou(unica) ? 'Em produção' : 'Aguardando')), 'pronto = todas as peças embaladas')}
+      </div>
+      ${painelDoPlano()}
+      ${chaves}
+      <h2>${temPartes() ? 'Sincronismo por parte — na ordem de entrega' : 'Andamento do pedido'}</h2>
+      <table class="andamento${setores.length > 6 ? ' muitos' : ''}">
+        <thead><tr>${temPartes() ? '<th class="c c-ent">Entrega</th>' : ''}<th>${temPartes() ? 'Parte' : 'Pedido'}</th><th class="n">Peças</th>${temPartes() && porRodadas() ? '<th>Corte da parte</th>' : ''}${setores.map((s) => `<th>${esc(s.nome)}</th>`).join('')}<th>Embaladas</th><th>Na expedição</th><th class="c-sit">Situação</th></tr></thead>
+        <tbody>${partes.map(linha).join('')}</tbody>
+      </table>
+      ${temPartes() ? `<div class="no-print" style="margin:6px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        ${ordemSuja ? '<button class="btn btn-red" data-acao="ordem-gravar" style="padding:5px 12px;font-size:11.5px">Gravar a nova ordem de entrega</button><button class="btn" data-acao="ordem-cancelar" style="padding:5px 12px;font-size:11.5px">Cancelar</button>' : ''}
+        ${d.info && d.info.ordem_partes && !ordemSuja ? '<button class="btn" data-acao="ordem-natural" style="padding:5px 12px;font-size:11.5px">Voltar à ordem natural das partes</button>' : ''}
+        <span class="dica">A ordem de entrega (▲ ▼) é a prioridade das partes: o corte segue por rodadas nessa ordem e a montagem fecha uma parte de cada vez.</span></div>` : ''}
+      ${foraDoPedido.length ? `<div class="nota" id="setores-fora">Não aparecem os setores por onde as peças deste pedido não passam: <b>${emLista(foraDoPedido)}</b>. A coluna volta assim que uma peça do pedido for bipada no setor.</div>` : ''}
+      <div class="nota">${regraDoCorte} ${temPartes() ? 'A montagem de uma parte só começa com <b>todo o tecido e todos os perfis dela cortados</b>. A parte fica <b>pronta</b> quando a última peça recebe a baixa da embalagem — é a hora de avisar a expedição para agendar a entrega daquela parte.' : 'O pedido fica <b>pronto</b> quando a última peça recebe a baixa da embalagem — é a hora de avisar a expedição.'}</div>
+      ${rodadas}
+      ${painelDaConferencia()}
+      <h2>Documentos do lote de produção</h2>
+      <table class="docs">
+        <thead><tr><th class="c" style="width:46px">Etapa</th><th style="width:132px">Documento</th><th>O que traz</th><th style="width:140px">Para quem</th><th style="width:170px">Impressão</th><th class="no-print" style="width:70px"></th></tr></thead>
+        <tbody>${['separacao', 'tecido', 'perfis', 'montagem', 'entrega', 'consumo', 'compra'].map((k) => { const x = DOC(k); return `<tr>
+          <td class="c forte">${x.etapa || '—'}</td><td><b>${esc(x.aba)}</b></td><td>${esc(oQue[k])}</td><td>${esc(paraQuem[k])}</td><td class="st">${impressao(k)}</td>
+          <td class="no-print c"><button class="btn" style="padding:4px 10px;font-size:11px" data-doc="${k}">Abrir</button></td></tr>`; }).join('')}
+          <tr id="linha-etiquetas"><td class="c forte">—</td><td><b>Etiquetas</b></td><td>Uma etiqueta por peça, impressa <b>na mesma ordem das linhas</b> do documento que o setor segue: corte do tecido (rolo → faixa → peça), montagem (parte → cômodo → peça). A bancada pega a próxima etiqueta da pilha a cada peça.</td><td>PCP · todos os setores</td><td class="st">${impressaoDasEtiquetas()}</td>
+          <td class="no-print c"><a class="btn" style="padding:4px 10px;font-size:11px" href="${linkEtiquetas}" target="_blank" rel="noopener">Abrir</a></td></tr></tbody>
+      </table>
+      ${t.length ? `<h2>Tecido do pedido</h2>
+      <table><thead><tr><th>Coleção</th><th>Cor</th><th class="n">Largura do rolo</th><th class="n">Metros no plano</th><th class="n">Rolos</th><th class="n">Peças</th></tr></thead>
+      <tbody>${t.map((x) => x.larguras.map((l) => `<tr><td><b>${esc(x.colecao)}</b></td><td>${esc(x.cor || '—')}</td><td class="n forte">${num(l.largura_rolo)} m</td><td class="n">${num(l.metros)} m</td><td class="n forte">${l.n_rolos != null ? `${l.n_rolos} × ${num(l.metros_rolo, 0)} m` : '—'}</td><td class="n">${l.pecas}</td></tr>`).join('')).join('')}</tbody></table>` : ''}
+      ${fim()}`;
+  }
+
+  // ── o que é comum aos documentos de corte ────────────────────────────────────────────────────
+  const larguraDe = (x) => (estado.d.tecido || []).flatMap((t) => t.larguras.map((l) => ({ t, l }))).find(({ t, l }) => t.colecao === x.colecao && (t.cor || '') === (x.cor || '') && Number(l.largura_rolo) === Number(x.largura_rolo)) || null;
+  const perfilDe = (nome) => (estado.d.perfis || []).find((x) => x.perfil === nome) || null;
+  const cabDaRodada = (r, i, total, direita, quebra) => `<div class="sec rd${quebra ? ' quebra' : ''}"><span class="g">RODADA ${i + 1}<small> de ${total}</small></span><span class="d">${oQueLibera(r)}</span><span class="dir">${direita}</span></div>`;
+  /** a linha que fecha a rodada: é o sinal para a montagem (e ela só vale com o tecido E os perfis cortados) */
+  const fimDaRodada = (r, feito) => {
+    const outro = feito === 'tecido' ? 'os perfis' : 'o tecido';
+    const libera = (r.libera || []).length
+      ? `Com ${outro} da rodada ${nRodada(r.n)} também cortado${feito === 'tecido' ? 's' : ''}, a montagem ${r.libera.length > 1 ? 'das partes' : 'da'} <b>${emLista(r.libera)}</b> pode começar — avise a bancada.`
+      : 'Nenhuma parte fecha nesta rodada: siga para a próxima.';
+    return `<div class="fim-rd"><span class="cx"></span><div><b>FIM DA RODADA ${nRodada(r.n)} — ${feito === 'tecido' ? 'tecido cortado' : 'perfis cortados'}.</b> ${libera}</div><div class="quando">${real('Data e hora', 96)}${real('Visto', 70)}</div></div>`;
+  };
+
+  /** as rodadas que não têm corte NESTE documento: o tecido (ou o perfil) dessas partes já saiu nas rodadas anteriores */
+  const notaDasRodadasSem = (todas, comCorte, oQue) => {
+    const sem = todas.filter((r) => !comCorte.includes(r));
+    if (!sem.length) return '';
+    const nomes = sem.map((r) => `rodada ${nRodada(r.n)} (${(r.libera || []).length ? r.libera.join(', ') : r.parte})`);
+    return `<div class="nt instr"><span class="sinal">SEM CORTE</span><div>${nomes.length > 1 ? 'Nas rodadas' : 'Na'} <b>${emLista(nomes)}</b> não há ${oQue === 'tecido' ? 'tecido a cortar' : 'perfil a cortar'}: ${oQue === 'tecido' ? 'o tecido' : 'os perfis'} dessas partes já ${oQue === 'tecido' ? 'saiu nos rolos' : 'saíram nas barras'} das rodadas anteriores. Elas ficam liberadas para a montagem quando ${oQue === 'tecido' ? 'os perfis' : 'o tecido'} da rodada estiver${oQue === 'tecido' ? 'em' : ''} cortado${oQue === 'tecido' ? 's' : ''}.</div></div>`;
+  };
+
+  // ── S · SEPARAÇÃO DE MATERIAIS — o que desce para a produção ─────────────────────────────────
+  function docSeparacao() {
+    const d = estado.d;
+    const cx = '<td class="c"><span class="cx"></span></td>';
+    const larguras = d.tecido.flatMap((t) => t.larguras.map((l) => ({ t, l })));
+    const linhaTecido = (x, l, rolos, metros) => `<tr><td><b>${esc(x.colecao || '—')}</b>${x.cor ? ` · ${esc(x.cor)}` : ''}</td><td class="n forte">${num(x.largura_rolo)} m</td>
+      <td>${rolos && rolos.length ? `rolo(s) <b>${faixasDeNumeros(rolos)}</b>${l && l.n_rolos != null ? ` <span class="sec2">de ${l.n_rolos}</span>` : ''}` : '<span class="sec2">sem numeração de rolo</span>'}</td>
+      <td class="n forte">${rolos && rolos.length && l && l.metros_rolo ? `${rolos.length} rolo(s) de ${num(l.metros_rolo, 0)} m` : `${num(metros)} m`}</td><td class="n">${num(metros)} m</td>${cx}</tr>`;
+    const tabTecido = (linhas) => (linhas.length ? `<table><thead><tr><th>Tecido — coleção · cor</th><th class="n" style="width:100px">Largura do rolo</th><th style="width:170px">Rolos do plano de corte</th><th class="n" style="width:130px">Levar</th><th class="n" style="width:96px">O plano usa</th><th class="c" style="width:62px">Separado</th></tr></thead><tbody>${linhas.join('')}</tbody></table>` : '');
+    const linhaPerfil = (x, barras) => `<tr><td><b>${esc(x.perfil)}</b>${x.cor && !/—/.test(x.perfil) ? ` <span class="sec2">${esc(x.cor)}</span>` : ''}</td><td class="n">${num(x.barra_m)} m</td><td>barra(s) <b>${faixasDeNumeros(barras)}</b> <span class="sec2">de ${x.n_barras}</span></td><td class="n forte">${barras.length} barra(s)</td>${cx}</tr>`;
+    const tabPerfis = (linhas) => (linhas.length ? `<table><thead><tr><th>Perfil / tubo</th><th class="n" style="width:90px">Barra</th><th style="width:230px">Barras do plano de corte</th><th class="n" style="width:110px">Levar</th><th class="c" style="width:62px">Separado</th></tr></thead><tbody>${linhas.join('')}</tbody></table>` : '');
+    const tabComponentes = (parte, lista) => (lista.length ? `<h2>${parte ? `Componentes da ${esc(parte)} — para a caixa da parte` : 'Componentes da montagem'}${parte && temPartes() ? ` &nbsp;${pb(parte)}` : ''}</h2>
+      <table><thead><tr><th>Componente</th><th class="n" style="width:90px">Quantidade</th><th style="width:44px">Un.</th><th style="width:200px">Observação</th><th class="c" style="width:62px">Separado</th></tr></thead>
+      <tbody>${lista.map((m) => `<tr><td><b>${esc(m.nome)}</b>${m.sku ? ` <span class="etq" style="font-weight:500">${esc(m.sku)}</span>` : ''}</td><td class="n forte">${qtd(m.qtd)}</td><td>${esc(m.un || '')}</td><td class="sec2">${esc(m.obs || '')}${m.origem === 'nucleo' ? `${m.obs ? ' · ' : ''}pela receita do Núcleo` : ''}</td>${cx}</tr>`).join('')}</tbody></table>` : '');
+    const rodadas = rodadasDoCorte();
+    const grande = d.resumo.pecas > 40;
+    let corpo;
+    if (rodadas.length) {
+      // a rodada da parte escolhida = a que LIBERA a parte (é quando a montagem dela precisa dos componentes)
+      const alvo = estado.parte ? rodadas.filter((r) => (r.libera || []).includes(estado.parte) || (!rodadas.some((y) => (y.libera || []).includes(estado.parte)) && r.parte === estado.parte)) : rodadas;
+      corpo = alvo.map((r, i) => {
+        const tec = (r.tecido || []).map((x) => { const a = larguraDe(x); return linhaTecido(x, a ? a.l : null, x.rolos, x.metros); });
+        const per = (r.perfis || []).map((x) => { const pf = perfilDe(x.perfil); return pf ? linhaPerfil(pf, x.barras) : ''; }).filter(Boolean);
+        const partes = (r.libera || []).filter((n) => !estado.parte || n === estado.parte).map((n) => d.partes.find((y) => y.parte === n)).filter(Boolean);
+        const nRolos = (r.tecido || []).reduce((n, x) => n + x.rolos.length, 0);
+        const nBarras = (r.perfis || []).reduce((n, x) => n + x.barras.length, 0);
+        return `${cabDaRodada(r, rodadas.indexOf(r), rodadas.length, `${nRolos ? `${nRolos} rolo(s) · ` : ''}${nBarras} barra(s)`, i > 0 && grande)}
+          ${tec.length ? `<h2>Tecido — para a mesa de corte</h2>${tabTecido(tec)}` : ''}
+          ${r.fora_do_plano ? `<div class="nota">+ o tecido de ${r.fora_do_plano} peça(s) fora do plano de corte desta parte (lista no fim do documento).</div>` : ''}
+          ${per.length ? `<h2>Perfis e tubos — para a serra</h2>${tabPerfis(per)}` : ''}
+          ${partes.map((pt) => tabComponentes(pt.parte, (pt.separacao && pt.separacao.producao) || [])).join('')}
+          ${!tec.length && !per.length ? '<div class="nota">Nada a cortar nesta rodada: o tecido e os perfis desta parte já saíram cortados nas rodadas anteriores. Separe só os componentes.</div>' : ''}
+          <div class="visto-rd">${real('Separado por', 150)}${real('Data', 80)}${real('Recebido na produção por', 150)}${real('Visto', 70)}</div>`;
+      }).join('') || atencao('Nenhuma rodada com este nome de parte neste pedido.');
+    } else {
+      const tec = larguras.map(({ t, l }) => linhaTecido({ colecao: t.colecao, cor: t.cor, largura_rolo: l.largura_rolo }, l, l.rolo_a_rolo ? l.rolos.map((r) => r.n) : [], l.metros));
+      const per = d.perfis.map((x) => linhaPerfil(x, x.barras.map((b) => b.n)));
+      const partes = d.partes.filter((pt) => !estado.parte || pt.parte === estado.parte);
+      corpo = `<div class="sec"><span class="g">${temPartes() ? 'PEDIDO INTEIRO' : 'MATERIAIS DO PEDIDO'}</span><span class="d">o corte segue o pedido inteiro, uma largura de rolo e um perfil por vez</span></div>
+        ${tec.length ? `<h2>Tecido — para a mesa de corte</h2>${tabTecido(tec)}` : ''}
+        ${per.length ? `<h2>Perfis e tubos — para a serra</h2>${tabPerfis(per)}` : ''}
+        ${temPartes() ? partes.map((pt) => tabComponentes(pt.parte, (pt.separacao && pt.separacao.producao) || [])).join('') : tabComponentes(null, (d.separacao && d.separacao.producao) || [])}
+        <div class="visto-rd">${real('Separado por', 150)}${real('Data', 80)}${real('Recebido na produção por', 150)}${real('Visto', 70)}</div>`;
+    }
+    const fora = (d.compra.tecido_fora_do_plano || []).length ? `<h2>Tecido das peças fora do plano de corte — cortar à parte</h2>
+      <table><thead><tr><th>Coleção · cor</th><th class="n">Largura do rolo</th><th class="n">Metros</th><th class="n">Peças</th><th class="c" style="width:62px">Separado</th></tr></thead>
+      <tbody>${d.compra.tecido_fora_do_plano.map((t) => `<tr><td><b>${esc(t.colecao || '—')}</b>${t.cor ? ` · ${esc(t.cor)}` : ''}</td><td class="n">${t.largura_rolo ? `${num(t.largura_rolo)} m` : '—'}</td><td class="n forte">${num(t.metros)} m</td><td class="n">${t.pecas}</td>${cx}</tr>`).join('')}</tbody></table>` : '';
+    const totRolos = larguras.every(({ l }) => l.n_rolos != null) ? larguras.reduce((n, { l }) => n + l.n_rolos, 0) : null;
+    const totMetros = larguras.reduce((n, { l }) => n + l.metros, 0);
+    const prod = (d.separacao && d.separacao.producao) || []; const inst = (d.separacao && d.separacao.instalacao) || [];
+    const soma = (l) => l.reduce((n, m) => n + (Number(m.qtd) || 0), 0);
+    const vazio = !d.tecido.length && !d.perfis.length && !prod.length;
+    return `${bloco(estado.parte ? { sub: `${estado.parte} · o que desce para a produção` } : null)}
+      ${faixaDoPlano()}
+      ${avisos(d.avisos)}
+      <div class="kpis">
+        ${kpi('Tecido', totRolos != null ? `${totRolos}<small> rolo(s)</small>` : `${num(totMetros)}<small> m</small>`, `${num(totMetros)} m no plano de corte`)}
+        ${kpi('Perfis e tubos', `${d.perfis.reduce((n, x) => n + x.n_barras, 0)}<small> barra(s)</small>`, `${d.perfis.length} perfil(is)`)}
+        ${kpi('Componentes da montagem', `${qtd(soma(prod))}<small> un</small>`, `${prod.length} item(ns) diferentes`)}
+        ${kpi('Fica no almoxarifado', `${qtd(soma(inst))}<small> un</small>`, `${inst.length} item(ns) de instalação`)}
+      </div>
+      ${vazio ? atencao('Nada a separar: o Núcleo de Produtos não respondeu o plano de corte e as peças não têm Estrutura do Produto no PCP.') : comoFazer([
+    rodadas.length ? '<b>Desça o material rodada a rodada</b>, na ordem: a rodada 1 primeiro — é ela que libera a primeira parte para a montagem.' : '<b>Desça o material</b> do pedido: tecido para a mesa de corte, barras para a serra.',
+    '<b>Tecido:</b> os rolos da largura indicada. <b>Perfis:</b> as barras de cada perfil. Marque “separado” ao conferir.',
+    temPartes() ? '<b>Componentes:</b> uma caixa por <b>parte</b>, identificada com o número da parte (o número no quadro) — é a caixa que a bancada usa para montar aquela parte.' : '<b>Componentes:</b> numa caixa identificada com o pedido — é a caixa da bancada de montagem.',
+    `<b>Material de instalação</b> (${inst.length ? inst.slice(0, 3).map((m) => esc(m.nome)).join(', ') + (inst.length > 3 ? '…' : '') : 'garras, parafusos, buchas'}) <b>não desce</b>: fica no almoxarifado e só é separado quando ${temPartes() ? 'a parte' : 'o pedido'} sai para instalar — documento <b>4 · Entrega e instalação</b>.`,
+  ])}
+      ${legendaDasPartes()}
+      ${corpo}
+      ${fora}
+      ${fim()}`;
+  }
+
+  // ── 1 · CORTE DO TECIDO ──────────────────────────────────────────────────────────────────────
+  /** hachura a 45° de um retângulo, num traço só (um <pattern> do SVG deixava o PDF do pedido com 3,5 MB) */
+  function hachura(x, y, w, h) {
+    const passo = 5; const f1 = (v) => (Math.round(v * 10) / 10);
+    let d = '';
+    for (let c = passo; c < w + h; c += passo) {
+      const x1 = c <= h ? x : x + c - h; const y1 = c <= h ? y + h - c : y;
+      const x2 = c <= w ? x + c : x + w; const y2 = c <= w ? y + h : y + h - (c - w);
+      d += `M${f1(x1)} ${f1(y1)}L${f1(x2)} ${f1(y2)}`;
+    }
+    return d ? `<path d="${d}" stroke="#B9B9B4" stroke-width="0.9" fill="none"/>` : '';
+  }
+  /**
+   * O rolo desenhado como o cortador o vê na mesa: o ROLO à esquerda, o tecido puxado para a direita. A horizontal
+   * é o COMPRIMENTO do rolo (onde fica a ALTURA de corte da peça); a vertical é a LARGURA do rolo (onde fica a
+   * LARGURA de corte). As faixas na ordem, em escala no comprimento; dentro da faixa, as peças lado a lado.
+   */
+  function desenhoDoRolo(l, r) {
+    const X0 = 56; const W = 704; const topo = 15; const H = 78; const pe = 26;
+    const usado = r.faixas.reduce((s, f) => s + f.comprimento_m, 0);
+    const doRolo = Number(l.metros_rolo) || 0;
+    const util = Number(l.metros_uteis) > 0 && Number(l.metros_uteis) < doRolo ? Number(l.metros_uteis) : doRolo;
+    const total = Math.max(doRolo, usado) || 1;
+    const sx = W / total;
+    const larguraCm = Number(l.largura_rolo) * 100 || 1;
+    const f2 = (v) => (Math.round(v * 100) / 100);
+    // ESQUADRO DA LARGURA (Núcleo v14.105): as duas laterais do rolo que se cortam para esquadrejar — metade de cada
+    // lado no desenho, nunca mais fina que 4 px e com 1 px de respiro antes das peças (em escala, 2 cm num rolo de
+    // 2,20 m dariam 0,7 px e se confundiriam com a borda da faixa). Na faixa marcada "sem esquadro" a peça ocupa a
+    // largura do rolo: ali não há tira lateral.
+    const esqCm = Number(l.esquadro_largura_cm) || 0;
+    const lateral = esqCm > 0 ? Math.max(4, (esqCm / 2 / larguraCm) * H) : 0;
+    const out = [];
+    // o rolo, e a largura dele (a vertical do desenho)
+    out.push(`<rect x="5" y="${topo - 3}" width="19" height="${H + 6}" rx="9" fill="#E9E9E4" stroke="#1D1D1B" stroke-width="1.1"/><text transform="translate(18 ${topo + H / 2}) rotate(-90)" text-anchor="middle" class="dz-e">ROLO</text>`);
+    out.push(`<path d="M41 ${topo}V${topo + H}M38 ${topo + 5}L41 ${topo}L44 ${topo + 5}M38 ${topo + H - 5}L41 ${topo + H}L44 ${topo + H - 5}" stroke="#1D1D1B" stroke-width="0.9" fill="none"/><text transform="translate(36 ${topo + H / 2}) rotate(-90)" text-anchor="middle" class="dz-e">LARGURA ${num(l.largura_rolo)} m</text>`);
+    let x = X0;
+    for (const f of r.faixas) {
+      const w = f.comprimento_m * sx;
+      // o fundo hachurado é o que sobra da faixa (lateral do rolo e fim da faixa)
+      out.push(`<rect x="${f2(x)}" y="${topo}" width="${f2(w)}" height="${H}" fill="#fff" stroke="none"/>${hachura(x, topo, w, H)}`);
+      const lat = f.sem_esquadro_largura ? 0 : lateral;
+      const respiro = lat > 0 ? 1 : 0;
+      // com as tiras, as peças ficam em escala na LARGURA ÚTIL (é nela que o Núcleo as encaixou): a tira desenhada
+      // mais grossa que a escala não espreme a última peça nem esconde a sobra da faixa (revisão de 30/11)
+      const escala = lat > 0 ? (H - 2 * (lat + respiro)) / Math.max(1, larguraCm - esqCm) : H / larguraCm;
+      let y = topo + lat + respiro;
+      for (const ref of f.pecas) {
+        const p = peca(ref.id); const t = p ? p.tecido : null;
+        const reservado = Number(t ? t.reservado_cm : ref.reservado_cm) || 0;
+        const aoLongo = t ? (t.deitada ? t.corte_largura_cm : t.corte_altura_cm) : ref.corte_altura_cm;
+        const h = Math.max(0, Math.min(topo + H - lat - respiro - y, reservado * escala));
+        const wp = aoLongo ? Math.min(w, (Number(aoLongo) / 100) * sx) : w;
+        if (h <= 0) continue;
+        out.push(`<rect x="${f2(x)}" y="${f2(y)}" width="${f2(wp)}" height="${f2(h)}" fill="#F6F1E1" stroke="#1D1D1B" stroke-width="0.8"/>`);
+        // dentro da peça: L (largura de corte) × A (altura de corte); sem espaço, só a largura
+        const lc = t && t.corte_largura_cm != null ? cm(t.corte_largura_cm) : ''; const ac = t && t.corte_altura_cm != null ? cm(t.corte_altura_cm) : '';
+        const longo = lc && ac ? `L ${lc} × A ${ac}` : ''; const curto = lc ? `L ${lc}` : '';
+        const rot = h < 11 ? '' : (longo && wp >= longo.length * 5.3 + 6 ? longo : (curto && wp >= curto.length * 5.6 + 4 ? curto : ''));
+        if (rot) out.push(`<text x="${f2(x + wp / 2)}" y="${f2(y + h / 2 + 3.4)}" text-anchor="middle" class="dz-p">${rot}</text>`);
+        y += h;
+      }
+      // as tiras LATERAIS do esquadro da largura (em cima e embaixo, a faixa inteira)
+      if (lat > 0) out.push(`<rect x="${f2(x)}" y="${topo}" width="${f2(w)}" height="${f2(lat)}" fill="#2B2B27" stroke="none"/><rect x="${f2(x)}" y="${f2(topo + H - lat)}" width="${f2(w)}" height="${f2(lat)}" fill="#2B2B27" stroke="none"/>`);
+      // a MARGEM no fim da faixa (corte entre mantas e, no tecido com faixas, o que se perde para bater as faixas)
+      const margem = f.corte_m != null ? Math.max(0, f.comprimento_m - f.corte_m) : 0;
+      if (margem > 0) { const wm = Math.max(2, margem * sx); out.push(`<rect x="${f2(x + w - wm)}" y="${topo}" width="${f2(wm)}" height="${H}" fill="#8E8E89" stroke="none"/>`); }
+      out.push(`<rect x="${f2(x)}" y="${topo}" width="${f2(w)}" height="${H}" fill="none" stroke="#1D1D1B" stroke-width="1.1"/>`);
+      const curtoF = String(f.n); const medioF = `${f.n} · ${num(f.comprimento_m)} m`; const longoF = `Faixa ${f.n} · puxar ${num(f.comprimento_m)} m`;
+      const rotF = w >= longoF.length * 5.7 + 4 ? longoF : (w >= medioF.length * 5.9 + 4 ? medioF : (w >= curtoF.length * 6.2 + 2 ? curtoF : ''));
+      if (rotF) out.push(`<text x="${f2(x + w / 2)}" y="${topo - 4}" text-anchor="middle" class="dz-f">${rotF}</text>`);
+      x += w;
+    }
+    // o que sobra no rolo (volta ao estoque) e a PONTA que não se aproveita
+    const fimUtil = X0 + Math.max(util, usado) * sx;
+    if (fimUtil - x > 1) {
+      out.push(`<rect x="${f2(x)}" y="${topo}" width="${f2(fimUtil - x)}" height="${H}" fill="#fff" stroke="#8E8E89" stroke-width="1" stroke-dasharray="4 3"/>`);
+      if (fimUtil - x >= 74) out.push(`<text x="${f2(x + (fimUtil - x) / 2)}" y="${topo + H / 2 + 3.4}" text-anchor="middle" class="dz-s">sobra ${num(Math.max(0, util - usado))} m</text>`);
+    }
+    if (X0 + W - fimUtil > 0.8) out.push(`<rect x="${f2(fimUtil)}" y="${topo}" width="${f2(X0 + W - fimUtil)}" height="${H}" fill="#55554F" stroke="#1D1D1B" stroke-width="0.8"/>`);
+    // régua do comprimento, e o sentido
+    const passo = total <= 12 ? 1 : (total <= 35 ? 5 : 10);
+    for (let m = 0; m <= total + 0.001; m += passo) {
+      const px = f2(X0 + m * sx);
+      out.push(`<line x1="${px}" y1="${topo + H}" x2="${px}" y2="${topo + H + 4}" stroke="#6F6F69" stroke-width="1"/><text x="${px}" y="${topo + H + 13}" text-anchor="${m === 0 ? 'start' : (m >= total - 0.001 ? 'end' : 'middle')}" class="dz-r">${m} m</text>`);
+    }
+    out.push(`<path d="M${X0} ${topo + H + 21}h30m-5 -3l5 3l-5 3" stroke="#1D1D1B" stroke-width="1.1" fill="none"/><text x="${X0 + 37}" y="${topo + H + 24}" class="dz-e">PUXAR NESTA DIREÇÃO — é o comprimento do rolo (a ALTURA de corte das peças)</text>`);
+    return `<svg viewBox="0 0 ${X0 + W} ${topo + H + pe}" role="img" aria-label="Desenho do rolo${r.n != null ? ` ${r.n}` : ''}: ${r.faixas.length} faixa(s); o comprimento do rolo é a horizontal e a largura do rolo é a vertical">${out.join('')}</svg>`;
+  }
+  function linhasDaFaixa(f) {
+    const n = f.pecas.length || 1;
+    return f.pecas.map((ref, i) => {
+      const p = peca(ref.id);
+      const t = p ? p.tecido : {};
+      const larg = p ? (t.corte_largura_cm != null ? t.corte_largura_cm : t.reservado_cm) : ref.reservado_cm;
+      const alt = p ? (t.corte_altura_cm != null ? t.corte_altura_cm : t.altura_plano_cm) : ref.corte_altura_cm;
+      const parte = p ? p.parte : ref.parte; const comodo = p ? p.comodo : ref.comodo;
+      const deitada = p ? t.deitada : ref.deitada;
+      // a conferência com a fórmula da Estrutura do PCP: só aparece quando NÃO confere
+      const cf = (t && t.conf) || {};
+      const difere = (situacao, v) => (situacao && situacao !== 'igual' && v != null ? `<div class="difere">PCP: ${cm(v)}</div>` : '');
+      return `<tr>
+        ${i === 0 ? `<td class="fx" rowspan="${n}">${f.n}</td><td class="px" rowspan="${n}">${num(f.comprimento_m)} m${f.corte_m != null ? `<div class="px2" title="corte da faixa + margem (corte entre mantas${f.faixas_cm ? ' + bater as faixas' : ''})">corte ${num(f.corte_m)} + ${num(f.comprimento_m - f.corte_m)}</div>` : ''}${f.sem_esquadro_largura ? '<div class="px2 semesq">SEM esquadro<br>na largura</div>' : ''}</td>` : ''}
+        <td>${p ? idDaPeca(p) : `<span class="etq">peça ${esc(ref.id)}</span>`}</td>
+        <td class="n forte">${cm(larg)}${difere(cf.largura, cf.pcp_largura_cm)}</td>
+        <td class="n forte">${cm(alt)}${difere(cf.altura, cf.pcp_altura_cm)}</td>
+        <td><div class="onde">${pb(parte)}<span>${esc(comodo || '')}${deitada ? ' <span class="sit">deitada: a largura vai no comprimento do rolo</span>' : ''}</span></div></td>
+        <td class="c"><span class="cx"></span></td></tr>`;
+    }).join('');
+  }
+  /** como a medida de corte do tecido foi calculada, em palavras (uma frase por regra diferente no pedido) */
+  function regrasDoTecido() {
+    const regras = new Map();
+    for (const p of estado.d.pecas || []) {
+      const t = p.tecido || {};
+      if (t.corte_largura_cm == null && t.corte_altura_cm == null) continue;
+      const k = `${t.largura_como || ''}|${t.altura_como || ''}|${t.altura_regra === 'sheer_dobro' ? 's' : ''}|${t.panos > 1 ? t.panos : ''}`;
+      if (!regras.has(k)) regras.set(k, { largura: t.largura_como, altura: t.altura_como, sheer: t.altura_regra === 'sheer_dobro' || /^2\s*×/.test(String(t.altura_como || '')), panos: t.panos > 1 ? t.panos : null, pecas: 0, exemplo: p });
+      regras.get(k).pecas += 1;
+    }
+    const lista = [...regras.values()].filter((r) => r.largura || r.altura).sort((a, b) => b.pecas - a.pecas);
+    if (!lista.length) return '';
+    const frase = (r) => `largura de corte = ${esc(r.largura || '—')} &nbsp;·&nbsp; altura de corte = ${esc(r.altura || '—')}${r.sheer ? ' <span class="sec2">(tecido sheer: a altura dobra)</span>' : ''}${r.panos ? ` <span class="sec2">(${r.panos} panos por peça)</span>` : ''}`;
+    const ex = (r) => { const p = r.exemplo; const t = p.tecido; return t.corte_largura_cm != null && t.corte_altura_cm != null ? ` <span class="sec2">— ex.: peça de ${cm(p.largura_cm)} × ${cm(p.altura_cm)} cm corta L ${cm(t.corte_largura_cm)} × A ${cm(t.corte_altura_cm)} cm</span>` : ''; };
+    return lista.length === 1 ? `${frase(lista[0])}${ex(lista[0])}` : `<ul class="semponto">${lista.slice(0, 6).map((r) => `<li>${frase(r)} <span class="sec2">· ${r.pecas} peça(s)</span></li>`).join('')}</ul>`;
+  }
+  /** COMO LER o plano: o sentido do rolo, o que é LARGURA e o que é ALTURA, a regra da medida e as margens que entraram */
+  /**
+   * O QUADRO DAS MARGENS do plano (Núcleo, Regras gerais → Margens de produção): cada margem com o número dela — o
+   * MESMO da tela do Motor de cálculo —, ONDE é descontada (largura × altura), QUANDO (rolo, faixa, peça) e o que
+   * valeu neste plano. O valor sai do que o plano trouxe (rolos e faixas), não do cadastro: o sheer e os lisos podem
+   * ter valores diferentes.
+   */
+  /** o esquadro da largura de cada rolo do plano, pelo tecido (é por FAMÍLIA — sheer × lisos —, então dois tecidos do
+   *  mesmo pedido podem ter valores diferentes; o nome do tecido só aparece quando o pedido tem mais de um) */
+  function esquadrosDoPlano() {
+    const d = estado.d; const varios = d.tecido.length > 1;
+    const nome = (t) => (varios ? `${esc(t.colecao)}${t.cor ? ` · ${esc(t.cor)}` : ''} — ` : '');
+    const com = []; const sem = [];
+    for (const t of d.tecido) {
+      for (const l of t.larguras) {
+        if (l.esquadro_largura_cm) com.push(`${nome(t)}rolo de ${num(l.largura_rolo)} m: ${cmM(l.esquadro_largura_cm)} cm — <b>${m23(l.largura_util_m)} m úteis</b>`);
+        else sem.push(`${nome(t)}rolo de ${num(l.largura_rolo)} m`);
+      }
+    }
+    const unico = (a) => a.filter((x, i) => a.indexOf(x) === i);
+    return { com: unico(com), sem: unico(sem) };
+  }
+  function quadroDasMargens() {
+    const d = estado.d; const fg = d.folgas || {};
+    const larguras = d.tecido.flatMap((t) => t.larguras);
+    const faixas = larguras.flatMap((l) => l.rolos.flatMap((r) => r.faixas));
+    const vals = (lista) => [...new Set(lista.filter((v) => Number(v) > 0).map(Number))].sort((a, b) => a - b);
+    const ponta = Number(fg.rolo_ponta_cm) || 0;
+    const comUtil = larguras.filter((l) => l.metros_uteis && l.metros_rolo);
+    const esq = esquadrosDoPlano();
+    const mantas = vals(faixas.map((f) => f.esquadro_cm)); const bater = vals(faixas.map((f) => f.faixas_cm));
+    const naoUsa = '<span class="sec2">não usa</span>';
+    const semEsq = faixas.filter((f) => f.sem_esquadro_largura).length;
+    // o plano não diz nada do esquadro da largura: o Núcleo dele é anterior à v14.105 — num plano EMITIDO, a margem não
+    // existia quando ele foi emitido (o Motor de hoje pode já ter); num plano de agora, o Motor no ar ainda não tem
+    const larguraDesconhecida = fg.fonte === 'nucleo' && fg.esquadro_largura_lisa_cm == null && fg.esquadro_largura_sheer_cm == null;
+    const desconhecida = versaoDoPlano() != null
+      ? '<span class="sec2">não usa — o plano foi emitido antes desta margem existir no Motor de cálculo</span>'
+      : '<span class="sec2">o Motor de cálculo no ar ainda não tem esta margem</span>';
+    const linhas = [
+      [1, 'Ponta do rolo', 'no <b>comprimento</b> do rolo', 'uma vez por <b>rolo</b>',
+        ponta > 0 ? `${cmM(ponta)} cm${comUtil.length ? ` — rolo de ${num(comUtil[0].metros_rolo)} m: <b>${num(comUtil[0].metros_uteis)} m úteis</b>` : ''}` : naoUsa],
+      [2, 'Esquadro da largura', 'na <b>largura</b> do rolo — as duas laterais', 'uma vez por <b>rolo</b>',
+        esq.com.length ? `${esq.com.join('<br>')}${esq.sem.length ? `<br><span class="sec2">sem esquadro: ${esq.sem.join(' · ')}</span>` : ''}${semEsq ? `<br><b>${semEsq} faixa(s) SEM esquadro</b> (peça mais larga que a largura útil)` : ''}`
+          : (larguraDesconhecida ? desconhecida : naoUsa)],
+      [3, 'Corte entre mantas', 'na <b>altura</b> — no fim de cada faixa', 'em cada <b>faixa</b> puxada', mantas.length ? `${mantas.map(cmM).join(' / ')} cm` : naoUsa],
+      [4, 'Bater as faixas (sheer)', 'na <b>altura</b> — no fim de cada faixa', 'em cada <b>faixa</b> — só sheer', bater.length ? `${bater.map(cmM).join(' / ')} cm` : naoUsa],
+      ['5 · 6', 'Folga da largura e da altura (tubo)', 'na largura e na altura de cada peça', 'em cada <b>peça</b>', 'já estão na <b>medida de corte</b> — não desconte nada'],
+    ];
+    return `<div class="margens-quadro"><div class="mq-t">MARGENS DESTE PLANO <span class="sec2">— cadastradas no Motor de cálculo (Regras gerais → Margens de produção); o número é o mesmo da tela de lá</span></div>
+      <table><thead><tr><th class="c" style="width:34px">#</th><th style="width:150px">Margem</th><th>Onde é descontada</th><th style="width:150px">Quando</th><th style="width:210px">Neste plano</th></tr></thead>
+      <tbody>${linhas.map(([n, nome, onde, quando, v]) => `<tr><td class="c"><span class="mq-n">${n}</span></td><td><b>${nome}</b></td><td>${onde}</td><td>${quando}</td><td>${v}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+  function comoLerOTecido() {
+    const d = estado.d; const fg = d.folgas || {};
+    const larguras = d.tecido.flatMap((t) => t.larguras);
+    const faixas = larguras.flatMap((l) => l.rolos.flatMap((r) => r.faixas));
+    const esq = faixas.find((f) => f.esquadro_cm); const fxs = faixas.find((f) => f.faixas_cm);
+    const comUtil = larguras.filter((l) => l.metros_uteis && l.metros_rolo);
+    const esqL = larguras.filter((l) => l.esquadro_largura_cm);
+    const temDeitada = (d.pecas || []).some((p) => p.tecido && p.tecido.deitada);
+    // ESQUADRO DA LARGURA (Núcleo v14.105): as tiras das duas laterais, no esquema também (com o número 2 da tela do Motor)
+    const lat = esqL.length ? 3 : 0;
+    const esquema = `<svg viewBox="0 0 250 112" role="img" aria-label="Esquema: o rolo à esquerda, o tecido puxado para a direita; a altura de corte da peça fica no comprimento do rolo e a largura de corte fica na largura do rolo">
+      <rect x="5" y="24" width="18" height="60" rx="8.5" fill="#E9E9E4" stroke="#1D1D1B" stroke-width="1.1"/><text transform="translate(17.5 54) rotate(-90)" text-anchor="middle" class="dz-e">ROLO</text>
+      <rect x="29" y="24" width="210" height="60" fill="#fff" stroke="#8E8E89" stroke-width="1" stroke-dasharray="4 3"/>
+      <rect x="29" y="24" width="124" height="60" fill="#fff" stroke="none"/>${hachura(29, 24, 124, 60)}
+      <rect x="29" y="${24 + lat}" width="124" height="${36 - lat}" fill="#F6F1E1" stroke="#1D1D1B" stroke-width="0.9"/><rect x="29" y="60" width="100" height="18" fill="#F6F1E1" stroke="#1D1D1B" stroke-width="0.9"/>
+      ${lat ? `<rect x="29" y="24" width="210" height="${lat}" fill="#2B2B27"/><rect x="29" y="${84 - lat}" width="210" height="${lat}" fill="#2B2B27"/><circle cx="246" cy="25.5" r="5.5" fill="#C6B784" stroke="#1D1D1B" stroke-width="0.8"/><text x="246" y="28.2" text-anchor="middle" class="dz-n">2</text>` : ''}
+      ${esq || fxs ? `<rect x="147" y="24" width="6" height="60" fill="#8E8E89"/>${[esq ? '3' : '', fxs ? '4' : ''].filter(Boolean).map((n, i) => `<circle cx="${161 + i * 13}" cy="73" r="5.5" fill="#C6B784" stroke="#1D1D1B" stroke-width="0.8"/><text x="${161 + i * 13}" y="75.7" text-anchor="middle" class="dz-n">${n}</text>`).join('')}` : ''}
+      <rect x="29" y="24" width="124" height="60" fill="none" stroke="#1D1D1B" stroke-width="1.2"/>
+      <path d="M29 15h124M34 12l-5 3l5 3M148 12l5 3l-5 3" stroke="#1D1D1B" stroke-width="1" fill="none"/><text x="91" y="10" text-anchor="middle" class="dz-f">ALTURA de corte</text>
+      <path d="M161 24v36M158 29l3 -5l3 5M158 55l3 5l3 -5" stroke="#1D1D1B" stroke-width="1" fill="none"/><text x="168" y="40" class="dz-f">LARGURA</text><text x="168" y="51" class="dz-f">de corte</text>
+      <text x="91" y="45" text-anchor="middle" class="dz-p">peça 1</text><text x="79" y="72.5" text-anchor="middle" class="dz-p">peça 2</text>
+      <text x="29" y="100" class="dz-e">UMA FAIXA = o que se puxa do rolo</text><path d="M29 106h56m-5 -3l5 3l-5 3" stroke="#1D1D1B" stroke-width="1" fill="none"/><text x="90" y="109" class="dz-e">puxar</text>
+    </svg>`;
+    const itens = [
+      '<b>ALTURA de corte</b> fica no <b>comprimento do rolo</b> — é o que se puxa. <b>LARGURA de corte</b> fica <b>atravessada</b>, na largura do rolo. No desenho de cada rolo: <b>L</b> = largura · <b>A</b> = altura, em cm.',
+    ];
+    const regras = regrasDoTecido();
+    if (regras) itens.push(`<b>As medidas já são as de corte</b> — não desconte nada: ${regras}`);
+    if (esq || fxs) {
+      itens.push(`<b>Puxar do rolo</b> = a altura de corte da peça mais alta da faixa${esq ? ` <b>+ ${cmM(esq.esquadro_cm)} cm de corte entre mantas</b>` : ''}${fxs ? ` <b>+ ${cmM(fxs.faixas_cm)} cm para bater as faixas</b> (tecido com faixas)` : ''}. Na coluna “Puxar do rolo” vem o total e, embaixo, a conta: <b>corte + margem</b>. Puxe, corte atravessado e esquadreje: a peça fica na altura de corte da linha.`);
+    } else {
+      itens.push('<b>Puxar do rolo</b> = a altura de corte da peça mais alta da faixa. <span class="sec2">Este plano não tem margem entre as faixas: se a fábrica usa, ela se cadastra no Motor de cálculo (Regras gerais → Margens de produção).</span>');
+    }
+    if (esqL.length) {
+      const e = esquadrosDoPlano();
+      itens.push(`<b>Na LARGURA do rolo</b>: <b>esquadro nas laterais</b> (some os dois lados) — as peças de cada faixa cabem na <b>largura útil</b>: ${e.com.join(' · ')}.${e.sem.length ? ` Sem esquadro: ${e.sem.join(' · ')}.` : ''} Faixa marcada <b>SEM esquadro na largura</b>: a peça ocupa a largura do rolo — não sobra o esquadro; confira antes de cortar.`);
+    }
+    if (comUtil.length) itens.push(`Rolo de ${num(comUtil[0].metros_rolo)} m: <b>${num(comUtil[0].metros_uteis)} m úteis</b> — ${cmM(fg.rolo_ponta_cm)} cm de ponta não se aproveitam.`);
+    if (temDeitada) itens.push('Peça marcada <b>DEITADA</b> é cortada virada: a LARGURA dela vai no comprimento do rolo.');
+    return `<div class="ler"><div class="ler-dz">${esquema}</div><div class="ler-tx"><span class="sinal">COMO LER</span><ul>${itens.map((x) => `<li>${x}</li>`).join('')}</ul></div></div>${quadroDasMargens()}`;
+  }
+  function docTecido() {
+    const d = estado.d;
+    if (!d.tecido.length) {
+      return `${bloco()}${faixaDoPlano()}${avisos(d.avisos)}${atencao('Este pedido não tem plano de corte de tecido: o Núcleo de Produtos não respondeu, ou nenhuma peça entra no aproveitamento de rolo.')}${fim()}`;
+    }
+    const larguras = d.tecido.flatMap((t) => t.larguras.map((l) => ({ t, l })));
+    const totRolos = larguras.every(({ l }) => l.n_rolos != null) ? larguras.reduce((s, { l }) => s + l.n_rolos, 0) : null;
+    const totMetros = larguras.reduce((s, { l }) => s + l.metros, 0);
+    const totPontas = larguras.every(({ l }) => l.ponta_m != null) ? larguras.reduce((s, { l }) => s + l.ponta_m, 0) : null;
+    const porLargura = larguras.slice(0, larguras.length > 2 ? 4 : 2).map(({ t, l }) => kpi(`Rolo de ${num(l.largura_rolo)} m${d.tecido.length > 1 ? ` · ${t.colecao}` : ''}`,
+      l.n_rolos != null ? `${l.n_rolos}<small> rolo(s) de ${num(l.metros_rolo, 0)} m</small>` : `${num(l.metros)}<small> m</small>`,
+      `${num(l.metros)} m no plano · ${l.faixas} faixa(s) · ${l.pecas} peça(s)`)).join('');
+    const doPedido = larguras.length <= 2 ? kpi('Tecido do pedido', totRolos != null ? `${totRolos}<small> rolo(s)</small>` : `${num(totMetros)}<small> m</small>`, `${num(totMetros)} m no plano · ${d.resumo.pecas} peça(s)`)
+      + (totPontas != null ? kpi('Sobra nas pontas dos rolos', `${num(totPontas)}<small> m</small>`, 'volta ao estoque') : '') : '';
+    const cartoes = porLargura + doPedido;
+    const cabDaTabela = `<thead><tr><th class="c">Faixa</th><th class="n">Puxar do rolo</th><th style="width:100px">Etiqueta</th><th class="n" style="width:98px">Largura de corte<span class="th2">atravessada no rolo · cm</span></th><th class="n" style="width:98px">Altura de corte<span class="th2">no comprimento do rolo · cm</span></th><th>${temPartes() ? 'Parte · cômodo' : 'Ambiente'}</th><th class="c" style="width:46px">Feito</th></tr></thead>`;
+    // o REAL rolo a rolo só no nível detalhado; no resumido (por pedido) a bancada anota no fim só o que saiu do plano
+    const detalhado = d.consumo_nivel === 'detalhado';
+    const cartaoDoRolo = (l, r) => `<section class="rolo">
+        <div class="rolo-cab"><span class="g">${r.n != null ? `ROLO ${r.n} <span class="sec2" style="font-weight:600">de ${l.n_rolos != null ? l.n_rolos : l.rolos.length}</span>` : 'FAIXAS'}</span>
+          <span class="d">largura ${num(l.largura_rolo)} m${l.largura_util_m ? ` (útil ${m23(l.largura_util_m)} m — ${cmM(l.esquadro_largura_cm)} cm de esquadro nas laterais)` : ''} · ${r.faixas.length} faixa(s) · puxar ao todo ${num(r.usado_m != null ? r.usado_m : r.faixas.reduce((n, f) => n + f.comprimento_m, 0))} m${temPartes() && (r.partes || []).length ? ` · peças de ${r.partes.map((x) => pb(x.parte)).join(' ')}` : ''}</span>
+          <span class="dir">${r.excede ? 'FAIXA MAIOR QUE O ROLO' : (r.ponta_m != null ? `sobra no rolo ${num(r.ponta_m)} m` : '')}</span></div>
+        <div class="rolo-dz">${desenhoDoRolo(l, r)}</div>
+        <table>${cabDaTabela}<tbody>${r.faixas.map(linhasDaFaixa).join('')}</tbody></table>
+        ${detalhado ? `<div class="rolo-real"><b>REAL</b>${real('puxado do rolo (m)', 64)}${real('sobra que voltou ao estoque (m)', 64)}${real('visto', 60)}</div>` : ''}
+      </section>`;
+    const quadroDoReal = detalhado ? '' : `<div class="anot so-print-bloco"><div class="anot-t">CORTOU A MAIS (OU A MENOS) QUE O PLANO?</div><div class="anot-s">Anote aqui <b>só o que saiu diferente</b> e avise o PCP — é o que entra no planejado × consumido do pedido. Tudo igual ao plano: não precisa anotar.</div>
+      <table><thead><tr><th style="width:170px">Tecido · largura do rolo</th><th class="n" style="width:150px">Metros a mais ( + ) ou a menos ( − )</th><th>O que aconteceu</th></tr></thead><tbody>${'<tr class="branco"><td></td><td></td><td></td></tr>'.repeat(3)}</tbody></table></div>`;
+    const notaDoRolo = (l) => (l.metros_rolo_origem === 'padrao' ? `<div class="nota">O tamanho do rolo (${num(l.metros_rolo, 0)} m) é o padrão geral: os metros por rolo desta largura não estão cadastrados no Núcleo de Produtos (Cadastros → Tecidos (coleções)). Se o rolo comprado tiver outro tamanho, cadastre e emita o plano de novo.</div>` : '');
+    const semTamanho = larguras.filter(({ l }) => l.metros_rolo_origem === 'padrao');
+    const notaDosRolos = semTamanho.length ? `<div class="nota">O tamanho do rolo (${num(semTamanho[0].l.metros_rolo, 0)} m) é o <b>padrão geral</b> na(s) largura(s) de ${semTamanho.map(({ l }) => `${num(l.largura_rolo)} m`).join(' e ')}: os metros por rolo não estão cadastrados no Núcleo de Produtos (Cadastros → Tecidos (coleções)). Se o rolo comprado tiver outro tamanho, cadastre e emita o plano de novo.</div>` : '';
+    const subDaLargura = (t, l, rolos) => `<div class="sub"><span class="g">ROLO DE ${num(l.largura_rolo)} m</span><span class="d">${esc(t.colecao || '')}${t.cor ? ` · ${esc(t.cor)}` : ''}</span><span class="dir">${rolos.some((r) => r.n != null) ? `rolo(s) ${faixasDeNumeros(rolos.map((r) => r.n))}${l.n_rolos != null ? ` de ${l.n_rolos}` : ''} · ` : ''}${num(rolos.reduce((n, r) => n + (r.usado_m != null ? r.usado_m : r.faixas.reduce((m, f) => m + f.comprimento_m, 0)), 0))} m</span></div>`;
+    const tabelaDeFora = (fora) => `<table><thead><tr><th style="width:118px">Etiqueta</th><th>Tecido</th><th class="n">Largura do rolo</th><th class="n">Largura (cm)</th><th class="n">Altura (cm)</th><th class="n">Metros</th><th>${temPartes() ? 'Parte · cômodo' : 'Ambiente'}</th><th class="c" style="width:48px">Feito</th></tr></thead>
+      <tbody>${fora.map((p) => `<tr><td>${idDaPeca(p)}</td><td>${esc(p.colecao || '—')}${p.cor ? ` · ${esc(p.cor)}` : ''}</td><td class="n">${p.tecido.largura_rolo_m ? `${num(p.tecido.largura_rolo_m)} m` : '—'}</td><td class="n forte">${cm(p.tecido.corte_largura_cm)}</td><td class="n forte">${cm(p.tecido.corte_altura_cm)}</td><td class="n">${p.tecido.metros != null ? `${num(p.tecido.metros)} m` : '—'}</td><td><div class="onde">${pb(p.parte)}<span>${esc(p.comodo || '')}</span></div></td><td class="c"><span class="cx"></span></td></tr>`).join('')}</tbody></table>`;
+    const fora = (d.tecido_fora_do_plano || []).map(peca).filter(Boolean);
+    const rodadas = rodadasDoCorte();
+    const grande = d.resumo.pecas > 40;
+    let blocos; let blocoFora = '';
+    if (rodadas.length) {
+      const prioridade = new Map(d.partes.map((pt) => [pt.parte, pt.rodada]));
+      const comCorte = rodadas.filter((r) => (r.tecido || []).length || r.fora_do_plano > 0);
+      blocos = comCorte.map((r, i) => {
+        let nRolos = 0; let metros = 0;
+        const porLarg = larguras.map(({ t, l }) => {
+          const rolos = l.rolo_a_rolo ? l.rolos.filter((x) => x.rodada === r.n)
+            : l.rolos.map((x) => ({ ...x, faixas: x.faixas.filter((f) => f.rodada === r.n), usado_m: null, ponta_m: null })).filter((x) => x.faixas.length);
+          if (!rolos.length) return '';
+          nRolos += rolos.filter((x) => x.n != null).length;
+          metros += rolos.reduce((n, x) => n + x.faixas.reduce((m, f) => m + f.comprimento_m, 0), 0);
+          return `${subDaLargura(t, l, rolos)}${rolos.map((x) => cartaoDoRolo(l, x)).join('')}`;
+        }).join('');
+        const foraDaRodada = fora.filter((p) => prioridade.get(p.parte) === r.n);
+        return `${cabDaRodada(r, rodadas.indexOf(r), rodadas.length, `${nRolos ? `${nRolos} rolo(s) · ` : ''}${num(metros)} m`, i > 0 && grande)}
+          ${porLarg}
+          ${foraDaRodada.length ? `<div class="sub"><span class="g">PEÇAS FORA DO PLANO</span><span class="d">cortar à parte, cada uma no seu rolo</span><span class="dir">${foraDaRodada.length} peça(s)</span></div>${tabelaDeFora(foraDaRodada)}` : ''}
+          ${fimDaRodada(r, 'tecido')}`;
+      }).join('') + notaDasRodadasSem(rodadas, comCorte, 'tecido');
+    } else {
+      // pedido inteiro: cada largura começa numa folha nova só em pedido grande; pedido pequeno sai corrido
+      let primeira = true;
+      blocos = larguras.map(({ t, l }) => {
+        const quebra = primeira || !grande ? '' : ' quebra'; primeira = false;
+        return `<div class="sec${quebra}"><span class="g">ROLO DE ${num(l.largura_rolo)} m</span><span class="d">${esc(t.colecao || '')}${t.cor ? ` · ${esc(t.cor)}` : ''}</span>
+            <span class="dir">${l.n_rolos != null ? `${l.n_rolos} rolo(s) de ${num(l.metros_rolo, 0)} m · ` : ''}${num(l.metros)} m · ${l.pecas} peça(s)</span></div>
+          ${notaDoRolo(l)}
+          ${l.rolos.map((r) => cartaoDoRolo(l, r)).join('')}`;
+      }).join('');
+      blocoFora = fora.length ? `<div class="sec${grande ? ' quebra' : ''}"><span class="g">PEÇAS FORA DO PLANO</span><span class="d">cortar à parte, cada uma no seu rolo</span><span class="dir">${fora.length} peça(s)</span></div>
+        <div class="nota">Peças que não entram no aproveitamento de rolo (Romana, painel, cortina, peça com emenda…).</div>${tabelaDeFora(fora)}` : '';
+    }
+    const parecidos = d.tecido.flatMap((t) => t.nomes_parecidos || []);
+    return `${bloco(rodadas.length ? { sub: 'Em rodadas: os rolos que liberam cada parte, na ordem de entrega' } : null)}
+      ${faixaDoPlano()}
+      ${avisos(d.avisos)}
+      ${parecidos.length ? atencao(`Cômodos de nomes parecidos em larguras de rolo diferentes: ${parecidos.map((g) => esc((g.comodos || []).map((c) => `${c.ambiente} (${num(c.largura_rolo)} m)`).join(' × '))).join(' · ')}. Se for o mesmo cômodo, corrija o Ambiente da peça na fila e emita o plano de novo.`) : ''}
+      <div class="kpis">${cartoes}</div>
+      ${comoFazer([
+    rodadas.length ? '<b>Siga as rodadas na ordem.</b> Cada rodada tem os rolos que liberam uma parte para a montagem; dentro dela, <b>uma largura de rolo por vez</b>.' : '<b>Uma largura de rolo por vez.</b> Monte o rolo indicado e siga os rolos e as faixas na ordem.',
+    '<b>Puxe do rolo</b> a medida da coluna “Puxar do rolo” e corte atravessado. Separe as peças da faixa pela <b>largura de corte</b> e acerte cada uma na <b>altura de corte</b>.',
+    `<b>Cole a etiqueta</b> na peça cortada — as etiquetas do corte são impressas <b>na mesma ordem das linhas</b> deste documento —, marque “feito” e separe ${temPartes() ? 'pela <b>parte</b> (o número no quadro) — a montagem é por parte' : 'para a montagem'}.`,
+    detalhado ? 'Ao terminar o rolo, anote o <b>REAL</b>: quanto foi puxado e a sobra que voltou ao estoque — é o que alimenta o planejado × consumido.'
+      : 'Cortou <b>a mais (ou a menos)</b> que o plano? Anote no quadro do fim deste documento e avise o PCP. Igual ao plano: não precisa anotar.',
+  ])}
+      ${comoLerOTecido()}
+      <div class="legenda"><span class="rot">Desenho</span><span><span class="amostra peca"></span>peça</span><span><span class="amostra sobra"></span>sobra da faixa</span>${larguras.some(({ l }) => l.rolos.some((r) => r.faixas.some((f) => f.corte_m != null))) ? '<span><span class="amostra margem"></span>margem da faixa (corte entre mantas, faixas)</span>' : ''}${larguras.some(({ l }) => l.esquadro_largura_cm) ? '<span><span class="amostra esqlarg"></span>esquadro da largura (as duas laterais)</span>' : ''}<span><span class="amostra ponta"></span>sobra no rolo (volta ao estoque)</span>${larguras.some(({ l }) => l.metros_uteis) ? '<span><span class="amostra pontarolo"></span>ponta do rolo (não se aproveita)</span>' : ''}</div>
+      ${rodadas.length ? notaDosRolos : ''}
+      ${legendaDasPartes()}
+      ${blocos}
+      ${blocoFora}
+      ${quadroDoReal}
+      ${visto(['Cortado por', 'Data', 'Conferido por', 'Visto'])}
+      ${fim()}`;
+  }
+
+  // ── 2 · CORTE DOS PERFIS ─────────────────────────────────────────────────────────────────────
+  // A barra desenhada tem ~530 px na folha A4 (a tela é mais larga): o que cabe em cada corte é decidido
+  // pelo PAPEL. Corte curto demais para a etiqueta leva só a medida, e a etiqueta vai na linha de baixo.
+  const BARRA_NO_PAPEL = 530;
+  function linhaDaBarra(x, b) {
+    const barraCm = Number(x.barra_m) * 100 || 600;
+    const curtos = [];
+    const segs = b.cortes.map((c) => {
+      const p = peca(c.id);
+      const naBarra = c.cm_na_barra != null ? c.cm_na_barra : c.cm;
+      const larg = (Number(naBarra) / barraCm) * 100;
+      const px = (larg / 100) * BARRA_NO_PAPEL - 5;
+      const medida = cm(naBarra);
+      const etiqueta = p ? (p.etiqueta || `Item ${p.item_seq != null ? p.item_seq : '?'} · #${p.numero != null ? p.numero : '?'}`) : '';
+      const emenda = c.emenda ? `emenda ${c.emenda} · ` : '';
+      const linha1 = medida.length * 7.4 + (p && pb(p.parte) ? 21 : 0);
+      const linha2 = (emenda.length + etiqueta.length) * 5.9;
+      if (px >= Math.max(linha1, linha2)) {
+        return `<div class="seg" style="width:${larg.toFixed(3)}%"><b>${medida}${p ? pb(p.parte) : ''}</b><span class="etq">${esc(emenda)}${esc(etiqueta)}</span></div>`;
+      }
+      curtos.push(`<b>${medida}</b> ${esc(emenda)}<span class="etq">${esc(etiqueta)}</span> ${p ? pb(p.parte) : ''}`);
+      return `<div class="seg estreito" style="width:${larg.toFixed(3)}%">${px >= medida.length * 5.9 ? `<b>${medida}</b>` : ''}</div>`;
+    }).join('');
+    const sobra = (Number(b.sobra_cm) / barraCm) * 100;
+    const rotSobra = `${b.retalho ? 'retalho' : 'sobra'} ${cm(b.sobra_cm)}`;
+    const segSobra = sobra > 0.3 ? `<div class="seg sobra" style="width:${sobra.toFixed(3)}%">${(sobra / 100) * BARRA_NO_PAPEL >= rotSobra.length * 5.4 + 12 ? `<b>${rotSobra}</b>` : ''}</div>` : '';
+    // a PONTA da barra que não se aproveita (margem de produção): fica no fim da barra, escura
+    const pontaCm = Number(x.barra_util_m) > 0 ? Math.max(0, barraCm - Number(x.barra_util_m) * 100) : 0;
+    const segPonta = pontaCm > 0 ? `<div class="seg ponta" style="width:${Math.max(0.5, (pontaCm / barraCm) * 100).toFixed(3)}%" title="ponta que não se aproveita"></div>` : '';
+    return `<div class="b-lin">
+      <div class="bn">${b.n}</div>
+      <div class="bd"><div class="bar">${segs}${segSobra}${segPonta}</div>${curtos.length ? `<div class="b-obs">cortes curtos, na ordem: ${curtos.join(' &nbsp;·&nbsp; ')}</div>` : ''}</div>
+      <div class="bs">${cm(b.sobra_cm)}${b.retalho ? '<span class="ret">retalho</span>' : ''}</div>
+      <div class="bx"><span class="cx"></span></div>
+    </div>`;
+  }
+  /** a regra do corte do perfil, em palavras: "largura − 0,6 cm" (duas quando o perfil serve a estruturas diferentes) */
+  const regraDoPerfil = (x) => { const r = (x.regras || []).map((y) => y.como).filter(Boolean); return r.length ? `medida = ${r.slice(0, 2).map((t) => esc(t)).join(' ou ')}${r.length > 2 ? '…' : ''}` : ''; };
+  function docPerfis() {
+    const d = estado.d;
+    if (!d.perfis.length) {
+      return `${bloco()}${faixaDoPlano()}${avisos(d.avisos)}${atencao('Este pedido não tem cortes de perfil: as peças não têm Estrutura do Produto no PCP e o plano de corte por peça não veio do Núcleo de Produtos.')}${fim()}`;
+    }
+    const totBarras = d.perfis.reduce((s, x) => s + x.n_barras, 0);
+    const totCortes = d.perfis.reduce((s, x) => s + x.cortes, 0);
+    const totMetros = d.perfis.reduce((s, x) => s + x.metros, 0);
+    const totBarraM = d.perfis.reduce((s, x) => s + x.n_barras * x.barra_m, 0);
+    const uso = (x) => pct(x.metros, x.n_barras * x.barra_m);
+    const detalhado = d.consumo_nivel === 'detalhado';
+    const fg = d.folgas || {};
+    const pontaBarra = Number(fg.barra_ponta_cm) || 0; const serra = Number(fg.serra_mm) || 0; const sobraMin = Number(fg.sobra_minima_perfil_cm) || 0;
+    const temRetalho = d.perfis.some((x) => x.barras.some((b) => b.retalho));
+    const resumo = d.perfis.map((x) => `<tr><td><b>${esc(x.perfil)}</b><div class="sec2">${regraDoPerfil(x)}</div></td><td class="n">${x.cortes}</td><td class="n">${num(x.metros)} m</td><td class="n forte">${x.n_barras} × ${num(x.barra_m)} m</td><td class="n">${num(x.sobra_m)} m</td><td><span class="uso"><span style="width:${uso(x)}%"></span></span>${uso(x)}%</td><td class="so-print"></td>${detalhado ? '<td class="so-print"></td>' : ''}</tr>`).join('');
+    const notaDaBarra = (pontaBarra > 0 || serra > 0)
+      ? `<div class="nt instr"><span class="sinal">A BARRA</span><div>${pontaBarra > 0 ? `<b>${cmM(pontaBarra)} cm de ponta não se aproveitam</b> em cada barra (barra de 6,00 m = ${num(6 - pontaBarra / 100)} m úteis) — é a parte escura no fim do desenho.` : ''}${serra > 0 ? ` A serra tira <b>${num(serra, 1)} mm</b> a cada corte — já está na conta.` : ''}${sobraMin > 0 ? ` Sobra de <b>${cm(sobraMin)} cm ou mais</b> volta ao estoque; menor que isso é <b>retalho</b>.` : ''}</div></div>`
+      : `<div class="nota no-print">Este plano conta a barra inteira: não há margem de <b>ponta da barra</b> nem de <b>serra</b> cadastrada. Se a fábrica descarta a ponta, cadastre no Motor de cálculo (Regras gerais → Margens de produção) e emita o plano de novo.</div>`;
+    const cabDasBarras = `<div class="b-cab"><div>Barra</div><div>Cortes na ordem, em cm · etiqueta${temPartes() ? ' · parte' : ''}</div><div style="text-align:right">Sobra (cm)</div><div style="text-align:center">Feito</div></div>`;
+    const rodadas = rodadasDoCorte();
+    let blocos;
+    if (rodadas.length) {
+      const comCorte = rodadas.filter((r) => (r.perfis || []).length);
+      blocos = comCorte.map((r, i) => {
+        const nBarras = r.perfis.reduce((n, x) => n + x.barras.length, 0);
+        const porPerfil = r.perfis.map((y) => {
+          const x = perfilDe(y.perfil);
+          if (!x) return '';
+          const barras = x.barras.filter((b) => b.rodada === r.n);
+          return `<div class="sub"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m${regraDoPerfil(x) ? ` · ${regraDoPerfil(x)}` : ''}</span>
+              <span class="dir">barra(s) ${faixasDeNumeros(barras.map((b) => b.n))} de ${x.n_barras}</span></div>
+            <div class="barras">${cabDasBarras}${barras.map((b) => linhaDaBarra(x, b)).join('')}</div>`;
+        }).join('');
+        return `${cabDaRodada(r, rodadas.indexOf(r), rodadas.length, `${nBarras} barra(s)`, i > 0 && totBarras > 30)}${porPerfil}${fimDaRodada(r, 'perfis')}`;
+      }).join('') + notaDasRodadasSem(rodadas, comCorte, 'perfis');
+    } else {
+      // cada perfil começa numa folha nova só em pedido grande
+      const folhaPorPerfil = totBarras > 30;
+      blocos = d.perfis.map((x, i) => `<div class="sec${i && folhaPorPerfil ? ' quebra' : ''}"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m${regraDoPerfil(x) ? ` · ${regraDoPerfil(x)}` : ''}</span>
+          <span class="dir">${x.n_barras} barra(s) · ${x.cortes} corte(s) · ${num(x.metros)} m · sobra ${num(x.sobra_m)} m</span></div>
+        <div class="barras">${cabDasBarras}${x.barras.map((b) => linhaDaBarra(x, b)).join('')}</div>`).join('');
+    }
+    const formulas = (d.itens_por_formula || []).length ? `<h2>Itens por fórmula (sem medida de barra)</h2>
+      <table><thead><tr><th>Item</th><th>Fórmula</th><th class="n">Peças</th></tr></thead><tbody>${d.itens_por_formula.map((f) => `<tr><td>${esc(f.perfil)}</td><td>${esc(f.formula || '')}</td><td class="n">${f.pecas}</td></tr>`).join('')}</tbody></table>` : '';
+    // a barra de 6 m só é "padrão" quando ninguém disse o comprimento: nem a Estrutura do PCP, nem o Núcleo
+    const semCadastro = d.perfis.filter((x) => !x.barra_origem || /^padrao/.test(String(x.barra_origem)));
+    const fonte = d.perfis.every((x) => x.origem === 'estrutura') ? 'As medidas são as das <b>fórmulas da Estrutura do Produto</b> (PCP), conferidas com o Núcleo de Produtos.'
+      : (d.perfis.every((x) => x.origem === 'nucleo') ? 'As medidas são as do <b>plano de corte do Núcleo de Produtos</b>.' : 'As medidas vêm da <b>Estrutura do Produto</b> (PCP) e, nas peças sem Estrutura, do Núcleo de Produtos.');
+    return `${bloco(rodadas.length ? { sub: 'Em rodadas: as barras que liberam cada parte, na ordem de entrega' } : null)}
+      ${faixaDoPlano()}
+      ${avisos(d.avisos)}
+      <div class="kpis">
+        ${kpi('Barras', totBarras, `${d.perfis.length} perfil(is)`)}
+        ${kpi('Cortes', totCortes, `${d.resumo.pecas} peça(s)`)}
+        ${kpi('Metros cortados', `${num(totMetros)}<small> m</small>`, `de ${num(totBarraM)} m em barras`)}
+        ${kpi('Aproveitamento', `${pct(totMetros, totBarraM)}<small> %</small>`, 'metros cortados ÷ metros de barra')}
+      </div>
+      ${comoFazer([
+    rodadas.length ? '<b>Siga as rodadas na ordem</b>, junto com o corte do tecido: cada rodada tem as barras que liberam uma parte. Dentro dela, <b>um perfil por vez</b>.' : '<b>Um perfil por vez.</b> Cada linha é uma barra: corte da esquerda para a direita, do maior para o menor.',
+    `Cada linha é uma <b>barra</b>: corte da esquerda para a direita. <b>Marque a etiqueta</b> da peça no corte${temPartes() ? ' e separe pela <b>parte</b> (o número no quadro), junto com o tecido' : ''}.`,
+    `Marque “feito” na barra. ${sobraMin > 0 ? `Sobra de <b>${cm(sobraMin)} cm ou mais</b> volta ao estoque; menor é retalho.` : 'A <b>sobra</b> hachurada volta ao estoque.'}`,
+    detalhado ? 'No fim, anote o <b>REAL</b> de cada perfil no resumo: as barras que saíram do estoque e as sobras guardadas.'
+      : 'Usou barra <b>a mais (ou a menos)</b> que o plano? Anote o <b>REAL</b> na linha do perfil, no resumo, e avise o PCP. Igual ao plano: não precisa anotar.',
+  ])}
+      ${notaDaBarra}
+      <div class="nt instr"><span class="sinal">A MEDIDA</span><div>${fonte} A medida de cada corte já é a <b>final</b>, em cm — não é preciso descontar nada; a regra de cada perfil está no resumo abaixo.</div></div>
+      <h2>Resumo por perfil</h2>
+      <table><thead><tr><th>Perfil · como a medida é calculada</th><th class="n">Cortes</th><th class="n">Metros</th><th class="n">Barras</th><th class="n">Sobra</th><th style="width:132px">Aproveitamento</th><th class="so-print" style="width:${detalhado ? 74 : 110}px">${detalhado ? 'REAL barras usadas' : 'REAL: barras usadas (só se diferente)'}</th>${detalhado ? '<th class="so-print" style="width:74px">REAL sobras guardadas</th>' : ''}</tr></thead><tbody>${resumo}</tbody>
+        <tfoot><tr><th>Total</th><th class="n">${totCortes}</th><th class="n">${num(totMetros)} m</th><th class="n">${totBarras} barra(s)</th><th class="n">${num(totBarraM - totMetros)} m</th><th><span class="uso"><span style="width:${pct(totMetros, totBarraM)}%"></span></span>${pct(totMetros, totBarraM)}%</th><th class="so-print"></th>${detalhado ? '<th class="so-print"></th>' : ''}</tr></tfoot></table>
+      ${semCadastro.length ? `<div class="nota">Barra de 6,00 m = padrão geral em ${semCadastro.map((x) => esc(x.perfil)).join(', ')}: o comprimento da barra não está no campo “Barra (m)” do corte na Estrutura do Produto (PCP) nem no cadastro do Núcleo. Se a barra comprada tiver outro tamanho, cadastre e emita o plano de novo.</div>` : ''}
+      <div class="legenda"><span class="rot">Desenho</span><span><span class="amostra peca"></span>corte: a medida em cm e, embaixo, a etiqueta da peça</span><span><span class="amostra sobra"></span>sobra da barra${temRetalho ? ' (ou retalho, quando pequena)' : ''}</span>${pontaBarra > 0 ? '<span><span class="amostra pontarolo"></span>ponta da barra (não se aproveita)</span>' : ''}</div>
+      ${legendaDasPartes()}
+      ${blocos}
+      ${formulas}
+      ${visto(['Cortado por', 'Data', 'Conferido por', 'Visto'])}
+      ${fim()}`;
+  }
+
+  // ── 3 · MONTAGEM (por parte, na ordem de entrega) ────────────────────────────────────────────
+  /** "Itens 1 a 4, 7" */
+  const rotuloDosItens = (nums) => { const t = faixasDeNumeros(nums); return !t ? 'Item ?' : (/[ ,]/.test(t) ? `Itens ${t}` : `Item ${t}`); };
+  /** o KIT de cada peça: o que a bancada pega da caixa para montar UMA peça daquela estrutura */
+  function kitsDaParte(parte) {
+    const kits = (parte.kits || []).filter((k) => (k.itens || []).some((it) => it.destino !== 'instalacao'));
+    if (!kits.length) return '';
+    const item = (it) => `${it.varia ? `${qtd(it.min)} a ${qtd(it.max)}` : qtd(it.qtd)} ${esc(it.nome)}`;
+    return `<h2>O kit de cada peça — o que vai em UMA peça</h2>
+      <table><thead><tr><th style="width:250px">Estrutura da peça</th><th class="n" style="width:60px">Peças</th><th>Cada peça leva (da caixa da ${temPartes() ? 'parte' : 'montagem'})</th></tr></thead>
+      <tbody>${kits.map((k) => `<tr><td><b>${esc(k.estrutura || k.produto || '—')}</b>${k.origem === 'nucleo' ? '<div class="sec2">pela receita do Núcleo (sem Estrutura no PCP)</div>' : ''}</td><td class="n forte">${k.pecas}</td>
+        <td>${k.itens.filter((it) => it.destino !== 'instalacao').map(item).join(' &nbsp;·&nbsp; ')}${k.itens.some((it) => it.destino === 'instalacao') ? `<div class="sec2">vai na instalação, não na montagem: ${k.itens.filter((it) => it.destino === 'instalacao').map(item).join(' · ')}</div>` : ''}</td></tr>`).join('')}</tbody></table>`;
+  }
+  function docMontagem() {
+    const d = estado.d;
+    const partes = partesNaOrdem().filter((p) => !estado.parte || p.parte === estado.parte);
+    // o que é igual nas peças sai UMA vez, numa linha de especificação (com os itens a que vale);
+    // a peça fica numa linha só
+    const especificacao = (p) => {
+      const opcoes = [p.acionamento, p.acabamento, p.cor_perfil ? `perfil ${p.cor_perfil}` : null].filter(Boolean).join(' · ');
+      const tecido = [p.colecao, p.cor].filter(Boolean).join(' · ');
+      const detalhes = (p.detalhes || []).filter((x) => x.rotulo !== 'Comando').map((x) => `${esc(x.rotulo)}: <b>${esc(x.texto)}</b>`).join(' · ');
+      return `${p.so_tecido ? '<b>SOMENTE TECIDO (troca de tela)</b> · ' : ''}${esc(p.produto_nome || p.produto || '')}${p.modo === 'motor' ? ' · <b>MOTORIZADA</b>' : ''}${opcoes ? ` · ${esc(opcoes)}` : ''}${tecido ? ` · tecido <b>${esc(tecido)}</b>` : ''}${detalhes ? ` · ${detalhes}` : ''}${p.observacoes ? ` · <b>Obs.: ${esc(p.observacoes)}</b>` : ''}`;
+    };
+    const linhaPeca = (p) => {
+      const t = p.tecido;
+      const cortes = p.cortes.map((c) => `<span class="corte">${esc(c.comp)}${c.qtd > 1 ? ` (${c.qtd}×)` : ''} <b>${c.cm != null ? cm(c.cm) : esc(c.formula || '')}</b>${c.conf && c.conf !== 'igual' && c.nucleo_cm != null ? ` <span class="difere">Núcleo: ${cm(c.nucleo_cm)}</span>` : ''}</span>`);
+      for (const m of p.medidas || []) cortes.push(`<span class="corte">${esc(m.comp)}${m.qtd > 1 ? ` (${qtd(m.qtd)}×)` : ''} <b>${m.medida != null ? `${num(m.medida, m.unidade === 'cm' ? 1 : 2)} ${esc(m.unidade || '')}` : esc(m.formula || m.erro || '')}</b></span>`);
+      if (t.corte_largura_cm != null || t.corte_altura_cm != null) {
+        cortes.push(`<span class="corte">Tecido${t.panos > 1 ? ` (${t.panos} panos)` : ''} <b>L ${cm(t.corte_largura_cm)} × A ${cm(t.corte_altura_cm)}</b>${t.rolo_m ? ` <span class="sec2">(rolo de ${num(t.rolo_m)} m${t.rolo_n != null ? ` · rolo ${t.rolo_n}` : ''}${t.faixa_n != null ? ` · faixa ${t.faixa_n}` : ''})</span>` : ''}</span>`);
+      }
+      const comando = (p.detalhes || []).filter((x) => x.rotulo === 'Comando').map((x) => `<span class="corte">Comando <b>${esc(x.texto)}</b></span>`);
+      return `<tr>
+        <td>${idDaPeca(p)}${p.etiqueta && p.item_seq != null ? `<span class="doitem">item ${p.item_seq}</span>` : ''}</td>
+        <td class="n forte">${cm(p.largura_cm)} × ${cm(p.altura_cm)}</td>
+        <td>${p.so_tecido ? '<b>Só o tecido</b> (não cortar perfil) · ' : ''}${[...cortes, ...comando].join(' ') || '<span class="sec2">sem medidas de corte: a peça não tem Estrutura no PCP nem plano no Núcleo — ver a Ficha de Produção</span>'}${p.aviso ? `<br><b>ATENÇÃO:</b> ${esc(p.aviso)}` : ''}${p.fora_da_fila ? '<br><b>ATENÇÃO:</b> esta peça saiu da fila depois da emissão do plano — confirme com o PCP.' : ''}</td>
+        <td class="c"><span class="cx"></span></td><td class="c"><span class="cx"></span></td></tr>`;
+    };
+    const rodadas = rodadasDoCorte();
+    const blocos = partes.map((parte, i) => {
+      // a parte inteira com a mesma especificação: ela sai UMA vez, no cabeçalho da tabela (e se repete
+      // sozinha a cada folha); senão, uma linha de especificação a cada grupo de peças iguais
+      const specs = new Set(parte.comodos.flatMap((c) => c.pecas.map((id) => { const p = peca(id); return p ? especificacao(p) : null; })).filter(Boolean));
+      const unica = specs.size === 1 ? [...specs][0] : null;
+      const comodos = parte.comodos.map((c) => {
+        // peças seguidas com a mesma especificação ficam sob um cabeçalho só
+        const grupos = [];
+        for (const id of c.pecas) {
+          const p = peca(id);
+          if (!p) continue;
+          const spec = especificacao(p);
+          const g = grupos[grupos.length - 1];
+          if (g && g.spec === spec) { g.pecas.push(p); g.itens.push(p.item_seq); } else grupos.push({ spec, pecas: [p], itens: [p.item_seq] });
+        }
+        const linhas = grupos.map((g) => `${unica ? '' : `<tr class="item"><td colspan="5"><b>${rotuloDosItens(g.itens)}</b> · ${g.spec}</td></tr>`}${g.pecas.map(linhaPeca).join('')}`).join('');
+        return `${c.comodo ? `<tr class="grupo"><th colspan="5"><span class="rot">${rotComodo()}</span>${esc(c.comodo)} <span class="sec2">· ${c.pecas.length} peça(s)</span></th></tr>` : ''}${linhas}`;
+      }).join('');
+      const lista = (parte.separacao && parte.separacao.producao) || [];
+      const comp = lista.length ? `<h2>${temPartes() ? `Componentes da ${esc(parte.parte)}` : 'Componentes do pedido'} — conferir a caixa antes de montar</h2>
+        <table><thead><tr><th>Componente</th><th class="n" style="width:92px">Quantidade</th><th style="width:44px">Un.</th><th class="c" style="width:58px">Na caixa</th><th style="width:96px">REAL usado</th><th style="width:96px">REAL devolvido</th></tr></thead>
+        <tbody>${lista.map((m) => `<tr><td><b>${esc(m.nome)}</b>${m.obs ? ` <span class="sec2">${esc(m.obs)}</span>` : ''}</td><td class="n forte">${qtd(m.qtd)}</td><td>${esc(m.un || '')}</td><td class="c"><span class="cx"></span></td><td></td><td></td></tr>`).join('')}</tbody></table>` : '';
+      const nComodos = parte.comodos.filter((c) => c.comodo).length;
+      const a = parte.andamento;
+      const c = parte.corte || {};
+      // o pré-requisito: a montagem da parte só começa com TODO o tecido e TODOS os perfis dela cortados
+      const rodada = rodadas.length ? `a <b>rodada ${nRodada(parte.cortada_na_rodada)}</b> do corte do tecido e dos perfis concluída` : 'o corte do tecido e dos perfis concluído';
+      const liberada = a.pode_montar === true ? `${sit('pronta', 'Corte concluído')} todas as ${parte.pecas} peças cortadas na bipagem`
+        : (a.pode_montar === false ? `${sit('andando', 'Aguarda o corte')} ${a.cortadas} de ${parte.pecas} peças cortadas na bipagem` : '');
+      const gate = `<div class="gate"><b>Só comece com ${rodada}</b> <span class="sec2">(${c.rolos || 0} rolo(s) e ${c.barras || 0} barra(s) têm peça desta parte)</span>${liberada ? `<div class="agora">Agora, na emissão deste documento: ${liberada}</div>` : ''}</div>`;
+      return `<div class="sec${i && d.resumo.pecas > 40 ? ' quebra' : ''}"><span class="g">${esc(String(parte.parte).toUpperCase())}</span><span class="d">${temPartes() ? `${parte.rodada}ª a entregar · ` : ''}${parte.pecas} peça(s)${nComodos ? ` · ${nComodos} ${rotComodo().toLowerCase()}(s)` : ''}</span>
+          <span class="dir">embaladas ${a.embaladas} / ${parte.pecas}</span></div>
+        ${gate}
+        <table><thead>${unica ? `<tr class="item"><th colspan="5"><span class="rot">${temPartes() ? 'Todas as peças desta parte' : 'Todas as peças do pedido'}</span>${unica}</th></tr>` : ''}<tr><th style="width:104px">Etiqueta</th><th class="n" style="width:118px">Medida L × A (cm)</th><th>Conferir os cortes (cm) — perfis · tecido</th><th class="c" style="width:52px">Mont.</th><th class="c" style="width:52px">Emb.</th></tr></thead>
+        <tbody>${comodos}</tbody></table>
+        ${kitsDaParte(parte)}
+        ${comp}
+        ${visto(['Montado por', 'Data', 'Conferido e embalado por', 'Visto'])}`;
+    }).join('');
+    return `${bloco(estado.parte ? { sub: `${estado.parte} · cômodo a cômodo` } : (temPartes() ? { sub: 'Uma parte por vez, na ordem de entrega · cômodo a cômodo' } : { sub: 'Pedido inteiro · ambiente a ambiente' }))}
+      ${faixaDoPlano()}
+      ${avisos(d.avisos)}
+      ${comoFazer([
+    temPartes() ? '<b>Uma parte por vez, na ordem de entrega.</b> Só comece a parte com o tecido <b>e</b> os perfis dela cortados (o quadro abaixo do nome da parte diz qual rodada).' : '<b>Só comece com o corte concluído</b>: o tecido e os perfis do pedido cortados e etiquetados.',
+    `<b>Confira a caixa de componentes</b> da ${temPartes() ? 'parte' : 'montagem'} (lista no fim) — o “kit de cada peça” diz o que vai em uma peça.`,
+    '<b>Confira pela etiqueta</b> o tecido e os perfis cortados com as medidas da linha, e monte.',
+    `Marque <b>Mont.</b> e <b>Emb.</b> e dê a baixa da embalagem na bipagem. A última peça fecha ${temPartes() ? 'a parte' : 'o pedido'}: <b>avise a expedição</b> — ela agenda a entrega.`,
+    'Sobrou ou faltou componente? Anote o <b>REAL</b> na lista da caixa — alimenta o planejado × consumido.',
+  ])}
+      ${blocos || atencao('Nenhuma parte com este nome neste pedido.')}
+      ${fim()}`;
+  }
+
+  // ── 4 · ENTREGA E INSTALAÇÃO (por parte) — de quem é cada peça e o material que só sai na instalação ──
+  function docEntrega() {
+    const d = estado.d;
+    const partes = partesNaOrdem().filter((p) => !estado.parte || p.parte === estado.parte);
+    const blocos = partes.map((parte, i) => {
+      const a = parte.andamento;
+      const comodos = parte.comodos.map((c) => {
+        const pecas = c.pecas.map(peca).filter(Boolean);
+        const linhas = pecas.map((p) => `<tr>
+          <td>${idDaPeca(p)}${p.etiqueta && p.item_seq != null ? `<span class="doitem">item ${p.item_seq}</span>` : ''}</td>
+          <td>${esc(p.produto_nome || p.produto || '')}${p.modo === 'motor' ? ' · <b>motorizada</b>' : ''}${p.so_tecido ? ' · <b>só o tecido</b>' : ''}<div class="sec2">${esc([p.colecao, p.cor].filter(Boolean).join(' · '))}${p.acabamento ? ` · ${esc(p.acabamento)}` : ''}${(p.detalhes || []).filter((x) => /lado|janela/i.test(x.rotulo)).map((x) => ` · ${esc(x.rotulo)}: ${esc(x.texto)}`).join('')}</div></td>
+          <td class="n forte">${cm(p.largura_cm)} × ${cm(p.altura_cm)}</td>
+          <td class="c">${p.guardada ? 'na expedição' : (p.embalada ? 'embalada' : '<span class="sec2">em produção</span>')}</td>
+          <td class="c"><span class="cx"></span></td><td class="c"><span class="cx"></span></td></tr>`).join('');
+        return `${c.comodo ? `<tr class="grupo"><th colspan="6"><span class="rot">${rotComodo()}</span>${esc(c.comodo)} <span class="sec2">· ${pecas.length} peça(s)</span></th></tr>` : ''}${linhas}`;
+      }).join('');
+      const inst = (parte.separacao && parte.separacao.instalacao) || [];
+      const material = inst.length ? `<h2>Material de instalação ${temPartes() ? `da ${esc(parte.parte)}` : 'do pedido'} — separar SÓ quando ${temPartes() ? 'a parte' : 'o pedido'} sair para instalar</h2>
+        <table><thead><tr><th>Material</th><th class="n" style="width:92px">Quantidade</th><th style="width:44px">Un.</th><th style="width:180px">Observação</th><th class="c" style="width:62px">Separado</th><th style="width:88px">REAL usado</th><th style="width:88px">REAL devolvido</th></tr></thead>
+        <tbody>${inst.map((m) => `<tr><td><b>${esc(m.nome)}</b>${m.sku ? ` <span class="etq" style="font-weight:500">${esc(m.sku)}</span>` : ''}</td><td class="n forte">${qtd(m.qtd)}</td><td>${esc(m.un || '')}</td><td class="sec2">${esc(m.obs || '')}${m.origem === 'nucleo' ? `${m.obs ? ' · ' : ''}pela receita do Núcleo` : ''}</td><td class="c"><span class="cx"></span></td><td></td><td></td></tr>`).join('')}</tbody></table>
+        <div class="nota">Quantidade calculada peça a peça (as garras, pela largura de cada peça). O que voltar da obra é anotado em “REAL devolvido” e lançado no planejado × consumido.</div>`
+        : `<div class="nota">Nenhum material de instalação cadastrado para as peças ${temPartes() ? 'desta parte' : 'do pedido'} (o destino “instalação” de cada componente é marcado na Estrutura do Produto).</div>`;
+      const nComodos = parte.comodos.filter((c) => c.comodo).length;
+      const situacao = a.na_expedicao ? 'toda na expedição' : (a.pronta ? 'PRONTA — todas embaladas' : `embaladas ${a.embaladas} de ${parte.pecas}`);
+      return `<div class="sec${i && d.resumo.pecas > 40 ? ' quebra' : ''}"><span class="g">${esc(String(parte.parte).toUpperCase())}</span><span class="d">${temPartes() ? `${parte.rodada}ª a entregar · ` : ''}${parte.pecas} peça(s) = ${parte.pecas} volume(s)${nComodos ? ` · ${nComodos} ${rotComodo().toLowerCase()}(s)` : ''}</span>
+          <span class="dir">${situacao}</span></div>
+        <table><thead><tr><th style="width:104px">Etiqueta</th><th>Peça</th><th class="n" style="width:112px">Medida L × A (cm)</th><th class="c" style="width:92px">Situação</th><th class="c" style="width:58px">Saiu</th><th class="c" style="width:62px">Instalada</th></tr></thead>
+        <tbody>${comodos}</tbody></table>
+        ${material}
+        ${visto(['Material separado por (almoxarifado)', 'Data', 'Conferido e recebido por (instalador)', 'Visto'])}`;
+    }).join('');
+    return `${bloco(estado.parte ? { sub: `${estado.parte} · romaneio e material de instalação` } : null)}
+      ${faixaDoPlano()}
+      ${avisos(d.avisos)}
+      ${comoFazer([
+    `<b>${temPartes() ? 'Uma parte por entrega.' : 'O pedido numa entrega.'}</b> Confira pela etiqueta cada volume que sai — a lista diz de que ${rotComodo().toLowerCase()} é cada peça.`,
+    `<b>Só agora</b> separe o material de instalação ${temPartes() ? 'da parte' : 'do pedido'} (a lista no fim): ele não foi para a produção.`,
+    'Na volta, anote o que foi <b>usado</b> e o que foi <b>devolvido</b>, e marque a peça instalada.',
+    temPartes() ? 'A agenda e a baixa da entrega são feitas na <b>Logística</b>, por parte (Expedição → Por partes).' : 'A agenda e a baixa da entrega são feitas na <b>Logística</b> (Expedição).',
+  ])}
+      ${legendaDasPartes()}
+      ${blocos || atencao('Nenhuma parte com este nome neste pedido.')}
+      ${fim()}`;
+  }
+
+  // ── PLANEJADO × CONSUMIDO — o apontamento do que foi gasto de verdade ────────────────────────
+  // "12,5" e "1.234,5" (vírgula decimal) ou "12.5" (ponto decimal, sem vírgula); vazio = null; lixo = NaN
+  // "1.250" (mil duzentos e cinquenta ou 1,25?) é ambíguo = inválido — a MESMA regra do servidor (`plano-emitido.js numero`)
+  const lerNumero = (v) => {
+    const t = String(v == null ? '' : v).replace(/\s/g, '');
+    if (!t) return null;
+    if (/^\d+$/.test(t)) return Number(t);
+    if (/^\d+,\d+$/.test(t)) return Number(t.replace(',', '.'));
+    if (/^\d{1,3}(\.\d{3})+,\d+$/.test(t)) return Number(t.replace(/\./g, '').replace(',', '.'));
+    if (/^\d{1,3}(\.\d{3})+$/.test(t)) return NaN;
+    if (/^\d+\.\d+$/.test(t)) return Number(t);
+    return NaN;
+  };
+  const paraOCampo = (v) => (v == null || v === '' ? '' : String(v).replace('.', ','));
+  const casasDe = (un) => (un === 'm' ? 2 : (un === 'barra' || un === 'un' ? 0 : 2));
+  const unTxt = (un, n) => (un === 'barra' ? (Number(n) === 1 ? 'barra' : 'barras') : un);
+  /** o desvio de uma linha com o consumido que está no campo (gravado ou digitado agora) */
+  function desvioDaLinha(l, consumidoTxt, motivoTxt) {
+    const c = lerNumero(consumidoTxt);
+    if (c == null) return { html: '<span class="sec2">pendente</span>', classe: 'pendente' };
+    if (Number.isNaN(c) || c < 0) return { html: `${sit('andando', 'número inválido')}<div class="sec2">use vírgula nos decimais, sem ponto de milhar (1250 ou 12,5)</div>`, classe: 'fora' };
+    const dv = Math.round((c - l.planejado) * 1000) / 1000;
+    const p = l.planejado > 0 ? Math.round((dv / l.planejado) * 1000) / 10 : (c > 0 ? 100 : 0);
+    const fora = Math.abs(dv) > (l.planejado > 0 ? (l.planejado * Number(l.tolerancia_pct || 0)) / 100 : 0) + 1e-9;
+    const sinal = (x) => (x > 0 ? '+' : (x < 0 ? '−' : ''));
+    const texto = `${sinal(dv)}${num(Math.abs(dv), casasDe(l.unidade))} <span class="sec2">(${sinal(p)}${num(Math.abs(p), 1)}%)</span>`;
+    const semMotivo = fora && (estado.consumo.parametros || {}).exigir_motivo !== false && !String(motivoTxt || '').trim();
+    return { html: `${texto}<div>${fora ? sit('andando', dv > 0 ? 'ACIMA' : 'ABAIXO') : sit('pronta', 'OK')}${semMotivo ? ' <span class="difere">falta o motivo</span>' : ''}</div>`, classe: fora ? 'fora' : 'ok' };
+  }
+  /** nível do quadro: resumido por pedido (padrão) ou detalhado (rolo a rolo, parte a parte) */
+  const consumoResumido = () => ((estado.consumo && estado.consumo.parametros) || {}).nivel !== 'detalhado';
+  /** "a mais ( + ) ou a menos ( − )" que corresponde ao usado que está no campo: '' = não informado */
+  const diferencaTxt = (l, consumidoTxt) => {
+    const c = lerNumero(consumidoTxt);
+    if (c == null || Number.isNaN(c)) return '';
+    const dv = Math.round((c - Number(l.planejado)) * 1000) / 1000;
+    return dv === 0 ? '0' : `${dv > 0 ? '+' : '−'}${String(Math.abs(dv)).replace('.', ',')}`;
+  };
+  const valorDoCampo = (l, campo) => {
+    const ed = estado.sujo.get(`${l.etapa}|${l.chave}`);
+    return ed && ed[campo] !== undefined ? ed[campo] : (campo === 'motivo_id' ? (l.motivo_id != null ? String(l.motivo_id) : '') : (campo === 'obs' ? (l.obs || '') : paraOCampo(l[campo])));
+  };
+  function linhaDoConsumo(l, motivos) {
+    const k = `${l.etapa}|${l.chave}`;
+    const dt = l.detalhe || {};
+    const resumido = consumoResumido();
+    const detalhe = l.etapa === 'tecido' ? (dt.rolo != null ? `${dt.faixas} faixa(s) · ${dt.pecas} peça(s) · sobra prevista no rolo ${num(dt.ponta_m)} m`
+      : (dt.faixas != null ? `${dt.rolos != null ? `${dt.rolos} rolo(s)${dt.metros_rolo ? ` de ${num(dt.metros_rolo, 0)} m` : ''} · ` : ''}${dt.faixas} faixa(s) · ${dt.pecas} peça(s)` : `${dt.pecas != null ? `${dt.pecas} peça(s) fora do plano` : ''}`))
+      : (l.etapa === 'perfis' ? (resumido ? `${dt.cortes} corte(s) · ${num(dt.metros)} m` : `${dt.cortes} corte(s) · ${num(dt.metros)} m cortados · sobra prevista ${num(dt.sobra_m)} m`) : `${dt.pecas != null ? `${dt.pecas} peça(s)` : ''}${dt.linhas_juntas > 1 ? ` · em ${dt.linhas_juntas} partes` : ''}${dt.origem === 'nucleo' ? ' · pela receita do Núcleo' : ''}`);
+    const dv = desvioDaLinha(l, valorDoCampo(l, 'consumido'), valorDoCampo(l, 'motivo_id'));
+    const m = valorDoCampo(l, 'motivo_id');
+    const campo = (nome, largura) => `<input type="text" inputmode="decimal" data-campo="${nome}" value="${esc(valorDoCampo(l, nome))}" style="width:${largura}px" autocomplete="off">`;
+    return `<tr data-ap="${esc(k)}" class="${estado.sujo.has(k) ? 'sujo ' : ''}${dv.classe}">
+      <td><b>${esc(l.descricao)}</b>${detalhe ? `<div class="sec2">${detalhe}</div>` : ''}${l.de_outra_versao ? `<div class="difere">Lançado na versão ${l.de_outra_versao.versao} do plano: ${num(l.de_outra_versao.consumido, casasDe(l.unidade))} ${esc(unTxt(l.unidade, l.de_outra_versao.consumido))} (o planejado era ${num(l.de_outra_versao.planejado, casasDe(l.unidade))})${l.de_outra_versao.por ? ` · ${esc(l.de_outra_versao.por)}` : ''}. Esta linha MUDOU na reemissão — confira e lance de novo.</div>` : ''}</td>
+      <td class="n forte">${num(l.planejado, casasDe(l.unidade))} <small>${esc(unTxt(l.unidade, l.planejado))}</small></td>
+      ${resumido ? `<td class="n"><input type="text" data-campo="delta" value="${esc(diferencaTxt(l, valorDoCampo(l, 'consumido')))}" style="width:74px" autocomplete="off" placeholder="+ ou −" aria-label="A mais ou a menos que o planejado"></td>` : ''}
+      <td class="n">${campo('consumido', 66)}</td>
+      ${resumido ? '' : `<td class="n">${campo('sobra', 58)}</td>`}
+      <td class="n dv">${dv.html}</td>
+      <td><select data-campo="motivo_id"><option value=""></option>${motivos.map((x) => `<option value="${x.id}"${String(x.id) === String(m) ? ' selected' : ''}>${esc(x.nome)}</option>`).join('')}</select></td>
+      <td><input type="text" data-campo="obs" maxlength="300" value="${esc(valorDoCampo(l, 'obs'))}" style="width:100%" autocomplete="off"></td>
+      <td class="sec2 quem">${l.por ? `${esc(l.por)}<br>${esc(quando(l.quando))}` : ''}</td>
+      <td class="no-print c" style="white-space:nowrap"><button class="mini" data-acao="ap-igual" title="O consumido foi igual ao planejado">= plano</button>${l.situacao !== 'pendente' || l.de_outra_versao ? ` <button class="mini" data-acao="ap-desfazer" title="Apagar este lançamento (volta a pendente)">${l.de_outra_versao ? 'apagar o antigo' : 'desfazer'}</button>` : ''}</td></tr>`;
+  }
+  function docConsumo() {
+    const d = estado.d; const c = estado.consumo;
+    if (!c) {
+      if (estado.msgConsumo && estado.msgConsumo.erro) return `${bloco()}${faixaDoPlano()}<div class="nt atencao"><span class="sinal">NÃO CARREGOU</span><div>Não consegui carregar o planejado × consumido: ${esc(estado.msgConsumo.texto)}<div class="no-print" style="margin-top:6px"><button class="btn" data-acao="consumo-recarregar" style="padding:5px 12px;font-size:11.5px">Tentar de novo</button></div></div></div>`;
+      return `${bloco()}${faixaDoPlano()}<div class="nota" style="padding:30px;text-align:center">Carregando o planejado × consumido…</div>`;
+    }
+    const T = c.totais || {}; const par = c.parametros || {}; const tol = par.tolerancia_pct || {};
+    const motivos = c.motivos || [];
+    const tolDaEtapa = { tecido: tol.tecido, perfis: tol.perfil, producao: tol.componente, instalacao: tol.componente };
+    const resumido = consumoResumido();
+    const oQueLancar = resumido ? {
+      tecido: 'Por tecido e largura de rolo, no pedido inteiro: os metros realmente cortados. Cortou a mais que o plano? Digite só a diferença em “a mais”.',
+      perfis: 'Por perfil, no pedido inteiro: as barras que saíram do estoque (número inteiro).',
+      producao: 'Por componente, no pedido inteiro: o que foi usado de verdade na montagem.',
+      instalacao: 'Por material, no pedido inteiro: o que foi usado na obra.',
+    } : {
+      tecido: 'Por ROLO: os metros realmente puxados do rolo; em "sobra", o que voltou ao estoque.',
+      perfis: 'Por PERFIL: as barras que saíram do estoque (número inteiro); em "sobra", as sobras guardadas (cm, somadas).',
+      producao: `Por componente${temPartes() ? ', parte a parte' : ''}: o que foi usado de verdade na montagem; em "sobra", o que voltou da caixa.`,
+      instalacao: `Por material${temPartes() ? ', parte a parte' : ''}: o que foi usado na obra; em "sobra", o que voltou.`,
+    };
+    const etapas = (c.etapas || []).map((e) => {
+      const grupos = new Map();
+      for (const l of e.linhas) { const g = l.grupo || ''; if (!grupos.has(g)) grupos.set(g, []); grupos.get(g).push(l); }
+      const corpo = [...grupos.entries()].map(([g, linhas]) => `${g ? `<tr class="grupo"><th colspan="9">${esc(g)} <span class="sec2">· ${linhas.filter((l) => l.situacao !== 'pendente').length} de ${linhas.length} lançada(s)</span></th></tr>` : ''}${linhas.map((l) => linhaDoConsumo(l, motivos)).join('')}`).join('');
+      const tot = (e.unidades || []).map((u) => `planejado ${num(u.planejado, casasDe(u.unidade))} ${esc(unTxt(u.unidade, u.planejado))}${u.planejado_apontado > 0 ? ` · nas lançadas: ${num(u.consumido, casasDe(u.unidade))} de ${num(u.planejado_apontado, casasDe(u.unidade))}${u.desvio_pct != null ? ` (${u.desvio > 0 ? '+' : (u.desvio < 0 ? '−' : '')}${num(Math.abs(u.desvio_pct), 1)}%)` : ''}` : ''}`).join(' · ');
+      return `<div class="sec"><span class="g">${esc(String(e.nome).toUpperCase())}</span><span class="d">${e.totais.apontadas} de ${e.totais.linhas} lançada(s) · tolerância ${num(tolDaEtapa[e.etapa] || 0, 1)}%</span><span class="dir">${tot}</span></div>
+        <div class="nota">${oQueLancar[e.etapa] || ''} <button class="mini no-print" data-acao="ap-igual-etapa" data-etapa="${esc(e.etapa)}">Preencher as pendentes desta etapa = plano</button></div>
+        <table class="ap"><thead><tr><th${resumido ? ' style="width:36%"' : ''}>Material</th><th class="n" style="width:104px">Planejado</th>${resumido ? '<th class="n" style="width:92px">A mais ( + ) ou a menos ( − )</th><th class="n" style="width:84px">Usado de fato</th>' : '<th class="n" style="width:84px">Consumido</th><th class="n" style="width:74px">Sobra que voltou</th>'}<th class="n" style="width:104px">${resumido ? 'Diferença' : 'Desvio'}</th><th style="width:170px">Motivo${resumido ? '' : ' do desvio'}</th><th>Observação</th><th style="width:86px">Lançado por</th><th class="no-print" style="width:118px"></th></tr></thead>
+        <tbody>${corpo}</tbody></table>`;
+    }).join('');
+    const orfaos = (c.orfaos || []).length ? `<h2>Lançamentos de linhas que saíram do plano</h2>
+      <div class="nota">O plano foi reemitido e estas linhas não existem mais nele (o rolo ou o material mudou). O lançamento ficou guardado; apague o que não vale mais.</div>
+      <table><thead><tr><th>Etapa</th><th>Material</th><th class="n">Planejado (na época)</th><th class="n">Consumido</th><th>Motivo · observação</th><th>Lançado por</th><th class="no-print"></th></tr></thead>
+      <tbody>${c.orfaos.map((o) => `<tr data-orfao="${esc(`${o.etapa}|${o.chave}`)}"><td>${esc(o.etapa)}</td><td>${esc(o.descricao)}</td><td class="n">${o.planejado != null ? `${num(o.planejado, casasDe(o.unidade))} ${esc(o.unidade)}` : '—'}</td><td class="n forte">${num(o.consumido, casasDe(o.unidade))} ${esc(o.unidade)}</td><td class="sec2">${esc([o.motivo, o.obs].filter(Boolean).join(' · '))}</td><td class="sec2">${esc(o.por || '')} ${esc(quando(o.quando || ''))}</td><td class="no-print c"><button class="mini" data-acao="ap-desfazer-orfao">apagar</button></td></tr>`).join('')}</tbody></table>` : '';
+    const tecido = ((c.etapas || []).find((e) => e.etapa === 'tecido') || { unidades: [] }).unidades.find((u) => u.unidade === 'm');
+    const msg = estado.msgConsumo ? `<div class="nt ${estado.msgConsumo.erro ? 'atencao' : 'instr'} no-print"><span class="sinal">${estado.msgConsumo.erro ? 'NÃO GRAVOU' : 'GRAVADO'}</span><div>${esc(estado.msgConsumo.texto)}</div></div>` : '';
+    return `${bloco()}
+      ${faixaDoPlano()}
+      ${T.de_outra_versao ? `<div class="nt atencao"><span class="sinal">CONFIRA</span><div><b>${T.de_outra_versao} lançamento(s) foram feitos numa versão anterior do plano</b> e a linha deles mudou na reemissão (o rolo ou o perfil não é mais o mesmo). Estão marcados abaixo, como pendentes: confira e lance de novo — ou apague o antigo.</div></div>` : ''}
+      ${c.emitido ? '' : '<div class="nt atencao no-print"><span class="sinal">ATENÇÃO</span><div>O plano deste pedido <b>ainda não foi emitido</b>. O primeiro lançamento emite a <b>versão 1</b>: é contra ela, parada, que o consumido é comparado.</div></div>'}
+      <div class="kpis">
+        ${kpi('Linhas lançadas', `${T.apontadas || 0}<small> / ${T.linhas || 0}</small>`, `${T.pendentes || 0} pendente(s)`)}
+        ${kpi('Fora da tolerância', T.fora_da_tolerancia || 0, 'consumido acima ou abaixo do planejado')}
+        ${kpi('Sem o motivo', T.sem_motivo || 0, par.exigir_motivo === false ? 'o motivo não é obrigatório' : 'fora da tolerância exige o motivo')}
+        ${tecido ? kpi(resumido ? 'Tecido do pedido' : 'Tecido (rolos lançados)', tecido.planejado_apontado > 0 ? `${num(tecido.consumido)}<small> m de ${num(tecido.planejado_apontado)} m</small>` : `${num(tecido.planejado)}<small> m planejados</small>`, tecido.desvio_pct != null ? `desvio ${tecido.desvio > 0 ? '+' : (tecido.desvio < 0 ? '−' : '')}${num(Math.abs(tecido.desvio_pct), 1)}% · sobra devolvida ${num(tecido.sobra)} m` : (resumido ? 'nada lançado ainda' : 'nenhum rolo lançado')) : kpi('Plano', c.emissao ? `v${c.emissao.versao}` : '—', c.emissao ? quando(c.emissao.quando) : 'não emitido')}
+      </div>
+      <div${resumido ? ' class="no-print"' : ''}>${comoFazer(resumido ? [
+    'Este quadro é <b>do pedido inteiro</b>: uma linha por material. <b>Planejado</b> é o plano emitido.',
+    'A produção avisa o PCP <b>do que saiu diferente</b> do plano (o tecido cortado a mais, a barra a mais, o componente que faltou). Digite a diferença em <b>a mais ( + ) ou a menos ( − )</b> — ou o total em <b>usado de fato</b>.',
+    'O resto saiu como planejado? Use <b>“O que não foi informado saiu conforme o plano”</b> e grave. Lançar de novo <b>corrige</b> o lançamento anterior.',
+    `Diferença além da tolerância (tecido ${num(tol.tecido || 0, 1)}% · perfil ${num(tol.perfil || 0, 1)}% · componente ${num(tol.componente || 0, 1)}%) pede o <b>motivo</b>.`,
+  ] : [
+    '<b>Planejado</b> é o plano emitido do pedido. <b>Consumido</b> é o que saiu do estoque de verdade — copie os campos “REAL” anotados nos documentos de corte, de montagem e de entrega.',
+    'Foi igual ao plano? Use <b>= plano</b> na linha (ou o botão da etapa). Lançar de novo <b>corrige</b> o lançamento anterior.',
+    `Desvio além da tolerância (tecido ${num(tol.tecido || 0, 1)}% · perfil ${num(tol.perfil || 0, 1)}% · componente ${num(tol.componente || 0, 1)}%) pede o <b>motivo</b>. Sobra de tecido menor que ${num((par.sobra_minima || {}).tecido_m || 0)} m não volta ao estoque: é perda.`,
+  ])}</div>
+      ${msg}
+      ${resumido && (T.pendentes || 0) > 0 ? '<div class="no-print" style="margin:6px 0"><button class="btn" data-acao="ap-igual-tudo">O que não foi informado saiu conforme o plano</button> <span class="sec2">preenche as linhas em branco com o planejado — depois é só gravar</span></div>' : ''}
+      <div class="ap-barra no-print" id="ap-barra"><span id="ap-pend">${estado.sujo.size ? `<b>${estado.sujo.size}</b> lançamento(s) por gravar` : 'Nenhuma alteração por gravar'}</span><button class="btn btn-red" data-acao="ap-gravar"${estado.sujo.size ? '' : ' disabled'}>Gravar os lançamentos</button><button class="btn" data-acao="ap-descartar"${estado.sujo.size ? '' : ' disabled'}>Descartar</button><a class="btn" href="index.html#consumo" target="_blank" rel="noopener">Relatório do período</a></div>
+      ${etapas || atencao('Este pedido não tem linhas planejadas (o Núcleo de Produtos não respondeu o plano).')}
+      ${orfaos}
+      ${visto(['Lançado por', 'Data', 'Conferido por (PCP)', 'Visto'])}
+      ${fim()}`;
+  }
+
+  // ── LISTA DE COMPRA ──────────────────────────────────────────────────────────────────────────
+  function docCompra() {
+    const d = estado.d; const c = d.compra;
+    const rolos = c.tecido.reduce((s, t) => s + (t.n_rolos || 0), 0);
+    const metrosComprar = c.tecido.reduce((s, t) => s + (Number(t.metros_a_comprar) || 0), 0);
+    const metrosPlano = c.tecido.reduce((s, t) => s + (Number(t.metros) || 0), 0);
+    const barras = c.perfis.reduce((s, x) => s + x.n_barras, 0);
+    const tecido = c.tecido.length ? `<h2>Tecido — comprar em rolos</h2>
+      <table><thead><tr><th>Coleção · cor</th><th class="n">Largura do rolo</th><th class="n">Comprar</th><th class="n">Metros a comprar</th><th class="n">No plano de corte</th><th class="n">Sobra nas pontas</th></tr></thead>
+      <tbody>${c.tecido.map((t) => `<tr><td><b>${esc(t.colecao)}</b>${t.cor ? ` · ${esc(t.cor)}` : ''}</td><td class="n forte">${num(t.largura_rolo)} m</td><td class="n forte">${t.n_rolos != null ? `${t.n_rolos} rolo(s) de ${num(t.metros_rolo, 0)} m${t.metros_rolo_origem === 'padrao' ? ' *' : ''}` : '—'}</td><td class="n forte">${num(t.metros_a_comprar)} m</td><td class="n">${num(t.metros)} m</td><td class="n">${t.ponta_m != null ? `${num(t.ponta_m)} m` : '—'}</td></tr>`).join('')}</tbody></table>
+      ${c.tecido.some((t) => t.metros_rolo_origem === 'padrao') ? '<div class="nota">* Tamanho padrão do rolo: os metros por rolo desta largura não estão cadastrados no Núcleo de Produtos (Cadastros → Tecidos (coleções)). Confirme o tamanho do rolo do fornecedor antes de comprar.</div>' : ''}` : '';
+    const fora = (c.tecido_fora_do_plano || []).length ? `<h2>Tecido das peças fora do plano de corte</h2>
+      <table><thead><tr><th>Coleção</th><th>Cor</th><th class="n">Largura do rolo</th><th class="n">Metros</th><th class="n">Peças</th></tr></thead>
+      <tbody>${c.tecido_fora_do_plano.map((t) => `<tr><td><b>${esc(t.colecao || '—')}</b></td><td>${esc(t.cor || '—')}</td><td class="n">${t.largura_rolo ? `${num(t.largura_rolo)} m` : '—'}</td><td class="n forte">${num(t.metros)} m</td><td class="n">${t.pecas}</td></tr>`).join('')}</tbody></table>` : '';
+    const perfis = c.perfis.length ? `<h2>Perfis e tubos — comprar em barras</h2>
+      <table><thead><tr><th>Perfil</th><th class="n">Comprar</th><th class="n">Metros cortados</th><th class="n">Cortes</th><th class="n">Sobra</th></tr></thead>
+      <tbody>${c.perfis.map((x) => `<tr><td><b>${esc(x.perfil)}</b></td><td class="n forte">${x.n_barras} barra(s) de ${num(x.barra_m)} m</td><td class="n">${num(x.metros)} m</td><td class="n">${x.cortes}</td><td class="n">${num(x.sobra_m)} m</td></tr>`).join('')}</tbody></table>` : '';
+    const comp = c.componentes.length ? `<h2>Componentes — nas unidades da receita</h2>
+      <div class="nota">Lista de materiais do Núcleo de Produtos (códigos e unidades de compra), somada no pedido. Os perfis aparecem aqui pelo consumo da receita; para comprar perfil, valem as <b>barras</b> da tabela acima. A lista que a produção <b>separa</b>, com os nomes da bancada e o que é da instalação, está no documento <b>Separação</b>.</div>
+      <table><thead><tr><th style="width:170px">Código</th><th>Componente</th><th class="n" style="width:110px">Quantidade</th><th style="width:48px">Un.</th></tr></thead>
+      <tbody>${c.componentes.map((m) => `<tr><td class="etq" style="font-weight:500">${esc(m.sku || '—')}</td><td>${esc(m.descricao)}</td><td class="n forte">${qtd(m.qtd)}</td><td>${esc(m.un || '')}</td></tr>`).join('')}</tbody></table>` : '';
+    const vazio = !tecido && !perfis && !comp ? atencao('A lista de materiais deste pedido não veio do Núcleo de Produtos.') : '';
+    return `${bloco()}
+      ${faixaDoPlano()}
+      ${avisos(d.avisos)}
+      <div class="kpis">
+        ${kpi('Tecido', rolos ? `${rolos}<small> rolo(s)</small>` : `${num(metrosPlano)}<small> m</small>`, rolos ? `${num(metrosComprar)} m a comprar · ${num(metrosPlano)} m no plano` : 'pelos metros do plano de corte')}
+        ${kpi('Perfis e tubos', `${barras}<small> barra(s)</small>`, `${c.perfis.length} perfil(is)`)}
+        ${kpi('Componentes', c.componentes.length, 'itens da lista de materiais')}
+        ${kpi('Peças do pedido', d.resumo.pecas, `${d.resumo.itens} item(ns) · ${d.resumo.partes} parte(s)`)}
+      </div>
+      <div class="nt instr"><span class="sinal">COMO USAR</span><div>Esta lista é o que o pedido <b>consome</b>, sem descontar o estoque. A <b>solicitação de compra</b> sai pelo PCP → <b>Necessidade de materiais</b> → horizonte “Pedidos” → <b>${esc(d.pedido)}</b> → Requisitar ao Compras (desconta o saldo, quando o de-para com o Compras existe).</div></div>
+      ${vazio}${tecido}${fora}${perfis}${comp}
+      ${visto(['Conferido por (PCP)', 'Data', 'Recebido por (Compras)', 'Visto'])}
+      ${fim()}`;
+  }
+
+  const RENDER = { partes: docPartes, separacao: docSeparacao, tecido: docTecido, perfis: docPerfis, montagem: docMontagem, entrega: docEntrega, consumo: docConsumo, compra: docCompra };
+
+  // ── CONTROLE DE IMPRESSÃO — cada documento registra a sua (os que saem por parte, também por parte) ──
+  function avisoDeImpressao() {
+    const imp = estado.d.impressoes || {};
+    const linhas = [];
+    const doc = DOC(estado.doc);
+    const reg = imp[estado.doc];
+    const nome = doc.aba;
+    const vez = (r) => `${r.vezes}× — última em ${esc(quando(r.ultima))}${r.por ? ` por ${esc(r.por)}` : ''}`;
+    if (doc.porParte && reg) {
+      const partes = reg.partes || {};
+      const inteiro = partes[''];
+      const daParte = estado.parte ? partes[estado.parte] : null;
+      if (estado.parte && daParte) linhas.push(`O documento <b>${esc(nome)}</b> da <b>${esc(estado.parte)}</b> JÁ FOI impresso ${vez(daParte)}.`);
+      if (inteiro) linhas.push(`O documento <b>${esc(nome)}</b> do <b>pedido inteiro</b> JÁ FOI impresso ${vez(inteiro)}.`);
+      const outras = Object.keys(partes).filter((k) => k && k !== estado.parte);
+      if (!estado.parte && outras.length) linhas.push(`Partes já impressas em separado: ${outras.map((k) => `${esc(k)} (${partes[k].vezes}×)`).join(', ')}.`);
+    } else if (reg) {
+      linhas.push(`O documento <b>${esc(nome)}</b> deste pedido JÁ FOI impresso ${vez(reg)}.`);
+    }
+    // o Plano de corte antigo (um documento só, por peça) também corta tecido e perfil
+    if ((estado.doc === 'tecido' || estado.doc === 'perfis') && imp.plano_por_peca) {
+      linhas.push(`O <b>Plano de corte por peça</b> deste pedido já foi impresso ${imp.plano_por_peca.vezes}× (última em ${esc(quando(imp.plano_por_peca.ultima))}) — confira se o corte já não foi feito por ele.`);
+    }
+    return linhas.length ? `<div class="nt atencao no-print" id="aviso-impressao"><span class="sinal">JÁ IMPRESSO</span><div>${linhas.join('<br>')}<br>Imprimir de novo fica registrado como REIMPRESSÃO e sai escrito na via.</div></div>` : '';
+  }
+  async function imprimirERegistrar() {
+    if (estado.imprimindo) return; // duplo clique: uma via só
+    // o plano de AGORA (não emitido) não é documento de bancada: reemita primeiro
+    if (estado.d.emissao && estado.d.emissao.ao_vivo) {
+      estado.recado = 'Este é o plano de AGORA, que não foi emitido. Para imprimir, reemita o plano (Visão geral) ou volte ao plano emitido.';
+      render(); window.scrollTo(0, 0);
+      return;
+    }
+    // ordem de entrega mexida (▲▼) e não gravada: o papel sairia numa ordem que não é a do plano
+    if (estado.ordem) {
+      estado.recado = 'A nova ORDEM DE ENTREGA das partes ainda não foi gravada. Grave ou cancele (Visão geral) antes de imprimir.';
+      render(); window.scrollTo(0, 0);
+      return;
+    }
+    estado.imprimindo = true;
+    try {
+      const r = await api('pcp/pedido/producao/impressao', { method: 'POST', body: { pedido: estado.pedido, doc: estado.doc, parte: DOC(estado.doc).porParte ? (estado.parte || null) : null } });
+      // a 1ª impressão EMITE o plano (versão 1): recarrega para o papel já sair com a versão e o plano parado
+      if (r && r.emitiu) await carregar();
+      if (r && r.impressoes) estado.d.impressoes = r.impressoes;
+    } catch (e) {
+      // sem registro o documento sai do mesmo jeito — a produção não para por causa do log
+      estado.recado = `Não consegui registrar a impressão (${e.message}) — o documento foi impresso SEM registro.`;
+    }
+    try {
+      estado.emissao = agora();
+      render(); // a via, a versão do plano e a hora da emissão saem no papel
+      window.print();
+    } finally { estado.imprimindo = false; }
+  }
+
+  // ── o que muda o PLANO (por partes, sequência, ordem das partes): grava e mostra o efeito ──
+  async function aposMudarOPlano() {
+    estado.ordem = null;
+    // pedido já emitido: o plano emitido não muda sozinho — mostra o plano de agora com as diferenças
+    await carregar({ aoVivo: !!(estado.d && estado.d.emissao) });
+    render();
+  }
+  const moverNaOrdem = (parte, delta) => {
+    const ordem = estado.ordem ? [...estado.ordem] : partesNaOrdem(true).map((p) => p.parte);
+    const i = ordem.indexOf(parte); const j = i + delta;
+    if (i < 0 || j < 0 || j >= ordem.length) return;
+    [ordem[i], ordem[j]] = [ordem[j], ordem[i]];
+    estado.ordem = ordem;
+    render();
+  };
+  async function comErro(fn) {
+    try { estado.recado = ''; await fn(); } catch (e) { estado.recado = e.message; render(); window.scrollTo(0, 0); }
+  }
+  const linhaDoConsumoPorChave = (k) => (estado.linhasConsumo || new Map()).get(k) || null;
+  function pintarLinhaDoConsumo(tr) {
+    const k = tr.getAttribute('data-ap'); const l = linhaDoConsumoPorChave(k);
+    if (!l) return;
+    const dv = desvioDaLinha(l, valorDoCampo(l, 'consumido'), valorDoCampo(l, 'motivo_id'));
+    const cel = tr.querySelector('.dv'); if (cel) cel.innerHTML = dv.html;
+    tr.className = `${estado.sujo.has(k) ? 'sujo ' : ''}${dv.classe}`;
+  }
+  function pintarBarraDoConsumo() {
+    const b = $('#ap-barra'); if (!b) return;
+    const n = estado.sujo.size;
+    $('#ap-pend').innerHTML = n ? `<b>${n}</b> lançamento(s) por gravar` : 'Nenhuma alteração por gravar';
+    b.querySelectorAll('button').forEach((x) => { x.disabled = !n; });
+  }
+  function preencherIgualAoPlano(tr) {
+    const k = tr.getAttribute('data-ap'); const l = linhaDoConsumoPorChave(k);
+    if (!l) return;
+    const ed = estado.sujo.get(k) || {};
+    ed.consumido = paraOCampo(l.planejado);
+    estado.sujo.set(k, ed);
+    const campo = tr.querySelector('input[data-campo="consumido"]'); if (campo) campo.value = ed.consumido;
+    const dif = tr.querySelector('input[data-campo="delta"]'); if (dif) dif.value = '0';
+    pintarLinhaDoConsumo(tr);
+  }
+  async function gravarConsumo() {
+    const lancamentos = [];
+    for (const [k, ed] of estado.sujo) {
+      const l = linhaDoConsumoPorChave(k);
+      if (!l) continue;
+      const v = (campo) => valorDoCampo(l, campo);
+      // linha pendente em que tudo foi apagado: não há o que lançar
+      if (l.situacao === 'pendente' && !String(v('consumido')).trim() && !String(v('sobra')).trim() && !String(v('motivo_id')).trim() && !String(v('obs')).trim()) continue;
+      const consumido = lerNumero(v('consumido')); const sobra = lerNumero(v('sobra'));
+      lancamentos.push({ etapa: l.etapa, chave: l.chave, consumido: Number.isNaN(consumido) ? 'x' : consumido, sobra: Number.isNaN(sobra) ? 'x' : sobra, motivo_id: v('motivo_id') || null, obs: v('obs') || null });
+    }
+    if (!lancamentos.length) { estado.sujo.clear(); render(); return; }
+    if (estado.gravando) return; // um envio por vez (duplo clique)
+    estado.gravando = true;
+    // o retrato do que foi ENVIADO: só sai do "por gravar" a linha que continua como foi enviada — o que o
+    // operador digitou enquanto a resposta não chegava fica na tela, por gravar
+    const enviado = new Map([...estado.sujo].map(([k, ed]) => [k, JSON.stringify(ed)]));
+    let gravou = false; let eraEmitido = true;
+    try {
+      eraEmitido = !!estado.consumo.emitido;
+      const r = await api('pcp/pedido/producao/consumo', { method: 'PUT', body: { pedido: estado.pedido, lancamentos } });
+      guardarConsumo(r);
+      for (const [k, antes] of enviado) if (estado.sujo.has(k) && JSON.stringify(estado.sujo.get(k)) === antes) estado.sujo.delete(k);
+      estado.msgConsumo = { texto: `${r.gravados} lançamento(s) gravado(s).${estado.sujo.size ? ` Ainda há ${estado.sujo.size} linha(s) por gravar (digitadas durante a gravação).` : ''}` };
+      gravou = true;
+    } catch (e) {
+      estado.msgConsumo = { erro: true, texto: e.message };
+    } finally { estado.gravando = false; }
+    render();
+    // o 1º apontamento emitiu o plano: recarrega os documentos (uma falha AQUI não desfaz o que foi gravado)
+    if (gravou && !eraEmitido) { try { await carregar(); render(); } catch (e) { /* o quadro já está gravado e na tela */ } }
+  }
+  function guardarConsumo(c) {
+    estado.consumo = c;
+    estado.linhasConsumo = new Map((c.etapas || []).flatMap((e) => e.linhas.map((l) => [`${l.etapa}|${l.chave}`, l])));
+  }
+  async function carregarConsumo() {
+    guardarConsumo(await api('pcp/pedido/producao/consumo?pedido=' + encodeURIComponent(estado.pedido)));
+  }
+  async function desfazerConsumo(k) {
+    const i = k.indexOf('|');
+    const r = await api('pcp/pedido/producao/consumo', { method: 'DELETE', body: { pedido: estado.pedido, etapa: k.slice(0, i), chave: k.slice(i + 1) } });
+    guardarConsumo(r);
+    estado.sujo.delete(k);
+    estado.msgConsumo = { texto: 'Lançamento apagado — a linha voltou a pendente.' };
+    render();
+  }
+
+  // emitir / reemitir: um clique = uma emissão (o duplo clique disputava a "versão 1")
+  const umaVez = async (fn) => { if (estado.emitindo) return; estado.emitindo = true; try { await comErro(fn); } finally { estado.emitindo = false; } };
+  const ACOES = {
+    emitir: () => umaVez(async () => { await api('pcp/pedido/producao/emitir', { method: 'POST', body: { pedido: estado.pedido } }); await carregar(); render(); }),
+    reemitir: () => umaVez(async () => {
+      const motivo = ($('#in-motivo') || {}).value || '';
+      if (!motivo.trim()) throw new Error('Escreva o motivo da reemissão (fica registrado na versão nova do plano).');
+      await api('pcp/pedido/producao/emitir', { method: 'POST', body: { pedido: estado.pedido, motivo } });
+      await carregar(); render(); window.scrollTo(0, 0);
+    }),
+    'ver-agora': () => comErro(async () => { await carregar({ aoVivo: true }); render(); }),
+    'ver-emitido': () => comErro(async () => { await carregar(); render(); }),
+    'ordem-subir': (el) => moverNaOrdem(el.getAttribute('data-parte'), -1),
+    'ordem-descer': (el) => moverNaOrdem(el.getAttribute('data-parte'), +1),
+    'ordem-cancelar': () => { estado.ordem = null; render(); },
+    'ordem-gravar': () => comErro(async () => { await api('pcp/pedido/producao/ordem-partes', { method: 'PUT', body: { pedido: estado.pedido, ordem_partes: estado.ordem } }); await aposMudarOPlano(); }),
+    'ordem-natural': () => comErro(async () => { await api('pcp/pedido/producao/ordem-partes', { method: 'PUT', body: { pedido: estado.pedido, ordem_partes: null } }); await aposMudarOPlano(); }),
+    'ap-igual': (el) => { const tr = el.closest('tr[data-ap]'); if (tr) { preencherIgualAoPlano(tr); pintarBarraDoConsumo(); } },
+    'ap-igual-etapa': (el) => {
+      const etapa = el.getAttribute('data-etapa');
+      document.querySelectorAll('tr[data-ap]').forEach((tr) => { const l = linhaDoConsumoPorChave(tr.getAttribute('data-ap')); if (l && l.etapa === etapa && l.situacao === 'pendente' && !String(valorDoCampo(l, 'consumido')).trim()) preencherIgualAoPlano(tr); });
+      pintarBarraDoConsumo();
+    },
+    'ap-igual-tudo': () => {
+      document.querySelectorAll('tr[data-ap]').forEach((tr) => { const l = linhaDoConsumoPorChave(tr.getAttribute('data-ap')); if (l && l.situacao === 'pendente' && !String(valorDoCampo(l, 'consumido')).trim()) preencherIgualAoPlano(tr); });
+      pintarBarraDoConsumo();
+    },
+    'ap-gravar': () => gravarConsumo(),
+    'consumo-recarregar': () => { estado.msgConsumo = null; irPara('consumo'); },
+    'ap-descartar': () => { estado.sujo.clear(); estado.msgConsumo = null; render(); },
+    'ap-desfazer': (el) => comErro(async () => { const tr = el.closest('tr[data-ap]'); if (tr) await desfazerConsumo(tr.getAttribute('data-ap')); }),
+    'ap-desfazer-orfao': (el) => comErro(async () => { const tr = el.closest('tr[data-orfao]'); if (tr) await desfazerConsumo(tr.getAttribute('data-orfao')); }),
+  };
+
+  function render() {
+    const d = estado.d;
+    $('#abas').innerHTML = DOCS.map((x) => {
+      const reg = (d.impressoes || {})[x.k];
+      return `<button class="aba${estado.doc === x.k ? ' ativa' : ''}" data-doc="${x.k}">${x.etapa ? `<span class="n">${x.etapa}</span>` : ''}${esc(x.aba)}${reg && reg.vezes ? `<span class="imp">impresso ${reg.vezes}×</span>` : ''}</button>`;
+    }).join('');
+    const doc = DOC(estado.doc);
+    $('#filtro-parte').innerHTML = doc.porParte && d.partes.length > 1
+      ? `<select id="sel-parte" title="ver e imprimir uma parte só"><option value="">Todas as partes</option>${partesNaOrdem().map((p) => `<option value="${esc(p.parte)}"${estado.parte === p.parte ? ' selected' : ''}>${esc(p.parte)} (${p.pecas} peças)</option>`).join('')}</select>` : '';
+    const recado = estado.recado ? `<div class="nt atencao no-print"><span class="sinal">ATENÇÃO</span><div>${esc(estado.recado)}</div></div>` : '';
+    $('#conteudo').innerHTML = recado + avisoDeImpressao() + RENDER[estado.doc]();
+    cssDaFolha();
+    document.title = `${doc.aba} — ${d.pedido}`;
+    const liga = (id, fn) => { const el = $(id); if (el) el.onchange = () => comErro(() => fn(el)); };
+    liga('#sel-por-partes', async (el) => {
+      const v = el.value === 'sim' ? true : (el.value === 'nao' ? false : null);
+      el.disabled = true;
+      await api('pcp/pedido/producao/por-partes', { method: 'PUT', body: { pedido: estado.pedido, por_partes: v } });
+      estado.parte = '';
+      await aposMudarOPlano();
+    });
+    liga('#sel-sequencia', async (el) => {
+      el.disabled = true;
+      await api('pcp/pedido/producao/sequencia', { method: 'PUT', body: { pedido: estado.pedido, sequencia: el.value || null } });
+      await aposMudarOPlano();
+    });
+    const sel = $('#sel-parte');
+    if (sel) {
+      sel.onchange = () => {
+        estado.parte = sel.value;
+        const u = new URL(window.location.href);
+        if (estado.parte) u.searchParams.set('parte', estado.parte); else u.searchParams.delete('parte');
+        window.history.replaceState(null, '', u.toString());
+        render();
+      };
+    }
+  }
+
+  async function irPara(doc) {
+    estado.doc = RENDER[doc] ? doc : 'partes';
+    estado.recado = '';
+    const u = new URL(window.location.href);
+    u.searchParams.set('doc', estado.doc);
+    window.history.replaceState(null, '', u.toString());
+    render();
+    window.scrollTo(0, 0);
+    if (estado.doc === 'consumo') {
+      // o quadro é lido a cada abertura (outra pessoa pode ter lançado); o que está digitado aqui fica
+      try { await carregarConsumo(); } catch (e) { estado.msgConsumo = { erro: true, texto: e.message }; }
+      if (estado.doc === 'consumo') render();
+    }
+  }
+
+  document.addEventListener('click', (ev) => {
+    const alvo = ev.target.closest && ev.target.closest('[data-doc],[data-acao]');
+    if (!alvo) return;
+    if (alvo.hasAttribute('data-doc')) { irPara(alvo.getAttribute('data-doc')); return; }
+    const fn = ACOES[alvo.getAttribute('data-acao')];
+    if (fn) fn(alvo);
+  });
+  // o apontamento: cada campo alterado fica "por gravar" (a linha é repintada, sem redesenhar a tela)
+  document.addEventListener('input', (ev) => {
+    const tr = ev.target.closest && ev.target.closest('tr[data-ap]');
+    const campo = ev.target.getAttribute && ev.target.getAttribute('data-campo');
+    if (!tr || !campo) return;
+    const k = tr.getAttribute('data-ap');
+    const ed = estado.sujo.get(k) || {};
+    if (campo === 'delta') {
+      // "a mais ( + ) ou a menos ( − )": o usado de fato = o planejado + a diferença digitada
+      const l = linhaDoConsumoPorChave(k);
+      const txtDif = String(ev.target.value).trim().replace(/\u2212/g, '-');
+      const corpo = txtDif.replace(/^[+-]/, '');
+      const n = corpo === '' ? null : lerNumero(corpo);
+      const usado = tr.querySelector('input[data-campo="consumido"]');
+      if (!l) return;
+      if (txtDif === '') ed.consumido = '';
+      else if (n != null && !Number.isNaN(n)) ed.consumido = paraOCampo(Math.max(0, Math.round((Number(l.planejado) + (/^-/.test(txtDif) ? -n : n)) * 1000) / 1000));
+      else return; // ainda digitando ("+", "3,")
+      if (usado) usado.value = ed.consumido;
+    } else {
+      ed[campo] = ev.target.value;
+      if (campo === 'consumido') { const l = linhaDoConsumoPorChave(k); const dif = tr.querySelector('input[data-campo="delta"]'); if (l && dif) dif.value = diferencaTxt(l, ev.target.value); }
+    }
+    estado.sujo.set(k, ed);
+    pintarLinhaDoConsumo(tr);
+    pintarBarraDoConsumo();
+  });
+  window.addEventListener('beforeunload', (ev) => { if (estado.sujo.size) { ev.preventDefault(); ev.returnValue = ''; } });
+
+  async function carregar(opts) {
+    const aoVivo = !!(opts && opts.aoVivo);
+    const d = await api('pcp/pedido/producao?pedido=' + encodeURIComponent(estado.pedido) + (aoVivo ? '&ao_vivo=1' : ''));
+    estado.d = d;
+    estado.porId = new Map((d.pecas || []).map((p) => [Number(p.id), p]));
+    estado.rodadas = d.sequencia === 'partes'
+      ? (d.rodadas || []).filter((r) => (r.tecido || []).length || (r.perfis || []).length || r.fora_do_plano > 0 || (r.libera || []).length) : [];
+    estado.ordem = null;
+    montarQuadros(d.partes);
+    if (estado.parte && !d.partes.some((p) => p.parte === estado.parte)) estado.parte = '';
+  }
+
+  (async () => {
+    $('#btn-imprimir').onclick = imprimirERegistrar;
+    $('#btn-fechar').onclick = () => window.close();
+    const qs = new URLSearchParams(window.location.search);
+    const pedido = qs.get('pedido');
+    if (!pedido) {
+      $('#conteudo').innerHTML = atencao('Informe o pedido na URL: <code>producao.html?pedido=PED-2026/0002</code>');
+      return;
+    }
+    estado.pedido = pedido;
+    estado.doc = RENDER[qs.get('doc')] ? qs.get('doc') : 'partes';
+    estado.parte = qs.get('parte') || '';
+    estado.emissao = agora();
+    try {
+      const sess = await api('auth/session');
+      csrfToken = sess.csrf_token;
+      estado.usuario = (sess.user && (sess.user.full_name || sess.user.username)) || '';
+      await carregar();
+      if (estado.doc === 'consumo') await carregarConsumo().catch((e) => { estado.msgConsumo = { erro: true, texto: e.message }; });
+      render();
+    } catch (e) {
+      if (e.message !== 'Não autenticado') $('#conteudo').innerHTML = `<div class="nt atencao"><span class="sinal">ERRO</span><div>${esc(e.message)}</div></div>`;
+    }
+  })();
+})();

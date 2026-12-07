@@ -1,0 +1,1144 @@
+/**
+ * PRODUÇÃO POR ETAPAS do pedido (27/11/2026) — os documentos SEPARADOS de corte do tecido, corte dos
+ * perfis e montagem, o quadro das PARTES e a lista de compra.
+ *
+ * Pedido do cliente (27/11), com o pedido 2026/1348 (350 peças, instalado em 8 partes): *"Preciso que
+ * na produção eu consiga imprimir um planejamento de corte de tecido separado do planejamento de corte
+ * do perfil e no final a montagem. (...) quando for cortar os tecidos, preciso concentrar a produção
+ * por largura de tecido para que na produção não precise ficar puxando tecido diferente o tempo
+ * inteiro, também preciso de alguma forma avisar a expedição quando as partes desse pedido grande
+ * estiverem concluídas (...) tudo tem que estar sincronizado e planejado corretamente, além do mais vou
+ * precisar ver a solicitação de compra"*. Decisões dele: o corte dos perfis sai do PEDIDO INTEIRO, por
+ * perfil (como o tecido, que já sai por largura de rolo); a montagem, por PARTE.
+ *
+ * Módulo PURO (sem banco, sem rede — testes em `test/producao.test.mjs`). Junta três coisas que já
+ * existem, com a MESMA identificação da peça nos três documentos (etiqueta, item · peça, parte, cômodo):
+ *   · a fila do PCP — itens e peças do pedido (a etiqueta, a parte = `grupo_pedido`, o cômodo = `ambiente`);
+ *   · o plano de corte por peça do Núcleo (`ordem-corte-nucleo.js`: as medidas de corte, em cm);
+ *   · a lista de materiais do pedido (`lista-materiais.js`: o plano do tecido rolo a rolo, o comprimento
+ *     da barra de cada perfil e os materiais de cada peça).
+ * 29/11/2026 — os cortes dos PERFIS e os COMPONENTES passam a sair da Estrutura do Produto do PCP
+ * (`estrutura-peca.js`: as fórmulas de desconto de corte e a lista de materiais que a fábrica reconhece),
+ * conferidos linha a linha com o plano do Núcleo; o TECIDO segue pelo plano de consumo do Núcleo (é ele
+ * que compra o tecido). Peça sem Estrutura segue só pelo Núcleo, como antes. Os componentes saem
+ * separados em PRODUÇÃO × INSTALAÇÃO (o da instalação só é separado quando a parte sai para instalar).
+ */
+import {
+  PRODUCAO_CFG_PADRAO, resolverEstrutura, calcularPecaPelaEstrutura, regrasDaEstrutura, conferirCortes,
+  destinoPadrao, chaveMaterial, textoDaRegra, QTD_MAX_DO_CORTE,
+} from './estrutura-peca.js';
+
+const r1 = (v) => Math.round(Number(v) * 10) / 10;
+const r2 = (v) => Math.round(Number(v) * 100) / 100;
+const txt = (v) => String(v == null ? '' : v).trim();
+
+export const SEM_PARTE = '(sem ambiente)';
+
+/** "PARTE 2" antes de "PARTE 10"; sem acento/caixa; o vazio e o "(sem ambiente)" por último. */
+export function ordenarNomes(nomes) {
+  const col = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' });
+  const semNome = (v) => !v || v === SEM_PARTE;
+  return [...nomes].sort((a, b) => {
+    const va = txt(a); const vb = txt(b);
+    if (semNome(va) || semNome(vb)) return (semNome(va) ? 1 : 0) - (semNome(vb) ? 1 : 0);
+    return col.compare(va, vb);
+  });
+}
+
+export const PEDIDO_INTEIRO = 'Pedido inteiro';
+
+/**
+ * O pedido é produzido e instalado POR PARTES? Sim quando os blocos do pedido (os ambientes do
+ * Comercial) são um AGRUPAMENTO — "PARTE 1…8" — e o cômodo foi escrito na peça: dois blocos ou mais e,
+ * em pelo menos metade das peças, o Ambiente da peça diferente do nome do bloco. Num pedido comum o
+ * bloco É o cômodo (Sala, Quarto): o pedido é uma parte só. O PCP pode forçar (`forcado` true/false).
+ * `itens` = [{ id?, grupo_pedido, ambiente, qnt?, pecas? }]; `pecas` (opcional) = as peças, para pesar
+ * cada item pelo nº de peças dele.
+ * @returns { ativo, automatico, forcado }
+ */
+export function pedidoPorPartes(itens, pecas, forcado = null) {
+  const porItem = new Map();
+  for (const pc of pecas || []) porItem.set(Number(pc.item_id), (porItem.get(Number(pc.item_id)) || 0) + 1);
+  const blocos = new Set(); let total = 0; let comTexto = 0;
+  for (const it of itens || []) {
+    const n = porItem.size ? (porItem.get(Number(it.id)) || 0) : Math.max(1, Number(it.pecas != null ? it.pecas : it.qnt) || 1);
+    const g = txt(it.grupo_pedido); const amb = txt(it.ambiente);
+    total += n;
+    if (g) blocos.add(g.toLowerCase());
+    if (g && amb && amb.toLowerCase() !== g.toLowerCase()) comTexto += n;
+  }
+  const automatico = blocos.size >= 2 && total > 0 && comTexto / total >= 0.5;
+  const f = forcado === true || forcado === false ? forcado : null;
+  return { ativo: f == null ? automatico : f, automatico, forcado: f };
+}
+
+/** A PARTE do item: o grupo do pedido em que a peça foi lançada (sem grupo, o ambiente); em pedido
+ *  que não é por partes, o pedido inteiro. */
+export function parteDoItem(item, porPartes = true) {
+  if (!porPartes) return PEDIDO_INTEIRO;
+  return txt(item && item.grupo_pedido) || txt(item && item.ambiente) || SEM_PARTE;
+}
+
+/** O CÔMODO do item: o Ambiente escrito na peça — no pedido por partes, só quando ele não é o próprio
+ *  nome da parte; no pedido comum, o ambiente do item (ou o bloco). */
+export function comodoDoItem(item, porPartes = true) {
+  const amb = txt(item && item.ambiente);
+  if (!porPartes) return amb || txt(item && item.grupo_pedido) || null;
+  if (!amb) return null;
+  return amb.toLowerCase() === parteDoItem(item).toLowerCase() ? null : amb;
+}
+
+/**
+ * O andamento das partes de UM pedido, para quem só precisa disso (a integração com a Logística):
+ * `itens` = [{ grupo_pedido, ambiente, pecas, concluidas, guardadas }]. Pedido que não é por partes
+ * devolve `partes: []` — quem consome trata o pedido inteiro, como sempre.
+ */
+export function resumoDasPartes(itens, forcado = null) {
+  const pp = pedidoPorPartes(itens, null, forcado);
+  if (!pp.ativo) return { por_partes: false, partes: [] };
+  const mapa = new Map();
+  for (const it of itens || []) {
+    const nome = parteDoItem(it, true);
+    if (!mapa.has(nome)) mapa.set(nome, { parte: nome, total_pecas: 0, pecas_concluidas: 0, pecas_guardadas: 0 });
+    const g = mapa.get(nome);
+    g.total_pecas += Number(it.pecas) || 0; g.pecas_concluidas += Number(it.concluidas) || 0; g.pecas_guardadas += Number(it.guardadas) || 0;
+  }
+  return {
+    por_partes: true,
+    partes: ordenarNomes([...mapa.keys()]).map((nome) => {
+      const g = mapa.get(nome);
+      return { ...g, concluida: g.total_pecas > 0 && g.pecas_concluidas === g.total_pecas, na_expedicao: g.total_pecas > 0 && g.pecas_guardadas === g.total_pecas };
+    }),
+  };
+}
+
+const ehTecido = (comp) => /tecido/i.test(String(comp || ''));
+const chaveComp = (comp) => txt(comp).toLowerCase().replace(/\s+/g, ' ');
+/** "Perfil lateral (×2)" → { nome: 'Perfil lateral', vezes: 2 } — o mesmo rótulo que o Núcleo lê. */
+export function nomeEVezes(comp) {
+  const desc = txt(comp);
+  const m = desc.match(/\(\s*[×x]\s*(\d+)\s*\)/);
+  return m ? { nome: desc.replace(/\(\s*[×x]\s*\d+\s*\)/, '').trim(), vezes: Math.max(1, Number(m[1]) || 1) } : { nome: desc, vezes: 1 };
+}
+
+/**
+ * Os cortes de UM perfil nas barras — First-Fit do maior para o menor, a MESMA conta do Núcleo
+ * (`motor.empacotarBarras`: é ela que diz quantas barras comprar), agora guardando o que sai de cada
+ * barra. Corte maior que a barra ocupa barras inteiras (`emenda`) e o resto entra na primeira que couber.
+ *
+ * MARGENS DE PRODUÇÃO (29/11/2026 — relato do cliente: "uma sobra de 0,2 cm, isso é impossível, as pontas
+ * geralmente têm defeitos"): `pontaCm` = a ponta da barra que não se aproveita (o que cabe é a barra menos a
+ * ponta) e `serraCm` = a espessura do disco, gasta a cada corte. As duas vêm do Núcleo (v14.104: Regras gerais
+ * → Margens de produção), que faz a mesma conta na lista de materiais. Zero = a barra inteira, como antes.
+ * @param cortes [{ cm, ...o que identificar a peça }]   @param barraCm comprimento da barra, em cm
+ * @returns { barras: [{ n, cortes: [...], usado_cm, sobra_cm }], n_barras, sobra_cm, metros_cm, util_cm, ponta_cm }
+ *   `sobra_cm` é a sobra APROVEITÁVEL (já sem a ponta); `usado_cm` inclui o que a serra comeu.
+ */
+export function encaixarBarras(cortes, barraCm, { serraCm = 0, pontaCm = 0 } = {}) {
+  // as medidas têm 1 casa: a sobra é arredondada a cada corte e a comparação tem folga — sem isso 180,1 + 180,1 +
+  // 179,8 + 60 (= 600,0) "não cabia" numa barra de 600 e o plano pedia uma barra a mais
+  const FOLGA = 1e-6; const r4 = (v) => Math.round(v * 1e4) / 1e4;
+  const bruta = Number(barraCm) > 0 ? Number(barraCm) : 600;
+  const ponta = Number(pontaCm) > 0 && Number(pontaCm) < bruta ? Number(pontaCm) : 0;
+  const a = ponta > 0 ? r4(bruta - ponta) : bruta;
+  // PERDA DA SERRA (0 = como sempre): cada corte tira da barra a medida da peça + a espessura do disco.
+  const k = Number(serraCm) > 0 ? Number(serraCm) : 0;
+  const lista = (cortes || []).filter((c) => Number(c && c.cm) > 0);
+  const barras = []; // { sobra, cortes: [] }
+  const nova = () => { const b = { sobra: a, cortes: [] }; barras.push(b); return b; };
+  const porTamanho = lista.filter((c) => Number(c.cm) <= a).sort((x, y) => Number(y.cm) - Number(x.cm));
+  for (const c of porTamanho) {
+    const l = Number(c.cm);
+    // o último corte da barra não precisa da folga do disco depois dele: cabe se a peça couber
+    const b = barras.find((x) => x.sobra >= l - FOLGA) || nova();
+    b.sobra = r4(Math.max(0, b.sobra - l - k)); b.cortes.push(c);
+  }
+  for (const c of lista.filter((x) => Number(x.cm) > a)) {
+    let resto = Number(c.cm); let parte = 1;
+    while (resto > a) { const b = nova(); b.sobra = 0; b.cortes.push({ ...c, cm_na_barra: a, emenda: parte }); resto = r4(resto - a); parte += 1; }
+    const b = barras.find((x) => x.sobra >= resto - FOLGA) || nova();
+    b.sobra = r4(Math.max(0, b.sobra - resto - k)); b.cortes.push({ ...c, cm_na_barra: r1(resto), emenda: parte });
+  }
+  const saida = barras.map((b, i) => ({ n: i + 1, cortes: b.cortes, usado_cm: r1(a - b.sobra), sobra_cm: r1(b.sobra) }));
+  return {
+    barras: saida,
+    n_barras: saida.length,
+    sobra_cm: r1(barras.reduce((s, b) => s + b.sobra, 0)),
+    metros_cm: r1(lista.reduce((s, c) => s + Number(c.cm), 0)),
+    util_cm: r1(a),
+    ponta_cm: r1(ponta),
+  };
+}
+
+/**
+ * As MARGENS DE PRODUÇÃO do lote: o eco do Núcleo (`parametros.folgas_producao` da lista de materiais, v14.104)
+ * ou, com o Núcleo anterior, só a serra dos parâmetros do PCP.
+ * `faixa_esquadro_cm` é o CORTE ENTRE MANTAS (o nome da chave é o da v14.104 — o Núcleo v14.105 deu à margem o
+ * nome que a fábrica usa). v14.105 — `esquadro_largura_lisa_cm` / `esquadro_largura_sheer_cm`: o ESQUADRO DA
+ * LARGURA do rolo (o total das duas laterais); `null` = o Núcleo no ar ainda não tem a margem (anterior à v14.105).
+ * @returns { fonte: 'nucleo' | 'pcp', barra_ponta_cm, serra_mm, rolo_ponta_cm, faixa_esquadro_cm, sheer_faixas_cm,
+ *            esquadro_largura_lisa_cm, esquadro_largura_sheer_cm, altura_por_tubo_cm{}, largura_lisa_cm, largura_sheer_cm }
+ */
+export function folgasDoLote(dados, conf) {
+  const eco = (dados && dados.parametros && dados.parametros.folgas_producao) || null;
+  const n = (v) => (Number(v) > 0 ? Number(v) : 0);
+  if (!eco || typeof eco !== 'object') {
+    return {
+      fonte: 'pcp', barra_ponta_cm: 0, serra_mm: n(conf && conf.serra_mm), rolo_ponta_cm: 0, faixa_esquadro_cm: 0, sheer_faixas_cm: 0,
+      esquadro_largura_lisa_cm: null, esquadro_largura_sheer_cm: null,
+      altura_por_tubo_cm: {}, largura_lisa_cm: null, largura_sheer_cm: null,
+    };
+  }
+  return {
+    fonte: 'nucleo',
+    barra_ponta_cm: n(eco.barra_ponta_cm), serra_mm: n(eco.serra_mm), rolo_ponta_cm: n(eco.rolo_ponta_cm),
+    faixa_esquadro_cm: n(eco.faixa_esquadro_cm), sheer_faixas_cm: n(eco.sheer_faixas_cm),
+    esquadro_largura_lisa_cm: eco.esquadro_largura_lisa_cm != null ? n(eco.esquadro_largura_lisa_cm) : null,
+    esquadro_largura_sheer_cm: eco.esquadro_largura_sheer_cm != null ? n(eco.esquadro_largura_sheer_cm) : null,
+    altura_por_tubo_cm: (eco.altura_por_tubo_cm && typeof eco.altura_por_tubo_cm === 'object') ? eco.altura_por_tubo_cm : {},
+    largura_lisa_cm: eco.largura_lisa_cm != null ? Number(eco.largura_lisa_cm) : null,
+    largura_sheer_cm: eco.largura_sheer_cm != null ? Number(eco.largura_sheer_cm) : null,
+  };
+}
+
+/**
+ * O tecido se compra em ROLOS INTEIROS: a quantidade a comprar é "rolos × metros do rolo".
+ *   · sem saldo do Compras (`falta` ausente): os rolos do plano de corte — o Núcleo já encaixou as faixas
+ *     nos rolos, uma faixa nunca emendada entre dois;
+ *   · com saldo: a FALTA arredondada para cima em rolos (falta zero = nada a comprar);
+ *   · sem os metros do rolo: os metros, como antes.
+ * @returns { metros_rolo, rolos, metros }
+ */
+export function compraEmRolos({ metros, bobinas, metros_bobina: metrosBobina, falta } = {}) {
+  const m = Number(metrosBobina) > 0 ? Number(metrosBobina) : null;
+  if (falta == null) {
+    return m && Number(bobinas) > 0
+      ? { metros_rolo: m, rolos: Number(bobinas), metros: r2(Number(bobinas) * m) }
+      : { metros_rolo: m, rolos: null, metros: r2(Number(metros) || 0) };
+  }
+  if (!(Number(falta) > 0)) return { metros_rolo: m, rolos: m ? 0 : null, metros: 0 };
+  if (!m) return { metros_rolo: null, rolos: null, metros: r2(falta) };
+  const rolos = Math.ceil(Number(falta) / m - 1e-9);
+  return { metros_rolo: m, rolos, metros: r2(rolos * m) };
+}
+
+/** A regra de uma linha do plano do Núcleo em palavras: base L/H/2H + desconto → "largura − 0,6 cm". */
+function regraDaLinhaDoNucleo(l) {
+  if (!l || l.medida == null || l.delta == null || !l.base) return null;
+  const base = String(l.base).toUpperCase();
+  if (!['L', 'H', '2H'].includes(base)) return null;
+  return textoDaRegra({ base: base === 'L' ? 'L' : 'A', vezes: base === '2H' ? 2 : 1, delta: Number(l.delta) });
+}
+
+/** Linha de corte do tecido no plano por peça (o Núcleo chama de "Tecido largura" / "Tecido altura"). */
+const linhaTecido = (linhas, qual) => (linhas || []).find((l) => new RegExp(`^tecido\\s+${qual}$`, 'i').test(txt(l.comp)) && l.medida != null) || null;
+
+// o que mais a bancada precisa saber da peça e não é medida de corte: os atributos do formulário da venda
+// (lado do comando, janela, cor dos componentes, afastamento, revestimento do bandô…) e as medidas extras
+const ROTULO_DO_ATRIBUTO = {
+  janela: 'Janela', cor_componentes: 'Cor dos componentes', afastamento: 'Afastamento', revestimento_bando: 'Revestimento do bandô',
+  altura_comando: 'Altura do comando', curvas_trilho: 'Curvas do trilho', cor_trilho: 'Cor do trilho',
+  acionamento_lado: 'Lado do comando', lado: 'Lado do comando', lado_comando: 'Lado do comando',
+};
+/**
+ * Os DETALHES da peça para a montagem: `[{ rotulo, texto }]`. O acabamento já tem campo próprio; valor vazio
+ * ou que não é texto/número não entra. `medidas` = as medidas extras da peça, em cm (comando), furos, modelo.
+ */
+export function detalhesDaPeca(atributos, medidas) {
+  const out = [];
+  const a = (atributos && typeof atributos === 'object' && !Array.isArray(atributos)) ? atributos : {};
+  for (const [k, v] of Object.entries(a)) {
+    if (k === 'acabamento') continue;
+    const texto = Array.isArray(v) ? v.map((x) => txt(x)).filter(Boolean).join(', ') : (v != null && typeof v !== 'object' ? txt(v) : '');
+    if (!texto) continue;
+    out.push({ rotulo: ROTULO_DO_ATRIBUTO[k] || txt(k).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()), texto: texto.slice(0, 160) });
+  }
+  const m = (medidas && typeof medidas === 'object' && !Array.isArray(medidas)) ? medidas : {};
+  for (const [k, v] of Object.entries(m)) {
+    if (v == null || v === '' || typeof v === 'object') continue;
+    const n = Number(v);
+    if (k === 'comando') out.push({ rotulo: 'Comando', texto: Number.isFinite(n) ? `${n.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} cm` : txt(v) });
+    else if (k === 'furos') out.push({ rotulo: 'Furos', texto: txt(v) });
+    else out.push({ rotulo: txt(k).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()), texto: txt(v).slice(0, 80) });
+  }
+  return out;
+}
+
+/**
+ * Os setores que contam como CORTE (do tecido e dos perfis), na ordem de quem manda:
+ *   1º os do parâmetro `setores_de_corte` (o PCP escolheu);
+ *   2º os marcados "imprime ordem de corte" no cadastro de setores (a regra da Necessidade de materiais);
+ *   3º os de nome "Corte…" (fábrica que ainda não marcou nenhum).
+ * @returns { ids: number[], nomes: string[], pelo: 'parametro' | 'cadastro' | 'nome' | null }
+ */
+export function setoresDeCorte(setores, ids = null) {
+  const todos = (setores || []).map((s) => ({ id: Number(s.id), nome: txt(s.nome), marcado: s.ordem_corte === true }));
+  const sai = (lista, pelo) => ({ ids: lista.map((s) => s.id), nomes: lista.map((s) => s.nome), pelo });
+  const pedidos = Array.isArray(ids) ? todos.filter((s) => ids.map(Number).includes(s.id)) : [];
+  if (pedidos.length) return sai(pedidos, 'parametro');
+  const marcados = todos.filter((s) => s.marcado);
+  if (marcados.length) return sai(marcados, 'cadastro');
+  const peloNome = todos.filter((s) => /(^|[^a-z])cortes?($|[^a-z])/.test(s.nome.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
+  if (peloNome.length) return sai(peloNome, 'nome');
+  return sai([], null);
+}
+
+// "tecido", "tela" · "perfil", "alumínio", "serra", "barra" — como PALAVRA do nome do setor
+const falaNoNome = (nome, palavras) => new RegExp(`(^|[^a-z])(${palavras})($|[^a-z])`).test(txt(nome).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
+
+/**
+ * O QUE um setor de corte corta, pelo nome dele:
+ *   · `tecido` — nome com "tecido" ou "tela" ("Corte Tecido RL");
+ *   · `perfis` — nome com "perfil", "alumínio", "serra" ou "barra" ("Corte Perfil");
+ *   · `tudo`   — os demais: a CÉLULA de um produto ("PH50", "Cortina") ou o corte geral ("Corte"), que cortam o
+ *     que a peça levar.
+ * É a mesma leitura que dá o documento das etiquetas do setor (`sequencia-plano.js`).
+ */
+export function oQueOSetorCorta(nome) {
+  if (falaNoNome(nome, 'tecido|tecidos|tela|telas')) return 'tecido';
+  if (falaNoNome(nome, 'perfil|perfis|aluminio|aluminios|serra|serras|barra|barras')) return 'perfis';
+  return 'tudo';
+}
+
+/**
+ * O que a peça TEM PARA CORTAR, pelo plano do lote: `tecido` (está no plano de rolos, ou tem tecido para cortar à
+ * parte) e `perfis` (tem corte de barra). `null` = o plano não diz nada da peça (Núcleo fora, peça sem plano) —
+ * quem lê trata como "os dois" (o lado seguro: nunca libera a montagem cedo).
+ * @param p { cortes?: [...], tecido?: { rolo_m, fora_do_plano } }
+ */
+export function oQueAPecaCorta(p) {
+  const perfis = Array.isArray(p && p.cortes) && p.cortes.length > 0;
+  const t = p && p.tecido;
+  const tecido = !!(t && (t.rolo_m != null || t.fora_do_plano === true));
+  return perfis || tecido ? { tecido, perfis } : null;
+}
+
+/**
+ * Os setores POR ONDE AS PEÇAS DO PEDIDO PASSAM — as colunas do andamento (a fábrica com células tem setores que
+ * um pedido de rolô nunca usa; com todos na tabela ela não cabe na folha):
+ *   · peça COM roteiro cadastrado → os setores do roteiro dela;
+ *   · peça SEM roteiro → todos os setores, menos os de corte de que ela não precisa: o que só corta o que ela não
+ *     tem (o corte de perfil, na troca de tela) e a célula / corte geral quando existe setor próprio para tudo o
+ *     que ela tem para cortar (a peça de rolô não passa pela célula da PH50);
+ *   · e todo setor em que alguma peça já foi bipada (o que aconteceu sempre aparece).
+ * Sem peça nenhuma, ou sem setor de corte identificado, valem todos.
+ * @returns number[]  ids dos setores, na ordem em que vieram
+ */
+export function setoresDasPecas(pecas, setores, { setoresCorte = null } = {}) {
+  const todos = (setores || []).map((s) => Number(s.id));
+  const lista = pecas || [];
+  const corte = setoresDeCorte(setores, setoresCorte);
+  if (!lista.length || !corte.ids.length) return todos;
+  const corta = new Map(corte.ids.map((sid, i) => [sid, oQueOSetorCorta(corte.nomes[i])]));
+  const usados = new Set();
+  for (const p of lista) {
+    for (const e of p.etapas || []) if (e.inicio || e.fim) usados.add(Number(e.setor_id));
+    const roteiro = Array.isArray(p.roteiro) ? p.roteiro.map(Number).filter((x) => Number.isFinite(x)) : [];
+    if (roteiro.length) { for (const sid of roteiro) usados.add(sid); continue; }
+    const precisa = (p.precisa !== undefined ? p.precisa : oQueAPecaCorta(p)) || { tecido: true, perfis: true };
+    const coisas = ['tecido', 'perfis'].filter((c) => precisa[c]);
+    // tem setor PRÓPRIO para cada coisa que a peça corta? então a célula / o corte geral não é o caminho dela
+    const temProprio = (c) => corte.ids.some((sid) => corta.get(sid) === c);
+    const precisaDoGeral = coisas.some((c) => !temProprio(c));
+    for (const sid of todos) {
+      if (!corta.has(sid)) usados.add(sid);                                   // montagem, embalagem…: todos
+      else if (corta.get(sid) === 'tudo') { if (precisaDoGeral) usados.add(sid); }
+      else if (coisas.includes(corta.get(sid))) usados.add(sid);
+    }
+  }
+  return todos.filter((sid) => usados.has(sid));
+}
+
+/**
+ * O ANDAMENTO de um conjunto de peças (uma parte), pela bipagem: por setor, cortadas (o tecido e os perfis
+ * que a peça TEM PARA CORTAR já passaram pelos setores de corte — `setoresDeCorte`, `oQueOSetorCorta`,
+ * `oQueAPecaCorta`), embaladas (baixa) e guardadas (gaveta).
+ * `pode_montar`: a montagem da parte só começa com TODO o tecido e TODOS os perfis dela cortados.
+ * @param pecas [{ embalada, guardada, etapas: [{ setor_id, inicio, fim }], roteiro?: [setor_id],
+ *                 cortes?: [...], tecido?: { rolo_m, fora_do_plano }, precisa?: { tecido, perfis } | null }]
+ *              (`precisa` vence `cortes`/`tecido`; sem nenhum dos três, a peça é tratada como tendo os dois para cortar)
+ * @param setores [{ id, nome, ordem?, ordem_corte? }]
+ * @param opts.setoresCorte  ids do parâmetro `setores_de_corte` (vazio/ausente = automático)
+ */
+export function andamentoDasPecas(pecas, setores, { setoresCorte = null } = {}) {
+  const lista = pecas || [];
+  const feita = (p, sid, campo) => (p.etapas || []).some((e) => Number(e.setor_id) === sid && e[campo]);
+  const porSetor = (setores || []).map((s) => ({
+    setor_id: Number(s.id), setor: s.nome,
+    iniciadas: lista.filter((p) => feita(p, Number(s.id), 'inicio')).length,
+    concluidas: lista.filter((p) => feita(p, Number(s.id), 'fim')).length,
+  }));
+  const corte = setoresDeCorte(setores, setoresCorte);
+  // a posição de cada setor no fluxo (o cadastro traz `ordem`; sem ela, a ordem da lista)
+  const posicao = new Map((setores || []).map((s, i) => [Number(s.id), Number.isFinite(Number(s.ordem)) ? Number(s.ordem) : i]));
+  const pos = (sid) => (posicao.has(sid) ? posicao.get(sid) : Infinity);
+  // o que cada setor de corte corta (tecido · perfis · tudo) — `oQueOSetorCorta`
+  const corta = new Map(corte.ids.map((sid, i) => [sid, oQueOSetorCorta(corte.nomes[i])]));
+  const serve = (sid, coisa) => corta.get(sid) === 'tudo' || corta.get(sid) === coisa;
+  const roteiroDe = (p) => (Array.isArray(p.roteiro) ? p.roteiro.map(Number).filter((x) => Number.isFinite(x)) : []);
+  // CORTADA — a pergunta é "o TECIDO e os PERFIS desta peça já foram cortados?":
+  //  (a) embalada; ou
+  //  (b) para cada coisa que a peça TEM PARA CORTAR (pelo plano: tecido, perfis — a troca de tela e a cortina não
+  //      têm corte de perfil), o corte está concluído na bipagem e nenhum setor de corte está começado e por terminar:
+  //        · com o ROTEIRO cadastrado: TODOS os setores de corte do roteiro que cortam aquilo;
+  //        · SEM roteiro: UM setor de corte que corte aquilo (não se sabe por quais a peça passa — exigir todos
+  //          travava a parte para sempre na fábrica que tem células: a peça de rolô nunca passa pela célula da PH50);
+  //      ou
+  //  (c) já tem etapa concluída num setor que vem DEPOIS do corte dela (seguiu adiante: o corte ficou para trás)
+  const estaCortada = (p) => {
+    if (p.embalada) return true;
+    const roteiro = roteiroDe(p);
+    const doRoteiro = roteiro.length ? corte.ids.filter((sid) => roteiro.includes(sid)) : corte.ids;
+    const precisa = (p.precisa !== undefined ? p.precisa : oQueAPecaCorta(p)) || { tecido: true, perfis: true };
+    // por coisa a cortar, os setores de corte que servem (lista vazia = a fábrica não tem setor de corte para aquilo)
+    const porCoisa = ['tecido', 'perfis'].filter((c) => precisa[c]).map((c) => doRoteiro.filter((sid) => serve(sid, c))).filter((l) => l.length);
+    const feito = roteiro.length
+      ? porCoisa.every((l) => l.every((sid) => feita(p, sid, 'fim')))
+      : porCoisa.every((l) => l.some((sid) => feita(p, sid, 'fim')));
+    const cortando = corte.ids.some((sid) => feita(p, sid, 'inicio') && !feita(p, sid, 'fim'));
+    if (feito && !cortando) return true;
+    const depoisDe = porCoisa.length ? Math.max(...porCoisa.map((l) => Math.min(...l.map(pos)))) : -Infinity;
+    return (p.etapas || []).some((e) => e.fim && !corte.ids.includes(Number(e.setor_id)) && posicao.has(Number(e.setor_id)) && posicao.get(Number(e.setor_id)) > depoisDe);
+  };
+  const cortadas = corte.ids.length ? lista.filter(estaCortada).length : null;
+  const embaladas = lista.filter((p) => p.embalada).length;
+  const guardadas = lista.filter((p) => p.guardada).length;
+  return {
+    setores: porSetor, cortadas,
+    // quais setores contaram como corte, e por quê (a tela explica; sem nenhum, "cortadas" fica desconhecido)
+    corte: {
+      setores: corte.nomes, pelo: corte.pelo,
+      // o que cada um corta (a tela explica a regra) e quantas peças estão sem roteiro cadastrado
+      o_que: corte.ids.map((sid, i) => ({ setor: corte.nomes[i], corta: corta.get(sid) })),
+      sem_roteiro: lista.filter((p) => !roteiroDe(p).length).length,
+    },
+    pode_montar: cortadas == null ? null : (lista.length > 0 && cortadas === lista.length),
+    embaladas, guardadas,
+    pronta: lista.length > 0 && embaladas === lista.length,
+    na_expedicao: lista.length > 0 && guardadas === lista.length,
+  };
+}
+
+/**
+ * A ORDEM DE PRIORIDADE das partes: a que o PCP definiu (`ordem`, nomes das partes na ordem de entrega) e,
+ * para o que ela não cita, a ordem natural dos nomes ("PARTE 2" antes de "PARTE 10").
+ */
+export function prioridadeDasPartes(nomes, ordem = null) {
+  const naturais = ordenarNomes(new Set(nomes || []));
+  const pedida = Array.isArray(ordem) ? ordem.map((x) => txt(x)).filter((x) => naturais.includes(x)) : [];
+  const vistos = new Set();
+  const out = [];
+  for (const n of [...pedida, ...naturais]) if (!vistos.has(n)) { vistos.add(n); out.push(n); }
+  return out;
+}
+
+/**
+ * O que separar para um conjunto de peças (uma parte, ou o pedido): os materiais somados por DESTINO —
+ * `producao` (vai para a bancada de montagem) e `instalacao` (só é separado quando a parte sai para
+ * instalar) — e o KIT de cada estrutura ("cada peça leva: 1 comando, 2 tampas…"; `varia` = a quantidade
+ * depende da medida da peça, como as garras pela largura).
+ * @param pecas [{ separar: [{ nome, qtd, un, destino, obs, sku, origem }], estrutura?: { id, nome } }]
+ */
+export function separacaoDasPecas(pecas) {
+  const soma = { producao: new Map(), instalacao: new Map() };
+  const kits = new Map();
+  for (const p of pecas || []) {
+    const lista = p.separar || [];
+    if (!lista.length) continue;
+    const idKit = p.estrutura ? `e${p.estrutura.id}` : `n${p.produto_nome || p.produto || ''}`;
+    if (!kits.has(idKit)) kits.set(idKit, { estrutura: p.estrutura ? p.estrutura.nome : null, produto: p.produto_nome || p.produto || null, origem: p.estrutura ? 'estrutura' : 'nucleo', pecas: 0, itens: new Map() });
+    const kit = kits.get(idKit);
+    kit.pecas += 1;
+    const daPeca = new Map(); // destino|material → quantidade desta peça (o mesmo material pode vir em duas linhas)
+    for (const m of lista) {
+      const destino = m.destino === 'instalacao' ? 'instalacao' : 'producao';
+      const k = `${chaveMaterial(m.nome)}|${m.un || ''}`;
+      const alvo = soma[destino];
+      if (!alvo.has(k)) alvo.set(k, { nome: m.nome, un: m.un || 'un', qtd: 0, pecas: 0, sku: m.sku || null, obs: m.obs || null, origem: m.origem || 'estrutura' });
+      const g = alvo.get(k);
+      g.qtd += Number(m.qtd) || 0; g.pecas += 1;
+      if (!g.obs && m.obs) g.obs = m.obs;
+      if (!g.sku && m.sku) g.sku = m.sku;
+      if (g.origem !== (m.origem || 'estrutura')) g.origem = 'misto';
+      const ki = `${destino}|${k}`;
+      if (!kit.itens.has(ki)) kit.itens.set(ki, { nome: m.nome, un: m.un || 'un', destino, min: Infinity, max: -Infinity, pecas: 0 });
+      daPeca.set(ki, (daPeca.get(ki) || 0) + (Number(m.qtd) || 0));
+    }
+    for (const [ki, qtdDaPeca] of daPeca) {
+      const it = kit.itens.get(ki);
+      it.min = Math.min(it.min, qtdDaPeca); it.max = Math.max(it.max, qtdDaPeca); it.pecas += 1;
+    }
+  }
+  const lista = (mapa) => [...mapa.values()].map((g) => ({ ...g, qtd: Math.round(g.qtd * 1000) / 1000 })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  return {
+    separacao: { producao: lista(soma.producao), instalacao: lista(soma.instalacao) },
+    kits: [...kits.values()].map((k) => ({
+      estrutura: k.estrutura, produto: k.produto, origem: k.origem, pecas: k.pecas,
+      itens: [...k.itens.values()].map((it) => {
+        // material que nem toda peça do kit leva, ou em quantidades diferentes, "varia" (o total está na separação)
+        const varia = it.pecas !== k.pecas || Math.abs(it.max - it.min) > 1e-9;
+        return { nome: it.nome, un: it.un, destino: it.destino, ...(varia ? { varia: true, min: it.pecas !== k.pecas ? 0 : it.min, max: it.max } : { qtd: it.max }) };
+      }).sort((a, b) => (a.destino === b.destino ? a.nome.localeCompare(b.nome, 'pt-BR') : (a.destino === 'producao' ? -1 : 1))),
+    })).sort((a, b) => b.pecas - a.pecas),
+  };
+}
+
+/**
+ * O plano de corte por peça pedido ao Núcleo COMO A VENDA COTOU: a lista de materiais já resolveu cada
+ * peça como ela foi vendida (produto efetivo, tubo equiparado, box que não coube, bandô) e diz a variante
+ * de corte; o plano por peça resolvia por conta própria (pelo sku do item e o texto do acabamento) e
+ * podia sair em OUTRA estrutura. Aqui sai, por peça, o que mandar ao `/plano-corte`:
+ *   · `variante` — a da venda; ou, quando o PCP escolheu no item uma Estrutura que diz a que variante
+ *     corresponde e ela NÃO é a da venda (intermediária, acoplada), a da Estrutura do item;
+ *   · `produto_sku` e `modo` — os da venda (o tubo do produto é o que dá a folga da altura do tecido).
+ * Peça que a lista não resolveu (ou troca de tela) fica de fora: o plano resolve como sempre.
+ * @returns { [peca_id]: { variante, produto_sku?, modo? } }
+ */
+export function planoComoAVenda({ itens = [], pecas = [], lista = null, estruturas = [] } = {}) {
+  const dados = (lista && lista.data) || null;
+  const porRef = new Map(((dados && dados.pecas) || []).map((p) => [String(p.ref), p]));
+  const itemPorId = new Map((itens || []).map((it) => [Number(it.id), it]));
+  const out = {};
+  for (const pc of pecas || []) {
+    const item = itemPorId.get(Number(pc.item_id)) || {};
+    const lp = porRef.get(`${pc.item_id}:${pc.id}`) || null;
+    const resolvida = lp && lp.ok !== false && !lp.so_tecido ? lp : null;
+    const daVenda = resolvida && txt(resolvida.variante) ? txt(resolvida.variante) : null;
+    const idItem = item.produto_id != null ? Number(item.produto_id) : null;
+    const doItem = idItem ? (estruturas || []).find((e) => Number(e.id) === idItem) : null;
+    const dele = doItem && Array.isArray(doItem.variantes_nucleo) ? doItem.variantes_nucleo.map((v) => txt(v)).filter(Boolean) : [];
+    const peloItem = dele.length > 0 && !(daVenda && dele.includes(daVenda));
+    const variante = peloItem ? dele[0] : daVenda;
+    if (!variante) continue;
+    out[pc.id] = {
+      variante,
+      ...(resolvida && txt(resolvida.produto_sku) ? { produto_sku: txt(resolvida.produto_sku) } : {}),
+      ...(resolvida && (resolvida.modo === 'motor' || resolvida.modo === 'manual') ? { modo: resolvida.modo } : {}),
+    };
+  }
+  return out;
+}
+
+/**
+ * Junta tudo. Entradas:
+ *   itens  — linhas de `pcp_itens` do pedido (id, produto, colecao, cor_tecido, cor_perfil, acionamento,
+ *            ambiente, grupo_pedido, observacoes, atributos, qnt)
+ *   pecas  — linhas de `pcp_pecas` (id, item_id, numero, cod_barras, largura, altura — em cm —,
+ *            conclusao, gaveta_id) + `etapas` opcional [{ setor_id, inicio, fim }]
+ *   plano  — a resposta de `calcularPlanoNucleo` (ou null: Núcleo fora)
+ *   lista  — a resposta de `listaMateriaisDosPedidos` (ou null)
+ *   setores — [{ id, nome, ordem }] ativos, na ordem do roteiro (para o quadro das partes)
+ *   porPartes — true/false = o PCP forçou; null = automático (`pedidoPorPartes`)
+ */
+export function montarProducao({ pedido, itens = [], pecas = [], plano = null, lista = null, setores = [], porPartes = null, estruturas = [], cfg = null, ordemPartes = null } = {}) {
+  const conf = cfg || PRODUCAO_CFG_PADRAO;
+  const palavras = conf.instalacao_palavras;
+  const regrasPorEstrutura = new Map(); // as regras em palavras, uma vez por estrutura
+  const regrasDe = (e) => { if (!regrasPorEstrutura.has(e.id)) regrasPorEstrutura.set(e.id, regrasDaEstrutura(e)); return regrasPorEstrutura.get(e.id); };
+  // cada aviso diz em que documentos ele IMPRIME (`docs`); `null` = aviso geral do pedido, para quem
+  // planeja (sai na Visão geral e na Lista de compra; nos documentos da bancada só aparece na tela)
+  const avisos = [];
+  const avisar = (texto, docs = null) => { if (!avisos.some((a) => a.texto === texto)) avisos.push({ texto, docs }); };
+  const pp = pedidoPorPartes(itens, pecas, porPartes);
+  const itensOrd = [...itens].sort((a, b) => Number(a.id) - Number(b.id));
+  const seqDoItem = new Map(itensOrd.map((it, i) => [Number(it.id), i + 1]));
+  const itemPorId = new Map(itensOrd.map((it) => [Number(it.id), it]));
+
+  const planoPorPeca = new Map();
+  for (const amb of (plano && plano.ambientes) || []) for (const p of amb.pecas || []) planoPorPeca.set(Number(p.peca_id), p);
+  const dados = (lista && lista.data) || null;
+  const listaPorRef = new Map(((dados && dados.pecas) || []).map((p) => [String(p.ref), p]));
+  // MARGENS DE PRODUÇÃO — o dono é o Núcleo de Produtos (v14.104: Regras gerais → Margens de produção): o plano
+  // de consumo do tecido já vem com elas (corte entre mantas, faixas do sheer, ponta do rolo e — Núcleo v14.105 — o esquadro da largura do rolo) e as barras deste
+  // lote usam a MESMA ponta e a MESMA serra da lista de materiais. Núcleo anterior (sem o eco): só a serra do PCP.
+  const folgas = folgasDoLote(dados, conf);
+  // a sobra de barra que ainda volta ao estoque (parâmetro do PCP); menor que isso é retalho
+  folgas.sobra_minima_perfil_cm = Number(conf.consumo && conf.consumo.sobra_minima && conf.consumo.sobra_minima.perfil_cm) || 0;
+
+  // ── as peças, com a mesma identificação em todos os documentos
+  const pecasOrd = [...pecas].sort((a, b) => Number(a.item_id) - Number(b.item_id) || Number(a.numero) - Number(b.numero) || Number(a.id) - Number(b.id));
+  const registro = new Map();
+  for (const pc of pecasOrd) {
+    const item = itemPorId.get(Number(pc.item_id)) || {};
+    const pl = planoPorPeca.get(Number(pc.id)) || null;
+    const lp = listaPorRef.get(`${pc.item_id}:${pc.id}`) || null;
+    const linhas = (pl && pl.plano && pl.plano.linhas) || [];
+    const tl = linhaTecido(linhas, 'largura'); const ta = linhaTecido(linhas, 'altura');
+    // TROCA DE TELA (a venda cotou só o tecido — a lista de materiais do Núcleo diz): o plano de corte por
+    // peça não sabe disso e traria os perfis da peça inteira; aqui só o tecido é cortado
+    const soTecido = !!(lp && lp.so_tecido);
+    const atributos = (item.atributos && typeof item.atributos === 'object' && !Array.isArray(item.atributos)) ? item.atributos : {};
+
+    // A ESTRUTURA DO PCP da peça: a do item (o PCP escolheu) ou a da variante que a VENDA resolveu
+    const varianteDaVenda = (lp && lp.variante) || null;
+    const variante = (pl && pl.variante) || varianteDaVenda;
+    const res = resolverEstrutura({ item, variante: varianteDaVenda || variante, estruturas });
+    const est = res.estrutura;
+    let pe = null; // a peça pela Estrutura: cortes conferidos com o Núcleo, componentes, erros
+    if (est) {
+      const calc = calcularPecaPelaEstrutura(est, pc, { palavras, regras: regrasDe(est) });
+      const cf = conferirCortes(calc.cortes, linhas, { tolCm: conf.tolerancia_cm });
+      pe = { ...calc, cortes: cf.cortes, so_nucleo: cf.so_nucleo, resumo: cf.resumo, tem_nucleo: linhas.length > 0 };
+    }
+    // de onde saem as medidas de PERFIL impressas: a Estrutura (padrão) ou o Núcleo (parâmetro `fonte_cortes`);
+    // sem plano do Núcleo vale a Estrutura, e sem Estrutura o Núcleo
+    const pelaEstrutura = !!pe && (conf.fonte_cortes === 'estrutura' || !linhas.length);
+    const cortes = []; const medidas = [];
+    if (!soTecido && pelaEstrutura) {
+      for (const c of pe.cortes) {
+        if (c.papel !== 'barra' && c.papel !== 'medida') continue;
+        const regra = textoDaRegra(c.regra, c.unidade === 'm' ? 'm' : 'cm');
+        if (c.papel === 'barra' && c.cm != null) {
+          cortes.push({
+            comp: c.nome, perfil: c.perfil, cm: c.cm, qtd: c.qtd, barra_m: c.barra_m, origem: 'estrutura',
+            ...(regra ? { regra } : { formula: c.formula }),
+            conf: c.conf.situacao,
+            ...(c.conf.nucleo && c.conf.nucleo.cm != null && c.conf.situacao !== 'igual' ? { nucleo_cm: c.conf.nucleo.cm } : {}),
+          });
+        } else {
+          medidas.push({
+            comp: c.nome, medida: c.valor, unidade: c.unidade, qtd: c.qtd, origem: 'estrutura',
+            ...(regra ? { regra } : { formula: c.formula }),
+            ...(c.erro ? { erro: c.erro } : {}),
+          });
+        }
+      }
+      // o que SÓ o Núcleo tem (linha em texto — "Tamanho dos gomos" —, ou corte que a Estrutura não cadastrou)
+      for (const n of pe.so_nucleo) {
+        if (ehTecido(n.comp)) continue;
+        medidas.push({ comp: n.comp, medida: n.cm, unidade: 'cm', qtd: 1, origem: 'nucleo', ...(n.formula ? { formula: n.formula } : {}) });
+      }
+    } else if (!soTecido) {
+      for (const l of linhas) {
+        if (ehTecido(l.comp)) continue;
+        const { nome, vezes } = nomeEVezes(l.comp);
+        if (l.medida != null) {
+          const regra = regraDaLinhaDoNucleo(l);
+          cortes.push({ comp: txt(l.comp), perfil: nome, cm: r1(l.medida), qtd: vezes, origem: 'nucleo', ...(regra ? { regra } : {}) });
+        } else cortes.push({ comp: txt(l.comp), formula: txt(l.formula) });
+      }
+    }
+    // o TECIDO: a medida impressa é a do Núcleo (o plano de consumo é quem compra o tecido); a Estrutura confere.
+    // Sem plano do Núcleo, a da Estrutura.
+    const teL = pe ? pe.cortes.find((c) => c.papel === 'tecido_largura') || null : null;
+    const teA = pe ? pe.cortes.find((c) => c.papel === 'tecido_altura') || null : null;
+    const largPelaEstrutura = !tl && teL && teL.cm != null;
+    const altPelaEstrutura = !ta && teA && teA.cm != null;
+    // o que SEPARAR para a peça: os componentes da Estrutura do PCP (com o destino — produção ou instalação);
+    // peça sem Estrutura: a receita do Núcleo, com o destino pelo nome
+    let separar = [];
+    if (!soTecido) {
+      separar = pe
+        ? pe.componentes.map((c) => ({ ...c, origem: 'estrutura' }))
+        : ((lp && lp.materiais) || []).filter((m) => m && m.tipo !== 'tecido' && Number(m.qtd) > 0).map((m) => ({
+          nome: txt(m.descricao) || txt(m.sku), qtd: Number(m.qtd), un: txt(m.un) || 'un',
+          destino: destinoPadrao(m.descricao, palavras), obs: null, sku: m.sku || null, origem: 'nucleo',
+        }));
+    }
+    const avisoDaEstrutura = pe && pe.erros.length ? `Estrutura do PCP «${est.nome}»: ${pe.erros.slice(0, 3).join('; ')}${pe.erros.length > 3 ? '…' : ''}` : null;
+    const avisoDoNucleo = (pl && pl.aviso) || (lp && lp.ok === false ? (lp.motivo || lp.error || 'não calculou') : null) || null;
+    registro.set(Number(pc.id), {
+      id: Number(pc.id),
+      item_id: Number(pc.item_id),
+      item_seq: seqDoItem.get(Number(pc.item_id)) || null,
+      numero: Number(pc.numero) || null,
+      etiqueta: txt(pc.cod_barras) || null,
+      parte: parteDoItem(item, pp.ativo),
+      comodo: comodoDoItem(item, pp.ativo),
+      produto: txt(item.produto) || null,
+      produto_nome: (pl && pl.produto_nome) || (lp && lp.produto_nome) || null,
+      variante,
+      plano_nome: (pl && pl.plano && pl.plano.nome) || null,
+      // a Estrutura do Produto do PCP que vale para a peça (null = só o plano do Núcleo)
+      estrutura: est ? { id: Number(est.id), nome: est.nome, origem: res.origem } : null,
+      fonte_cortes: soTecido ? null : (pelaEstrutura ? 'estrutura' : (linhas.length ? 'nucleo' : null)),
+      tubo: (pl && pl.tubo_efetivo) || (lp && lp.tubo) || null,
+      modo: (pl && pl.modo) || (lp && lp.modo) || null,
+      largura_cm: pc.largura != null ? r1(pc.largura) : null,
+      altura_cm: pc.altura != null ? r1(pc.altura) : null,
+      colecao: txt(item.colecao) || (lp && lp.colecao) || null,
+      cor: txt(item.cor_tecido) || (lp && lp.cor) || null,
+      cor_perfil: txt(item.cor_perfil) || null,
+      acionamento: txt(item.acionamento) || null,
+      acabamento: txt(atributos.acabamento) || null,
+      observacoes: txt(item.observacoes) || null,
+      // o que mais a montagem precisa saber (lado do comando, janela, cor dos componentes, medidas extras…)
+      detalhes: detalhesDaPeca(atributos, pc.medidas),
+      so_tecido: soTecido,
+      // cortes de PERFIL (cm), cada um com o material (`perfil`), a quantidade e a regra em palavras; o tecido
+      // vai à parte. `medidas` = o que não é corte de barra (cordas, lâminas, itens só em texto)
+      cortes,
+      medidas,
+      tecido: {
+        corte_largura_cm: tl ? r1(tl.medida) : (largPelaEstrutura ? teL.cm : null),
+        corte_altura_cm: ta ? r1(ta.medida) : (altPelaEstrutura ? teA.cm : null),
+        altura_regra: ta && ta.regra ? String(ta.regra) : (altPelaEstrutura ? 'estrutura' : null),
+        // a regra em palavras ("largura − 3 cm" · "2 × altura + 15 cm") e, no painel, quantos panos por peça
+        largura_como: tl ? regraDaLinhaDoNucleo(tl) : (largPelaEstrutura ? textoDaRegra(teL.regra) || teL.formula : null),
+        altura_como: ta ? regraDaLinhaDoNucleo(ta) : (altPelaEstrutura ? textoDaRegra(teA.regra) || teA.formula : null),
+        panos: teL && Number(teL.qtd) > 1 ? Number(teL.qtd) : 1,
+        // a conferência com a fórmula da Estrutura do PCP (só quando há as duas)
+        conf: pe && pe.tem_nucleo && (teL || teA) ? {
+          largura: teL ? teL.conf.situacao : null, altura: teA ? teA.conf.situacao : null,
+          pcp_largura_cm: teL ? teL.cm : null, pcp_altura_cm: teA ? teA.cm : null,
+        } : null,
+        // preenchidos pelo plano do tecido, abaixo
+        rolo_m: null, rolo_n: null, rolos_da_largura: null, faixa_n: null, reservado_cm: null, altura_plano_cm: null, deitada: false,
+        fora_do_plano: false,
+        // a peça sozinha (quando não entra no plano): rolo e metros da própria conta
+        largura_rolo_m: lp && Number(lp.largura_rolo) > 0 ? Number(lp.largura_rolo) : null,
+        metros: lp && Number(lp.tecido_m) > 0 ? r2(lp.tecido_m) : null,
+      },
+      materiais: ((lp && lp.materiais) || []).filter((m) => m && m.tipo !== 'tecido'),
+      separar,
+      aviso: [avisoDoNucleo, avisoDaEstrutura].filter(Boolean).join(' · ') || null,
+      embalada: !!pc.conclusao,
+      guardada: pc.gaveta_id != null,
+      etapas: Array.isArray(pc.etapas) ? pc.etapas : [],
+      roteiro: Array.isArray(pc.roteiro) ? pc.roteiro : [],
+      // internos (não vão na resposta): a peça pela Estrutura e a resolução
+      pe, res, variante_da_venda: varianteDaVenda,
+    });
+  }
+  const todas = [...registro.values()];
+  // a PRIORIDADE das partes (a ordem de entrega) e a RODADA de cada uma: num pedido por partes o corte segue
+  // por rodadas — primeiro os rolos e as barras que têm peça da 1ª parte, depois os que têm da 2ª… Ao fim da
+  // rodada k todas as peças das partes 1…k estão cortadas (um rolo/barra entra na rodada da MENOR parte que
+  // ele tem). O plano e o consumo são os mesmos; só a ordem muda.
+  const prioridade = prioridadeDasPartes(todas.map((p) => p.parte), ordemPartes);
+  const rodadaDaParte = new Map(prioridade.map((n, i) => [n, i + 1]));
+  const rodadaDe = (parte) => rodadaDaParte.get(parte) || prioridade.length || 1;
+  const porRodadas = pp.ativo && prioridade.length > 1 && conf.sequencia_de_corte !== 'pedido';
+
+  // ── CORTE DO TECIDO — pedido inteiro, por tecido → largura do rolo → rolo → faixa → peças
+  let alturaPeloPlano = 0;
+  const tecido = [];
+  for (const pt of (dados && dados.plano_tecido) || []) {
+    const resumoLargura = new Map((pt.larguras || []).map((l) => [Number(l.largura_rolo), l]));
+    const larguras = [];
+    for (const rolo of pt.rolos || []) {
+      const larg = Number(rolo.largura_rolo);
+      const res = resumoLargura.get(larg) || {};
+      const temRolos = Array.isArray(rolo.bobinas) && rolo.bobinas.length > 0;
+      const grupos = new Map(); // nº do rolo → faixas
+      let seq = 0;
+      for (const sh of rolo.shelves || []) {
+        seq += 1;
+        const nRolo = temRolos ? (Number(sh.bobina) || 1) : 1;
+        if (!grupos.has(nRolo)) grupos.set(nRolo, []);
+        const pecasDaFaixa = [];
+        for (const sp of sh.pecas || []) {
+          const [, pecaId] = String(sp.ref || '').split(':');
+          const reg = registro.get(Number(pecaId));
+          const altPlano = Number(sp.altura) > 0 ? r1(Number(sp.altura) * 100) : null;
+          const resv = Number(sp.largura) > 0 ? r1(Number(sp.largura) * 100) : null;
+          if (reg) {
+            Object.assign(reg.tecido, { rolo_m: larg, rolo_n: temRolos ? nRolo : null, rolos_da_largura: temRolos ? rolo.bobinas.length : null, faixa_n: seq, reservado_cm: resv, altura_plano_cm: altPlano, deitada: !!sp.rotacionado });
+            // a altura de corte é a do plano de corte da peça; se ele ainda não sabe do dobro do sheer
+            // (Núcleo anterior à v14.101) vale a do plano de consumo — é a que comprou o tecido
+            if (!sp.rotacionado && altPlano && (reg.tecido.corte_altura_cm == null || altPlano - reg.tecido.corte_altura_cm > 30)) {
+              if (reg.tecido.corte_altura_cm != null) alturaPeloPlano += 1;
+              reg.tecido.corte_altura_cm = altPlano; reg.tecido.altura_regra = 'plano_de_consumo';
+            }
+          }
+          // a página cruza pelo `id` com `pecas[]`; peça que não está na fila leva o que o plano sabe dela
+          pecasDaFaixa.push(reg
+            ? { id: reg.id }
+            : { id: Number(pecaId) || null, parte: txt(sp.ambiente) || null, comodo: txt(sp.ambiente_peca) || null, corte_altura_cm: altPlano, reservado_cm: resv, deitada: !!sp.rotacionado });
+        }
+        // `comprimento_m` é o que se PUXA do rolo; com as margens de produção ligadas no Núcleo ele é o corte
+        // da faixa (a peça mais alta) + o corte entre mantas (`esquadro_cm`, o nome da v14.104) + (no tecido com
+        // faixas) o que se perde para bater as faixas
+        const faixa = { n: seq, comprimento_m: r2(sh.comprimento), pecas: pecasDaFaixa };
+        if (sh.corte != null && Number(sh.corte) < Number(sh.comprimento)) {
+          faixa.corte_m = r2(sh.corte);
+          if (Number(sh.esquadro) > 0) faixa.esquadro_cm = r1(Number(sh.esquadro) * 100);
+          if (Number(sh.casar_faixas) > 0) faixa.faixas_cm = r1(Number(sh.casar_faixas) * 100);
+        }
+        // v14.105 — a peça desta faixa é mais larga que a largura útil do rolo: sai SEM o esquadro da largura
+        if (sh.sem_esquadro_largura === true) faixa.sem_esquadro_largura = true;
+        grupos.get(nRolo).push(faixa);
+      }
+      const rolos = [...grupos.entries()].sort((x, y) => x[0] - y[0]).map(([n, faixas]) => {
+        const b = temRolos ? (rolo.bobinas.find((x) => Number(x.n) === n) || {}) : {};
+        return {
+          n: temRolos ? n : null,
+          usado_m: temRolos ? r2(b.metros) : r2(faixas.reduce((s, f) => s + f.comprimento_m, 0)),
+          ponta_m: temRolos && b.ponta != null ? r2(b.ponta) : null,
+          excede: !!b.excede,
+          faixas,
+        };
+      });
+      larguras.push({
+        largura_rolo: larg,
+        tecido_sku: res.tecido_sku || null,
+        metros: r2(res.comprimento != null ? res.comprimento : rolo.comprimento),
+        pecas: Number(res.pecas) || rolos.reduce((s, r) => s + r.faixas.reduce((t, f) => t + f.pecas.length, 0), 0),
+        faixas: seq,
+        rolo_a_rolo: temRolos,
+        n_rolos: temRolos ? rolo.bobinas.reduce((s, b) => s + (Number(b.bobinas) || 1), 0) : (res.bobinas != null ? Number(res.bobinas) : null),
+        metros_rolo: Number(rolo.metros_bobina || res.metros_bobina) || null,
+        metros_rolo_origem: rolo.metros_bobina_origem || res.metros_bobina_origem || null,
+        // o que CABE no rolo: os metros do rolo menos a ponta que não se aproveita (só quando há a margem)
+        ...(Number(rolo.metros_uteis || res.metros_uteis) > 0 ? { metros_uteis: r2(Number(rolo.metros_uteis || res.metros_uteis)) } : {}),
+        // v14.105 — o ESQUADRO DA LARGURA (Núcleo): o que se corta nas duas laterais do rolo, e a largura útil — é
+        // nela que as peças da faixa saem lado a lado (só quando há a margem)
+        ...(Number(rolo.esquadro_largura) > 0 && Number(rolo.largura_util) > 0 ? {
+          esquadro_largura_cm: r2(Number(rolo.esquadro_largura) * 100),
+          largura_util_m: Math.round(Number(rolo.largura_util) * 1000) / 1000,
+        } : {}),
+        ponta_m: res.ponta_m != null ? r2(res.ponta_m) : null,
+        comodos: [...(res.ambientes || [])],
+        rolos,
+      });
+    }
+    larguras.sort((a, b) => a.largura_rolo - b.largura_rolo);
+    tecido.push({
+      colecao: pt.colecao || null, cor: pt.cor || null,
+      pecas: Number(pt.pecas) || larguras.reduce((s, l) => s + l.pecas, 0),
+      metros: r2(larguras.reduce((s, l) => s + l.metros, 0)),
+      n_rolos: larguras.every((l) => l.n_rolos != null) ? larguras.reduce((s, l) => s + l.n_rolos, 0) : null,
+      larguras,
+      comodos: (pt.ambientes || []).map((a) => ({ comodo: a.ambiente, largura_rolo: Number(a.largura_rolo), pecas: Number(a.pecas) || 0, partes: a.blocos || [] })),
+      nomes_parecidos: pt.ambientes_parecidos || [],
+    });
+  }
+  // peças com tecido que NÃO entraram em plano nenhum (Romana, painel, cortina, peça com emenda…): cortar à parte
+  const foraDoPlano = todas.filter((p) => p.tecido.rolo_m == null && (p.tecido.metros != null || p.tecido.corte_largura_cm != null));
+  for (const p of foraDoPlano) { p.tecido.fora_do_plano = true; p.tecido.rodada = rodadaDe(p.parte); }
+  for (const t of tecido) {
+    for (const l of t.larguras) {
+      const parteDaRef = (x) => { const reg = registro.get(Number(x.id)); return reg ? reg.parte : (txt(x.parte) || SEM_PARTE); };
+      const rodadaDasPecas = (pecasDaLista) => Math.min(...pecasDaLista.map((x) => rodadaDe(parteDaRef(x))), prioridade.length || 1);
+      for (const r of l.rolos) {
+        const cont = new Map();
+        for (const f of r.faixas) { f.rodada = f.pecas.length ? rodadaDasPecas(f.pecas) : (prioridade.length || 1); for (const x of f.pecas) cont.set(parteDaRef(x), (cont.get(parteDaRef(x)) || 0) + 1); }
+        r.partes = [...cont.entries()].sort((a, b) => rodadaDe(a[0]) - rodadaDe(b[0])).map(([parte, n]) => ({ parte, pecas: n }));
+        r.rodada = r.faixas.length ? Math.min(...r.faixas.map((f) => f.rodada)) : (prioridade.length || 1);
+      }
+      if (porRodadas) {
+        // a ordem de corte: os rolos pela rodada; sem rolo a rolo (um bloco só de faixas), as faixas pela rodada
+        if (l.rolo_a_rolo) l.rolos.sort((a, b) => a.rodada - b.rodada || (Number(a.n) || 0) - (Number(b.n) || 0));
+        else for (const r of l.rolos) r.faixas.sort((a, b) => a.rodada - b.rodada || a.n - b.n);
+        let seq = 0;
+        l.rolos.forEach((r, i) => {
+          if (r.n != null) r.n = i + 1; // rolo 1 = o primeiro a cortar
+          for (const f of r.faixas) { seq += 1; f.n = seq; }
+        });
+      }
+      for (const r of l.rolos) {
+        for (const f of r.faixas) {
+          for (const x of f.pecas) {
+            const reg = registro.get(Number(x.id));
+            if (reg) Object.assign(reg.tecido, { rolo_n: r.n != null ? r.n : null, faixa_n: f.n, rodada: l.rolo_a_rolo ? r.rodada : f.rodada });
+          }
+        }
+      }
+    }
+  }
+  if (alturaPeloPlano) avisar(`Em ${alturaPeloPlano} peça(s) a altura do tecido do plano de corte era bem menor que a do plano de consumo (tecido sheer, que leva o dobro da altura): vale a do plano de consumo. Atualize o Núcleo de Produtos para a v14.101 para o plano de corte já sair assim.`, ['tecido', 'montagem']);
+
+  // ── CORTE DOS PERFIS — pedido inteiro, por perfil (o MATERIAL da barra), com o plano de barras
+  const barraDoNucleo = new Map(((dados && dados.perfis) || []).map((x) => [chaveComp(x.componente), x]));
+  const porPerfil = new Map(); // chave do material → { nome, cortes[], barra_m?, regras: Map(texto → peças), origens: Set }
+  const porFormula = new Map();
+  // pedido com mais de uma COR de perfil: cada cor tem as suas barras (não se corta branco e preto da mesma barra)
+  // (só quando DUAS cores ou mais estão informadas; peça sem a cor no item, sozinha, não separa nada)
+  const cores = new Set(todas.filter((p) => p.cortes.some((c) => c.cm != null)).map((p) => chaveMaterial(p.cor_perfil)).filter(Boolean));
+  const porCor = conf.barras_por_cor !== false && cores.size > 1;
+  // perfil SEM COR (tubo de alumínio natural…): serve a qualquer cor, fica numa fila de barras só
+  const palavrasSemCor = Array.isArray(conf.barras_sem_cor_palavras) ? conf.barras_sem_cor_palavras : [];
+  const semCor = (material) => { const n = chaveMaterial(material); return palavrasSemCor.some((w) => w && n.includes(w)); };
+  for (const p of todas) {
+    for (const c of p.cortes) {
+      const material = txt(c.perfil) || nomeEVezes(c.comp).nome;
+      const nome = porCor && c.cm != null && !semCor(material) ? `${material} — ${txt(p.cor_perfil) || 'sem cor informada'}` : material;
+      if (c.cm == null) {
+        if (!porFormula.has(nome)) porFormula.set(nome, { perfil: nome, formula: c.formula, pecas: 0 });
+        porFormula.get(nome).pecas += 1;
+        continue;
+      }
+      const k = chaveMaterial(nome);
+      if (!porPerfil.has(k)) porPerfil.set(k, { nome, material, cores: new Set(), cortes: [], barra_m: null, barras_m: new Set(), regras: new Map(), origens: new Set() });
+      const g = porPerfil.get(k);
+      if (txt(p.cor_perfil)) g.cores.add(txt(p.cor_perfil));
+      const qn = Number(c.qtd);
+      const vezes = c.qtd === 0 ? 0 : (Number.isFinite(qn) && qn > 0 ? Math.min(QTD_MAX_DO_CORTE, Math.ceil(qn)) : 1);
+      for (let i = 0; i < vezes; i += 1) g.cortes.push({ cm: c.cm, id: p.id });
+      if (Number(c.barra_m) > 0) { g.barras_m.add(Number(c.barra_m)); if (g.barra_m == null) g.barra_m = Number(c.barra_m); }
+      const como = c.regra || c.formula || null;
+      if (como) g.regras.set(como, (g.regras.get(como) || 0) + 1);
+      g.origens.add(c.origem || 'nucleo');
+    }
+  }
+  const sobraMinimaCm = Number(conf.consumo && conf.consumo.sobra_minima && conf.consumo.sobra_minima.perfil_cm) || 0;
+  const perfis = [...porPerfil.values()].filter((g) => g.cortes.length).map((g) => {
+    const doNucleo = barraDoNucleo.get(chaveComp(g.material)) || null;
+    // o comprimento da barra: o do corte na Estrutura do PCP; senão o do cadastro do Núcleo; senão 6 m
+    const barraM = g.barra_m || (doNucleo && Number(doNucleo.barra_m) > 0 ? Number(doNucleo.barra_m) : 6);
+    const e = encaixarBarras(g.cortes, barraM * 100, { serraCm: folgas.serra_mm / 10, pontaCm: folgas.barra_ponta_cm });
+    // sobra pequena demais para voltar ao estoque = RETALHO (o mínimo aproveitável é parâmetro do PCP)
+    for (const b of e.barras) b.retalho = b.sobra_cm > 0 && b.sobra_cm < sobraMinimaCm;
+    // a RODADA da barra = a menor parte que ela tem; num pedido por partes as barras saem nessa ordem
+    for (const b of e.barras) b.rodada = Math.min(...b.cortes.map((c) => rodadaDe((registro.get(Number(c.id)) || {}).parte)), prioridade.length || 1);
+    if (porRodadas) { e.barras.sort((a, b) => a.rodada - b.rodada || a.n - b.n); e.barras.forEach((b, i) => { b.n = i + 1; }); }
+    return {
+      perfil: g.nome,
+      // a cor do perfil das peças deste grupo (uma só = o pedido tem uma cor, ou as barras estão separadas por cor)
+      cor: g.cores.size === 1 ? [...g.cores][0] : null,
+      barra_m: barraM,
+      barra_origem: g.barra_m ? 'estrutura' : (doNucleo ? (doNucleo.barra_origem || null) : 'padrao_do_documento'),
+      origem: g.origens.size > 1 ? 'misto' : [...g.origens][0],
+      // como a medida é calculada, em palavras (mais de uma quando o perfil serve a estruturas diferentes)
+      regras: [...g.regras.entries()].sort((a, b) => b[1] - a[1]).map(([como, n]) => ({ como, cortes: n })),
+      cortes: g.cortes.length,
+      metros: r2(e.metros_cm / 100),
+      n_barras: e.n_barras,
+      sobra_m: r2(e.sobra_cm / 100),
+      // o que cabe em cada barra (a barra menos a ponta que não se aproveita) e a sobra que dá para guardar
+      barra_util_m: r2(e.util_cm / 100),
+      sobra_guardar_m: r2(e.barras.filter((b) => !b.retalho).reduce((n, b) => n + b.sobra_cm, 0) / 100),
+      barras_na_lista: doNucleo && doNucleo.barras != null ? Number(doNucleo.barras) : null,
+      barras: e.barras,
+      ...(g.barras_m.size > 1 ? { barras_diferentes: [...g.barras_m].sort((a, b) => a - b) } : {}),
+    };
+  }).sort((a, b) => b.n_barras - a.n_barras || a.perfil.localeCompare(b.perfil, 'pt-BR'));
+  for (const x of perfis.filter((y) => y.barras_diferentes)) avisar(`O perfil "${x.perfil}" está com comprimentos de barra diferentes nas Estruturas do PCP (${x.barras_diferentes.map((m) => `${String(m).replace('.', ',')} m`).join(' e ')}): o plano de barras usou ${String(x.barra_m).replace('.', ',')} m. Acerte o campo "Barra (m)" na Estrutura do Produto.`, ['perfis', 'compra']);
+  // a comparação com as barras da lista de materiais do Núcleo só faz sentido quando TODO o corte veio do Núcleo
+  // (com a Estrutura do PCP os nomes e as quantidades são os do PCP — quem compara é a conferência, abaixo)
+  // (e as duas contas usam a mesma ponta e a mesma serra — só não quando a serra é a do PCP, com o Núcleo anterior)
+  const soNucleo = todas.every((p) => p.fonte_cortes !== 'estrutura') && !porCor && !(folgas.fonte === 'pcp' && folgas.serra_mm > 0);
+  const diverge = soNucleo ? perfis.filter((x) => x.barras_na_lista != null && x.barras_na_lista !== x.n_barras) : [];
+  if (diverge.length) avisar(`O plano de barras deste documento difere da lista de materiais em ${diverge.map((x) => `${x.perfil} (${x.n_barras} × ${x.barras_na_lista})`).join(', ')} — as peças do plano de corte e as da lista não resolveram a mesma estrutura.`, ['perfis', 'compra']);
+
+  // ── CONFERÊNCIA — Estrutura do PCP × plano de corte do Núcleo, por regra (não por peça)
+  const linhasConf = { comparadas: 0, iguais: 0, diferentes: 0, so_estrutura: 0, so_nucleo: 0 };
+  const divergencias = new Map();
+  const GRAVES = new Set(['medida', 'quantidade', 'corte_so_nucleo']);
+  const pecasDivergentes = new Set();
+  const semEstrutura = new Map();
+  const itemDifere = new Map();
+  let conferidas = 0;
+  const identificacao = (p) => p.etiqueta || `Item ${p.item_seq != null ? p.item_seq : '?'} · #${p.numero != null ? p.numero : '?'}`;
+  for (const p of todas) {
+    if (p.so_tecido) continue;
+    if (!p.pe) {
+      // só conta como "sem Estrutura" a peça que TEM plano de corte de rolô no Núcleo (cortina, celular… não têm)
+      if (p.variante) {
+        const k = `${p.variante}|${p.res.motivo || ''}`;
+        if (!semEstrutura.has(k)) semEstrutura.set(k, { variante: p.variante, plano: p.plano_nome, motivo: p.res.motivo || 'sem_estrutura', candidatas: p.res.candidatas || [], pecas: 0 });
+        semEstrutura.get(k).pecas += 1;
+      }
+      continue;
+    }
+    // o PCP escolheu no item uma Estrutura que NÃO corresponde à variante da venda (ex.: intermediária):
+    // vale a escolha do PCP; a comparação linha a linha com a variante da venda não diz nada
+    if (p.res.origem === 'item' && p.res.variante_confere === false) {
+      const k = `${p.estrutura.id}|${p.variante_da_venda || p.variante}`;
+      if (!itemDifere.has(k)) itemDifere.set(k, { estrutura: p.estrutura.nome, variante: p.variante_da_venda || p.variante, pecas: 0 });
+      itemDifere.get(k).pecas += 1;
+      continue;
+    }
+    if (!p.pe.tem_nucleo) continue;
+    conferidas += 1;
+    for (const k of Object.keys(linhasConf)) linhasConf[k] += p.pe.resumo[k];
+    const anota = (chave, dado, exemplo) => {
+      if (!divergencias.has(chave)) divergencias.set(chave, { ...dado, pecas: 0, exemplo });
+      divergencias.get(chave).pecas += 1;
+      if (GRAVES.has(dado.tipo)) pecasDivergentes.add(p.id);
+    };
+    for (const c of p.pe.cortes) {
+      const sit = c.conf.situacao;
+      if (sit === 'igual') continue;
+      const tipo = sit === 'difere' ? 'medida' : (sit === 'qtd_difere' ? 'quantidade' : (sit === 'texto' ? 'texto' : 'so_estrutura'));
+      const nuc = c.conf.nucleo || null;
+      const pcp = textoDaRegra(c.regra, c.unidade === 'm' ? 'm' : 'cm') || c.formula || null;
+      anota(`${p.estrutura.id}|${p.variante}|${c.nome}|${tipo}|${tipo === 'medida' && c.regra ? c.conf.delta_cm : ''}|${nuc ? nuc.comp : ''}`, {
+        tipo, estrutura: p.estrutura.nome, variante: p.variante, plano: p.plano_nome, linha: c.nome,
+        pcp: tipo === 'quantidade' ? `${pcp || ''} · ${c.qtd}×`.trim() : pcp,
+        nucleo: nuc ? (nuc.formula ? `${nuc.comp}: ${nuc.formula}` : `${nuc.comp}${nuc.vezes > 1 ? ` (${nuc.vezes}×)` : ''}`) : null,
+        delta_cm: tipo === 'medida' ? c.conf.delta_cm : null,
+      }, { peca: identificacao(p), largura_cm: p.largura_cm, altura_cm: p.altura_cm, pcp_cm: c.cm, nucleo_cm: nuc ? nuc.cm : null });
+    }
+    for (const n of p.pe.so_nucleo) {
+      // linha do Núcleo com MEDIDA (um corte de verdade) que a Estrutura do PCP não tem: a peça pode estar sem um
+      // perfil no plano de barras — grave, vai para a frente da conferência e para o papel. Linha só de texto
+      // ("Tamanho dos gomos") e o tecido são informativos.
+      const corteDeVerdade = n.cm != null && !ehTecido(n.comp);
+      anota(`${p.estrutura.id}|${p.variante}|${n.comp}|so_nucleo`, {
+        tipo: corteDeVerdade ? 'corte_so_nucleo' : 'so_nucleo', estrutura: p.estrutura.nome, variante: p.variante, plano: p.plano_nome, linha: n.comp,
+        pcp: null, nucleo: n.formula ? `${n.comp}: ${n.formula}` : n.comp, delta_cm: null,
+      }, { peca: identificacao(p), largura_cm: p.largura_cm, altura_cm: p.altura_cm, pcp_cm: null, nucleo_cm: n.cm });
+    }
+  }
+  const PESO = { medida: 0, quantidade: 1, corte_so_nucleo: 2, so_estrutura: 3, so_nucleo: 4, texto: 5 };
+  const listaDiv = [...divergencias.values()].sort((a, b) => (PESO[a.tipo] - PESO[b.tipo]) || (b.pecas - a.pecas) || a.linha.localeCompare(b.linha, 'pt-BR'));
+  const graves = listaDiv.filter((x) => GRAVES.has(x.tipo));
+  const comEstrutura = todas.filter((p) => p.pe && !p.so_tecido).length;
+  const conferencia = {
+    // de onde saem as medidas de perfil impressas quando a peça tem os dois cadastros
+    fonte: conf.fonte_cortes,
+    pecas: todas.filter((p) => !p.so_tecido).length,
+    com_estrutura: comEstrutura,
+    conferidas,
+    linhas: linhasConf,
+    // PEÇAS distintas com alguma divergência grave (a mesma peça com duas regras diferentes conta uma vez)
+    divergentes: pecasDivergentes.size,
+    divergencias: listaDiv,
+    sem_estrutura: [...semEstrutura.values()].sort((a, b) => b.pecas - a.pecas),
+    estrutura_do_item_difere: [...itemDifere.values()].sort((a, b) => b.pecas - a.pecas),
+  };
+  if (graves.length) {
+    avisar(`CONFERÊNCIA DOS CORTES: ${graves.length} regra(s) de corte diferem entre a Estrutura do PCP e o plano do Núcleo (${graves.slice(0, 3).map((x) => `${x.linha} — ${x.estrutura}`).join('; ')}${graves.length > 3 ? '…' : ''}). Este documento usa as medidas ${conf.fonte_cortes === 'estrutura' ? 'da Estrutura do PCP' : 'do Núcleo'}; a lista completa está na Visão geral. Confirme com o PCP antes de cortar.`, ['partes', 'perfis', 'tecido', 'montagem']);
+  }
+  if (conferencia.sem_estrutura.length) {
+    avisar(`${conferencia.sem_estrutura.reduce((s2, x) => s2 + x.pecas, 0)} peça(s) sem Estrutura do Produto no PCP (${conferencia.sem_estrutura.map((x) => x.plano || x.variante).slice(0, 3).join(', ')}${conferencia.sem_estrutura.length > 3 ? '…' : ''}): os cortes e os materiais delas saem só pelo Núcleo, sem conferência — cadastre a Estrutura (ou diga a que variante ela corresponde) em Estrutura do Produto.`);
+  }
+  const soNoNucleo = listaDiv.filter((x) => x.tipo === 'corte_so_nucleo');
+  if (soNoNucleo.length) {
+    avisar(`CORTE QUE SÓ O NÚCLEO DESCREVE: ${soNoNucleo.slice(0, 4).map((x) => `${x.linha} (${x.estrutura}, ${x.pecas} peça(s))`).join('; ')}${soNoNucleo.length > 4 ? '…' : ''} — a Estrutura do Produto do PCP não tem esse corte, então ele NÃO está no plano de barras nem na compra deste documento. Confira se a peça leva esse perfil: se leva, cadastre o corte na Estrutura (ou escolha a Estrutura certa no item) e emita o plano de novo.`, ['partes', 'perfis', 'compra']);
+  }
+  // Estrutura SEM componentes cadastrados: a separação dessas peças sairia vazia sem ninguém notar
+  const semComponentes = new Map();
+  for (const p of todas) if (p.pe && !p.so_tecido && !(p.pe.componentes || []).length) semComponentes.set(p.estrutura.nome, (semComponentes.get(p.estrutura.nome) || 0) + 1);
+  if (semComponentes.size) {
+    avisar(`ESTRUTURA SEM COMPONENTES: ${[...semComponentes.entries()].slice(0, 4).map(([nome, n]) => `${nome} (${n} peça(s))`).join('; ')}${semComponentes.size > 4 ? '…' : ''} — a separação dessas peças sai SEM os componentes delas. Cadastre os componentes na Estrutura do Produto (PCP) e emita o plano de novo.`, ['partes', 'separacao', 'montagem']);
+  }
+
+  // ── MONTAGEM — por PARTE → cômodo → peça, com os componentes de cada parte
+  // em que rodada cada peça fica TODA cortada: a maior entre a do rolo do tecido dela e as das barras dos perfis
+  const rodadaDosPerfis = new Map();
+  for (const x of perfis) for (const b of x.barras) for (const c of b.cortes) rodadaDosPerfis.set(Number(c.id), Math.max(rodadaDosPerfis.get(Number(c.id)) || 0, b.rodada));
+  for (const p of todas) {
+    const rt = p.tecido.rodada != null ? p.tecido.rodada : 0;
+    p.rodada_do_corte = Math.max(rt, rodadaDosPerfis.get(p.id) || 0) || rodadaDe(p.parte);
+  }
+  const nomesDasPartes = prioridade;
+  const partes = nomesDasPartes.map((nome) => {
+    const daParte = todas.filter((p) => p.parte === nome);
+    const comodos = [];
+    const porComodo = new Map();
+    for (const p of daParte) {
+      const k = p.comodo || '';
+      if (!porComodo.has(k)) { porComodo.set(k, { comodo: p.comodo, pecas: [] }); comodos.push(porComodo.get(k)); }
+      porComodo.get(k).pecas.push(p.id);
+    }
+    const comp = new Map();
+    for (const p of daParte) {
+      for (const m of p.materiais) {
+        const k = `${m.sku || ''}|${txt(m.descricao)}|${m.un || ''}`;
+        if (!comp.has(k)) comp.set(k, { sku: m.sku || null, descricao: txt(m.descricao) || m.sku || '', un: m.un || '', qtd: 0, pecas: 0 });
+        const g = comp.get(k);
+        g.qtd += Number(m.qtd) || 0; g.pecas += 1;
+      }
+    }
+    const { separacao, kits } = separacaoDasPecas(daParte);
+    // onde está o corte desta parte: os rolos e as barras que têm peça dela, e a rodada em que ela fica toda cortada
+    const rolos = new Set(daParte.filter((p) => p.tecido.rolo_m != null).map((p) => `${p.tecido.rolo_m}|${p.tecido.rolo_n != null ? p.tecido.rolo_n : `f${p.tecido.faixa_n}`}`));
+    const barrasDaParte = perfis.reduce((n, x) => n + x.barras.filter((b) => b.cortes.some((c) => (registro.get(Number(c.id)) || {}).parte === nome)).length, 0);
+    return {
+      parte: nome,
+      // a ordem de prioridade (1 = a primeira a ficar pronta) e a rodada do corte ao fim da qual ela está toda cortada
+      rodada: rodadaDe(nome),
+      cortada_na_rodada: daParte.length ? Math.max(...daParte.map((p) => p.rodada_do_corte)) : rodadaDe(nome),
+      pecas: daParte.length,
+      comodos,
+      corte: { rolos: rolos.size, barras: barrasDaParte, fora_do_plano: daParte.filter((p) => p.tecido.fora_do_plano).length },
+      // a receita do Núcleo (códigos e unidades de compra), como sempre
+      componentes: [...comp.values()].map((g) => ({ ...g, qtd: Math.round(g.qtd * 1000) / 1000 })).sort((a, b) => a.descricao.localeCompare(b.descricao, 'pt-BR')),
+      // o que SEPARAR para montar a parte (PRODUÇÃO) e o que só sai na INSTALAÇÃO — pela Estrutura do PCP
+      separacao,
+      kits,
+      andamento: andamentoDasPecas(daParte, setores, { setoresCorte: conf.setores_de_corte }),
+    };
+  });
+
+  // ── AS RODADAS DO CORTE (pedido por partes): o que cortar em cada uma e que partes ela libera para a montagem
+  const rodadas = porRodadas ? prioridade.map((nome, i) => {
+    const k = i + 1;
+    return {
+      n: k,
+      parte: nome,
+      tecido: tecido.flatMap((t) => t.larguras.map((l) => {
+        const daRodada = l.rolo_a_rolo ? l.rolos.filter((r) => r.rodada === k) : [];
+        const faixas = l.rolo_a_rolo ? daRodada.reduce((n, r) => n + r.faixas.length, 0) : l.rolos.reduce((n, r) => n + r.faixas.filter((f) => f.rodada === k).length, 0);
+        return {
+          colecao: t.colecao, cor: t.cor, largura_rolo: l.largura_rolo, rolos: daRodada.map((r) => r.n), faixas,
+          metros: r2(l.rolo_a_rolo ? daRodada.reduce((n, r) => n + r.usado_m, 0) : l.rolos.reduce((n, r) => n + r.faixas.filter((f) => f.rodada === k).reduce((m, f) => m + f.comprimento_m, 0), 0)),
+        };
+      })).filter((x) => x.faixas > 0),
+      perfis: perfis.map((x) => ({ perfil: x.perfil, barras: x.barras.filter((b) => b.rodada === k).map((b) => b.n) })).filter((x) => x.barras.length),
+      fora_do_plano: foraDoPlano.filter((p) => rodadaDe(p.parte) === k).length,
+      // as partes que ficam TODAS cortadas ao fim desta rodada — é a hora de liberar a montagem delas
+      libera: partes.filter((p) => p.cortada_na_rodada === k).map((p) => p.parte),
+    };
+  }) : [];
+
+  // ── LISTA DE COMPRA do pedido — tecido em rolos, perfis em barras, componentes em unidades
+  const compra = {
+    tecido: tecido.flatMap((t) => t.larguras.map((l) => ({
+      colecao: t.colecao, cor: t.cor, largura_rolo: l.largura_rolo, tecido_sku: l.tecido_sku,
+      metros: l.metros, n_rolos: l.n_rolos, metros_rolo: l.metros_rolo, metros_rolo_origem: l.metros_rolo_origem, ponta_m: l.ponta_m,
+      metros_a_comprar: compraEmRolos({ metros: l.metros, bobinas: l.n_rolos, metros_bobina: l.metros_rolo }).metros,
+    }))),
+    tecido_fora_do_plano: foraDoPlano.filter((p) => p.tecido.metros != null).reduce((acc, p) => {
+      const k = `${p.colecao || ''}|${p.cor || ''}|${p.tecido.largura_rolo_m || ''}`;
+      let g = acc.find((x) => x.k === k);
+      if (!g) { g = { k, colecao: p.colecao, cor: p.cor, largura_rolo: p.tecido.largura_rolo_m, metros: 0, pecas: 0 }; acc.push(g); }
+      g.metros = r2(g.metros + p.tecido.metros); g.pecas += 1;
+      return acc;
+    }, []).map(({ k, ...g }) => g),
+    perfis: perfis.map((x) => ({ perfil: x.perfil, cortes: x.cortes, metros: x.metros, n_barras: x.n_barras, barra_m: x.barra_m, sobra_m: x.sobra_m })),
+    componentes: (() => {
+      const comp = new Map();
+      for (const parte of partes) for (const m of parte.componentes) {
+        const k = `${m.sku || ''}|${m.descricao}|${m.un}`;
+        if (!comp.has(k)) comp.set(k, { sku: m.sku, descricao: m.descricao, un: m.un, qtd: 0 });
+        comp.get(k).qtd += m.qtd;
+      }
+      return [...comp.values()].map((g) => ({ ...g, qtd: Math.round(g.qtd * 1000) / 1000 })).sort((a, b) => a.descricao.localeCompare(b.descricao, 'pt-BR'));
+    })(),
+  };
+
+  if (!plano) avisar('O plano de corte por peça não veio do Núcleo de Produtos: o corte dos perfis e as medidas de corte da montagem ficam de fora.', ['partes', 'perfis', 'montagem']);
+  if (!dados) avisar(`A lista de materiais não veio do Núcleo de Produtos${lista && lista.motivo ? ` (${lista.motivo})` : ''}: o plano de corte do tecido, os componentes e a lista de compra ficam de fora.`, ['partes', 'compra', 'tecido', 'montagem']);
+  for (const a of (lista && lista.avisos) || []) avisar(String(a));
+  // o aviso de cada peça sai na linha dela (Montagem); aqui só a contagem — um pedido grande não pode
+  // abrir todo documento com centenas de linhas de aviso
+  const comAviso = todas.filter((p) => p.aviso).length;
+  if (comAviso) avisar(`${comAviso} peça(s) com aviso do Núcleo de Produtos no plano de corte — o aviso está na linha da peça, no documento de Montagem.`, ['partes', 'montagem']);
+
+  return {
+    pedido: txt(pedido) || null,
+    por_partes: pp,
+    resumo: {
+      itens: itensOrd.length, pecas: todas.length, partes: partes.length,
+      embaladas: todas.filter((p) => p.embalada).length, guardadas: todas.filter((p) => p.guardada).length,
+      partes_prontas: partes.filter((p) => p.andamento.pronta).length,
+    },
+    pecas: todas.map(({ materiais, etapas, separar, pe, res, variante_da_venda: _v, ...p }) => p),
+    // os setores por onde as peças deste pedido passam (as colunas do andamento) — `setoresDasPecas`
+    setores_do_pedido: setoresDasPecas(todas, setores, { setoresCorte: conf.setores_de_corte }),
+    // o que o Núcleo respondeu (um plano sem a lista de materiais não tem o tecido; sem o plano por peça e sem
+    // Estrutura do PCP, não tem os cortes) — a emissão do plano confere isto
+    fontes: { plano: !!plano, lista: !!dados, estruturas: todas.filter((p) => p.pe).length },
+    // a sequência do corte: por rodadas de parte (pedido por partes) ou o pedido inteiro
+    sequencia: porRodadas ? 'partes' : 'pedido',
+    rodadas,
+    tecido,
+    tecido_fora_do_plano: foraDoPlano.map((p) => p.id),
+    perfis,
+    itens_por_formula: [...porFormula.values()],
+    // as margens de produção que entraram neste plano (de onde vieram e quanto)
+    folgas,
+    // o nível do planejado × consumido deste plano: 'pedido' (resumido) ou 'detalhado' — os documentos de
+    // corte só trazem o "REAL" rolo a rolo no detalhado
+    consumo_nivel: (conf.consumo && conf.consumo.nivel) || 'pedido',
+    partes,
+    compra,
+    // o que separar no pedido inteiro, por destino, e o kit de cada estrutura
+    ...separacaoDasPecas(todas),
+    conferencia,
+    avisos,
+  };
+}

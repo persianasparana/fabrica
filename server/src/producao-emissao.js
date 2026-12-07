@@ -1,0 +1,303 @@
+/**
+ * PLANO EMITIDO e PLANEJADO × CONSUMIDO — a parte que lê e grava o banco (29/11/2026).
+ * A regra (o retrato, as diferenças, as linhas planejadas, o desvio) é `plano-emitido.js`, puro.
+ *
+ *   · `producaoDoPedidoEmitida(pedido)` — o que os documentos mostram: o plano EMITIDO (com o andamento de
+ *     agora) quando o pedido já foi emitido; senão o plano calculado na hora (como era até aqui).
+ *   · `emitirPlano(pedido, …)` — fotografa o plano de agora como a próxima versão.
+ *   · `consumoDoPedido` / `apontarConsumo` / `desfazerApontamento` — o planejado × consumido.
+ */
+import { pool, q } from './db.js';
+import { HttpError } from './util.js';
+import { producaoDoPedido, filaDoPedido, carregarProducaoCfg, impressoesDoPedido, SEQUENCIAS } from './producao-pedido.js';
+import {
+  retratoDoPlano, assinaturaDaFila, aplicarAndamento, diferencasDoPlano, linhasPlanejadas, compararConsumo,
+  validarApontamento, resumoDoPlano, ETAPAS,
+} from './plano-emitido.js';
+
+const ORIGENS = ['emissao', 'impressao', 'apontamento', 'implantacao'];
+
+/** a emissão em vigor do pedido (a de maior versão), sem o plano — ou null */
+export async function emissaoAtual(pedido, { comPlano = false } = {}) {
+  const { rows } = await q(
+    `SELECT id, pedido, versao, ${comPlano ? 'plano,' : ''} resumo, origem, motivo, por_nome,
+            to_char(created_at, 'YYYY-MM-DD HH24:MI') AS quando
+     FROM pcp_producao_emissoes WHERE pedido = $1 ORDER BY versao DESC LIMIT 1`, [pedido]);
+  return rows[0] || null;
+}
+
+/** todas as versões emitidas do pedido (sem o plano) */
+export async function emissoesDoPedido(pedido) {
+  const { rows } = await q(
+    `SELECT versao, resumo, origem, motivo, por_nome, to_char(created_at, 'YYYY-MM-DD HH24:MI') AS quando
+     FROM pcp_producao_emissoes WHERE pedido = $1 ORDER BY versao DESC`, [pedido]);
+  return rows;
+}
+
+const cabecalho = (e, extra = {}) => (e ? {
+  versao: Number(e.versao), quando: e.quando, por: e.por_nome || null, origem: e.origem, motivo: e.motivo || null, ...extra,
+} : null);
+
+/**
+ * Os documentos de produção do pedido.
+ *   · pedido EMITIDO → o retrato da emissão em vigor + o andamento de agora; `emissao.fila_mudou` diz, sem
+ *     recalcular, se a fila mudou depois (peça nova/tirada, medida, coleção…);
+ *   · `aoVivo` → o plano calculado AGORA (com `emissao.diferencas` contra o emitido, quando há);
+ *   · pedido não emitido → o plano calculado agora, `emissao: null`.
+ */
+export async function producaoDoPedidoEmitida(pedido, { aoVivo = false } = {}) {
+  const codigo = String(pedido || '').trim();
+  if (!codigo) throw new HttpError(422, 'Informe ?pedido=');
+  const emitida = await emissaoAtual(codigo, { comPlano: true });
+  if (!emitida) return { ...(await producaoDoPedido(codigo)), emissao: null };
+  if (aoVivo) {
+    const agora = await producaoDoPedido(codigo);
+    // sem a lista de materiais (ou sem o plano por peça, quando há peça sem Estrutura) o plano de agora está pela
+    // metade: comparar diria que o tecido "sumiu" e que todas as peças trocaram de rolo — não se compara
+    const f = agora.fontes || {};
+    const faltaPlano = !f.plano && Number(f.estruturas || 0) < (agora.pecas || []).filter((p) => !p.so_tecido).length;
+    if (!f.lista || faltaPlano) {
+      return { ...agora, emissao: cabecalho(emitida, { ao_vivo: true, diferencas: null, nao_comparavel: `O Núcleo de Produtos não respondeu ${!f.lista ? 'a lista de materiais' : 'o plano de corte por peça'} agora — o plano calculado está incompleto e NÃO dá para comparar com o emitido. Tente de novo em instantes; o plano emitido (versão ${Number(emitida.versao)}) continua valendo.` }) };
+    }
+    return { ...agora, emissao: cabecalho(emitida, { ao_vivo: true, diferencas: diferencasDoPlano(emitida.plano, agora) }) };
+  }
+  const { itens, pecas, setores } = await filaDoPedido(codigo);
+  if (!itens.length) throw new HttpError(404, 'Pedido não encontrado na fila do PCP');
+  const cfg = await carregarProducaoCfg();
+  const doc = aplicarAndamento(emitida.plano, { pecas, setores, cfg });
+  const fila = assinaturaDaFila(itens, pecas);
+  const antes = (emitida.resumo && emitida.resumo.fila) || null;
+  const { rows: info } = await q(
+    `SELECT cliente, vendedor, modalidade, observacoes, prazo_dias, to_char(aprovado_fin, 'YYYY-MM-DD') AS aprovado_fin, por_partes, ordem_partes, sequencia_corte,
+            to_char(data_entrega, 'YYYY-MM-DD') AS data_entrega
+     FROM pcp_pedido_info WHERE pedido = $1`, [codigo]);
+  return {
+    ...doc,
+    // a DATA PROMETIDA é dado do pedido, não do plano: muda com justificativa (Comercial ou PCP) depois da emissão e
+    // o papel tem de sair com a de AGORA — o retrato guardava a da emissão e nada acusava a diferença (2ª revisão)
+    data_cliente: itens.map((i) => i.data_cliente).filter(Boolean).sort()[0] || doc.data_cliente || null,
+    gerado_em: new Date().toISOString(),
+    info: info[0] || doc.info || null,
+    // a escolha de AGORA (o plano emitido guarda a sequência com que saiu, em `sequencia`)
+    sequencia_escolha: { do_pedido: info[0] && SEQUENCIAS.includes(info[0].sequencia_corte) ? info[0].sequencia_corte : null, da_fabrica: cfg.sequencia_de_corte },
+    impressoes: await impressoesDoPedido(codigo).catch(() => ({})),
+    emissao: cabecalho(emitida, { ao_vivo: false, fila_mudou: !!antes && antes.hash !== fila.hash }),
+  };
+}
+
+/**
+ * EMITE o plano de produção do pedido: calcula agora e grava como a próxima versão.
+ * `seIgual`: 'pular' (padrão) não cria versão nova quando o plano de agora é igual ao emitido.
+ * `compativel`: emite como os documentos saíam até 29/11/2026 (cortes do Núcleo, pedido inteiro na ordem
+ * do plano) — a emissão de implantação usa nos pedidos que já tinham documento impresso.
+ * @returns { emitido: boolean, versao, igual?, diferencas? }
+ */
+export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', userId = null, userNome = null, compativel = false, seIgual = 'pular' } = {}) {
+  const codigo = String(pedido || '').trim();
+  if (!codigo) throw new HttpError(422, 'Informe o pedido');
+  if (!ORIGENS.includes(origem)) throw new HttpError(422, 'Origem da emissão inválida');
+  const agora = await producaoDoPedido(codigo, { compativel });
+  if (!agora.pecas.length) throw new HttpError(422, 'O pedido não tem peças para emitir');
+  // sem a lista de materiais do Núcleo o plano sairia SEM o tecido (e, sem o plano por peça, sem os cortes das
+  // peças que não têm Estrutura do PCP): não se fotografa um plano pela metade
+  if (!agora.fontes || !agora.fontes.lista) throw new HttpError(503, 'O Núcleo de Produtos não respondeu a lista de materiais — o plano NÃO foi emitido (sairia sem o plano do tecido). Tente de novo em instantes.');
+  if (!agora.fontes.plano && agora.fontes.estruturas < agora.pecas.filter((p) => !p.so_tecido).length) throw new HttpError(503, 'O Núcleo de Produtos não respondeu o plano de corte por peça — o plano NÃO foi emitido (há peças sem Estrutura do PCP que ficariam sem os cortes). Tente de novo em instantes.');
+  const retrato = retratoDoPlano(agora);
+  const { itens, pecas } = await filaDoPedido(codigo);
+  const resumo = resumoDoPlano(retrato, assinaturaDaFila(itens, pecas));
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    // uma emissão por vez por pedido (duas pessoas imprimindo juntas não criam duas "versão 1")
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`pcp:emissao:${codigo}`]);
+    const { rows: ult } = await client.query('SELECT versao, plano FROM pcp_producao_emissoes WHERE pedido = $1 ORDER BY versao DESC LIMIT 1', [codigo]);
+    if (ult[0]) {
+      const dif = diferencasDoPlano(ult[0].plano, retrato);
+      if (dif.iguais && seIgual === 'pular') { await client.query('ROLLBACK'); return { emitido: false, igual: true, versao: Number(ult[0].versao) }; }
+      if (!dif.iguais && !String(motivo || '').trim() && origem === 'emissao') throw new HttpError(422, 'Diga o MOTIVO da reemissão (o plano mudou em relação à versão emitida)');
+      const versao = Number(ult[0].versao) + 1;
+      await client.query(
+        `INSERT INTO pcp_producao_emissoes (pedido, versao, plano, resumo, origem, motivo, por, por_nome) VALUES ($1,$2,$3::jsonb,$4::jsonb,$5,$6,$7,$8)`,
+        [codigo, versao, JSON.stringify(retrato), JSON.stringify(resumo), origem, String(motivo || '').trim().slice(0, 500) || null, userId, userNome]);
+      await client.query('COMMIT');
+      return { emitido: true, versao, diferencas: dif };
+    }
+    await client.query(
+      `INSERT INTO pcp_producao_emissoes (pedido, versao, plano, resumo, origem, motivo, por, por_nome) VALUES ($1,1,$2::jsonb,$3::jsonb,$4,$5,$6,$7)`,
+      [codigo, JSON.stringify(retrato), JSON.stringify(resumo), origem, String(motivo || '').trim().slice(0, 500) || null, userId, userNome]);
+    await client.query('COMMIT');
+    return { emitido: true, versao: 1 };
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+// ── PLANEJADO × CONSUMIDO ──────────────────────────────────────────────────────────────────────
+export async function motivosDeDesvio({ soAtivos = true } = {}) {
+  const { rows } = await q(`SELECT id, nome, ordem, ativo FROM pcp_motivos_desvio ${soAtivos ? 'WHERE ativo = TRUE' : ''} ORDER BY ordem, nome`);
+  return rows.map((r) => ({ ...r, id: Number(r.id) }));
+}
+
+async function apontamentosDoPedido(pedido, db = { query: q }) {
+  const { rows } = await db.query(
+    `SELECT c.etapa, c.chave, c.descricao, c.unidade, c.versao_plano, c.planejado, c.consumido, c.sobra, c.motivo_id, m.nome AS motivo,
+            c.obs, c.por_nome, to_char(c.updated_at, 'YYYY-MM-DD HH24:MI') AS quando
+     FROM pcp_consumo_real c LEFT JOIN pcp_motivos_desvio m ON m.id = c.motivo_id
+     WHERE c.pedido = $1 ORDER BY c.id`, [pedido]);
+  return rows.map((r) => ({
+    ...r, planejado: r.planejado != null ? Number(r.planejado) : null, consumido: Number(r.consumido),
+    sobra: r.sobra != null ? Number(r.sobra) : null, motivo_id: r.motivo_id != null ? Number(r.motivo_id) : null,
+  }));
+}
+
+/**
+ * O quadro planejado × consumido do pedido. O "planejado" é o plano EMITIDO; pedido ainda não emitido
+ * devolve o plano de agora só para mostrar (`emitido: false` — não se aponta sem emitir).
+ */
+export async function consumoDoPedido(pedido) {
+  const codigo = String(pedido || '').trim();
+  if (!codigo) throw new HttpError(422, 'Informe ?pedido=');
+  const [emitida, cfg, motivos, apontamentos] = await Promise.all([
+    emissaoAtual(codigo, { comPlano: true }), carregarProducaoCfg(), motivosDeDesvio(), apontamentosDoPedido(codigo),
+  ]);
+  let plano = emitida ? emitida.plano : null;
+  if (!plano) {
+    const { rows: existe } = await q('SELECT 1 FROM pcp_itens WHERE pedido = $1 LIMIT 1', [codigo]);
+    if (!existe.length) throw new HttpError(404, 'Pedido não encontrado na fila do PCP');
+    plano = retratoDoPlano(await producaoDoPedido(codigo));
+  }
+  // o NÍVEL do quadro é parâmetro: resumido por pedido (padrão) ou detalhado (rolo a rolo, parte a parte)
+  const quadro = compararConsumo(linhasPlanejadas(plano, { nivel: cfg.consumo.nivel }), apontamentos, cfg, { versao: emitida ? Number(emitida.versao) : null });
+  return {
+    pedido: codigo,
+    emitido: !!emitida,
+    emissao: cabecalho(emitida),
+    parametros: cfg.consumo,
+    motivos,
+    ...quadro,
+  };
+}
+
+/**
+ * Grava os lançamentos (um por linha do plano; lançar de novo CORRIGE o anterior). Pedido ainda não
+ * emitido é emitido aqui (o planejado precisa estar parado para ter com o que comparar).
+ * @param lancamentos [{ etapa, chave, consumido, sobra?, motivo_id?, obs? }]
+ */
+export async function apontarConsumo(pedido, lancamentos, { userId = null, userNome = null } = {}) {
+  const codigo = String(pedido || '').trim();
+  if (!codigo) throw new HttpError(422, 'Informe o pedido');
+  const lista = Array.isArray(lancamentos) ? lancamentos : [];
+  if (!lista.length) throw new HttpError(422, 'Nenhum lançamento enviado');
+  if (lista.length > 2000) throw new HttpError(422, 'Lançamentos demais numa chamada (máximo 2.000)');
+  let emitida = await emissaoAtual(codigo, { comPlano: true });
+  if (!emitida) {
+    await emitirPlano(codigo, { origem: 'apontamento', motivo: 'emitido no primeiro apontamento do consumo', userId, userNome });
+    emitida = await emissaoAtual(codigo, { comPlano: true });
+  }
+  const cfg = await carregarProducaoCfg();
+  const linhas = new Map(linhasPlanejadas(emitida.plano, { nivel: cfg.consumo.nivel }).map((l) => [`${l.etapa}|${l.chave}`, l]));
+  const motivos = new Set((await motivosDeDesvio()).map((m) => m.id));
+  const prontos = [];
+  for (const e of lista) {
+    const etapa = String((e && e.etapa) || '').trim();
+    if (!ETAPAS.includes(etapa)) throw new HttpError(422, `Etapa inválida — use uma de: ${ETAPAS.join(', ')}`);
+    const linha = linhas.get(`${etapa}|${String((e && e.chave) || '')}`) || null;
+    let v;
+    try { v = validarApontamento(e, linha, cfg); } catch (err) { throw new HttpError(422, err.message); }
+    if (v.motivo_id != null && !motivos.has(v.motivo_id)) throw new HttpError(422, 'Motivo não encontrado (ou desativado)');
+    prontos.push({ linha, v });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    for (const { linha, v } of prontos) {
+      await client.query(
+        `INSERT INTO pcp_consumo_real (pedido, etapa, chave, descricao, unidade, versao_plano, planejado, consumido, sobra, motivo_id, obs, por, por_nome)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+         ON CONFLICT (pedido, etapa, chave) DO UPDATE SET
+           descricao = EXCLUDED.descricao, unidade = EXCLUDED.unidade, versao_plano = EXCLUDED.versao_plano, planejado = EXCLUDED.planejado,
+           consumido = EXCLUDED.consumido, sobra = EXCLUDED.sobra, motivo_id = EXCLUDED.motivo_id, obs = EXCLUDED.obs,
+           por = EXCLUDED.por, por_nome = EXCLUDED.por_nome, updated_at = now()`,
+        [codigo, linha.etapa, linha.chave, `${linha.grupo ? `${linha.grupo} — ` : ''}${linha.descricao}`.slice(0, 300), linha.unidade,
+          Number(emitida.versao), linha.planejado, v.consumido, v.sobra, v.motivo_id, v.obs, userId, userNome]);
+    }
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+  return { gravados: prontos.length, ...(await consumoDoPedido(codigo)) };
+}
+
+/** Desfaz o lançamento de uma linha (ela volta a "pendente"). */
+export async function desfazerApontamento(pedido, etapa, chave) {
+  const codigo = String(pedido || '').trim();
+  if (!codigo || !ETAPAS.includes(String(etapa)) || !String(chave || '').trim()) throw new HttpError(422, 'Envie { pedido, etapa, chave }');
+  const r = await q('DELETE FROM pcp_consumo_real WHERE pedido = $1 AND etapa = $2 AND chave = $3', [codigo, String(etapa), String(chave)]);
+  return { desfeitos: r.rowCount, ...(await consumoDoPedido(codigo)) };
+}
+
+/**
+ * O RELATÓRIO do período: o planejado × consumido de todos os pedidos apontados entre `de` e `ate`
+ * (data do lançamento), por pedido · etapa · unidade e por motivo.
+ */
+export async function relatorioDeConsumo({ de = null, ate = null } = {}) {
+  // só data que EXISTE (2026-02-30 passava na forma e estourava no banco)
+  const data = (v) => {
+    const t = String(v || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(t)) return null;
+    const d = new Date(`${t}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === t ? t : null;
+  };
+  const d1 = data(de); const d2 = data(ate);
+  const { rows } = await q(
+    `SELECT c.pedido, c.etapa, c.unidade, c.descricao, c.planejado, c.consumido, c.sobra, c.obs, m.nome AS motivo,
+            c.por_nome, to_char(c.updated_at, 'YYYY-MM-DD HH24:MI') AS quando
+     FROM pcp_consumo_real c LEFT JOIN pcp_motivos_desvio m ON m.id = c.motivo_id
+     WHERE ($1::date IS NULL OR c.updated_at >= $1::date) AND ($2::date IS NULL OR c.updated_at < ($2::date + 1))
+     ORDER BY c.pedido, c.etapa, c.id`, [d1, d2]);
+  const n = (v) => (v == null ? 0 : Number(v));
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  const grupo = (mapa, chave, base) => { if (!mapa.has(chave)) mapa.set(chave, { ...base, linhas: 0, planejado: 0, consumido: 0, sobra: 0 }); return mapa.get(chave); };
+  const porPedido = new Map(); const porEtapa = new Map(); const porMotivo = new Map();
+  for (const r of rows) {
+    const soma = (g) => { g.linhas += 1; g.planejado += n(r.planejado); g.consumido += n(r.consumido); g.sobra += n(r.sobra); };
+    soma(grupo(porPedido, `${r.pedido}|${r.etapa}|${r.unidade}`, { pedido: r.pedido, etapa: r.etapa, unidade: r.unidade }));
+    soma(grupo(porEtapa, `${r.etapa}|${r.unidade}`, { etapa: r.etapa, unidade: r.unidade }));
+    if (r.motivo) soma(grupo(porMotivo, `${r.motivo}|${r.etapa}|${r.unidade}`, { motivo: r.motivo, etapa: r.etapa, unidade: r.unidade }));
+  }
+  const fecha = (g) => {
+    const desvio = r3(g.consumido - g.planejado);
+    return { ...g, planejado: r3(g.planejado), consumido: r3(g.consumido), sobra: r3(g.sobra), desvio, desvio_pct: g.planejado > 0 ? Math.round((desvio / g.planejado) * 1000) / 10 : null };
+  };
+  return {
+    de: d1, ate: d2,
+    lancamentos: rows.length,
+    pedidos: new Set(rows.map((r) => r.pedido)).size,
+    por_etapa: [...porEtapa.values()].map(fecha),
+    por_pedido: [...porPedido.values()].map(fecha),
+    por_motivo: [...porMotivo.values()].map(fecha).sort((a, b) => Math.abs(b.desvio) - Math.abs(a.desvio)),
+    linhas: rows.map((r) => ({
+      pedido: r.pedido, etapa: r.etapa, descricao: r.descricao, unidade: r.unidade, planejado: r.planejado != null ? Number(r.planejado) : null,
+      consumido: Number(r.consumido), sobra: r.sobra != null ? Number(r.sobra) : null, motivo: r.motivo || null, obs: r.obs || null, por: r.por_nome || null, quando: r.quando,
+    })),
+  };
+}
+
+/** O relatório em CSV (BOM, `;`, vírgula decimal — abre direto no Excel em português). */
+export function relatorioDeConsumoCsv(rel) {
+  const num = (v) => (v == null ? '' : String(v).replace('.', ','));
+  // texto que começa com = + - @ (ou TAB/CR) viraria FÓRMULA na planilha: ganha um apóstrofo na frente
+  const cel = (v) => { const t = String(v == null ? '' : v); return `"${(/^[=+\-@\t\r]/.test(t) ? `'${t}` : t).replace(/"/g, '""')}"`; };
+  const linhas = [['Pedido', 'Etapa', 'Material', 'Unidade', 'Planejado', 'Consumido', 'Desvio', 'Sobra que voltou', 'Motivo', 'Observação', 'Lançado por', 'Quando'].map(cel).join(';')];
+  for (const l of rel.linhas || []) {
+    linhas.push([l.pedido, l.etapa, l.descricao, l.unidade, num(l.planejado), num(l.consumido), num(l.planejado != null ? Math.round((l.consumido - l.planejado) * 1000) / 1000 : null), num(l.sobra), l.motivo, l.obs, l.por, l.quando]
+      .map((v, i) => (i >= 4 && i <= 7 ? v : cel(v))).join(';'));
+  }
+  return `﻿${linhas.join('\r\n')}\r\n`;
+}

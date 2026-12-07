@@ -220,4 +220,60 @@ function calcularCortes(cortes, medidas) {
   });
 }
 
-export { avaliarFormula, calcularCortes, keyDe, FUNCS };
+/**
+ * A MESMA conta de `calcularCortes`, linha a linha: a linha que não calcula (variável que a peça não
+ * informou — `furos`, `modelo`, `comando` —, referência circular, função desconhecida) sai com
+ * `valor: null` e `erro`, e as outras saem normalmente. `calcularCortes` continua lançando no primeiro
+ * erro (a Ordem de Corte avisa a peça inteira); quem precisa do que DÁ para calcular usa esta.
+ * @returns array [{ nome, key, setor_id, unidade, qtd, valor | null, erro? }]
+ */
+function calcularCortesTolerante(cortes, medidas) {
+  const base = {};
+  for (const [k, v] of Object.entries(medidas || {})) base[k.toLowerCase()] = v;
+  const porKey = {};
+  for (const c of cortes || []) porKey[keyDe(c)] = c;
+  const resolvidos = {};
+  const falhas = {};
+  const visitando = new Set();
+  function resolver(key) {
+    if (key in resolvidos) return resolvidos[key];
+    if (key in falhas) throw new Error(falhas[key]);
+    if (key in base) return base[key];
+    const c = porKey[key];
+    if (!c) throw new Error('Referência desconhecida: ' + key);
+    if (visitando.has(key)) throw new Error('Referência circular em: ' + key);
+    visitando.add(key);
+    const escopo = Object.assign({}, base);
+    for (const k of Object.keys(porKey)) {
+      if (k === key || k in escopo) continue;
+      Object.defineProperty(escopo, k, { get: () => resolver(k), enumerable: true, configurable: true });
+    }
+    try {
+      const valor = avaliarFormula(c.formula, escopo);
+      resolvidos[key] = valor;
+      return valor;
+    } catch (e) {
+      falhas[key] = e.message;
+      throw e;
+    } finally {
+      visitando.delete(key);
+    }
+  }
+  return (cortes || []).map((c) => {
+    const key = keyDe(c);
+    const linha = {
+      nome: c.nome, key,
+      setor_id: c.setor_id != null ? Number(c.setor_id) : null,
+      unidade: c.unidade || null,
+      qtd: c.qtd != null ? Number(c.qtd) : 1,
+    };
+    try {
+      const valor = resolver(key);
+      return Number.isFinite(valor) ? { ...linha, valor } : { ...linha, valor: null, erro: 'resultado não numérico' };
+    } catch (e) {
+      return { ...linha, valor: null, erro: e.message };
+    }
+  });
+}
+
+export { avaliarFormula, calcularCortes, calcularCortesTolerante, keyDe, FUNCS };

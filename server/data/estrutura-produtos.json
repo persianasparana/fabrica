@@ -379,7 +379,7 @@
         },
         {
           "nome": "Tecido (Altura)",
-          "formula": "A + 15",
+          "formula": "2*A + 15",
           "dim": "A"
         }
       ],
@@ -456,7 +456,7 @@
         },
         {
           "nome": "Tecido (Altura)",
-          "formula": "A + 15",
+          "formula": "2*A + 15",
           "dim": "A"
         }
       ],
@@ -805,7 +805,7 @@
         },
         {
           "nome": "Tecido (Altura)",
-          "formula": "A + 15",
+          "formula": "2*A + 20",
           "dim": "A"
         }
       ],
@@ -886,7 +886,7 @@
         },
         {
           "nome": "Tecido (Altura)",
-          "formula": "A + 15",
+          "formula": "2*A + 20",
           "dim": "A"
         }
       ],
@@ -1232,7 +1232,7 @@
         },
         {
           "nome": "Tecido (Altura)",
-          "formula": "A + 20",
+          "formula": "2*A + 20",
           "dim": "A"
         }
       ],
@@ -1322,7 +1322,7 @@
         },
         {
           "nome": "Tecido (Altura)",
-          "formula": "A + 20",
+          "formula": "2*A + 20",
           "dim": "A"
         }
       ],
@@ -1597,7 +1597,7 @@
         },
         {
           "nome": "Tecido (Altura)",
-          "formula": "A + 15",
+          "formula": "2*A + 15",
           "dim": "A"
         }
       ],
@@ -1737,7 +1737,7 @@
         },
         {
           "nome": "Tecido (Altura)",
-          "formula": "A + 15",
+          "formula": "2*A + 15",
           "dim": "A"
         }
       ],
