@@ -753,7 +753,9 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
           const resv = Number(sp.largura) > 0 ? r1(Number(sp.largura) * 100) : null;
           if (reg) {
             Object.assign(reg.tecido, { rolo_m: larg, rolo_n: temRolos ? nRolo : null, rolos_da_largura: temRolos ? rolo.bobinas.length : null, faixa_n: seq, reservado_cm: resv, altura_plano_cm: altPlano, deitada: !!sp.rotacionado });
-            if (fisico) Object.assign(reg.tecido, fisico.estoque ? { rolo_codigo: fisico.estoque.codigo } : { rolo_a_comprar: true });
+            if (fisico) Object.assign(reg.tecido, fisico.estoque ? { rolo_codigo: fisico.estoque.codigo, rolo_id: fisico.estoque.id } : { rolo_a_comprar: true });
+            // o CÔMODO do plano (o Ambiente da peça sem o nº da janela): é por ele que o plano põe as peças no rolo
+            if (fisico && txt(sp.comodo)) reg.tecido.comodo_plano = txt(sp.comodo);
             // a altura de corte é a do plano de corte da peça; se ele ainda não sabe do dobro do sheer
             // (Núcleo anterior à v14.101) vale a do plano de consumo — é a que comprou o tecido
             if (!sp.rotacionado && altPlano && (reg.tecido.corte_altura_cm == null || altPlano - reg.tecido.corte_altura_cm > 30)) {
@@ -842,6 +844,8 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
           rolos: a.rolos.map((x) => ({ n: Number(x.n), ...(x.codigo ? { codigo: String(x.codigo) } : {}), ...(x.comprar ? { a_comprar: true } : {}) })),
           ...(a.dividido ? { dividido: true, iguais: a.iguais === true } : {}),
           ...(a.sem_iguais ? { sem_iguais: true } : {}),
+          // dividido À MÃO: o PCP escolheu o rolo das peças (aba Corte do tecido do lote)
+          ...(a.manual ? { manual: true } : {}),
         } : {}),
       })),
       nomes_parecidos: pt.ambientes_parecidos || [],

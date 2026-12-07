@@ -915,6 +915,7 @@
   ])}
       ${comoLerOTecido()}
       ${quadroDosRolosFisicos()}
+      ${window.PCPDivisao ? window.PCPDivisao.painel() : ''}
       <div class="legenda"><span class="rot">Desenho</span><span><span class="amostra peca"></span>peça</span><span><span class="amostra sobra"></span>sobra da faixa</span>${larguras.some(({ l }) => l.rolos.some((r) => r.faixas.some((f) => f.corte_m != null))) ? '<span><span class="amostra margem"></span>margem da faixa (corte entre mantas, faixas)</span>' : ''}${larguras.some(({ l }) => l.esquadro_largura_cm) ? '<span><span class="amostra esqlarg"></span>esquadro da largura (as duas laterais)</span>' : ''}<span><span class="amostra ponta"></span>sobra no rolo (volta ao estoque)</span>${larguras.some(({ l }) => l.metros_uteis) ? '<span><span class="amostra pontarolo"></span>ponta do rolo (não se aproveita)</span>' : ''}</div>
       ${rodadas.length ? notaDosRolos : ''}
       ${legendaDasPartes()}
@@ -1599,6 +1600,8 @@
     }
   }
 
+  // 07/12/2026 — a DIVISÃO À MÃO do cômodo maior que um rolo (producao-divisao.js): as ações dela entram aqui
+  if (window.PCPDivisao) window.PCPDivisao.ligar({ api, estado, carregar, render, esc, num, cm, comErro, ACOES });
   document.addEventListener('click', (ev) => {
     const alvo = ev.target.closest && ev.target.closest('[data-doc],[data-acao]');
     if (!alvo) return;

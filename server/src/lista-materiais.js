@@ -17,7 +17,7 @@ import { q } from './db.js';
 import { HttpError } from './util.js';
 import { corposDaPeca, calcularComReserva, ambienteParaONucleo } from './nucleo-spec.js';
 import { buscarListaMateriais, listaMateriaisHabilitado, erroListaMateriais } from './produtos-client.js';
-import { rolosDisponiveisParaPedido } from './tecido-estoque-db.js';
+import { rolosDisponiveisParaPedido, divisaoDoPedido } from './tecido-estoque-db.js';
 
 /** Itens + peças dos pedidos → payload do Núcleo (1 peça por linha de pcp_pecas). */
 export async function montarPayloadPedidos(pedidos, { pecaIds = null } = {}) {
@@ -201,6 +201,20 @@ export async function listaMateriaisDosPedidos(pedidos, opts = {}) {
     if (rolos && rolos.length && blocos.length === 1) {
       extras = { rolos };
       out.estoque_tecido = { rolos_enviados: rolos.length };
+      // DIVISÃO À MÃO: o rolo que o PCP escolheu para a peça (cômodo maior que um rolo) vai na própria peça
+      // (`rolo_fixo`, Núcleo v14.106) — nos dois corpos (como a venda e a reserva)
+      const divisao = opts.divisao instanceof Map ? opts.divisao : await divisaoDoPedido(m.pedidos[0]).catch(() => new Map());
+      if (divisao.size) {
+        let fixadas = 0;
+        for (const c of m.payload) {
+          const rid = divisao.get(Number(String(c.ref || '').split(':')[1]));
+          if (rid == null) continue;
+          c.rolo_fixo = rid;
+          if (c.__reserva) c.__reserva.rolo_fixo = rid;
+          fixadas += 1;
+        }
+        out.estoque_tecido.pecas_com_rolo_escolhido = fixadas;
+      }
     } else if (rolos && rolos.length) {
       out.avisos.push(`O pedido passa de ${LOTE_PEDIDO_MAX} peças e foi calculado em blocos: o plano do tecido saiu SEM os rolos do estoque (um rolo não pode ser dividido entre dois blocos).`);
     }

@@ -164,6 +164,27 @@ tr.grupo, tr.item { break-after: avoid; }
 .fis table.mini { width: 100%; }
 .falta { color: #A01515; font-weight: 800; }
 td .ok, .ok { color: #1F6B2E; font-weight: 700; }
+/* a DIVISÃO À MÃO do cômodo maior que um rolo (só na tela) */
+.divm { border: 1.4px dashed var(--preto); border-radius: 6px; padding: 10px 12px; margin: 10px 0; background: #FCFBF7; }
+.divm-t { font-size: 12.5px; font-weight: 800; }
+.divm-s { font-size: 11.5px; color: var(--texto2); margin: 3px 0 8px; line-height: 1.45; }
+.divm-av { border: 1.4px solid #A01515; background: #FDF1F1; color: #7A1010; border-radius: 4px; padding: 6px 9px; font-size: 11.5px; margin: 6px 0; line-height: 1.45; }
+.divm-ed { border-top: 1px solid var(--linha); margin-top: 10px; padding-top: 10px; }
+.divm-ed-t { font-size: 12px; font-weight: 700; margin-bottom: 8px; }
+.divm-ed-s { font-size: 11px; color: var(--texto2); margin: 8px 0; line-height: 1.4; }
+.divm-ed-a { display: flex; gap: 8px; flex-wrap: wrap; }
+.divm-cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.divm-col { border: 1.4px solid var(--preto); border-radius: 6px; padding: 8px; background: #fff; min-height: 120px; }
+.divm-col.estoura { border-color: #A01515; background: #FDF6F6; }
+.divm-col-t { font-size: 12px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.divm-col-t .cod { font-size: 13px; padding: 0 6px; border: 1.5px solid var(--preto); border-radius: 4px; }
+.divm-col-s { font-size: 11px; margin-top: 3px; }
+.divm-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+.divm-chip { font-size: 11px; font-weight: 700; border: 1px solid #8E8E89; border-radius: 4px; padding: 2px 6px; background: #F6F1E1; cursor: grab; user-select: none; line-height: 1.25; }
+.divm-chip small { display: block; font-weight: 400; font-size: 9.5px; color: var(--texto2); }
+.divm-chip.sel { background: #1D1D1B; color: #fff; border-color: #1D1D1B; }
+.divm-chip.sel small { color: #ddd; }
+.divm-chip.mud { border-style: dashed; border-color: #C1212D; }
 .rolo-dz { padding: 6px 10px 2px; border-bottom: 1px solid var(--linha); }
 .rolo-dz svg { display: block; width: 100%; height: auto; overflow: visible; }
 .rolo table th, .rolo table td { border-left: none; border-right: none; }
@@ -386,6 +407,7 @@ details.conf-mais summary { cursor: pointer; font-size: 11.5px; font-weight: 700
   </div>
 </div>
 <script src="assets/vendor/qrcode.js" defer></script>
-<script src="assets/js/producao.js?v=20261130b" defer></script>
+<script src="assets/js/producao-divisao.js?v=20261207a" defer></script>
+<script src="assets/js/producao.js?v=20261207a" defer></script>
 </body>
 </html>

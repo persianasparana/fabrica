@@ -10,6 +10,9 @@
  *   POST   /api/pcp/tecido/rolos/:id/sobra   { metros, pedido? } a sobra medida + limpa a reserva  (CSRF)
  *   POST   /api/pcp/tecido/baixa-pedido      { pedido } baixa pelo plano (desconta as reservas)    (CSRF)
  *   GET    /api/pcp/tecido/colecoes          coleções do Núcleo (larguras, cores, faixa padrão)
+ *   GET    /api/pcp/tecido/divisao?pedido=   a divisão À MÃO do pedido: [{ peca_id, rolo_id }]
+ *   PUT    /api/pcp/tecido/divisao           { pedido, escolhas: [{ peca_id, rolo_id | null }] } — o rolo de cada peça
+ *                                            de um cômodo maior que um rolo (null = volta ao automático)   (CSRF)
  *
  * Ler = estoque:ver OU fila:ver · escrever = estoque:editar OU fila:editar. Erro de validação com o campo:
  * `{ error, campo }` (a tela marca o campo).
@@ -20,6 +23,7 @@ import { ah, HttpError } from '../util.js';
 import { resumirRolos } from '../tecido-estoque.js';
 import {
   listarRolos, criarRolos, atualizarRolo, excluirRolo, marcarIguais, registrarSobra, baixaPeloPlano,
+  divisaoDoPedido, gravarDivisao,
 } from '../tecido-estoque-db.js';
 import { consultarColecoesNucleo } from '../produtos-client.js';
 
@@ -84,6 +88,18 @@ r.post('/baixa-pedido', requireCsrf, ESCREVER, ah(async (req, res) => {
   const pedido = String(corpo(req).pedido || '').trim();
   if (!pedido) throw new HttpError(400, 'Envie { pedido }');
   res.json(await baixaPeloPlano(pedido, quem(req)));
+}));
+
+// DIVISÃO À MÃO (07/12/2026): o rolo de cada peça do cômodo maior que um rolo — o plano de corte respeita
+r.get('/divisao', LER, ah(async (req, res) => {
+  const pedido = String(req.query.pedido || '').trim();
+  if (!pedido) throw new HttpError(400, 'Parâmetro "pedido" obrigatório');
+  const m = await divisaoDoPedido(pedido);
+  res.json({ pedido, data: [...m].map(([peca_id, rolo_id]) => ({ peca_id, rolo_id })) });
+}));
+r.put('/divisao', requireCsrf, ESCREVER, ah(async (req, res) => {
+  const d = corpo(req);
+  res.json({ ok: true, ...(await gravarDivisao(d.pedido, d.escolhas, quem(req))) });
 }));
 
 r.get('/colecoes', LER, ah(async (req, res) => {

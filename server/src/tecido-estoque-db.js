@@ -18,7 +18,7 @@ import { HttpError } from './util.js';
 import {
   validarRolo, lerListaDeMetros, lerMedida, proximoGrupo, conferirMesmoTecido, mesmoTecido, chaveDoRolo,
   situacaoPelosMetros, baixaNoRolo, rolosParaONucleo, filtrarPorTecidos, formatarRolo, normalizar,
-  arred2, arred3, fmtNum, erroDeCampo, SITUACOES, MAX_METROS_ROLO,
+  arred2, arred3, fmtNum, erroDeCampo, texto, SITUACOES, MAX_METROS_ROLO,
 } from './tecido-estoque.js';
 
 const TRAVA = 'pcp_tecido_reservas';
@@ -195,6 +195,74 @@ export async function gravarReservas(client, pedido, versao, usos) {
   }
   const reservas = [...porRolo].map(([rolo_id, metros]) => ({ rolo_id, codigo: codigos.get(rolo_id).codigo, metros }));
   return { pedido: codigo, versao: ver, reservas, metros: somaReservas(reservas) };
+}
+
+// ── DIVISÃO À MÃO (07/12/2026) ─────────────────────────────────────────────────────────────────
+/** As escolhas do pedido: Map(peca_id → rolo_id). */
+export async function divisaoDoPedido(pedido, exec = q) {
+  const codigo = String(pedido ?? '').trim();
+  if (!codigo) return new Map();
+  const { rows } = await exec('SELECT peca_id, rolo_id FROM pcp_tecido_divisao WHERE pedido = $1', [codigo]);
+  return new Map(rows.map((x) => [Number(x.peca_id), Number(x.rolo_id)]));
+}
+
+/**
+ * Grava o rolo escolhido para cada peça de UM cômodo maior que um rolo (`rolo_id` null = volta ao automático).
+ * As peças têm de ser do pedido; os rolos, do estoque, do MESMO tecido e largura e — quando são mais de um —
+ * marcados como IGUAIS entre si (o mesmo grupo): rolos diferentes mudam o tom e a faixa.
+ * @param escolhas [{ peca_id, rolo_id | null }]
+ * @returns { pedido, gravadas, limpas, rolos: [{ id, codigo, grupo }] }
+ */
+export async function gravarDivisao(pedido, escolhas, { userId = null, userNome = null, ip = null } = {}) {
+  const codigo = String(pedido ?? '').trim();
+  if (!codigo) throw new HttpError(422, 'Informe o pedido');
+  const lista = Array.isArray(escolhas) ? escolhas : [];
+  if (!lista.length) throw new HttpError(422, 'Envie as peças e o rolo de cada uma');
+  if (lista.length > 2000) throw new HttpError(422, 'Peças demais numa divisão só (máx. 2000)');
+  const porPeca = new Map();
+  for (const e of lista) {
+    const pid = Number(e && e.peca_id);
+    const rid = e && e.rolo_id != null && e.rolo_id !== '' ? Number(e.rolo_id) : null;
+    if (!Number.isInteger(pid) || pid <= 0 || pid > MAX_ID) throw new HttpError(422, 'Peça inválida na divisão');
+    if (rid != null && (!Number.isInteger(rid) || rid <= 0 || rid > MAX_ID)) throw new HttpError(422, 'Rolo inválido na divisão');
+    porPeca.set(pid, rid);
+  }
+  const out = await emTransacao(async (c) => {
+    const { rows: pecas } = await c.query(
+      'SELECT pp.id FROM pcp_pecas pp JOIN pcp_itens i ON i.id = pp.item_id WHERE i.pedido = $1 AND pp.id = ANY($2::int[])',
+      [codigo, [...porPeca.keys()]]);
+    if (pecas.length !== porPeca.size) throw new HttpError(422, `Há peça(s) que não são do pedido ${codigo} — recarregue o lote de produção e escolha de novo.`);
+    const ids = [...new Set([...porPeca.values()].filter((x) => x != null))];
+    let rolos = [];
+    if (ids.length) {
+      const r = await c.query('SELECT id, codigo, colecao, cor, largura_m, grupo, situacao FROM pcp_tecido_rolos WHERE id = ANY($1::int[])', [ids]);
+      rolos = r.rows;
+      if (rolos.length !== ids.length) throw new HttpError(409, 'Um dos rolos escolhidos não existe mais no Estoque de tecido — recarregue e escolha de novo.');
+      const fora = rolos.filter((x) => x.situacao !== 'disponivel');
+      if (fora.length) throw new HttpError(409, `Rolo(s) que não estão disponíveis no estoque: ${fora.map((x) => `${x.codigo} (${x.situacao})`).join(', ')}.`);
+      conferirMesmoTecido(rolos);
+      const grupos = new Set(rolos.map((x) => texto(x.grupo).toUpperCase()));
+      if (rolos.length > 1 && (grupos.size > 1 || grupos.has(''))) {
+        throw erroDeCampo(`Só dá para dividir o cômodo entre rolos marcados como IGUAIS entre si (${rolos.map((x) => `${x.codigo}: ${x.grupo ? `iguais ${x.grupo}` : 'sem igual'}`).join(' · ')}). Marque-os como iguais na aba Estoque de tecido, se não houver diferença de tom nem de faixa.`, 'rolo_id');
+      }
+    }
+    let gravadas = 0; let limpas = 0;
+    for (const [pid, rid] of porPeca) {
+      if (rid == null) {
+        const d = await c.query('DELETE FROM pcp_tecido_divisao WHERE pedido = $1 AND peca_id = $2', [codigo, pid]);
+        limpas += d.rowCount;
+      } else {
+        await c.query(
+          `INSERT INTO pcp_tecido_divisao (pedido, peca_id, rolo_id, por, por_nome) VALUES ($1,$2,$3,$4,$5)
+           ON CONFLICT (pedido, peca_id) DO UPDATE SET rolo_id = EXCLUDED.rolo_id, por = EXCLUDED.por, por_nome = EXCLUDED.por_nome, criado_em = now()`,
+          [codigo, pid, rid, userId, userNome ? String(userNome).slice(0, 120) : null]);
+        gravadas += 1;
+      }
+    }
+    return { pedido: codigo, gravadas, limpas, rolos: rolos.map((x) => ({ id: Number(x.id), codigo: x.codigo, grupo: x.grupo || null })) };
+  });
+  await audit(userId, 'pcp', 'tecido.divisao', { entityType: 'pcp_pedido', entityId: codigo, ip });
+  return out;
 }
 
 // ── ESCRITA (telas) ──────────────────────────────────────────────────────────────────────────────

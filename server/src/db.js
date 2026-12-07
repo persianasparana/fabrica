@@ -828,6 +828,19 @@ export async function migrate() {
       UNIQUE (rolo_id, pedido)
     )`);
   await q(`CREATE INDEX IF NOT EXISTS idx_tecido_reservas_pedido ON pcp_tecido_reservas (pedido)`);
+  // DIVISÃO À MÃO (07/12/2026): o rolo que o PCP escolheu para cada peça de um cômodo maior que um rolo. O plano de
+  // corte (Núcleo v14.106, `rolo_fixo`) respeita; peça sem linha aqui = o plano escolhe. Some com a peça ou com o rolo.
+  await q(`
+    CREATE TABLE IF NOT EXISTS pcp_tecido_divisao (
+      pedido    VARCHAR(64) NOT NULL,
+      peca_id   INT NOT NULL REFERENCES pcp_pecas(id) ON DELETE CASCADE,
+      rolo_id   INT NOT NULL REFERENCES pcp_tecido_rolos(id) ON DELETE CASCADE,
+      por       INT,
+      por_nome  VARCHAR(120),
+      criado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (pedido, peca_id)
+    )`);
+  await q(`CREATE INDEX IF NOT EXISTS idx_tecido_divisao_rolo ON pcp_tecido_divisao (rolo_id)`);
   // a sequência nunca fica ATRÁS do maior código gravado (banco montado de um retrato — CSV sem a sequência —
   // daria "R-0001 já existe" no 1º rolo novo). Só avança: código de rolo excluído não volta a ser usado.
   await q(`
