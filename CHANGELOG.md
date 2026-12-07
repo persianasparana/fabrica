@@ -7,6 +7,18 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 07/12/2026 (2ª entrega) — conferência dos cortes sem o alarme falso do rolete (pendente de deploy)
+- Relato do cliente com o Corte do tecido do PCP-CT-2026/0025 v5: *"3 regra(s) de corte diferem entre a Estrutura do PCP e
+  o plano do Núcleo (Rolete da Base Duo; Tecido (Altura); Tubo rolete — Soft Sheer Mini — Bandô Vision)"*.
+- Duas eram **alarme falso**: a conferência casava o "Rolete da Base Duo" (largura − 3,2) do PCP com a "Base Duo" do Núcleo
+  (largura − 2,8, nome parecido) em vez do "Tubo rolete" (largura − 3,2). Agora o par de medida igual vence quando os dois
+  lados o têm; a divergência de verdade com nome parecido continua aparecendo (teste com o cadastro de produção).
+- O aviso diz de onde sai cada medida: os perfis pela Estrutura do PCP; o tecido pelo plano do Núcleo (o dos rolos).
+- Fica a divergência **real** da altura do tecido dessa Estrutura: PCP `(A+20)*2` (editada em 01/12) × Núcleo 2 × altura
+  + 15 (folga do tubo 32). Cadastro — decisão do cliente.
+- Nenhum corte, plano, rolo, preço ou consumo muda. Sem migration. Testes: 162. Deploy:
+  `deploy/aplicar-conferencia-dos-cortes.sh` (cumulativo; versão `2026.12.07b`).
+
 ## 07/12/2026 — estoque de tecido do PCP + plano de corte por rolo físico (pendente de deploy; depende do Núcleo v14.106)
 - Pedido do cliente (04/12), com o pedido 2026/1453: *"preciso que as peças desses ambientes estejam dentro do mesmo rolo
   (…) em rolos diferentes pode dar diferença de tonalidade e até mesmo da faixa"*; *"um controle de rolos que vou usar na

@@ -201,6 +201,39 @@ test('conferirCortes — Soft Sheer com bandô do 2026/1348: tudo IGUAL; com a f
   assert.deepEqual(c.so_nucleo, []);
 });
 
+test('conferirCortes — Soft Sheer com bandô como está em PRODUÇÃO (07/12): o rolete não é "roubado" pela Base Duo de nome parecido', () => {
+  // o padrão de corte do Núcleo em produção chama a base de "Base Duo" (a réplica, "Base Sheer"): "Rolete da Base Duo"
+  // (PCP, L − 3,2) tem o nome parecido com ela (L − 2,8) e a levava — sobravam o "Tubo rolete" do Núcleo e a "Base
+  // Sheer (Duo)" do PCP, e o papel da bancada dizia 3 regras diferentes onde só a altura do tecido difere
+  const cortes = [
+    { dim: 'L', nome: 'Bandô Vision', barra: 6, formula: 'L - 0.6' },
+    { dim: 'L', nome: 'Tubo 32mm Natural', barra: 6, formula: 'L - 2.8' },
+    { dim: 'L', nome: 'Base Sheer (Duo)', barra: 6, formula: 'L - 2.8' },
+    { dim: 'L', nome: 'Rolete da Base Duo', barra: 6, formula: 'L - 3.2' },
+    { dim: 'L', nome: 'Tecido (Largura)', formula: 'L - 3.0' },
+    { dim: 'A', nome: 'Tecido (Altura)', formula: '(A+20)*2' },
+  ];
+  const L = 134; const H = 270;
+  const nucleo = [['Bandô Vision', -0.6], ['Tubo 32mm', -2.8], ['Base Duo', -2.8], ['Tubo rolete', -3.2], ['Tecido largura', -3]]
+    .map(([comp, d]) => ({ comp, base: 'L', delta: d, medida: Math.round((L + d) * 10) / 10 }))
+    .concat([{ comp: 'Tecido Altura', base: '2H', delta: 15, medida: 2 * H + 15, regra: 'sheer_dobro' }]);
+  const c = conferirCortes(calcularPecaPelaEstrutura({ unidade: 'cm', cortes }, { largura: L, altura: H }).cortes, nucleo);
+  assert.deepEqual(c.cortes.map((x) => [x.nome, x.conf.situacao, x.conf.nucleo && x.conf.nucleo.comp]), [
+    ['Bandô Vision', 'igual', 'Bandô Vision'],
+    ['Tubo 32mm Natural', 'igual', 'Tubo 32mm'],
+    ['Base Sheer (Duo)', 'igual', 'Base Duo'],
+    ['Rolete da Base Duo', 'igual', 'Tubo rolete'],
+    ['Tecido (Largura)', 'igual', 'Tecido largura'],
+    ['Tecido (Altura)', 'difere', 'Tecido Altura'],
+  ]);
+  assert.equal(c.cortes[5].conf.delta_cm, -25, 'PCP (A + 20) × 2 = 580 · Núcleo 2 × A + 15 = 555');
+  assert.deepEqual(c.so_nucleo, []);
+  // a divergência de verdade com nome parecido continua aparecendo quando NÃO há par de medida igual dos dois lados
+  const semRolete = conferirCortes(calcularPecaPelaEstrutura({ unidade: 'cm', cortes: cortes.filter((x) => x.nome !== 'Base Sheer (Duo)') }, { largura: L, altura: H }).cortes, nucleo.filter((x) => x.comp !== 'Tubo rolete'));
+  const r = semRolete.cortes.find((x) => x.nome === 'Rolete da Base Duo');
+  assert.deepEqual([r.conf.situacao, r.conf.nucleo.comp, r.conf.delta_cm], ['difere', 'Base Duo', 0.4]);
+});
+
 test('conferirCortes — Motorizada Sheer 47: a Base Duo diverge 0,2 cm e é ELA que aparece (não um par "roubado" pela medida)', () => {
   const calc = calcularPecaPelaEstrutura(estrutura('motor-sheer-trilho-plus-47'), { largura: 200, altura: 180 });
   const c = conferirCortes(calc.cortes, linhasDoNucleo('mot_sheer_plus_47', 200, 180, { sheerDobro: 20 }));

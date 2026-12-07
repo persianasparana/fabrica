@@ -391,9 +391,10 @@ export function conferirCortes(cortes, linhas, { tolCm = PRODUCAO_CFG_PADRAO.tol
   // Nesta ordem um corte que diverge não tem o par "roubado" por outro que só coincide na medida.
   const PARECIDO = 0.34;
   const ordem = (a, b) => (b.sem - a.sem) || (a.delta - b.delta) || (a.p.i - b.p.i) || (a.n.i - b.n.i);
-  const casar = (lista) => {
+  const casar = (lista, pular) => {
     for (const k of lista.sort(ordem)) {
       if (k.p.par || k.n.usado) continue;
+      if (pular && pular(k)) continue;
       k.p.par = { n: k.n, delta: k.n.cm - k.p.c.cm }; k.n.usado = true;
     }
   };
@@ -402,8 +403,16 @@ export function conferirCortes(cortes, linhas, { tolCm = PRODUCAO_CFG_PADRAO.tol
   //    a linha, e a divergência de verdade sumia em "só no PCP" + "só no Núcleo".
   casar(candidatos.filter((x) => x.sem >= 0.999));
   casar(candidatos.filter((x) => x.igual && x.sem >= PARECIDO));
-  casar(candidatos.filter((x) => !x.igual && x.sem >= PARECIDO));
+  // 2º nome parecido com medida DIFERENTE — menos quando os DOIS lados ainda têm, livre, um par de medida IGUAL: aí são
+  //    dois cortes iguais com outro nome, não uma divergência (07/12/2026, "Soft Sheer Mini — Bandô Vision": o "Rolete
+  //    da Base Duo" L − 3,2 do PCP levava a "Base Duo" L − 2,8 do Núcleo — nomes parecidos — e sobravam o "Tubo rolete"
+  //    L − 3,2 do Núcleo e a "Base Sheer (Duo)" L − 2,8 do PCP: alarme falso de duas regras no papel da bancada)
+  const igualLivreNosDoisLados = (k) => candidatos.some((y) => y.igual && y.p === k.p && y.n !== k.n && !y.n.usado)
+    && candidatos.some((y) => y.igual && y.n === k.n && y.p !== k.p && !y.p.par);
+  casar(candidatos.filter((x) => !x.igual && x.sem >= PARECIDO), igualLivreNosDoisLados);
   casar(candidatos.filter((x) => x.igual && x.sem < PARECIDO));
+  // o que sobrou de nome parecido com medida diferente (o par de medida igual não se confirmou): é divergência
+  casar(candidatos.filter((x) => !x.igual && x.sem >= PARECIDO));
   // linha do Núcleo só em TEXTO (fórmula): casa pelo papel ou pelo nome com o corte que ficou sem par
   for (const p of P) {
     if (p.par) continue;

@@ -137,7 +137,7 @@ test('divergência entre os dois cadastros: aparece por REGRA (não por peça), 
   assert.equal(d.conferencia.divergentes, 2);
   const aviso = d.avisos.find((a) => /CONFERÊNCIA DOS CORTES/.test(a.texto));
   assert.deepEqual(aviso.docs, ['partes', 'perfis', 'tecido', 'montagem']);
-  assert.match(aviso.texto, /usa as medidas da Estrutura do PCP/);
+  assert.match(aviso.texto, /Os perfis saem pelas medidas da Estrutura do PCP; o tecido, pelo plano do Núcleo/);
   // a peça diz que a linha difere e quanto o Núcleo daria
   const base = peca(d, 1).cortes.find((c) => c.comp === 'Base Duo');
   assert.deepEqual([base.cm, base.conf, base.nucleo_cm], [196.7, 'difere', 196.9]);

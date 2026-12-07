@@ -1058,7 +1058,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     estrutura_do_item_difere: [...itemDifere.values()].sort((a, b) => b.pecas - a.pecas),
   };
   if (graves.length) {
-    avisar(`CONFERÊNCIA DOS CORTES: ${graves.length} regra(s) de corte diferem entre a Estrutura do PCP e o plano do Núcleo (${graves.slice(0, 3).map((x) => `${x.linha} — ${x.estrutura}`).join('; ')}${graves.length > 3 ? '…' : ''}). Este documento usa as medidas ${conf.fonte_cortes === 'estrutura' ? 'da Estrutura do PCP' : 'do Núcleo'}; a lista completa está na Visão geral. Confirme com o PCP antes de cortar.`, ['partes', 'perfis', 'tecido', 'montagem']);
+    avisar(`CONFERÊNCIA DOS CORTES: ${graves.length} regra(s) de corte diferem entre a Estrutura do PCP e o plano do Núcleo (${graves.slice(0, 3).map((x) => `${x.linha} — ${x.estrutura}`).join('; ')}${graves.length > 3 ? '…' : ''}). ${conf.fonte_cortes === 'estrutura' ? 'Os perfis saem pelas medidas da Estrutura do PCP; o tecido, pelo plano do Núcleo (o mesmo dos rolos)' : 'Este documento usa as medidas do Núcleo'}; a lista completa está na Visão geral. Confirme com o PCP antes de cortar.`, ['partes', 'perfis', 'tecido', 'montagem']);
   }
   if (conferencia.sem_estrutura.length) {
     avisar(`${conferencia.sem_estrutura.reduce((s2, x) => s2 + x.pecas, 0)} peça(s) sem Estrutura do Produto no PCP (${conferencia.sem_estrutura.map((x) => x.plano || x.variante).slice(0, 3).join(', ')}${conferencia.sem_estrutura.length > 3 ? '…' : ''}): os cortes e os materiais delas saem só pelo Núcleo, sem conferência — cadastre a Estrutura (ou diga a que variante ela corresponde) em Estrutura do Produto.`);

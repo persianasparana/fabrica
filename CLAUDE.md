@@ -28,6 +28,18 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (07/12/2026)
+- **Pendente de deploy (07/12/2026, 2ª entrega): CONFERÊNCIA DOS CORTES sem o alarme falso do rolete** —
+  `deploy/aplicar-conferencia-dos-cortes.sh` (versão `2026.12.07b`; cumulativo sobre o estoque de tecido; sem migration;
+  nenhum corte, plano, preço ou consumo muda). Relato do cliente com o PCP-CT-2026/0025 v5: o Corte do tecido acusava 3
+  regras diferentes na "Soft Sheer Mini — Bandô Vision" — duas eram alarme falso (`estrutura-peca.js conferirCortes`: o
+  "Rolete da Base Duo" L − 3,2 do PCP era casado com a "Base Duo" L − 2,8 do Núcleo, de nome parecido, e sobravam o "Tubo
+  rolete" L − 3,2 do Núcleo e a "Base Sheer (Duo)" do PCP; o padrão de corte de produção chama a base de "Base Duo", a
+  réplica de "Base Sheer"). Agora o par "nome parecido, medida diferente" fica para depois quando os DOIS lados ainda têm
+  um par de medida igual livre; o aviso diz "os perfis saem pelas medidas da Estrutura do PCP; o tecido, pelo plano do
+  Núcleo". ⚠ **Fica a divergência REAL (cadastro, decisão do cliente):** a Tecido (Altura) dessa Estrutura é
+  `(A+20)*2` em produção (editada em 01/12 19:53; a irmã "Soft Sheer Mini — Trilho Plus" segue `2*A + 15`) e o Núcleo
+  corta 2 × altura + 15 (folga do tubo 32, decisão de 27/11) — 25 cm a mais por peça no PCP; o documento corta o tecido
+  pelo Núcleo (o mesmo número do plano de rolos). Testes 162.
 - **Pendente de deploy (07/12/2026): ESTOQUE DE TECIDO + PLANO DE CORTE POR ROLO FÍSICO** — `deploy/aplicar-estoque-de-tecido.sh`
   (versão `2026.12.07a`; cumulativo sobre a data de entrega; tabelas no boot; não muda preço). Exige o **Núcleo v14.106
   ANTES** (`aplicar-v14-106-rolo-fisico.sh`). Aba nova "Estoque de tecido" (os rolos, cada um com os seus metros; iguais;
@@ -184,7 +196,7 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
 - `server/test/carga.test.mjs`, `nucleo-spec.test.mjs`, `lista-materiais.test.mjs`, `ambiente.test.mjs`,
   `producao.test.mjs`, `estrutura-peca.test.mjs`, `producao-estrutura.test.mjs` e `plano-emitido.test.mjs` — as
   suítes sem banco (com `sequencia-plano.test.mjs`, `entrega.test.mjs`, `tecido-estoque.test.mjs` e
-  `rolos-fisicos.test.mjs` — `npm test`, 161 casos);
+  `rolos-fisicos.test.mjs` — `npm test`, 162 casos);
   `npm run check` = `node --check` nos módulos principais.
 - `pcp/public/assets/js/` — `app.js` (fila/editar pedido/estrutura), `comercial.js`
   (análise/liberação), `ordem-corte-plano.js` (FFD/desenho/CSV), `ficha-producao.js`,

@@ -239,7 +239,7 @@ grep -q "p.trilho_plus = spec.nucleoTrilhoPlus" server/src/ordem-corte-nucleo.js
 grep -q "sonda-sem-trilho-plus" server/bin/conferir-lista-materiais.js \
   || { echo "ERRO: conferir-lista-materiais.js sem a sonda do Nucleo v14.103"; exit 1; }
 grep -q "export const VERSAO = '2026.12.07a';" server/src/server.js \
-  || { echo "ERRO: server.js sem a versao 2026.12.07a no /healthz — rode git pull antes"; exit 1; }
+  || { echo "ERRO: server.js nao esta na versao 2026.12.07a. Checkout atrasado? Rode git pull. Ja passou desta entrega (o estoque de tecido foi aplicado em 07/12 14:10)? O script atual e deploy/aplicar-conferencia-dos-cortes.sh"; exit 1; }
 # ── 2a parte: margens de producao, corte do tecido redesenhado, previsto x usado por pedido
 grep -q "export function folgasDoLote(dados, conf)" server/src/producao.js \
   || { echo "ERRO: producao.js nao le as margens de producao do Nucleo"; exit 1; }
