@@ -9,53 +9,56 @@
  * Resolução do modelo de um setor: primeiro modelo ativo que lista o setor em
  * `setores`; senão o fallback (modelo ativo com `setores = []`, o padrão
  * primeiro). Setor sem modelo não imprime etiqueta.
+ *
+ * 07/12/2026 — MAIS CAMPOS e o DESENHO da etiqueta: o tubo da peça (o tipo da peça "Cortina Rolô" não diz qual rolô
+ * nem o tubo — o pedido do cliente: "o tubo no tipo"), o modelo como a venda cotou no Motor, a Estrutura do Produto
+ * do PCP, o item e a peça no pedido (37/350), o lado e a altura do comando, o enrolamento, o corte do tecido (L × A)
+ * e os cortes de perfil da peça (do plano de produção). O desenho (onde vai o código, o tamanho de cada campo, linhas,
+ * destaque) é do modelo: `layout` + as opções de cada campo; quem desenha é `pcp/public/assets/js/etiqueta-desenho.js`.
  */
 import { q } from './db.js';
+import { tuboDaPeca } from './etiquetas-modelo.js';
 
-/** Campos disponíveis para os modelos (dicionário). `attr:<chave>` também vale. */
-export const CAMPOS_ETIQUETA = [
-  { chave: 'pedido',       rotulo: 'Pedido' },
-  { chave: 'cliente',      rotulo: 'Cliente' },
-  { chave: 'produto',      rotulo: 'Produto' },
-  { chave: 'peca',         rotulo: 'Peça (n/total)' },
-  { chave: 'medidas',      rotulo: 'Medidas (L×A)' },
-  { chave: 'colecao',      rotulo: 'Coleção' },
-  { chave: 'cor_tecido',   rotulo: 'Cor do tecido' },
-  { chave: 'cor_perfil',   rotulo: 'Cor do perfil' },
-  { chave: 'acionamento',  rotulo: 'Acionamento' },
-  { chave: 'ambiente',     rotulo: 'Ambiente' },
-  { chave: 'grupo_pedido', rotulo: 'Grupo no pedido (parte/bloco do orçamento)' },
-  { chave: 'chegada_pcp',  rotulo: 'Entrada no PCP' },
-  { chave: 'data_cliente', rotulo: 'Prazo do cliente' },
-  { chave: 'tipo',         rotulo: 'Tipo de produção' },
-  { chave: 'observacoes',  rotulo: 'Observações' },
-  { chave: 'setor',        rotulo: 'Setor' },
-  { chave: 'acabamento',   rotulo: 'Acabamento (Trilho Plus/Bandô...)' },
-  { chave: 'lado',         rotulo: 'Lado do acionamento' },
-  { chave: 'cor_componentes', rotulo: 'Cor dos componentes' },
-  { chave: 'janela',       rotulo: 'Janela/vão' },
-  { chave: 'atributos',    rotulo: 'Demais atributos do formulário' },
-  { chave: 'marca',        rotulo: 'Marca (Persianas Paraná)' },
-  // 29/11/2026 — a posição da peça no plano de produção (opcionais; vazios quando o pedido não tem plano)
-  { chave: 'sequencia',    rotulo: 'Sequência no plano (nº/total)' },
-  { chave: 'corte_tecido', rotulo: 'Corte do tecido no plano (rolo · faixa)' },
-];
+// o dicionário de campos, os campos do plano e o tubo da peça moram no módulo PURO (07/12/2026)
+export { CAMPOS_ETIQUETA, CAMPOS_DO_PLANO, modeloUsaPlano, tuboDaPeca } from './etiquetas-modelo.js';
 
 const SELECT_PECAS = `
   SELECT pp.id AS peca_id, pp.numero, pp.cod_barras, pp.largura, pp.altura,
          to_char(pp.conclusao, 'YYYY-MM-DD') AS conclusao,
          i.id AS item_id, i.pedido, i.produto, i.qnt, i.tipo, i.observacoes,
          i.cliente, i.colecao, i.cor_tecido, i.cor_perfil, i.acionamento,
-         i.ambiente, i.grupo_pedido, i.atributos,
+         i.ambiente, i.grupo_pedido, i.atributos, i.spec_nucleo,
+         pr.nome AS estrutura_nome, pr.tubo AS estrutura_tubo, pr.familia AS estrutura_familia,
          to_char(i.chegada_pcp,  'YYYY-MM-DD') AS chegada_pcp,
          to_char(i.data_cliente, 'YYYY-MM-DD') AS data_cliente,
          (SELECT COUNT(*)::int FROM pcp_pecas t WHERE t.item_id = i.id) AS peca_total
-  FROM pcp_pecas pp JOIN pcp_itens i ON i.id = pp.item_id`;
+  FROM pcp_pecas pp JOIN pcp_itens i ON i.id = pp.item_id
+  LEFT JOIN pcp_produtos pr ON pr.id = i.produto_id`;
+
+/**
+ * A posição de cada peça NO PEDIDO (a mesma numeração do lote de produção): o item pela ordem dos itens (`item_seq`,
+ * 1…N) e a peça pela ordem item → peça (`peca_seq` de `pecas_pedido`). Vale também na reimpressão de uma peça só.
+ */
+async function posicoesNoPedido(pedidos) {
+  const lista = [...new Set((pedidos || []).map((p) => String(p || '').trim()).filter(Boolean))];
+  const itemSeq = new Map(); const pecaSeq = new Map();
+  if (!lista.length) return { itemSeq, pecaSeq };
+  const [{ rows: itens }, { rows: pecas }] = await Promise.all([
+    q(`SELECT id, ROW_NUMBER() OVER (PARTITION BY pedido ORDER BY id)::int AS seq
+       FROM pcp_itens WHERE pedido = ANY($1)`, [lista]),
+    q(`SELECT pp.id, ROW_NUMBER() OVER (PARTITION BY i.pedido ORDER BY i.id, pp.numero, pp.id)::int AS seq,
+              COUNT(*) OVER (PARTITION BY i.pedido)::int AS total
+       FROM pcp_pecas pp JOIN pcp_itens i ON i.id = pp.item_id WHERE i.pedido = ANY($1)`, [lista]),
+  ]);
+  for (const r of itens) itemSeq.set(Number(r.id), Number(r.seq));
+  for (const r of pecas) pecaSeq.set(Number(r.id), { seq: Number(r.seq), total: Number(r.total) });
+  return { itemSeq, pecaSeq };
+}
 
 /** Modelos ativos, padrão primeiro. */
 export async function modelosAtivos() {
   const { rows } = await q(
-    `SELECT id, nome, largura_mm, altura_mm, setores, campos, codigo, padrao, ativo
+    `SELECT id, nome, largura_mm, altura_mm, setores, campos, codigo, padrao, ativo, layout
      FROM pcp_etiqueta_modelos WHERE ativo = TRUE
      ORDER BY padrao DESC, id`
   );
@@ -122,31 +125,50 @@ export async function dadosEtiquetas(pedidos, { setorIds = null, pecaIds = null 
   const modelos = await modelosAtivos();
   if (!modelos.length) return { grupos: [], pedidos: lista, avisos: ['Nenhum modelo de etiqueta ativo — cadastre um na aba Etiquetas.'] };
 
-  const etiquetaDe = (p, setorNome) => ({
-    peca_id: Number(p.peca_id),
-    codigo: p.cod_barras || `PP${p.item_id}-${p.numero}`,
-    pedido: p.pedido,
-    cliente: p.cliente,
-    produto: p.produto,
-    peca_numero: Number(p.numero),
-    peca_total: Number(p.peca_total),
-    largura: p.largura != null ? Number(p.largura) : null,
-    altura: p.altura != null ? Number(p.altura) : null,
-    colecao: p.colecao,
-    cor_tecido: p.cor_tecido,
-    cor_perfil: p.cor_perfil,
-    acionamento: p.acionamento,
-    ambiente: p.ambiente,
-    // 27/11/2026 — o bloco do pedido, só quando não é o próprio ambiente (cômodo escrito na peça)
-    grupo_pedido: p.grupo_pedido && p.grupo_pedido !== p.ambiente ? p.grupo_pedido : null,
-    chegada_pcp: p.chegada_pcp,
-    data_cliente: p.data_cliente,
-    tipo: p.tipo,
-    observacoes: p.observacoes,
-    atributos: p.atributos || {},
-    setor: setorNome,
-    concluida: !!p.conclusao,
-  });
+  const { itemSeq, pecaSeq } = await posicoesNoPedido(pecas.map((p) => p.pedido));
+  const etiquetaDe = (p, setorNome) => {
+    const spec = p.spec_nucleo && typeof p.spec_nucleo === 'object' ? p.spec_nucleo : null;
+    const tubo = tuboDaPeca({ spec, estruturaTubo: p.estrutura_tubo, estruturaFamilia: p.estrutura_familia });
+    const pos = pecaSeq.get(Number(p.peca_id)) || null;
+    return {
+      peca_id: Number(p.peca_id),
+      codigo: p.cod_barras || `PP${p.item_id}-${p.numero}`,
+      pedido: p.pedido,
+      cliente: p.cliente,
+      produto: p.produto,
+      peca_numero: Number(p.numero),
+      peca_total: Number(p.peca_total),
+      // 07/12/2026 — o item e a peça na ordem do PEDIDO (o item 12 do pedido; a peça 37 de 350)
+      item_seq: itemSeq.get(Number(p.item_id)) || null,
+      peca_seq: pos ? pos.seq : null,
+      pecas_pedido: pos ? pos.total : null,
+      largura: p.largura != null ? Number(p.largura) : null,
+      altura: p.altura != null ? Number(p.altura) : null,
+      colecao: p.colecao,
+      cor_tecido: p.cor_tecido,
+      cor_perfil: p.cor_perfil,
+      acionamento: p.acionamento,
+      ambiente: p.ambiente,
+      // 27/11/2026 — o bloco do pedido, só quando não é o próprio ambiente (cômodo escrito na peça)
+      grupo_pedido: p.grupo_pedido && p.grupo_pedido !== p.ambiente ? p.grupo_pedido : null,
+      chegada_pcp: p.chegada_pcp,
+      data_cliente: p.data_cliente,
+      tipo: p.tipo,
+      observacoes: p.observacoes,
+      atributos: p.atributos || {},
+      // 07/12/2026 — o tubo (pela venda; o plano de produção, quando há, troca pelo tubo efetivo do plano de corte),
+      // o modelo como a venda cotou no Motor ("Rolô Soft Sheer (Sheer Stripe) (tubo 32)") e a Estrutura do PCP
+      tubo: tubo ? tubo.mm : null,
+      tubo_origem: tubo ? tubo.origem : null,
+      modelo: spec && spec.nucleoProdutoNome ? String(spec.nucleoProdutoNome).trim() || null : null,
+      estrutura: p.estrutura_nome || null,
+      // do plano de produção (preenchidos por `etiquetas-sequencia.js` quando o pedido tem plano)
+      tecido_corte: null,
+      cortes: [],
+      setor: setorNome,
+      concluida: !!p.conclusao,
+    };
+  };
 
   const grupos = [];
   for (const s of setores) {

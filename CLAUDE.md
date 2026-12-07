@@ -28,6 +28,12 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (07/12/2026)
+- **Pendente de deploy (07/12/2026, 3ª entrega): ETIQUETAS — mais campos, o desenho do modelo e o editor com prévia** —
+  `deploy/aplicar-etiquetas-desenho.sh` (versão `2026.12.07c`; cumulativo: leva junto a conferência dos cortes abaixo,
+  que não chegou a ser aplicada, e o estoque de tecido; coluna `pcp_etiqueta_modelos.layout` no boot; não muda preço,
+  plano nem consumo). O tubo no tipo da peça ("Cortina Rolô · tubo 32"), o item e a peça no pedido, o comando, o corte do
+  tecido e os cortes de perfil do plano; o código embaixo dos campos; o editor com prévia de peça real; o lado do comando
+  passa a sair. O modelo em uso não muda de desenho. Seção "Estado (07/12/2026, 3ª entrega)" abaixo.
 - **Pendente de deploy (07/12/2026, 2ª entrega): CONFERÊNCIA DOS CORTES sem o alarme falso do rolete** —
   `deploy/aplicar-conferencia-dos-cortes.sh` (versão `2026.12.07b`; cumulativo sobre o estoque de tecido; sem migration;
   nenhum corte, plano, preço ou consumo muda). Relato do cliente com o PCP-CT-2026/0025 v5: o Corte do tecido acusava 3
@@ -175,6 +181,11 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
 - `server/src/sequencia-plano.js` (puro, 30/11/2026) + `etiquetas-sequencia.js` (banco) — a **SEQUÊNCIA DO PLANO**: a
   ordem das peças em cada documento do lote (corte do tecido, corte dos perfis, montagem), o documento que cada setor
   segue e as **etiquetas** impressas nessa ordem (`routes/etiquetas.js`; `pcp_etiqueta_log.detalhe`).
+- `server/src/etiquetas-modelo.js` (puro, 07/12/2026) — o **MODELO DE ETIQUETA**: o dicionário de campos
+  (`CAMPOS_ETIQUETA`, com `grupo` e `fonte: 'plano'`), o tubo da peça (`tuboDaPeca`), a conferência e a normalização do
+  que o editor grava (`validarModelo`, `normCampos`, `normLayout`); `etiquetas.js` (banco) lê as peças e
+  `pcp/public/assets/js/etiqueta-desenho.js` (UMD, puro — `window.PCPEtiqueta`) desenha: o valor de cada campo, o HTML,
+  o CSS por modelo (`.et.etm-<id>`) e a conta do espaço (`geometria`); o editor fica em `etiquetas.js` (página).
 - `server/src/plano-emitido.js` (puro) + `producao-emissao.js` (banco) — o **plano EMITIDO** (retrato versionado
   do lote: `pcp_producao_emissoes`) e o **planejado × consumido** (`pcp_consumo_real`, `pcp_motivos_desvio`):
   linhas planejadas, validação do apontamento, tolerância, relatório. Tela do cadastro/relatório:
@@ -196,8 +207,8 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
   sem banco), `atualizar-horizontais.js`.
 - `server/test/carga.test.mjs`, `nucleo-spec.test.mjs`, `lista-materiais.test.mjs`, `ambiente.test.mjs`,
   `producao.test.mjs`, `estrutura-peca.test.mjs`, `producao-estrutura.test.mjs` e `plano-emitido.test.mjs` — as
-  suítes sem banco (com `sequencia-plano.test.mjs`, `entrega.test.mjs`, `tecido-estoque.test.mjs` e
-  `rolos-fisicos.test.mjs` — `npm test`, 163 casos);
+  suítes sem banco (com `sequencia-plano.test.mjs`, `entrega.test.mjs`, `tecido-estoque.test.mjs`,
+  `rolos-fisicos.test.mjs`, `etiqueta-modelo.test.mjs` e `etiqueta-desenho.test.mjs` — `npm test`, 180 casos);
   `npm run check` = `node --check` nos módulos principais.
 - `pcp/public/assets/js/` — `app.js` (fila/editar pedido/estrutura), `comercial.js`
   (análise/liberação), `ordem-corte-plano.js` (FFD/desenho/CSV), `ficha-producao.js`,
@@ -252,6 +263,67 @@ cd server && node bin/install.js         # schema + seed + admin (admin/Senha123
 COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node src/server.js  # :3021 via .env
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
+
+## Estado (07/12/2026, 3ª entrega) — PENDENTE DE DEPLOY (`aplicar-etiquetas-desenho.sh`): **ETIQUETAS — MAIS CAMPOS, O DESENHO DO MODELO E O EDITOR COM PRÉVIA**
+Pedido do cliente (07/12; as palavras dele ficaram na conversa anterior, o resumo é este): a etiqueta com **mais campos
+(o tubo no tipo da peça, por exemplo)**, **melhor uso do espaço** da etiqueta de 100 × 24 mm, um **editor mais
+flexível** e a **revisão do Corte dos perfis**. **Apurado:** o tipo da peça que chega do Comercial é só "Cortina Rolô" (o
+tubo está na cotação — `spec_nucleo.nucleoTuboAuto` / `nucleoProdutoNome` "… (tubo 32)" — e no plano de corte); o modelo de
+produção espremia 13 campos em ~42 × 22 mm ao lado das barras e do QR; o editor era uma lista sem prévia; o campo "Lado do
+acionamento" **nunca saía** (o Comercial manda `lado_do_comando` e a etiqueta lia `acionamento_lado`/`lado`).
+- **Campos novos** (`server/src/etiquetas-modelo.js CAMPOS_ETIQUETA`): `produto_tubo` ("Cortina Rolô · tubo 32"; não repete
+  o tubo quando o nome já o diz), `tubo` ("32 mm"), `modelo` (como a venda cotou), `estrutura` (a Estrutura do PCP),
+  `item` (nº do item no pedido), `peca_pedido` (214/350), `altura_comando`, `enrolamento`, `tecido_corte` (L × A cm) e
+  `cortes_perfil` (os cortes de perfil da peça — os dois do PLANO de produção), `_texto` (texto fixo = o rótulo) e `_linha`;
+  qualquer `attr:<chave>` do formulário do Comercial com nome e unidade (`ATRIBUTOS` em `etiqueta-desenho.js`: Sim/Não,
+  "1,90 m"). As chaves de antes ficaram (o teste confere as 24).
+- **O tubo** (`tuboDaPeca`): o forçado pelo admin (`nucleoTuboManual`) › o equiparado (`cotacao.tubo_equiparado`) › o do Motor
+  (`nucleoTuboAuto`) › o "(tubo NN)" do nome cotado › o da Estrutura do PCP **só nas famílias de rolô** (na HORIZONTAL o campo
+  "tubo" da Estrutura é a lâmina). Com o plano de produção, **o plano vence** (`etiquetaComOPlano`: o tubo efetivo do plano
+  de corte, a Estrutura e o nº do item dos documentos; `tubo_origem` = `plano` | `venda` | `estrutura`).
+- **O plano na etiqueta** (`sequencia-plano.js dadosDoPlanoPorPeca`): o plano é lido quando algum setor segue o plano **ou**
+  quando o modelo de algum setor mostra um campo de `fonte: 'plano'` (`modeloUsaPlano`) — sem plano (pedido antigo, Núcleo
+  fora) esses campos saem vazios. O lote não muda de forma (o retrato do plano emitido é o mesmo).
+- **O desenho** (`pcp_etiqueta_modelos.layout` JSONB, coluna no boot; NULL = o desenho de sempre): `{posicao: direita |
+  embaixo, qr_mm, barras_mm, margem_mm, numero}`; "embaixo" = os campos com a largura até o QR e as barras numa faixa
+  embaixo (100 × 24 mm: campos ~80,3 × 16,1 mm; barra fina 0,33 mm ≈ 2,6 pontos da Argox; abaixo de 0,19 mm o editor
+  avisa). Em cada campo: `pt` (4–24), `quebra`, `linha_inteira`, `varias_linhas`, `destaque`. **O modelo sem `layout` sai
+  com o MESMO HTML e as mesmas medidas de antes** (o teste confere; o Code 128 é byte a byte o de antes). O CSS de cada
+  modelo é escopado (`.et.etm-<id>`): dois modelos na mesma folha não brigam (antes o último CSS valia para todos).
+- **O editor** (`pcp/public/assets/js/etiquetas.js`, aba Etiquetas → Modelos): prévia de uma peça de verdade (a do pedido
+  carregado; ◀ ▶; "Peça de exemplo"), em tamanho real e ampliada (até 3 ×, cabendo na tela), avisos medidos no DOM (não
+  couberam / saem cortados / vazios / a barra do código / o espaço dos campos), sugestões (`SUGESTOES`: corte do perfil, corte
+  do tecido, montagem), Duplicar, mover/remover campos, "Outro campo…" do formulário do Comercial. **Setores**: o editor diz
+  em que setor o modelo vale DE FATO (a regra do servidor: o 1º modelo que lista o setor, padrão antes, depois o mais antigo;
+  sem setor = coringa) e oferece "Ao salvar, tirar esse(s) setor(es) do(s) outro(s) modelo(s)" — gravado DEPOIS do modelo, e
+  nunca deixando outro modelo sem setor (viraria o coringa e os setores sem modelo passariam a imprimir).
+- **Corte dos perfis** (revisão com o PED-2026/0025): as medidas e o código de cada corte das barras são os mesmos que a
+  etiqueta lista em "Cortes de perfil da peça" (350 peças, 1.400 cortes; teste em `sequencia-plano.test.mjs`). O documento
+  não mudou — o vínculo está na etiqueta (o nome do PERFIL, como o título do grupo no documento).
+- Rotas: `GET /etiquetas/campos` com `grupo`/`fonte`; `POST|PUT /etiquetas/modelos` com `layout` e as opções dos campos (PUT
+  sem `layout` não mexe; `layout: null` volta ao de sempre; 422 fora da faixa); `GET /etiquetas/dados` com `item_seq`,
+  `peca_seq`, `pecas_pedido`, `tubo`, `tubo_origem`, `modelo`, `estrutura`, `tecido_corte`, `cortes[]` (`docs/API.md`).
+- Testes sem banco: `npm test` = **180** (`etiqueta-modelo.test.mjs`, `etiqueta-desenho.test.mjs` — o módulo da página
+  carregado como CommonJS — e 2 em `sequencia-plano.test.mjs`). `server.js VERSAO = '2026.12.07c'`; `index.html` com
+  `etiqueta-desenho.js`, `etiquetas.js`, `manual.js` e `style.css` em `?v=20261207c`.
+- **Provado na réplica** com o PED-2026/0025 liberado do Comercial real (Núcleo v14.106): API (campos; dados com o tubo do
+  plano — 32 e 40 mm —, item, peça no pedido, Estrutura, corte do tecido e cortes de perfil; POST/PUT/DELETE do modelo com o
+  desenho: o nome não mexe no desenho, o desenho não mexe nos campos, `layout: null`, 422, sem CSRF) e navegador **16 + 11**
+  (o modelo de produção com o desenho de sempre e o lado do comando; a janela de impressão com 350 etiquetas, `@page` 100 ×
+  24 e o CSS escopado; o editor gravando, editando e excluindo; o setor na ordem dos itens com modelo que usa o plano; os
+  avisos dos setores, o "tirar dos outros" e a proteção do coringa). Roteiros no scratchpad da sessão (não versionados).
+- ⚠ **Para quem for mexer:** (a) campo novo = `CAMPOS_ETIQUETA` (servidor) + `valor()` em `etiqueta-desenho.js` + o teste;
+  campo que vem do plano leva `fonte: 'plano'` e entra em `dadosDoPlanoPorPeca` — **sem mexer no retrato do plano**
+  (`detalhesDaPeca` e as chaves do lote entram na comparação "emitido × agora"); (b) o desenho do modelo sem `layout` é
+  contrato: não mude o HTML/CSS dele sem decisão (é o que está impresso hoje); (c) todo texto da peça passa por `esc` (o teste
+  de injeção cobre campo, rótulo, texto fixo e código); (d) a regra "qual modelo o setor usa" existe nos dois lados
+  (`resolverModelo` no servidor, `etqModeloDoSetor` no editor) — mudou uma, mude a outra.
+- ⚠ **Pendências/opções (decisão do cliente):** (1) o modelo de produção não foi trocado — os campos novos entram pelo
+  editor (Duplicar → sugestão → setores → "tirar dos outros"); (2) **uma etiqueta por CORTE de perfil** (hoje é uma por peça
+  e setor: no Corte Perfil a etiqueta sai na 1ª barra em que a peça aparece e lista os cortes dela) — dá para fazer como
+  uma sequência nova do setor, com o perfil e a medida de cada corte, mas multiplica as etiquetas (1.400 no 2026/1453 contra
+  350); (3) um índice "peça → barras" no fim do Corte dos perfis, para achar um corte que faltou; (4) a prévia é a tela —
+  a 1ª impressão de um modelo novo precisa ser conferida na Argox (largura da barra fina, contraste do destaque).
 
 ## Estado (07/12/2026) — PENDENTE DE DEPLOY (`aplicar-estoque-de-tecido.sh`; Núcleo v14.106 antes): **ESTOQUE DE TECIDO + PLANO DE CORTE POR ROLO FÍSICO**
 Pedido do cliente (04/12), com o pedido 2026/1453 (PED-2026/0025 — Neodent, 350 peças em 8 partes; SHEAR ELEGANCE

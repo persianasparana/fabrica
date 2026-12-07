@@ -7,6 +7,29 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 07/12/2026 (3ª entrega) — etiquetas: mais campos, o desenho do modelo e o editor com prévia (pendente de deploy)
+- Pedido do cliente: a etiqueta com mais campos (o tubo no tipo da peça, por exemplo), melhor uso do espaço da etiqueta
+  de 100 × 24 mm, um editor de modelos mais flexível e a revisão do Corte dos perfis.
+- **Campos novos**: Produto + tubo ("Cortina Rolô · tubo 32" — o tubo efetivo do plano de corte; sem plano, o que a venda
+  gravou; sem nada disso, o da Estrutura do PCP nas famílias de rolô), Tubo (mm), Modelo como a venda cotou, Estrutura do
+  Produto, Item do pedido, Peça no pedido (214/350), Altura do comando, Enrolamento, Corte do tecido L × A e Cortes de
+  perfil da peça (do plano de produção), Texto fixo, Linha divisória; qualquer campo do formulário do Comercial com nome e
+  unidade (Sim/Não, 1,90 m).
+- **Correção**: o campo "Lado do acionamento" nunca saía (o Comercial manda `lado_do_comando`); as medidas saem com vírgula.
+- **Desenho do modelo** (`pcp_etiqueta_modelos.layout`, coluna no boot; vazia = o desenho de sempre): o código de barras à
+  direita ou **embaixo dos campos** (em 100 × 24 mm os campos passam de ~42 × 22 mm para ~80 × 16 mm, a barra fina com
+  0,33 mm), o tamanho do QR e das barras, a margem e o código em texto; em cada campo a letra em pt, linha nova, linha
+  inteira, várias linhas e destaque (fundo preto). Cada modelo com o seu CSS.
+- **Editor** com prévia de uma peça de verdade (tamanho real e ampliada, ◀ ▶ entre as peças do pedido), avisos do que não
+  coube / sai cortado / ficou vazio e da largura da barra do código, sugestões prontas (corte do perfil, corte do tecido,
+  montagem), Duplicar, em que setor cada modelo vale de fato (o padrão vem antes) e "ao salvar, tirar o setor do outro
+  modelo" (nunca deixando outro modelo sem setor — viraria o coringa).
+- **Corte dos perfis**: revisado com o PED-2026/0025 (350 peças, 1.400 cortes) — as medidas e o código de cada corte batem
+  com a etiqueta; o campo "Cortes de perfil da peça" lista os mesmos cortes das barras. O documento não muda.
+- O modelo em uso **não muda de desenho** (sai igual, com o lado do comando e a vírgula). Não muda preço, plano nem consumo.
+- Migration: no boot (`pcp_etiqueta_modelos.layout`). Testes: 180 (`etiqueta-modelo`, `etiqueta-desenho` e 2 em
+  `sequencia-plano`). Deploy: `deploy/aplicar-etiquetas-desenho.sh` (cumulativo; versão `2026.12.07c`).
+
 ## 07/12/2026 (2ª entrega) — conferência dos cortes sem o alarme falso do rolete (pendente de deploy)
 - Relato do cliente com o Corte do tecido do PCP-CT-2026/0025 v5: *"3 regra(s) de corte diferem entre a Estrutura do PCP e
   o plano do Núcleo (Rolete da Base Duo; Tecido (Altura); Tubo rolete — Soft Sheer Mini — Bandô Vision)"*.

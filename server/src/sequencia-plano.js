@@ -192,3 +192,54 @@ export function ordenarPelaSequencia(itens, lista, idDe = (x) => x.peca_id) {
   return (itens || []).map((item, i) => ({ item, i, p: pos.has(Number(idDe(item))) ? pos.get(Number(idDe(item))) : Infinity }))
     .sort((a, b) => (a.p - b.p) || (a.i - b.i)).map((x) => x.item);
 }
+
+// ── O QUE A ETIQUETA LÊ DO PLANO (07/12/2026) ─────────────────────────────────────────────────
+
+/**
+ * O que a ETIQUETA de cada peça tira do plano de produção (o emitido, ou o calculado agora): o tubo efetivo do
+ * plano de corte (o tubo que se corta), a Estrutura do Produto do PCP que vale para a peça, o modelo como o Núcleo o
+ * resolveu, o item no pedido, o corte do tecido (L × A, em cm, com os panos) e os cortes de perfil da peça
+ * (material e medida em cm, como na Montagem). Peça sem algo disso = o campo fica vazio na etiqueta.
+ * @returns Map(id → { tubo, estrutura, produto_nome, item_seq, tecido_corte: { l, a, panos } | null, cortes: [{ comp, perfil, cm, qtd }] })
+ */
+export function dadosDoPlanoPorPeca(doc) {
+  const out = new Map();
+  const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+  for (const p of (doc && Array.isArray(doc.pecas) ? doc.pecas : [])) {
+    const id = Number(p && p.id);
+    if (!Number.isFinite(id) || id <= 0) continue;
+    const t = p.tecido && typeof p.tecido === 'object' ? p.tecido : {};
+    const l = num(t.corte_largura_cm); const a = num(t.corte_altura_cm);
+    const tubo = num(p.tubo);
+    out.set(id, {
+      tubo: tubo && tubo > 0 ? tubo : null,
+      estrutura: p.estrutura && txt(p.estrutura.nome) ? txt(p.estrutura.nome) : null,
+      produto_nome: txt(p.produto_nome) || null,
+      item_seq: num(p.item_seq),
+      tecido_corte: l != null || a != null ? { l, a, panos: num(t.panos) > 1 ? num(t.panos) : 1 } : null,
+      cortes: (Array.isArray(p.cortes) ? p.cortes : []).filter((c) => c && num(c.cm) != null)
+        .map((c) => ({ comp: txt(c.comp) || txt(c.perfil), perfil: txt(c.perfil) || txt(c.comp), cm: num(c.cm), qtd: num(c.qtd) > 1 ? num(c.qtd) : 1 })),
+    });
+  }
+  return out;
+}
+
+/**
+ * A etiqueta com o que o plano diz da peça: o plano vence o que a venda gravou no tubo (o tubo efetivo do plano de
+ * corte é o que se corta), na Estrutura (a do plano é a que os documentos usam) e no nº do item (o mesmo do papel);
+ * o modelo cotado só completa.
+ */
+export function etiquetaComOPlano(e, dp) {
+  if (!dp) return e;
+  return {
+    ...e,
+    tubo: dp.tubo != null ? dp.tubo : e.tubo,
+    tubo_origem: dp.tubo != null ? 'plano' : (e.tubo_origem || null),
+    estrutura: dp.estrutura || e.estrutura || null,
+    modelo: e.modelo || dp.produto_nome || null,
+    // o nº do item como nos documentos do lote (o plano emitido é o papel da bancada)
+    item_seq: dp.item_seq != null ? dp.item_seq : e.item_seq,
+    tecido_corte: dp.tecido_corte,
+    cortes: dp.cortes,
+  };
+}

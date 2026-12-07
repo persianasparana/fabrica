@@ -579,6 +579,9 @@ export async function migrate() {
     )
   `);
   await q(`CREATE INDEX IF NOT EXISTS idx_etiqueta_log_pedido ON pcp_etiqueta_log (pedido)`);
+  // 07/12/2026 — o DESENHO da etiqueta (onde vai o código, tamanho do QR e das barras, margem). NULL = o desenho de
+  // sempre (campos à esquerda, barras e QR à direita): o modelo que ninguém editou sai igual ao de antes.
+  await q(`ALTER TABLE pcp_etiqueta_modelos ADD COLUMN IF NOT EXISTS layout JSONB`);
   // 29/11/2026 — em que SEQUÊNCIA do plano de produção as etiquetas saíram (por setor) e a ordem do plano usado
   await q(`ALTER TABLE pcp_etiqueta_log ADD COLUMN IF NOT EXISTS detalhe JSONB`);
 

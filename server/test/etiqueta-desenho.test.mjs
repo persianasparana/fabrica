@@ -1,0 +1,203 @@
+/**
+ * O DESENHO DA ETIQUETA (07/12/2026) — sem banco, sem navegador. O módulo é o da página
+ * (`pcp/public/assets/js/etiqueta-desenho.js`, carregado aqui como CommonJS): o valor de cada campo, o HTML e o CSS
+ * de uma etiqueta e a conta do espaço. O que importa provar:
+ *   · o modelo de antes (sem `layout`) sai com o MESMO desenho — as mesmas medidas, o mesmo código de barras;
+ *   · os campos novos (o tubo no tipo, o item, a peça no pedido, o comando, os cortes do plano) e o lado do comando,
+ *     que o Comercial manda como `lado_do_comando` e nunca saía;
+ *   · todo texto da peça passa por escape; cada modelo tem o seu CSS.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { CAMPOS_ETIQUETA, validarModelo } from '../src/etiquetas-modelo.js';
+
+const require = createRequire(import.meta.url);
+const E = require('../../pcp/public/assets/js/etiqueta-desenho.js');
+const EX = E.EXEMPLO;
+/** o modelo de produção como está gravado (sem `layout`): 100 × 24, barras + QR, campos P/M/G */
+const DE_ANTES = {
+  id: 1, nome: 'Produção 100×24 (padrão)', largura_mm: 100, altura_mm: 24, codigo: 'AMBOS', setores: [],
+  campos: [
+    { chave: 'pedido', rotulo: 'Pedido', tam: 'P', negrito: true }, { chave: 'peca', rotulo: 'Peça', tam: 'P', negrito: true },
+    { chave: 'produto', rotulo: 'Produto', tam: 'P', negrito: true }, { chave: 'lado', rotulo: '', tam: 'P', negrito: false },
+    { chave: 'medidas', rotulo: 'Med', tam: 'P', negrito: true },
+  ],
+};
+
+test('Code 128 B: início, verificador e fim certos — as barras da etiqueta em uso não mudam', () => {
+  const seq = E.code128('PP171-1');
+  assert.ok(seq.startsWith('211214'), 'start B');
+  assert.ok(seq.endsWith('2331112'), 'stop');
+  assert.equal(seq.length, 6 * ('PP171-1'.length + 2) + 7);
+  // o dígito verificador: (104 + Σ posição × valor) mod 103 — o padrão dele é o penúltimo símbolo
+  const vals = [...'PP171-1'].map((ch) => ch.charCodeAt(0) - 32);
+  const chk = (104 + vals.reduce((s, v, i) => s + (i + 1) * v, 0)) % 103;
+  const simbolos = seq.slice(0, -7).match(/.{6}/g);
+  const dePara = new Map(); // o padrão de cada valor, tirado da própria tabela pelo texto (valores 0..94)
+  for (let v = 0; v < 95; v++) dePara.set(E.code128(String.fromCharCode(v + 32)).slice(6, 12), v);
+  assert.equal(simbolos.length, vals.length + 2);
+  vals.forEach((v, i) => assert.equal(dePara.get(simbolos[i + 1]), v, `caractere ${i}`));
+  assert.equal(E.code128(String.fromCharCode(chk + 32)).slice(6, 12) === simbolos[simbolos.length - 1] || chk > 94, true);
+  assert.equal(E.modulosCode128('PP171-1'), 11 * ('PP171-1'.length + 3) + 2);
+  assert.equal(E.code128('é'), null, 'fora do Code 128 B');
+  assert.equal(E.barrasSVG('é'), null);
+  assert.match(E.barrasSVG('PP1-1'), /^<svg viewBox="0 0 \d+ 10" preserveAspectRatio="none"/);
+});
+
+test('campos novos: o tubo no tipo, o item, a peça no pedido, o comando e o que vem do plano', () => {
+  const v = (k, e = EX) => E.valor(k, e);
+  assert.equal(v('produto'), 'Cortina Rolô', 'o campo de sempre não muda');
+  assert.equal(v('produto_tubo'), 'Cortina Rolô · tubo 32');
+  assert.equal(v('produto_tubo', { ...EX, produto: 'Motorizada Lisa (Tubo 47mm)', tubo: 47 }), 'Motorizada Lisa (Tubo 47mm)', 'não repete o tubo');
+  assert.equal(v('produto_tubo', { ...EX, tubo: null }), 'Cortina Rolô');
+  assert.equal(v('produto_tubo', { ...EX, produto: '' }), 'Tubo 32');
+  assert.equal(v('tubo'), '32 mm');
+  assert.equal(v('tubo', { ...EX, tubo: null }), '');
+  assert.equal(v('modelo'), 'Rolô Soft Sheer (Sheer Stripe) (tubo 32)');
+  assert.equal(v('estrutura'), 'Soft Sheer Mini — Bandô Vision');
+  assert.equal(v('item'), '37');
+  assert.equal(v('peca'), '12/12');
+  assert.equal(v('peca_pedido'), '214/350');
+  assert.equal(v('peca_pedido', { ...EX, peca_seq: 7, pecas_pedido: 350 }), '007/350');
+  assert.equal(v('peca_pedido', { ...EX, peca_seq: null }), '');
+  assert.equal(v('medidas'), '123,2 × 197,5 cm', 'vírgula decimal');
+  assert.equal(v('medidas', { ...EX, largura: 132, altura: 164 }), '132 × 164 cm');
+  assert.equal(v('altura_comando'), '1,90 m');
+  assert.equal(v('altura_comando', { ...EX, atributos: { altura_comando: '1,60 m' } }), '1,60 m', 'o que a liberação grava');
+  assert.equal(v('enrolamento'), 'Padrão');
+  assert.equal(v('tecido_corte'), 'L 120,2 × A 410,0 cm');
+  assert.equal(v('tecido_corte', { ...EX, tecido_corte: { l: 150, a: 300.5, panos: 2 } }), '2 panos · L 150,0 × A 300,5 cm');
+  assert.equal(v('tecido_corte', { ...EX, tecido_corte: null }), '');
+  assert.equal(v('cortes_perfil'), 'Bandô Vision 122,6 · Tubo 32mm Natural 120,4 · Base Sheer (Duo) 120,4 · Rolete da Base Duo 120,0');
+  assert.equal(v('cortes_perfil', { ...EX, cortes: [{ comp: 'Perfil Lateral', perfil: 'Perfil Box 70', cm: 45, qtd: 2 }] }), 'Perfil Box 70 2× 45,0', 'o nome do perfil, como no documento');
+  assert.equal(v('cortes_perfil', { ...EX, cortes: [] }), '');
+  assert.equal(v('sequencia'), '037/350');
+  assert.equal(v('campo_que_nao_existe'), '');
+});
+
+test('o LADO do comando sai (o Comercial manda `lado_do_comando`); os nomes antigos continuam valendo', () => {
+  assert.equal(E.valor('lado', { atributos: { lado_do_comando: 'Esquerdo' } }), 'Esquerdo');
+  assert.equal(E.valor('lado', { atributos: { acionamento_lado: 'Direito' } }), 'Direito');
+  assert.equal(E.valor('lado', { atributos: { lado: 'Direito' } }), 'Direito');
+  assert.equal(E.valor('lado', { atributos: {} }), '');
+  assert.equal(E.valor('lado', {}), '');
+});
+
+test('atributos do formulário do Comercial: Sim/Não, número com vírgula e unidade, os que têm campo próprio ficam fora', () => {
+  assert.equal(E.valor('attr:peca_lado_a_lado', EX), 'Sim');
+  assert.equal(E.valor('attr:peca_lado_a_lado', { atributos: { peca_lado_a_lado: false } }), 'Não');
+  assert.equal(E.valor('attr:peca_lado_a_lado', { atributos: { peca_lado_a_lado: 'true' } }), 'Sim');
+  assert.equal(E.valor('attr:altura_do_comando', EX), '1,90 m');
+  assert.equal(E.valor('attr:barra', { atributos: { barra: 12 } }), '12 cm');
+  assert.equal(E.valor('attr:vias', { atributos: { vias: ['Esquerda', 'Direita'] } }), 'Esquerda, Direita');
+  assert.equal(E.valor('attr:objeto', { atributos: { objeto: { a: 1 } } }), '');
+  assert.equal(E.valor('attr:nada', EX), '');
+  const demais = E.valor('atributos', EX);
+  assert.match(demais, /Peça lado a lado: Sim/);
+  assert.match(demais, /Local de instalação: Livre/);
+  for (const proprio of ['Lado do comando', 'Altura do comando', 'Enrolamento', 'Acabamento', 'Janela']) assert.ok(!demais.includes(proprio), proprio);
+  assert.equal(E.rotuloDoAtributo('tamanho_do_gomo'), 'Tamanho do gomo');
+  assert.equal(E.rotuloDoAtributo('chave_nova_do_formulario'), 'Chave nova do formulario');
+});
+
+test('o modelo de antes (sem desenho) sai com o MESMO desenho: as mesmas medidas, o mesmo HTML', () => {
+  const h = E.html({ ...EX, codigo: 'PP171-1' }, DE_ANTES, { qr: () => '<svg id="qr"></svg>' });
+  assert.match(h, /^<div class="et etm-1"><div class="et-campos">/);
+  assert.match(h, /<\/div><div class="et-cod"><div class="et-bar"><svg [^>]+>.*<\/svg><\/div><div class="et-num">PP171-1<\/div><\/div><div class="et-qr"><svg id="qr"><\/svg><\/div><\/div>$/);
+  assert.match(h, /<span class="et-cp" data-campo="pedido" style="font-size:5pt;font-weight:800;"><span class="et-rot">Pedido:<\/span> PED-2026\/0025<\/span>/);
+  const c = E.css(DE_ANTES, true);
+  for (const medida of ['width:100mm; height:24mm', 'padding:1.2mm 1.6mm', '.et-cod { width:32mm', '.et-bar { height:10.8mm; }',
+    '.et-qr { width:20mm; height:20mm', '.et-num { font-size:5.5pt; text-align:center', 'page-break-after:always']) {
+    assert.ok(c.includes(medida), `CSS sem "${medida}"`);
+  }
+  assert.ok(E.css(DE_ANTES, false).includes('border:1px dashed #bbb'), 'a prévia com a borda tracejada');
+  const g = E.geometria(DE_ANTES, 'PP171-1');
+  assert.deepEqual([g.posicao, g.campos.w, g.campos.h, g.qr, g.barras.w], ['direita', 41.8, 21.6, 20, 32]);
+  // só QR, só barras e nenhum código: os blocos de sempre
+  assert.match(E.html(EX, { ...DE_ANTES, codigo: 'QR' }), /<div class="et-cod"><div class="et-num">PP12345-12<\/div><\/div><div class="et-qr"><\/div>/);
+  assert.ok(!E.html(EX, { ...DE_ANTES, codigo: 'BARRAS' }).includes('et-qr'));
+  assert.match(E.html(EX, { ...DE_ANTES, codigo: 'NENHUM' }), /<div class="et-cod"><div class="et-num">PP12345-12<\/div><\/div><\/div>$/);
+});
+
+test('cada modelo tem o SEU CSS: duas etiquetas de modelos diferentes na mesma folha não brigam', () => {
+  const a = E.css({ ...DE_ANTES, id: 7 }, false); const b = E.css({ ...DE_ANTES, id: 8, altura_mm: 30 }, false);
+  const regras = (css) => css.split('}').map((r) => r.trim()).filter(Boolean);
+  for (const r of regras(a)) assert.match(r, /^\.et\.etm-7[ {]/, r.slice(0, 60));
+  for (const r of regras(b)) assert.match(r, /^\.et\.etm-8[ {]/, r.slice(0, 60));
+  assert.equal(E.classeDoModelo({ id: 'a b"<' }), 'etm-a_b__');
+  assert.equal(E.classeDoModelo(null), 'etm-novo');
+});
+
+test('código EMBAIXO dos campos: os campos ganham a largura até o QR; a barra fina com 0,33 mm', () => {
+  const m = { ...DE_ANTES, layout: { posicao: 'embaixo', qr_mm: 15, barras_mm: 5, numero: true } };
+  const g = E.geometria(m, 'PP171-1');
+  assert.deepEqual([g.campos.w, g.campos.h, g.qr, g.barras.h], [80.3, 16.1, 15, 5]);
+  assert.equal(g.barras.modulo_mm, E.MODULO_ALVO_MM);
+  assert.ok(g.campos.w > E.geometria(DE_ANTES).campos.w * 1.9, 'quase o dobro da largura para os campos');
+  const h = E.html({ ...EX, codigo: 'PP171-1' }, m);
+  assert.match(h, /^<div class="et etm-1 et-emb"><div class="et-col"><div class="et-campos">.*<\/div><div class="et-codb"><div class="et-bar" style="width:36.96mm"><svg/);
+  assert.match(h, /<div class="et-num">PP171-1<\/div><\/div><\/div><div class="et-qr"><\/div><\/div>$/);
+  // só o QR, sem o número: os campos ficam com a altura toda
+  const soQR = E.geometria({ ...m, codigo: 'QR', layout: { posicao: 'embaixo', qr_mm: 15, numero: false } });
+  assert.deepEqual([soQR.campos.w, soQR.campos.h, soQR.barras], [80.3, 21.6, null]);
+  // nenhum código, só o número em texto: a largura toda e a faixa do número
+  const nenhum = E.geometria({ ...m, codigo: 'NENHUM', layout: { posicao: 'embaixo', numero: true } });
+  assert.deepEqual([nenhum.qr, nenhum.campos.w, nenhum.campos.h], [0, 96.8, 18.5]);
+  // código comprido numa etiqueta estreita: a barra fina abaixo do mínimo — o editor avisa
+  const estreita = E.geometria({ ...m, largura_mm: 50 }, 'PP123456-123');
+  assert.ok(estreita.barras.modulo_mm < E.MODULO_MIN_MM);
+});
+
+test('as opções de cada campo: linha nova, linha inteira, várias linhas, destaque, letra em pt, texto fixo e linha', () => {
+  const m = {
+    ...DE_ANTES,
+    campos: [
+      { chave: 'tubo', rotulo: 'Tubo', tam: 'G', negrito: true, destaque: true },
+      { chave: 'medidas', rotulo: '', tam: 'M', quebra: true },
+      { chave: 'cortes_perfil', rotulo: '', tam: 'P', varias_linhas: true },
+      { chave: 'ambiente', rotulo: '', tam: 'P', linha_inteira: true, pt: 7.5 },
+      { chave: '_linha' },
+      { chave: '_texto', rotulo: 'FRÁGIL' },
+      { chave: 'observacoes', rotulo: 'Obs', tam: 'P' },
+      { chave: 'tecido_corte', rotulo: '', tam: 'P' },
+    ],
+  };
+  const h = E.html({ ...EX, observacoes: '', tecido_corte: null }, m);
+  assert.match(h, /<span class="et-cp et-dq" data-campo="tubo" style="font-size:8.5pt;font-weight:800;"><span class="et-rot">Tubo:<\/span> 32 mm<\/span>/);
+  assert.match(h, /<span class="et-br"><\/span><span class="et-cp" data-campo="medidas"/);
+  assert.match(h, /<span class="et-cp et-li et-vl" data-campo="cortes_perfil" style="font-size:5pt;">/);
+  assert.match(h, /<span class="et-cp et-li" data-campo="ambiente" style="font-size:7.5pt;">/);
+  assert.match(h, /<span class="et-hr"><\/span>/);
+  assert.match(h, /<span class="et-cp" data-campo="_texto" style="font-size:6.5pt;">FRÁGIL<\/span>/);
+  assert.ok(!h.includes('data-campo="observacoes"'), 'campo vazio não sai');
+  assert.ok(!h.includes('data-campo="tecido_corte"'), 'sem plano, o corte do tecido não sai');
+  assert.equal(E.tamanhoPt({ tam: 'G', pt: 30 }), 8.5, 'pt fora da faixa = o tamanho P/M/G');
+  assert.equal(E.tamanhoPt({ tam: 'X' }), 6.5);
+});
+
+test('todo texto da peça e do modelo passa por escape (HTML, rótulo, texto fixo, código)', () => {
+  const mau = '<img src=x onerror=alert(1)>';
+  const e = { ...EX, codigo: 'PP1-1"><b>', ambiente: mau, atributos: { [mau]: mau, lado_do_comando: mau } };
+  const m = { ...DE_ANTES, layout: { posicao: 'embaixo', numero: true }, campos: [
+    { chave: 'ambiente', rotulo: '<i>Amb</i>' }, { chave: 'atributos' }, { chave: 'lado' }, { chave: '_texto', rotulo: mau },
+    { chave: `attr:${mau}` }, { chave: '"><script>' },
+  ] };
+  for (const h of [E.html(e, m), E.html(e, DE_ANTES)]) {
+    assert.ok(!/<img|<script|<i>|<b>/.test(h), h.slice(0, 200));
+    assert.ok(h.includes('&lt;img src=x onerror=alert(1)&gt;'));
+  }
+});
+
+test('as sugestões do editor gravam sem erro e só usam campos do dicionário', () => {
+  const chaves = new Set(CAMPOS_ETIQUETA.map((c) => c.chave));
+  for (const [tipo, s] of Object.entries(E.SUGESTOES)) {
+    assert.ok(s.nome && s.campos.length, tipo);
+    for (const c of s.campos) assert.ok(chaves.has(c.chave), `${tipo}: "${c.chave}" fora do dicionário`);
+    assert.doesNotThrow(() => validarModelo({ nome: s.nome, largura_mm: 100, altura_mm: 24, codigo: 'AMBOS', setores: [], campos: s.campos, layout: s.layout }), tipo);
+  }
+  // a peça de exemplo do editor preenche os campos novos (o editor mostra todos com valor)
+  for (const k of ['produto_tubo', 'tubo', 'modelo', 'estrutura', 'item', 'peca_pedido', 'lado', 'altura_comando', 'enrolamento', 'tecido_corte', 'cortes_perfil']) {
+    assert.ok(E.valor(k, EX), `exemplo sem "${k}"`);
+  }
+});

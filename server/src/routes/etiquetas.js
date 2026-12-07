@@ -1,8 +1,9 @@
 /**
  * Rotas das etiquetas próprias (F2).
- *   GET  /campos                       dicionário de campos disponíveis
+ *   GET  /campos                       dicionário de campos disponíveis (com grupo e fonte — 07/12/2026)
  *   GET  /modelos                      modelos ativos (alimenta editor/preview)
- *   POST /modelos                      cria modelo                  (admin, CSRF)
+ *   POST /modelos                      cria modelo                  (admin, CSRF) — `layout` e as opções de
+ *                                      cada campo (pt, quebra, linha_inteira, varias_linhas, destaque) desde 07/12/2026
  *   PUT  /modelos?id=N                 atualiza modelo              (admin, CSRF)
  *   DELETE /modelos?id=N               desativa modelo              (admin, CSRF)
  *   GET  /dados?pedidos=a,b[&setores=1,2][&seq=1:tecido,2:montagem]   prévia (sem registrar)
@@ -26,6 +27,7 @@ import {
   CAMPOS_ETIQUETA, dadosEtiquetas, gerarCodigosFaltantes, modelosAtivos, registrarImpressao,
 } from '../etiquetas.js';
 import { ordenarEtiquetasPeloPlano, lerEscolhas, resumoDaSequencia } from '../etiquetas-sequencia.js';
+import { validarModelo, normCampos, normLayout } from '../etiquetas-modelo.js';
 
 const r = Router();
 r.use(requireAuth);
@@ -40,43 +42,12 @@ r.get('/modelos', ah(async (req, res) => {
   res.json({ data: await modelosAtivos() });
 }));
 
-const CODIGOS = ['NENHUM', 'BARRAS', 'QR', 'AMBOS'];
-
-function validarModelo(d, partial = false) {
-  if (!partial && (!d.nome || !String(d.nome).trim())) throw new HttpError(422, 'Nome do modelo é obrigatório');
-  if (d.nome != null && String(d.nome).length > 80) throw new HttpError(422, 'Nome muito longo (máx. 80)');
-  for (const f of ['largura_mm', 'altura_mm']) {
-    if (d[f] != null && !(Number.isFinite(Number(d[f])) && Number(d[f]) >= 10 && Number(d[f]) <= 500))
-      throw new HttpError(422, `Medida inválida em ${f} (entre 10 e 500 mm)`);
-  }
-  if (d.codigo != null && !CODIGOS.includes(String(d.codigo)))
-    throw new HttpError(422, `Código impresso inválido (use ${CODIGOS.join(', ')})`);
-  if (d.setores !== undefined && !Array.isArray(d.setores))
-    throw new HttpError(422, 'Campo setores deve ser uma lista de IDs');
-  if (d.campos !== undefined) {
-    if (!Array.isArray(d.campos)) throw new HttpError(422, 'Campo campos deve ser uma lista');
-    for (const c of d.campos) {
-      if (!c || typeof c !== 'object' || !c.chave || !String(c.chave).trim())
-        throw new HttpError(422, 'Cada campo do modelo precisa de uma chave');
-      if (c.tam != null && !['P', 'M', 'G'].includes(String(c.tam)))
-        throw new HttpError(422, 'Tamanho de campo inválido (P, M ou G)');
-    }
-  }
-}
-
-const normCampos = (campos) => (campos || []).map((c) => ({
-  chave: String(c.chave).trim().slice(0, 80),
-  rotulo: c.rotulo != null ? String(c.rotulo).slice(0, 40) : '',
-  tam: ['P', 'M', 'G'].includes(String(c.tam)) ? String(c.tam) : 'M',
-  negrito: c.negrito === true,
-}));
-
 r.post('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
   const d = req.body || {};
   validarModelo(d);
   const { rows } = await q(
-    `INSERT INTO pcp_etiqueta_modelos (nome, largura_mm, altura_mm, setores, campos, codigo, padrao)
-     VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7)
+    `INSERT INTO pcp_etiqueta_modelos (nome, largura_mm, altura_mm, setores, campos, codigo, padrao, layout)
+     VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8::jsonb)
      ON CONFLICT (nome) DO NOTHING RETURNING id`,
     [
       String(d.nome).trim(),
@@ -86,6 +57,7 @@ r.post('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
       JSON.stringify(normCampos(d.campos)),
       d.codigo || 'AMBOS',
       d.padrao === true,
+      d.layout ? JSON.stringify(normLayout(d.layout)) : null,
     ]
   );
   if (!rows[0]) throw new HttpError(409, 'Já existe um modelo com esse nome');
@@ -110,6 +82,8 @@ r.put('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
          campos     = COALESCE($6::jsonb, campos),
          codigo     = COALESCE($7, codigo),
          padrao     = COALESCE($8, padrao),
+         -- o desenho só muda quando vem no corpo (layout: null = volta ao desenho de sempre)
+         layout     = CASE WHEN $9 THEN $10::jsonb ELSE layout END,
          updated_at = now()
        WHERE id = $1 AND ativo = TRUE`,
       [
@@ -121,6 +95,8 @@ r.put('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
         d.campos !== undefined ? JSON.stringify(normCampos(d.campos)) : null,
         d.codigo || null,
         typeof d.padrao === 'boolean' ? d.padrao : null,
+        d.layout !== undefined,
+        d.layout ? JSON.stringify(normLayout(d.layout)) : null,
       ]
     );
   } catch (e) {

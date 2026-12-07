@@ -22,8 +22,9 @@ import { emissaoAtual, emitirPlano } from './producao-emissao.js';
 import { producaoDoPedido, carregarProducaoCfg, impressoesDoPedido } from './producao-pedido.js';
 import {
   SEQUENCIAS_DE_ETIQUETA, NOME_DA_SEQUENCIA, COMO_DA_SEQUENCIA, sequenciasDoPlano, sequenciaDoSetor, ondeNoPlano,
-  assinaturaDaSequencia, ordenarPelaSequencia,
+  assinaturaDaSequencia, ordenarPelaSequencia, dadosDoPlanoPorPeca, etiquetaComOPlano,
 } from './sequencia-plano.js';
+import { modeloUsaPlano } from './etiquetas-modelo.js';
 
 /** as sequências que a tela oferece, com o nome do documento e como ele anda */
 export const OPCOES_DE_SEQUENCIA = SEQUENCIAS_DE_ETIQUETA.map((tipo) => ({ tipo, nome: NOME_DA_SEQUENCIA[tipo], como: COMO_DA_SEQUENCIA[tipo] }));
@@ -113,12 +114,13 @@ export async function ordenarEtiquetasPeloPlano(dados, { escolhas = null, emitir
   // os pedidos, na ordem em que as etiquetas vieram (um pedido inteiro antes do outro)
   const pedidos = [...new Set(grupos.flatMap((g) => g.etiquetas.map((e) => e.pedido)))];
 
-  // o plano de cada pedido — só quando algum setor segue o plano
+  // o plano de cada pedido — quando algum setor segue o plano, ou quando o modelo de algum setor mostra um campo
+  // que vem do plano (07/12/2026: corte do tecido L × A, cortes de perfil, posição no plano)
   const planos = new Map();
-  if ([...tipoDe.values()].some((x) => x.tipo !== 'pedido')) {
+  if ([...tipoDe.values()].some((x) => x.tipo !== 'pedido') || grupos.some((g) => modeloUsaPlano(g.modelo))) {
     for (const pedido of pedidos) {
       const pl = await comLimite(planoParaAsEtiquetas(pedido, { emitir, soEmitido, forcar, userId, userNome }), limiteMs);
-      planos.set(pedido, { ...pl, seqs: pl.doc ? sequenciasDoPlano(pl.doc) : null });
+      planos.set(pedido, { ...pl, seqs: pl.doc ? sequenciasDoPlano(pl.doc) : null, porPeca: pl.doc ? dadosDoPlanoPorPeca(pl.doc) : null });
     }
   }
   for (const [pedido, pl] of planos) {
@@ -150,7 +152,8 @@ export async function ordenarEtiquetasPeloPlano(dados, { escolhas = null, emitir
         const p = pos.get(Number(e.peca_id)) || null;
         if (lista && !p) fora += 1;
         etiquetas.push({
-          ...e,
+          // 07/12/2026 — o que o plano diz da peça: o tubo efetivo, a Estrutura, o corte do tecido, os cortes de perfil
+          ...etiquetaComOPlano(e, pl && pl.porPeca ? pl.porPeca.get(Number(e.peca_id)) || null : null),
           // a posição da peça na sequência do pedido (a mesma, imprima-se o pedido inteiro ou uma peça só)
           seq: p ? p.n : null,
           seq_total: lista ? lista.length : null,
