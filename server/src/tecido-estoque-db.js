@@ -16,7 +16,7 @@ import { pool, q } from './db.js';
 import { audit } from './auth.js';
 import { HttpError } from './util.js';
 import {
-  validarRolo, lerListaDeMetros, lerMedida, proximoGrupo, conferirMesmoTecido, mesmoTecido, chaveDoRolo,
+  validarRolo, lerListaDeMetros, lerMedida, proximoGrupo, conferirMesmoTecido, mesmoTecido, chaveDoRolo, chaveDoTecido,
   situacaoPelosMetros, baixaNoRolo, rolosParaONucleo, filtrarPorTecidos, formatarRolo, normalizar,
   arred2, arred3, fmtNum, erroDeCampo, texto, SITUACOES, MAX_METROS_ROLO,
 } from './tecido-estoque.js';
@@ -229,7 +229,7 @@ export async function gravarDivisao(pedido, escolhas, { userId = null, userNome 
   }
   const out = await emTransacao(async (c) => {
     const { rows: pecas } = await c.query(
-      'SELECT pp.id FROM pcp_pecas pp JOIN pcp_itens i ON i.id = pp.item_id WHERE i.pedido = $1 AND pp.id = ANY($2::int[])',
+      'SELECT pp.id, pp.numero, i.colecao, i.cor_tecido FROM pcp_pecas pp JOIN pcp_itens i ON i.id = pp.item_id WHERE i.pedido = $1 AND pp.id = ANY($2::int[])',
       [codigo, [...porPeca.keys()]]);
     if (pecas.length !== porPeca.size) throw new HttpError(422, `Há peça(s) que não são do pedido ${codigo} — recarregue o lote de produção e escolha de novo.`);
     const ids = [...new Set([...porPeca.values()].filter((x) => x != null))];
@@ -246,6 +246,17 @@ export async function gravarDivisao(pedido, escolhas, { userId = null, userNome 
         throw erroDeCampo(`Só dá para dividir o cômodo entre rolos marcados como IGUAIS entre si (${rolos.map((x) => `${x.codigo}: ${x.grupo ? `iguais ${x.grupo}` : 'sem igual'}`).join(' · ')}). Marque-os como iguais na aba Estoque de tecido, se não houver diferença de tom nem de faixa.`, 'rolo_id');
       }
     }
+    // a peça é de outro tecido que o rolo escolhido: grava (o nome pode ser um apelido que o Núcleo traduz), mas
+    // AVISA — se não for o mesmo tecido, o Núcleo ignora a escolha dessa peça e ela segue o automático
+    const roloPorId = new Map(rolos.map((x) => [Number(x.id), x]));
+    const avisos = [];
+    for (const p of pecas) {
+      const rolo = roloPorId.get(porPeca.get(Number(p.id)));
+      if (!rolo || !texto(p.colecao)) continue;
+      if (chaveDoTecido(p.colecao, p.cor_tecido) !== chaveDoTecido(rolo.colecao, rolo.cor)) {
+        avisos.push(`A peça ${p.numero || p.id} é de «${texto(p.colecao)}${texto(p.cor_tecido) ? ` · ${texto(p.cor_tecido)}` : ''}» e o rolo ${rolo.codigo} é de «${texto(rolo.colecao)}${texto(rolo.cor) ? ` · ${texto(rolo.cor)}` : ''}» — se não for o mesmo tecido, o plano ignora esta escolha.`);
+      }
+    }
     let gravadas = 0; let limpas = 0;
     for (const [pid, rid] of porPeca) {
       if (rid == null) {
@@ -259,7 +270,7 @@ export async function gravarDivisao(pedido, escolhas, { userId = null, userNome 
         gravadas += 1;
       }
     }
-    return { pedido: codigo, gravadas, limpas, rolos: rolos.map((x) => ({ id: Number(x.id), codigo: x.codigo, grupo: x.grupo || null })) };
+    return { pedido: codigo, gravadas, limpas, rolos: rolos.map((x) => ({ id: Number(x.id), codigo: x.codigo, grupo: x.grupo || null })), avisos };
   });
   await audit(userId, 'pcp', 'tecido.divisao', { entityType: 'pcp_pedido', entityId: codigo, ip });
   return out;

@@ -184,7 +184,7 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
 - `server/test/carga.test.mjs`, `nucleo-spec.test.mjs`, `lista-materiais.test.mjs`, `ambiente.test.mjs`,
   `producao.test.mjs`, `estrutura-peca.test.mjs`, `producao-estrutura.test.mjs` e `plano-emitido.test.mjs` — as
   suítes sem banco (com `sequencia-plano.test.mjs`, `entrega.test.mjs`, `tecido-estoque.test.mjs` e
-  `rolos-fisicos.test.mjs` — `npm test`, 159 casos);
+  `rolos-fisicos.test.mjs` — `npm test`, 160 casos);
   `npm run check` = `node --check` nos módulos principais.
 - `pcp/public/assets/js/` — `app.js` (fila/editar pedido/estrutura), `comercial.js`
   (análise/liberação), `ordem-corte-plano.js` (FFD/desenho/CSV), `ficha-producao.js`,
@@ -289,7 +289,7 @@ menor número de rolos — e (07/12) o PCP pode **escolher à mão** as peças d
   `JSON.stringify` — o retrato volta do banco (JSONB) com as chaves em outra ordem e TODO plano emitido era acusado de
   "N peça(s) com a ESPECIFICAÇÃO alterada" ao conferir com o plano de agora; a reemissão de um plano idêntico pedia motivo.
   Agora compara `[rotulo, texto]` (`detalhesDe`); teste de regressão em `test/rolos-fisicos.test.mjs`.
-- Testes sem banco: `npm test` = **159** (`tecido-estoque.test.mjs`, `rolos-fisicos.test.mjs`). `bin/conferir-lista-materiais.js
+- Testes sem banco: `npm test` = **160** (`tecido-estoque.test.mjs`, `rolos-fisicos.test.mjs`). `bin/conferir-lista-materiais.js
   --sonda-rolos` (Núcleo v14.106 pela versão do `/api/health` e por `parametros.comodo_no_mesmo_rolo`; 0 pronto · 3 Núcleo
   anterior · 5 não deu). `server.js VERSAO = '2026.12.07a'`; páginas em `?v=20261207a`.
 - **Provado na réplica** com os dados de produção (branch `dados-producao`) e os três módulos de verdade (Comercial →
@@ -321,12 +321,7 @@ menor número de rolos — e (07/12) o PCP pode **escolher à mão** as peças d
   gravadas num rolo do sheer; gravação sempre recusada; "Voltar ao automático" apagava o outro tecido; o rolo do blackout
   dizia "dividido: R-0001 + R-0002" do sheer) → o cômodo é tecido + nome (as peças do tecido saem das faixas do plano);
   a lista de cômodos divididos e o alerta da Ficha dizem o tecido; Gravar com trava de clique duplo; (d) o deploy avisa
-  que leva junto o `e981f14 fix(auth)` e confere o `TRUST_PROXY`. **Pendentes (baixos, não corrigidos):** a 1ª impressão
-  emite/reserva e engole a falha (`routes/pcp.js` ~846); falha ao ler o estoque/divisão vira "sem estoque" em silêncio
-  (`lista-materiais.js` ~200/206 — e uma emissão nesse instante apaga as reservas do pedido); no corte por rodadas o
-  `comodos[].rolos[].n` não acompanha a renumeração dos rolos (`producao.js` ~844/881); `gravarDivisao` não confere o
-  tecido da peça contra o do rolo nem os iguais entre chamadas (o Núcleo degrada com aviso); clique duplo nos botões do
-  Estoque de tecido; o "rolo de N m" impresso é o livre para o pedido, não o tamanho do rolo. O algoritmo do Núcleo
+  que leva junto o `e981f14 fix(auth)` e confere o `TRUST_PROXY`. **Baixos, corrigidos depois (07/12, tarde):** (e) a 1ª impressão que não consegue emitir devolve `nao_emitiu` e a página diz o motivo (antes `catch {}` mudo; a permissão segue a de antes — fila:ver/consumo:ver — e a emissão reserva os rolos: decisão do cliente se deve exigir fila:editar); (f) falha ao LER o estoque ou a divisão vira `estoque_falhou` + aviso no plano, e `emitirPlano` recusa 503 (antes virava "sem estoque" e a emissão apagava as reservas do pedido; a chave fica fora do retrato); (g) no corte por rodadas os `comodos[].rolos[].n` seguem a renumeração dos rolos (teste em `rolos-fisicos.test.mjs`); (h) `gravarDivisao` avisa (`avisos`, sem recusar — o nome pode ser apelido) quando a peça é de outro tecido que o rolo; (i) trava de clique duplo em Marcar/Desmarcar iguais, Inativar/Reativar e Excluir; (j) o rolo do estoque impresso diz "N m livres" (o que ele tem para o pedido), não "rolo de N m". **Pendente (baixo):** a divisão à mão feita em DUAS gravações pode pôr peças do mesmo cômodo em rolos de grupos diferentes (o Núcleo degrada com aviso). O algoritmo do Núcleo
   (`plano-rolos.js`) NÃO foi revisado nesta rodada.
 
 ## Estado (30/11/2026, 4ª entrega) — PENDENTE DE DEPLOY (`aplicar-data-de-entrega.sh`; Comercial v2.146.0 antes): **A DATA DE ENTREGA VEM DO COMERCIAL; O PCP ALTERA COM JUSTIFICATIVA**

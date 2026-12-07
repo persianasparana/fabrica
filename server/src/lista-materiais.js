@@ -197,13 +197,21 @@ export async function listaMateriaisDosPedidos(pedidos, opts = {}) {
   // UM pedido num bloco só (dois blocos usariam o mesmo rolo duas vezes); estoque vazio = nada é enviado.
   let extras = null;
   if (opts.rolos && m.pedidos.length === 1) {
-    const rolos = Array.isArray(opts.rolos) ? opts.rolos : await rolosDisponiveisParaPedido(m.pedidos[0]).catch(() => null);
+    // falha ao LER o estoque/a divisão NÃO vira "sem estoque" em silêncio: o plano sai pelos rolos a comprar, com
+    // aviso, e `estoque_falhou` impede a emissão (emitir agora apagaria as reservas do pedido)
+    const falhaDoEstoque = (oque, e) => {
+      out.estoque_falhou = `não foi possível ler ${oque} (${(e && e.message) || e})`;
+      out.avisos.push(`ATENÇÃO: ${out.estoque_falhou} — o plano do tecido saiu SEM os rolos do estoque. Não emita o plano agora; tente de novo em instantes.`);
+    };
+    const rolos = Array.isArray(opts.rolos) ? opts.rolos
+      : await rolosDisponiveisParaPedido(m.pedidos[0]).catch((e) => { falhaDoEstoque('o estoque de tecido', e); return null; });
     if (rolos && rolos.length && blocos.length === 1) {
       extras = { rolos };
       out.estoque_tecido = { rolos_enviados: rolos.length };
       // DIVISÃO À MÃO: o rolo que o PCP escolheu para a peça (cômodo maior que um rolo) vai na própria peça
       // (`rolo_fixo`, Núcleo v14.106) — nos dois corpos (como a venda e a reserva)
-      const divisao = opts.divisao instanceof Map ? opts.divisao : await divisaoDoPedido(m.pedidos[0]).catch(() => new Map());
+      const divisao = opts.divisao instanceof Map ? opts.divisao
+        : await divisaoDoPedido(m.pedidos[0]).catch((e) => { falhaDoEstoque('a divisão à mão dos rolos', e); extras = null; delete out.estoque_tecido; return new Map(); });
       if (divisao.size) {
         let fixadas = 0;
         for (const c of m.payload) {

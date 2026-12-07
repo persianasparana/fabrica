@@ -178,6 +178,8 @@ export async function producaoDoPedido(pedido, { compativel = false } = {}) {
     // a escolha da sequência do corte: a deste pedido (null = segue a fábrica) e a da fábrica
     sequencia_escolha: { do_pedido: doPedido, da_fabrica: cfgGravada.sequencia_de_corte },
     impressoes,
+    // a leitura do estoque de tecido / da divisão à mão falhou: o plano saiu sem os rolos (a emissão recusa)
+    estoque_falhou: (lista && lista.estoque_falhou) || null,
   };
 }
 

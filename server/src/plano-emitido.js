@@ -35,7 +35,7 @@ const TIPO_DA_ETAPA = { tecido: 'tecido', perfis: 'perfil', producao: 'component
 // ── O RETRATO ──────────────────────────────────────────────────────────────────────────────────
 /** O que muda sozinho (andamento, impressões, hora) não faz parte do plano emitido. */
 export function retratoDoPlano(doc) {
-  const { impressoes, gerado_em: _g, emissao: _e, ...resto } = doc || {};
+  const { impressoes, gerado_em: _g, emissao: _e, estoque_falhou: _f, ...resto } = doc || {};
   return JSON.parse(JSON.stringify(resto));
 }
 

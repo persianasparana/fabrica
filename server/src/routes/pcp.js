@@ -858,13 +858,18 @@ r.post(
     // imprimem esse retrato — é o "planejado" contra o qual se aponta o consumido
     let emissao = await emissaoAtual(pedido);
     let emitiu = false;
+    let naoEmitiu = null;
     if (!emissao) {
       try {
         await emitirPlano(pedido, { origem: 'impressao', motivo: 'emitido na primeira impressão', userId: req.session.user.id, userNome: req.session.user.full_name });
         emissao = await emissaoAtual(pedido); emitiu = true;
-      } catch (e) { /* sem emissão o documento sai do mesmo jeito, calculado na hora */ }
+      } catch (e) {
+        // sem emissão o documento sai do mesmo jeito, calculado na hora — mas a tela DIZ o motivo (sem plano
+        // emitido não há rolos reservados nem planejado para apontar)
+        naoEmitiu = e.message || String(e);
+      }
     }
-    res.json({ ok: true, ...r2, emitiu, emissao: emissao ? { versao: Number(emissao.versao), quando: emissao.quando, por: emissao.por_nome, origem: emissao.origem } : null });
+    res.json({ ok: true, ...r2, emitiu, nao_emitiu: naoEmitiu, emissao: emissao ? { versao: Number(emissao.versao), quando: emissao.quando, por: emissao.por_nome, origem: emissao.origem } : null });
   })
 );
 

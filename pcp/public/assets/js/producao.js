@@ -796,7 +796,7 @@
   // o grupo de IGUAIS e o lote; ou "a comprar". Plano sem rolos físicos: nada aparece.
   function etiquetaDoRolo(r) {
     if (r.estoque) {
-      return `<span class="rolo-fis"><b class="cod">${esc(r.estoque.codigo)}</b>${r.metros_rolo != null ? ` <span>rolo de ${num(r.metros_rolo)} m</span>` : ''}${r.estoque.grupo ? ` <span class="ig">IGUAIS ${esc(r.estoque.grupo)}</span>` : ' <span class="sec2">sem igual</span>'}${r.estoque.lote ? ` <span class="sec2">lote ${esc(r.estoque.lote)}</span>` : ''}</span>`;
+      return `<span class="rolo-fis"><b class="cod">${esc(r.estoque.codigo)}</b>${r.metros_rolo != null ? ` <span title="o que o rolo tem livre para este pedido: os metros dele menos o que outros pedidos reservaram">${num(r.metros_rolo)} m livres</span>` : ''}${r.estoque.grupo ? ` <span class="ig">IGUAIS ${esc(r.estoque.grupo)}</span>` : ' <span class="sec2">sem igual</span>'}${r.estoque.lote ? ` <span class="sec2">lote ${esc(r.estoque.lote)}</span>` : ''}</span>`;
     }
     if (r.a_comprar) return `<span class="rolo-fis comprar"><b class="cod">A COMPRAR</b>${r.metros_rolo != null ? ` <span>rolo de ${num(r.metros_rolo)} m</span>` : ''}</span>`;
     return '';
@@ -1401,6 +1401,7 @@
       // a 1ª impressão EMITE o plano (versão 1): recarrega para o papel já sair com a versão e o plano parado
       if (r && r.emitiu) await carregar();
       if (r && r.impressoes) estado.d.impressoes = r.impressoes;
+      if (r && r.nao_emitiu) estado.recado = `O plano NÃO foi emitido nesta impressão (${r.nao_emitiu}) — o documento saiu com o plano calculado agora, sem rolos reservados. Emita o plano na Visão geral quando der.`;
     } catch (e) {
       // sem registro o documento sai do mesmo jeito — a produção não para por causa do log
       estado.recado = `Não consegui registrar a impressão (${e.message}) — o documento foi impresso SEM registro.`;

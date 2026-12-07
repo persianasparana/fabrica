@@ -883,10 +883,16 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
         if (l.rolo_a_rolo) l.rolos.sort((a, b) => a.rodada - b.rodada || (Number(a.n) || 0) - (Number(b.n) || 0));
         else for (const r of l.rolos) r.faixas.sort((a, b) => a.rodada - b.rodada || a.n - b.n);
         let seq = 0;
+        const novoN = new Map(); // nº do rolo no plano do Núcleo → nº na ordem de corte das rodadas
         l.rolos.forEach((r, i) => {
-          if (r.n != null) r.n = i + 1; // rolo 1 = o primeiro a cortar
+          if (r.n != null) { novoN.set(r.n, i + 1); r.n = i + 1; } // rolo 1 = o primeiro a cortar
           for (const f of r.faixas) { seq += 1; f.n = seq; }
         });
+        // o cômodo diz de que rolo(s) sai (v14.106): a MESMA numeração nova, senão o quadro aponta outro rolo
+        for (const c of t.comodos || []) {
+          if (!Array.isArray(c.rolos) || Number(c.largura_rolo) !== Number(l.largura_rolo)) continue;
+          for (const x of c.rolos) if (novoN.has(x.n)) x.n = novoN.get(x.n);
+        }
       }
       for (const r of l.rolos) {
         for (const f of r.faixas) {

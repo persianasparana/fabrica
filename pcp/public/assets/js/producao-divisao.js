@@ -170,13 +170,15 @@
     const comodo = ed.comodo;
     const escolhas = [...ed.onde].map(([peca_id, rolo_id]) => ({ peca_id, rolo_id: limpar ? null : rolo_id }));
     ed.ocupado = true;
+    let gravou = null;
     try {
-      await api('pcp/tecido/divisao', { method: 'PUT', body: { pedido: estado.pedido, comodo, escolhas } });
+      gravou = await api('pcp/tecido/divisao', { method: 'PUT', body: { pedido: estado.pedido, comodo, escolhas } });
     } catch (e) { ed.ocupado = false; ed.erro = e.message; repintar(); return; }
+    const avisosDaDivisao = gravou && Array.isArray(gravou.avisos) && gravou.avisos.length ? ` ATENÇÃO: ${gravou.avisos.join(' ')}` : '';
     ed = null;
     try { await carregar({ aoVivo: eraEmitido }); } catch (e) { estado.recadoOk = ''; estado.recado = `A divisão foi gravada, mas o plano não recarregou (${e.message}) — recarregue a página.`; render(); return; }
     estado.recadoOk = limpar ? `Divisão à mão do cômodo «${comodo}» apagada: o plano voltou a dividir sozinho.${eraEmitido ? ' Este é o plano de AGORA — reemita na Visão geral para valer.' : ''}`
-      : `Divisão à mão do cômodo «${comodo}» gravada e o plano recalculado.${eraEmitido ? ' Este é o plano de AGORA — reemita na Visão geral para valer na bancada (e reservar os rolos).' : ''}`;
+      : `Divisão à mão do cômodo «${comodo}» gravada e o plano recalculado.${eraEmitido ? ' Este é o plano de AGORA — reemita na Visão geral para valer na bancada (e reservar os rolos).' : ''}${avisosDaDivisao}`;
     render();
     const el = document.getElementById('divm'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' });
   }
