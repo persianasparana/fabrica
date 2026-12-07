@@ -55,6 +55,12 @@
  *     confere a versão e se a rota das margens já traz a margem, e imprime os valores em vigor. Saída:
  *     0 = pronto · 3 = Núcleo anterior à v14.105 · 5 = não deu para sondar.
  *
+ *   node bin/conferir-lista-materiais.js --sonda-rolos
+ *     Sonda o Núcleo de Produtos v14.106 (07/12/2026 — o PLANO DE CORTE POR ROLO FÍSICO: os rolos do estoque
+ *     de tecido do PCP, o cômodo inteiro no mesmo rolo, a divisão só entre rolos iguais e o padrão das faixas
+ *     do sheer): confere a versão e se a lista de materiais já responde pela regra, e diz se ela está ligada.
+ *     Saída: 0 = pronto · 3 = Núcleo anterior à v14.106 · 5 = não deu para sondar.
+ *
  *   node bin/conferir-lista-materiais.js --producao [--pedido PED-AAAA/NNNN]
  *     Resumo dos documentos da PRODUÇÃO POR ETAPAS de um pedido (padrão: o pedido aberto
  *     com mais peças): se é por partes, o tecido por largura de rolo (metros e rolos), as
@@ -243,6 +249,31 @@ async function sondarMargens() {
 }
 
 /**
+ * PLANO DE CORTE POR ROLO FÍSICO — Núcleo v14.106 (07/12/2026): o PCP manda os rolos do estoque de tecido
+ * (`rolos` no POST /lista-materiais) e o Núcleo planeja com eles — o cômodo inteiro num rolo, o cômodo maior que
+ * um rolo dividido só entre rolos iguais (sozinho ou pela escolha do PCP, `rolo_fixo`), a manta do sheer múltipla
+ * do passo das faixas. Saída: 0 = pronto · 3 = Núcleo anterior à v14.106 · 5 = não deu.
+ */
+async function sondarRolosFisicos() {
+  if (!listaMateriaisHabilitado()) return { rc: 5, msg: 'Núcleo: PRODUTOS_SERVICE_KEY ausente em server/.env — nada a sondar' };
+  const v = await versaoDoNucleo();
+  if (v.erro) return { rc: 5, msg: v.erro };
+  const tem = v.maior > 14 || (v.maior === 14 && v.menor >= 106); // comparação NUMÉRICA (14.106 vem depois de 14.99)
+  if (!tem) return { rc: 3, msg: `Núcleo ANTERIOR à v14.106: está na ${v.versao} — o plano de corte por ROLO FÍSICO (rolos do estoque, cômodo no mesmo rolo, faixas do sheer) ainda não existe lá. No Núcleo: cd /var/www/produtos && git pull --ff-only origin main && bash deploy/aplicar-v14-106-rolo-fisico.sh` };
+  const d = await buscarListaMateriais([{ ref: 'sonda-rolos' }], { rolos: [] });
+  const p = d && d.parametros;
+  if (!p) return { rc: 5, msg: `Núcleo na ${v.versao}, mas POST /lista-materiais não respondeu (${erroListaMateriais() || 'sem resposta'})` };
+  if (!('comodo_no_mesmo_rolo' in p)) return { rc: 3, msg: `Núcleo na ${v.versao}, mas a lista de materiais não traz a regra do rolo físico — o processo no ar é o antigo (no Núcleo: pm2 restart produtos-api)` };
+  const base = p.consumo_tecido_pedido && p.plano_rolo_a_rolo;
+  const estado = !base
+    ? 'ATENÇÃO: o consumo pelo pedido ou o plano rolo a rolo está DESLIGADO no painel do Núcleo — sem eles o plano não sai por rolo físico'
+    : p.comodo_no_mesmo_rolo
+      ? 'o cômodo inteiro sai do mesmo rolo (regra LIGADA)'
+      : 'ATENÇÃO: "o cômodo inteiro sai do mesmo rolo físico" está DESLIGADA no painel do Núcleo (Regras gerais → Parâmetros) — os rolos do estoque são usados, mas um cômodo pode sair de mais de um rolo';
+  return { rc: 0, msg: `Núcleo v${v.versao} — plano de corte por rolo físico: ${estado}` };
+}
+
+/**
  * ESQUADRO DA LARGURA do rolo — Núcleo v14.105 (30/11/2026): a margem que se corta nas duas laterais do rolo para
  * esquadrejar (lisos e sheer têm o seu valor). O documento "Corte do tecido" desenha as tiras laterais e diz a
  * largura útil de cada rolo. Saída: 0 = pronto · 3 = Núcleo anterior à v14.105 · 5 = não deu.
@@ -385,7 +416,11 @@ async function resumoDoLote(pedidoPedido) {
 
 let rc = 0;
 try {
-  if (args.includes('--sonda-esquadro-largura')) {
+  if (args.includes('--sonda-rolos')) {
+    const n = await sondarRolosFisicos();
+    console.log(`  ${n.rc === 0 ? '✓' : n.rc === 5 ? '?' : '✗'} ${n.msg}`);
+    rc = n.rc;
+  } else if (args.includes('--sonda-esquadro-largura')) {
     const n = await sondarEsquadroLargura();
     console.log(`  ${n.rc === 0 ? '✓' : n.rc === 5 ? '?' : '✗'} ${n.msg}`);
     rc = n.rc;

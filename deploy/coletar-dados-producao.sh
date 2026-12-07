@@ -16,12 +16,15 @@ cd "$(dirname "$0")/.." || exit 1
 DP_MODULO="fabrica"
 DP_BANCO="fabrica_db"
 DP_TABELAS=(pcp_status pcp_tipos pcp_setores pcp_produtos pcp_estrutura_regras pcp_gavetas
-            pcp_etiqueta_modelos pcp_colecao_categorias pcp_motivos_desvio pcp_config)
+            pcp_etiqueta_modelos pcp_colecao_categorias pcp_motivos_desvio pcp_config
+            pcp_tecido_rolos)   # 07/12/2026 — o estoque de tecido (os rolos e os iguais): o plano de corte usa
 DP_ANONIMIZAR=()
 declare -A DP_ROTULO=()
 declare -A DP_REGRAS=(
   # parâmetro que um dia guarde credencial não sai (hoje: carga_cfg, producao_cfg, roteiro_linhas…)
   [pcp_config.valor]="CASE WHEN chave ~* '(senha|token|secret|segredo|api_?key|chave_servico|password)' THEN '!' ELSE {c} END"
+  # quem cadastrou o rolo é nome de funcionário: não sai
+  [pcp_tecido_rolos.criado_por_nome]="NULL"
 )
 DP_SEM_VARREDURA=()
 source deploy/lib-dados-producao.sh
