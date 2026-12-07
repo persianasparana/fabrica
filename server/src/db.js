@@ -779,6 +779,61 @@ export async function migrate() {
       UNIQUE (pedido, etapa, chave)
     )`);
   await q(`CREATE INDEX IF NOT EXISTS idx_consumo_real_pedido ON pcp_consumo_real (pedido)`);
+
+  // ── ESTOQUE DE TECIDO (04/12/2026) ─────────────────────────────────────────────────────────────
+  // Os ROLOS de tecido que a fábrica tem, cada um com o seu comprimento, para o plano de corte do tecido
+  // usar os rolos reais (em vez de supor rolos iguais de 50 m). `grupo` = rolos "iguais" (mesmo tom/faixa):
+  // o mesmo rótulo + mesma coleção/cor/largura = sem diferença entre si — só rolos iguais podem dividir um
+  // cômodo maior que um rolo. `faixa_*_cm` = a faixa do sheer DESTE rolo (as duas nulas = o padrão da
+  // coleção, no Núcleo). Regras e escrita: server/src/tecido-estoque.js (puro) + tecido-estoque-db.js.
+  // Código do rolo: R-0001, R-0002… pela sequência (passa de 4 dígitos sem truncar — ver tecido-estoque-db.js).
+  await q(`CREATE SEQUENCE IF NOT EXISTS pcp_tecido_rolo_seq`);
+  await q(`
+    CREATE TABLE IF NOT EXISTS pcp_tecido_rolos (
+      id              SERIAL PRIMARY KEY,
+      codigo          VARCHAR(20) NOT NULL UNIQUE,
+      colecao         VARCHAR(200) NOT NULL,
+      cor             VARCHAR(100) NOT NULL DEFAULT '',
+      largura_m       NUMERIC(6,3) NOT NULL CHECK (largura_m > 0),
+      metros          NUMERIC(8,2) NOT NULL CHECK (metros >= 0),
+      metros_entrada  NUMERIC(8,2),
+      grupo           VARCHAR(40),
+      lote            VARCHAR(80),
+      faixa_tecido_cm NUMERIC(6,2),
+      faixa_tela_cm   NUMERIC(6,2),
+      situacao        VARCHAR(20) NOT NULL DEFAULT 'disponivel' CHECK (situacao IN ('disponivel','esgotado','inativo')),
+      obs             TEXT,
+      criado_por      INT,
+      criado_por_nome VARCHAR(120),
+      criado_em       TIMESTAMPTZ NOT NULL DEFAULT now(),
+      atualizado_em   TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`);
+  await q(`CREATE INDEX IF NOT EXISTS idx_tecido_rolos_tecido ON pcp_tecido_rolos (colecao, cor, largura_m)`);
+  // RESERVAS: os metros de cada rolo que o plano EMITIDO de um pedido vai usar (gravadas na emissão do plano;
+  // limpas pela baixa do pedido, pela sobra registrada ou pela reemissão). Um registro por rolo × pedido.
+  await q(`
+    CREATE TABLE IF NOT EXISTS pcp_tecido_reservas (
+      id        SERIAL PRIMARY KEY,
+      rolo_id   INT NOT NULL REFERENCES pcp_tecido_rolos(id) ON DELETE CASCADE,
+      pedido    VARCHAR(64) NOT NULL,
+      metros    NUMERIC(8,2) NOT NULL CHECK (metros >= 0),
+      versao    INT,
+      criado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (rolo_id, pedido)
+    )`);
+  await q(`CREATE INDEX IF NOT EXISTS idx_tecido_reservas_pedido ON pcp_tecido_reservas (pedido)`);
+  // a sequência nunca fica ATRÁS do maior código gravado (banco montado de um retrato — CSV sem a sequência —
+  // daria "R-0001 já existe" no 1º rolo novo). Só avança: código de rolo excluído não volta a ser usado.
+  await q(`
+    DO $$
+    DECLARE mx BIGINT; lv BIGINT; chamado BOOLEAN;
+    BEGIN
+      SELECT COALESCE(MAX(substring(codigo FROM 3)::bigint), 0) INTO mx FROM pcp_tecido_rolos WHERE codigo ~ '^R-[0-9]{1,15}$';
+      SELECT last_value, is_called INTO lv, chamado FROM pcp_tecido_rolo_seq;
+      IF mx > 0 AND (mx > lv OR (mx = lv AND NOT chamado)) THEN
+        PERFORM setval('pcp_tecido_rolo_seq', mx, TRUE);
+      END IF;
+    END $$`);
 }
 
 // Estrutura do PCP → variante do plano de corte do Núcleo (as 34 estruturas do cadastro oficial; 13

@@ -36,6 +36,7 @@ async function api(path, opts) {
   if (!res.ok) {
     const erro = new Error(data.error || 'Erro na requisição');
     erro.status = res.status; // quem chama pode decidir pelo status (ex.: 409 = o pedido mudou, recarregar)
+    if (data.campo) erro.campo = data.campo; // validação com o campo (Estoque de tecido): a tela marca o campo
     throw erro;
   }
   return data;
@@ -72,7 +73,7 @@ function normalizarItem(i) {
 
 function ehAdmin() { return !!usuario && usuario.role === 'admin'; }
 
-const ABAS_PERM = ['painel','fila','alertas','carga','necessidade','consumo','busca','pedido','indicadores','bipagem','estrutura','tipos','comercial','etiquetas','expedicao'];
+const ABAS_PERM = ['painel','fila','alertas','carga','necessidade','estoque','consumo','busca','pedido','indicadores','bipagem','estrutura','tipos','comercial','etiquetas','expedicao'];
 function nivelAba(aba) {
   if (ehAdmin()) return 'editar';
   return (usuario && usuario.permissoes && usuario.permissoes[aba]) || 'none';
@@ -86,6 +87,8 @@ function aplicarPermissoes() {
     const aba = a.dataset.page;
     if (a.hasAttribute('data-admin')) return; // abas de admin já tratadas acima
     if (aba === 'manual') return; // o Manual é visível pra todos os logados
+    // Estoque de tecido (04/12/2026): quem vê a fila também vê o estoque (o servidor aceita os dois)
+    if (aba === 'estoque') { a.style.display = podeVer('estoque') || podeVer('fila') ? '' : 'none'; return; }
     a.style.display = podeVer(aba) ? '' : 'none';
   });
 }
@@ -234,7 +237,7 @@ function esc(s) {
 }
 
 // ─── NAVIGATION ──────────────────────────────────────────────────────────────
-const titles = {painel:'Painel',fila:'Fila de Produção',alertas:'Alertas',carga:'Planejamento de carga',necessidade:'Necessidade de materiais',consumo:'Planejado × consumido',busca:'Buscar Pedido',pedido:'Editar Pedido',indicadores:'Indicadores',bip:'Bipagem',estrutura:'Estrutura do Produto',ordemcorte:'Plano de Corte',etiquetas:'Etiquetas',expedicao:'Expedição (gavetas)',status:'Status de Produção',tipos:'Tipos de Produção',setores:'Setores',usuarios:'Usuários',comercial:'Pedidos Comercial',manual:'Manual do usuário'};
+const titles = {painel:'Painel',fila:'Fila de Produção',alertas:'Alertas',carga:'Planejamento de carga',necessidade:'Necessidade de materiais',estoque:'Estoque de tecido',consumo:'Planejado × consumido',busca:'Buscar Pedido',pedido:'Editar Pedido',indicadores:'Indicadores',bip:'Bipagem',estrutura:'Estrutura do Produto',ordemcorte:'Plano de Corte',etiquetas:'Etiquetas',expedicao:'Expedição (gavetas)',status:'Status de Produção',tipos:'Tipos de Produção',setores:'Setores',usuarios:'Usuários',comercial:'Pedidos Comercial',manual:'Manual do usuário'};
 function goTo(page) {
   currentPage = page;
   document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
@@ -246,6 +249,7 @@ function goTo(page) {
   if (page === 'alertas') renderAlertas();
   if (page === 'carga') renderCarga();
   if (page === 'necessidade') renderNecessidade();
+  if (page === 'estoque') renderEstoque();
   if (page === 'consumo') renderConsumoPagina();
   if (page === 'comercial') renderComercial();
   if (page === 'busca') { document.getElementById('busca-input').focus(); renderBusca(); }
@@ -746,7 +750,7 @@ async function excluirSetor(id, nome) {
 }
 
 // ─── USUÁRIOS (admin) ────────────────────────────────────────────────────────
-const ABA_LABELS = {painel:'Painel',fila:'Fila de Produção',alertas:'Alertas',carga:'Planejamento de carga',necessidade:'Necessidade de materiais',consumo:'Planejado × consumido (ver o relatório / apontar o consumo)',busca:'Buscar Pedido',pedido:'Editar Pedido',indicadores:'Indicadores',bipagem:'Bipagem',estrutura:'Estrutura do Produto',novo:'Novo Pedido',tipos:'Tipos de Produção (cadastrar/editar)',comercial:'Pedidos Comercial',etiquetas:'Etiquetas (ver/imprimir)',expedicao:'Expedição (gavetas)'};
+const ABA_LABELS = {painel:'Painel',fila:'Fila de Produção',alertas:'Alertas',carga:'Planejamento de carga',necessidade:'Necessidade de materiais',estoque:'Estoque de tecido (ver os rolos / cadastrar, iguais, sobra e baixa)',consumo:'Planejado × consumido (ver o relatório / apontar o consumo)',busca:'Buscar Pedido',pedido:'Editar Pedido',indicadores:'Indicadores',bipagem:'Bipagem',estrutura:'Estrutura do Produto',novo:'Novo Pedido',tipos:'Tipos de Produção (cadastrar/editar)',comercial:'Pedidos Comercial',etiquetas:'Etiquetas (ver/imprimir)',expedicao:'Expedição (gavetas)'};
 let usuariosCache = [];
 
 async function renderUsuariosAdmin() {

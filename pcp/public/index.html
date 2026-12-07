@@ -8,17 +8,18 @@
 <link rel="icon" type="image/png" href="assets/brand/logos/favicon.png">
 <link rel="apple-touch-icon" href="assets/brand/logos/apple-touch-icon.png">
 <link rel="stylesheet" href="assets/fonts/manrope.css">
-<link rel="stylesheet" href="assets/css/style.css">
+<link rel="stylesheet" href="assets/css/style.css?v=20261204a">
 <script src="assets/vendor/qrcode.js" defer></script>
 <script src="assets/js/ordem-corte-plano.js" defer></script>
-<script src="assets/js/app.js?v=20261130c" defer></script>
+<script src="assets/js/app.js?v=20261204a" defer></script>
 <script src="assets/js/comercial.js?v=20261130c" defer></script>
 <script src="assets/js/etiquetas.js?v=20261129c" defer></script>
 <script src="assets/js/regras-estrutura.js" defer></script>
 <script src="assets/js/expedicao.js" defer></script>
-<script src="assets/js/manual.js?v=20261130c" defer></script>
+<script src="assets/js/manual.js?v=20261204a" defer></script>
 <script src="assets/js/carga.js" defer></script>
 <script src="assets/js/necessidade.js" defer></script>
+<script src="assets/js/tecido-estoque.js?v=20261204a" defer></script>
 <script src="assets/js/producao-cadastros.js?v=20261130b" defer></script>
 </head>
 <div id="app">
@@ -53,6 +54,10 @@
     <a onclick="goTo('necessidade')" data-page="necessidade">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
       <span>Necessidade de materiais</span>
+    </a>
+    <a onclick="goTo('estoque')" data-page="estoque">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="7" cy="12" rx="3" ry="8"/><path d="M7 4h11"/><path d="M7 20h11"/><path d="M18 4c1.66 0 3 3.58 3 8s-1.34 8-3 8"/><ellipse cx="7" cy="12" rx="1" ry="2.5"/></svg>
+      <span>Estoque de tecido</span>
     </a>
     <a onclick="goTo('consumo')" data-page="consumo">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" y1="20" x2="6" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="18" y1="20" x2="18" y2="14"/><line x1="3" y1="20" x2="21" y2="20"/></svg>
@@ -355,6 +360,36 @@
       <div class="card">
         <div class="card-title">Requisições feitas ao Compras <button class="btn btn-outline" style="padding:2px 8px;font-size:10px;margin-left:8px" onclick="necCarregarRequisicoes(true)" title="consulta a situação atual no Compras">↻ situação</button></div>
         <div class="tbl-wrap" id="nec-requisicoes"></div>
+      </div>
+    </div>
+
+    <!-- ESTOQUE DE TECIDO (04/12/2026) — os rolos que a fábrica tem; o plano de corte do tecido usa estes rolos -->
+    <div class="section" id="sec-estoque">
+      <div class="toolbar">
+        <label class="estq-filtro">Coleção <select id="estq-colecao" onchange="estqFiltroMudou('colecao')"><option value="">Todas</option></select></label>
+        <label class="estq-filtro">Cor <select id="estq-cor" onchange="estqFiltroMudou('cor')"><option value="">Todas</option></select></label>
+        <label class="estq-filtro">Largura <select id="estq-largura" onchange="estqFiltroMudou('largura')"><option value="">Todas</option></select></label>
+        <label class="estq-filtro">Situação <select id="estq-situacao" onchange="renderEstoque()">
+          <option value="disponivel" selected>Disponíveis</option><option value="esgotado">Esgotados</option><option value="inativo">Inativos</option><option value="todas">Todos</option>
+        </select></label>
+        <button class="btn btn-outline" onclick="renderEstoque()" title="Recarregar o estoque">↻</button>
+      </div>
+      <div class="toolbar">
+        <button class="btn btn-red" data-estq-escrita onclick="estqNovosRolos()">+ Rolos</button>
+        <button class="btn btn-outline" data-estq-escrita id="estq-btn-iguais" onclick="estqMarcarIguais()" title="Rolos sem diferença entre si (mesmo tom, mesma faixa) — só eles podem dividir um cômodo maior que um rolo">Marcar selecionados como iguais</button>
+        <button class="btn btn-outline" data-estq-escrita id="estq-btn-desmarcar" onclick="estqDesmarcarIguais()">Desmarcar iguais</button>
+        <button class="btn btn-outline" data-estq-escrita onclick="estqBaixaPedido()" title="Depois do corte: desconta de cada rolo o que o plano emitido do pedido reservou">Dar baixa pelo plano de um pedido</button>
+        <span id="estq-info" style="font-size:11px;color:var(--text3);margin-left:auto"></span>
+      </div>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:12px">
+        Os rolos de tecido que a fábrica tem, cada um com os seus metros. O plano de corte do tecido do <b>Lote de produção</b> usa estes rolos: cada cômodo sai de um rolo só; cômodo maior que um rolo só se divide entre rolos <b>iguais</b> (sem diferença de tom ou de faixa entre si). Quando o plano do pedido é emitido, os metros que ele usa de cada rolo ficam <b>reservados</b> para o pedido.
+      </div>
+      <div id="estq-avisos"></div>
+      <div class="metrics" id="estq-metricas"></div>
+      <div class="estq-cards" id="estq-cards"></div>
+      <div class="card">
+        <div class="card-title">Rolos</div>
+        <div class="tbl-wrap" id="estq-tabela"></div>
       </div>
     </div>
 

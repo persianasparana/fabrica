@@ -158,6 +158,41 @@ indicadores, bipagem, estrutura, tipos, comercial, etiquetas, expedicao` (`ABAS`
 | GET | `/expedicao/pedido?pedido=X` | autenticado | não | Onde está cada peça do pedido | 400 |
 | GET | `/expedicao/log?pedido=X` | autenticado | não | Movimentações recentes | — |
 
+## `/api/pcp/tecido` — estoque de tecido (`routes/tecido-estoque.js`, 04/12/2026)
+
+Os ROLOS de tecido que a fábrica tem, cada um com os seus metros — o plano de corte do tecido usa estes rolos
+(em vez de supor rolos iguais de 50 m). Tabelas (boot, `db.js`): `pcp_tecido_rolos` (código `R-0001`… pela
+sequência `pcp_tecido_rolo_seq`) e `pcp_tecido_reservas` (rolo × pedido: os metros que o plano EMITIDO do pedido
+usa). Regras puras: `server/src/tecido-estoque.js` (teste `server/test/tecido-estoque.test.mjs`); banco:
+`server/src/tecido-estoque-db.js`. **Ler** = `estoque:ver` ou `fila:ver`; **escrever** = `estoque:editar` ou
+`fila:editar` (aba nova `estoque` em Usuários). Erro de validação com o campo: `{ error, campo }` (422). Toda
+escrita é auditada (`audit_log`, entidade `tecido_rolo`, id = o código do rolo).
+
+Rolo na resposta: `{ id, codigo, colecao, cor, largura_m, metros (hoje), metros_entrada, grupo (rótulo dos
+"iguais" ou null), lote, faixa_tecido_cm, faixa_tela_cm (as duas null = o padrão da coleção), situacao
+(disponivel|esgotado|inativo), obs, criado_por, criado_por_nome, criado_em, atualizado_em, reservado_m (todas as
+reservas), disponivel_m (metros − reservas dos OUTROS pedidos quando `pedido` é dado; 0 se não está disponível),
+reservas[{pedido, metros, versao}] }`. **Iguais** = o mesmo `grupo` + mesma coleção/cor/largura (sem acento/caixa):
+rolos sem diferença entre si — só eles podem dividir um cômodo maior que um rolo.
+
+| Método | Caminho | Quem pode | CSRF | O que faz | Erros |
+|---|---|---|---|---|---|
+| GET | `/pcp/tecido/rolos?colecao=&cor=&largura=&situacao=&pedido=` | estoque:ver ou fila:ver | não | `{ data: [rolos], resumo: [{ colecao, cor, largura_m, rolos, metros, reservado_m, disponivel_m, grupos[{grupo, rolos, metros, disponivel_m}] }] }`. Filtros: coleção/cor sem acento/caixa (igualdade), largura em m, `situacao` `disponivel`\|`esgotado`\|`inativo`\|`todas` (vazio = todas) | 422 situação/largura inválida |
+| POST | `/pcp/tecido/rolos` `{ colecao, cor?, largura_m, metros \| lista_metros, grupo?, marcar_iguais?, lote?, faixa_tecido_cm?, faixa_tela_cm?, obs?, situacao? }` | estoque:editar ou fila:editar | sim | Cadastra UM ou VÁRIOS rolos do mesmo tecido: `lista_metros` = texto "50 51 47 43" (espaço, linha ou `;` separam; vírgula é decimal; até 200 rolos; cada um 0 < m ≤ 2000). `marcar_iguais: true` sem `grupo` = um rótulo novo (o próximo livre no tecido: A…Z, AA…) para todos; `grupo` dado = entram nele. Largura em METROS (0,30–6,00 — "220" é recusado dizendo que é em metros). Faixa: as duas (0 < cm ≤ 100) ou nenhuma. → **201** `{ grupo, data: [rolos] }` | 422 (com `campo`) |
+| PUT | `/pcp/tecido/rolos/:id` (só os campos enviados) | estoque:editar ou fila:editar | sim | Altera o rolo → `{ data, avisos[] }`. Rolo reservado não muda de tecido/cor/largura (409); mudou de tecido sem mandar `grupo` = sai do grupo de iguais (aviso); metros mudados sem `situacao` ajustam a situação (< 5 cm = esgotado; esgotado que volta = disponível); metros abaixo do reservado / inativar rolo reservado = aviso | 400 id · 404 · 409 · 422 |
+| DELETE | `/pcp/tecido/rolos/:id` | estoque:editar ou fila:editar | sim | Exclui o rolo (cadastro por engano) → `{ ok, codigo }` | 404 · 409 rolo reservado (use inativar) |
+| POST | `/pcp/tecido/rolos/iguais` `{ ids: [..], grupo?: texto\|null }` | estoque:editar ou fila:editar | sim | Marca os rolos como iguais (todos do mesmo tecido, cor e largura). Sem `grupo`: se os selecionados já têm UM rótulo, os outros entram nele; senão, rótulo novo. `grupo: null` (ou `''`) = desmarca → `{ grupo, data: [rolos] }` | 404 rolo · 422 tecidos diferentes / ids |
+| POST | `/pcp/tecido/rolos/:id/sobra` `{ metros, pedido? }` | estoque:editar ou fila:editar | sim | A sobra MEDIDA no rolo: `metros` passa a ser o valor medido e as reservas do rolo são limpas (todas, ou só as de `pedido`); < 5 cm = esgotado → `{ data, antes, reservas_removidas[{pedido, metros}], avisos[] }` | 400 · 404 · 422 |
+| POST | `/pcp/tecido/baixa-pedido` `{ pedido }` | estoque:editar ou fila:editar | sim | **Baixa pelo plano** (depois do corte): cada rolo reservado para o pedido perde o que o plano reservou (nunca abaixo de 0; < 5 cm = esgotado) e a reserva some → `{ pedido, metros, rolos[{id, codigo, colecao, cor, largura_m, versao, antes, baixado, depois, situacao_antes, situacao}] }` | 400 · 404 sem reserva (plano sem rolos do estoque, ou baixa já dada) |
+| GET | `/pcp/tecido/colecoes` | estoque:ver ou fila:ver | não | Coleções do Núcleo (`GET /catalogo/colecoes`, cache de 60 s, sem preço): `{ data: [{ colecao, familia, larguras[], cores[], faixa_padrao: {tecido_cm, tela_cm}\|null }], nucleo: bool, motivo? }` — Núcleo fora = a última lista boa (ou `[]`) com `nucleo: false` | — |
+
+**Para o plano de corte** (funções de `tecido-estoque-db.js`, sem rota): `rolosDisponiveisParaPedido(pedido,
+tecidos)` → os rolos disponíveis com o que cada um tem livre para o plano do pedido (`[{ id, codigo, colecao, cor,
+largura, metros, grupo, lote, faixa_tecido_cm, faixa_tela_cm }]`); `gravarReservas(client, pedido, versao, usos)`
+dentro da transação da emissão (troca as reservas do pedido; 409 rolo inexistente, fora de `disponivel` ou
+reservado acima do que tem). Toda escrita em reserva ou metros usa a mesma trava
+(`pg_advisory_xact_lock(hashtext('pcp_tecido_reservas'))`).
+
 ## `/api/pcp/fotos-ecommerce` (`routes/fotos-ecommerce.js`) — mini-PWA `/pcp/fotos/`
 
 | Método | Caminho | Quem pode | CSRF | O que faz | Erros |
@@ -268,5 +303,5 @@ CONTRATO: `por_partes`, `partes[].{parte, total_pecas, pecas_concluidas, conclui
 | Vizinho | Rotas (lado deles) | Cliente aqui | Fail-soft |
 |---|---|---|---|
 | Comercial :3010 | `GET /pedidos?status=` (desde 30/11/2026 também a **sincronização da data de entrega**: a cada `ENTREGA_SYNC_MS`, os status de produção, lendo `dataEntregaPrometida`) · `PATCH /pedidos/:id/entrega` (30/11/2026 — "Alterar data de entrega" do PCP; Comercial v2.146.0) · `GET /pedidos?codigo=` · `GET /pedidos/:id` (cada item com **`nucleoCotacao {produto, tuboEquiparado}`** desde a v2.140.1 — chave aditiva; ausente = Comercial anterior; o **ambiente** da peça é lido de `ambientes[]` pelo `ambienteId` do item — a coluna de texto `ambiente` do item é legada) · `PATCH /pedidos/:id/status` · `GET /pedidos/:id/desenhos[/:id/arquivo]` | `server/src/comercial-client.js` (+ `completar-spec.js`, só leitura) | outbox `pcp_ciclo_pendencias` (`CICLO_RETRY_MS`) |
-| Núcleo de Produtos :3070 | `GET /api/v1/catalogo/produtos/:sku/bom` · `POST /api/v1/plano-corte` · `GET /api/v1/plano-corte/variantes` · `POST /api/v1/lista-materiais` (peça **como a venda cotou**; a troca de tela exige o Núcleo **v14.97** para voltar só com o tecido — eco `pecas[].so_tecido`; desde 26/11/2026 cada peça leva o **`pedido`** e a resposta traz **`plano_tecido[]`** — Núcleo **v14.98**) | `server/src/produtos-client.js` | best-effort (null/[]), flags `PRODUTOS_*` |
+| Núcleo de Produtos :3070 | `GET /api/v1/catalogo/colecoes` (Estoque de tecido, 04/12/2026 — coleções, larguras, cores e `faixa_padrao`; cache de 60 s) · `GET /api/v1/catalogo/produtos/:sku/bom` · `POST /api/v1/plano-corte` · `GET /api/v1/plano-corte/variantes` · `POST /api/v1/lista-materiais` (peça **como a venda cotou**; a troca de tela exige o Núcleo **v14.97** para voltar só com o tecido — eco `pecas[].so_tecido`; desde 26/11/2026 cada peça leva o **`pedido`** e a resposta traz **`plano_tecido[]`** — Núcleo **v14.98**) | `server/src/produtos-client.js` | best-effort (null/[]), flags `PRODUTOS_*` |
 | Compras :3050 | `GET /api/v1/integracao/estoque/saldos?skus=` · `POST …/solicitacoes-compra` · `GET …/solicitacoes-compra/:numero` · `POST …/estoque/saida-producao` | `server/src/compras-client.js` | outbox `pcp_compras_pendencias` (`COMPRAS_RETRY_MS`) |

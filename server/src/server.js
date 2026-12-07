@@ -27,6 +27,7 @@ import etiquetasRoutes from './routes/etiquetas.js';
 import estruturaRegrasRoutes from './routes/estrutura-regras.js';
 import expedicaoRoutes from './routes/expedicao.js';
 import fotosEcommerceRoutes from './routes/fotos-ecommerce.js';
+import tecidoEstoqueRoutes from './routes/tecido-estoque.js'; // 04/12/2026 — estoque de tecido (rolos)
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..', '..');
@@ -108,6 +109,7 @@ app.use('/api/pcp/etiquetas', etiquetasRoutes);
 app.use('/api/pcp/estrutura-regras', estruturaRegrasRoutes);
 app.use('/api/pcp/expedicao', expedicaoRoutes);
 app.use('/api/pcp/fotos-ecommerce', fotosEcommerceRoutes);
+app.use('/api/pcp/tecido', tecidoEstoqueRoutes);
 app.use('/api/qualidade', qualidadeRoutes);
 // Ciclo do pedido (Fase B) — avaliação do PCP + produção (Comercial :3010)
 app.use('/api/comercial', comercialRoutes);
