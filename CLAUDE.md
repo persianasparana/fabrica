@@ -29,7 +29,7 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
 
 ## Estado atual (08/12/2026)
 - **Pendente de deploy (08/12/2026, 5ª entrega): ETIQUETA DOS ROLOS DE TECIDO** — `deploy/aplicar-etiqueta-rolo.sh` (versão
-  `2026.12.08e`; **cumulativo: leva o custo real e o corte do sheer abaixo**, que exige o **Núcleo v14.107 ANTES**; colunas
+  `2026.12.08f`; **cumulativo: leva o custo real e o corte do sheer abaixo**, que exige o **Núcleo v14.107 ANTES**; colunas
   `pcp_tecido_rolos.etiqueta_vezes`/`etiqueta_em` no boot; não muda preço, plano nem consumo). Seção "Estado (08/12/2026,
   5ª entrega)" abaixo.
 - **Pendente de deploy (08/12/2026, 4ª entrega) — vai junto no `aplicar-etiqueta-rolo.sh`: CUSTO REAL DA MATÉRIA-PRIMA DO PEDIDO (com as perdas)** —
@@ -306,26 +306,30 @@ faixa; faltava a etiqueta física. Aba **Estoque de tecido**:
   ⚠ Toda área tem **ALTURA FIXA** (`geometria`: `topo_mm`, `linhas_mm`, `barras_altura_mm`): no PDF da janela de impressão o
   Chrome NÃO encolhe uma área flexível como faz na tela — o texto passava por cima do código de barras (a prévia estava certa).
   As linhas ficam numa coluna que quebra (`flex-wrap`): a que não cabe vai inteira para uma 2ª coluna fora da etiqueta (nunca
-  sai cortada ao meio); na alta, cada linha quebra em até 2. Tamanhos: **100 × 24 mm (padrão — a etiqueta das peças, a que já
+  sai cortada ao meio); na alta, cada linha quebra em até 2 — também o grupo de iguais (revisão). Tamanhos: **100 × 24 mm (padrão — a etiqueta das peças, a que já
   está na Argox)**, 100 × 50, 100 × 70 e outro (50–110 × 20–150 mm; fora disso, o padrão); cópias 1–10 por rolo; no máximo 1.000
-  etiquetas por impressão (`ETIQUETAS_MAX`); o QR de cada rolo é feito uma vez só (as cópias reaproveitam).
+  etiquetas por impressão (`ETIQUETAS_MAX`) e 500 rolos (`ROLOS_MAX` = o teto do servidor; o teste compara); o QR de cada rolo é feito uma vez só (as cópias reaproveitam).
 - **A tela** (`tecido-estoque.js`, seção "ETIQUETA DOS ROLOS"): ao **cadastrar** ("+ Rolos") a janela das etiquetas dos rolos
   novos abre sozinha (fechar = imprimir depois); **🏷 Etiqueta** na linha do rolo; **🏷 Etiquetas dos rolos** na barra (os
   selecionados · os da lista ainda sem etiqueta · todos da lista); prévia ampliada de uma etiqueta de verdade, aviso do que não
-  coube; tamanho/cópias/QR lembrados no navegador (`localStorage` `pcp.estoque.etiquetaRolo`, com try/catch). A janela de
+  coube (medido em CADA rolo da impressão, fora da tela — `assinaturaDoTexto` agrupa os de texto igual —, com o grupo de iguais
+  cortado; diz quais rolos); tamanho/cópias/QR lembrados no navegador (`localStorage` `pcp.estoque.etiquetaRolo`, com try/catch). A janela de
   impressão abre NO CLIQUE (antes do POST — pop-up depois de esperar o servidor pode ser bloqueado) e a impressão é pedida pela
   página depois do `load` (a CSP bloqueia script dentro da janela), o mesmo das etiquetas das peças. A lista marca **"sem
   etiqueta"** (ou 🏷 com quantas vezes e quando). Campo **"Rolo"** na barra para o **leitor de código de barras**: o código exato
-  mostra só aquele rolo, sejam quais forem os filtros; Enter com um código fora da situação da tela procura em todas; o lote
-  também filtra. **Atalho do QR** (`app.js`): `index.html?rolo=R-0007` abre o Estoque de tecido no rolo (`estqAbrirRolo`).
+  mostra só aquele rolo, sejam quais forem os filtros; depois do Enter o texto fica SELECIONADO (a próxima leitura substitui);
+  Enter com um código fora da situação da tela procura em todas (não existe em nenhuma = "não encontrado" e a situação volta);
+  apagar o campo volta à situação de antes; com a busca, as métricas do topo são as dos rolos achados; o lote também filtra.
+  **Editar** ganhou **"Metros na entrada"** (o número grande da etiqueta; acompanha os metros enquanto o rolo não foi usado). **Atalho do QR** (`app.js`): `index.html?rolo=R-0007` abre o Estoque de tecido no rolo (`estqAbrirRolo`).
 - **Servidor**: `db.js` (boot) `pcp_tecido_rolos.etiqueta_vezes INT NOT NULL DEFAULT 0` e `etiqueta_em TIMESTAMPTZ`;
   `formatarRolo` devolve as duas (chaves aditivas no `GET /api/pcp/tecido/rolos`); `lerIdsDasEtiquetas` (1–500, na ordem, sem
-  repetir; 422 `campo: 'ids'`); `registrarEtiquetas(ids)` (`tecido-estoque-db.js`): `+1` e `now()` num UPDATE (não mexe em
+  repetir; mais de 2.000 ids recebidos = 422 ANTES de percorrer — revisão; 422 `campo: 'ids'`); `PUT /rolos/:id` aceita
+  `metros_entrada` (> 0 e ≤ 2000; `COLUNAS_EDITAVEIS`); `registrarEtiquetas(ids)` (`tecido-estoque-db.js`): `+1` e `now()` num UPDATE (não mexe em
   metros, reservas nem `atualizado_em`; sem a trava do estoque), auditoria `tecido.rolo.etiqueta` por rolo, devolve os rolos na
   ORDEM pedida + `faltando`; nenhum = 404. Rota **`POST /api/pcp/tecido/rolos/etiquetas { ids }`** (CSRF; quem VÊ o estoque —
   `estoque:ver`/`fila:ver` — E edita o estoque ou imprime etiquetas — `estoque:editar`/`fila:editar`/`etiquetas:editar`).
-- Testes sem banco: `npm test` = **220**. `server.js VERSAO = '2026.12.08e'`; `index.html` com `etiqueta-rolo.js`,
-  `tecido-estoque.js`, `app.js`, `manual.js` e `style.css` em `?v=20261208e`.
+- Testes sem banco: `npm test` = **225**. `server.js VERSAO = '2026.12.08f'`; `index.html` com `etiqueta-rolo.js` e
+  `tecido-estoque.js` em `?v=20261208f` (`app.js`, `manual.js` e `style.css` em `?v=20261208e`).
 - **Provado na réplica:** API **24** (ordem, contagem, `atualizado_em` intacto, repetidos, `faltando`, 404, 422 × 5, 403 sem CSRF,
   auditoria, esgotado também imprime, permissões de 4 usuários); navegador **43** (oferta depois do "+ Rolos", prévia com tudo
   dentro da etiqueta, 2 cópias = 4 etiquetas na ordem, `@page`, diálogo pedido uma vez, "sem etiqueta" → 🏷, seleção, outro
@@ -334,6 +338,15 @@ faixa; faltava a etiqueta física. Aba **Estoque de tecido**:
   → 203 dpi em 1 bit → o Code 128 e o QR **lidos** pelo zxing-cpp em todos, menos o 50 × 20 — barra de 1 ponto, avisado —;
   uma página por etiqueta; nada do que identifica o rolo fora da etiqueta; 0 pixel de texto na faixa do código de barras).
   Roteiros no scratchpad da sessão (não versionados).
+- **Revisão adversarial (08/12, antes do deploy — 23 apontamentos, 15 confirmados, ~9 distintos; corrigido na mesma entrega):**
+  a lista de ids era O(n²) e só conferia o teto depois (200 mil ids paravam o processo ~17 s); a tela deixava pedir 501–1.000
+  rolos (o servidor recusa) — agora barra; janela de impressão fechada antes da resposta dava "para a impressora" — agora diz
+  que nada foi impresso; o aviso do que não coube media só o 1º rolo e não via o grupo de iguais cortado — agora mede cada rolo;
+  o grupo de iguais longo saía cortado justo nas etiquetas MAIORES (dois grupos iguais no papel) — agora quebra em 2 linhas;
+  o leitor no campo Rolo emendava a 2ª leitura na 1ª; as métricas com a busca somavam o tecido inteiro; os metros de entrada
+  (número grande da etiqueta) não se corrigiam; o script de deploy dava ATENÇÃO falso nas Estruturas sheer (conferia a regra
+  de 27/11) e o DEPOIS DO DEPLOY não dizia para reemitir o PED-2026/0025 e reimprimir as etiquetas. Provas refeitas: API 24,
+  navegador 43 + 14 (Editar e leitor) + 5 (aviso em outro tamanho), papel 32, e os roteiros da revisão.
 - ⚠ **Para quem for mexer:** (a) área nova na etiqueta = altura FIXA calculada em `geometria` (nunca flex que encolhe — o
   PDF não encolhe) e o teste do papel; (b) o desenho é PURO: o QR vem da página (`opts.qr`), que precisa do `qrcode` vendorizado;
   (c) imprimir não é editar o rolo — não usar `atualizarRolo` nem a trava do estoque para registrar etiqueta.

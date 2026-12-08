@@ -166,7 +166,10 @@ function estqDesenhar() {
     ? daBusca.has(estqChaveTecido(g))
     : (!f.colecao || estqNorm(g.colecao) === f.colecao) && estqPassaCor(g, f.cor) && (!f.largura || estqChaveLarg(g.largura_m) === f.largura)));
   ESTQ.cartoes = cartoes;
-  const soma = (k) => cartoes.reduce((a, g) => a + (Number(g[k]) || 0), 0);
+  // os números do topo: com a busca (o leitor, o QR), os dos rolos ACHADOS — os cartões mostram os tecidos deles inteiros
+  const somaRolos = { rolos: lista.length };
+  if (ESTQ.busca) for (const k of ['metros', 'reservado_m', 'disponivel_m']) somaRolos[k] = lista.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+  const soma = (k) => (ESTQ.busca ? somaRolos[k] : cartoes.reduce((a, g) => a + (Number(g[k]) || 0), 0));
   const situacao = document.getElementById('estq-situacao').value;
   document.getElementById('estq-info').textContent = `${lista.length} rolo(s)${lista.length !== ESTQ.rolos.length ? ` de ${ESTQ.rolos.length}` : ''} · ${cartoes.length} tecido(s)`;
 
@@ -177,7 +180,7 @@ function estqDesenhar() {
   document.getElementById('estq-avisos').innerHTML = avisos.join('');
 
   document.getElementById('estq-metricas').innerHTML = `
-    <div class="metric"><div class="metric-label">Rolos</div><div class="metric-value">${soma('rolos')}</div><div class="metric-sub">${esc(ESTQ_SITUACAO_PLURAL[situacao] || situacao)}</div></div>
+    <div class="metric"><div class="metric-label">Rolos</div><div class="metric-value">${soma('rolos')}</div><div class="metric-sub">${ESTQ.busca ? `achados pela busca “${esc(estqVal('estq-busca'))}”` : esc(ESTQ_SITUACAO_PLURAL[situacao] || situacao)}</div></div>
     <div class="metric"><div class="metric-label">Metros hoje</div><div class="metric-value">${estqN(soma('metros'), 1)}</div><div class="metric-sub">o que está nos rolos</div></div>
     <div class="metric warn"><div class="metric-label">Reservado</div><div class="metric-value">${estqN(soma('reservado_m'), 1)}</div><div class="metric-sub">para os planos emitidos</div></div>
     <div class="metric ok"><div class="metric-label">Disponível</div><div class="metric-value">${estqN(soma('disponivel_m'), 1)}</div><div class="metric-sub">livre para novos planos</div></div>`;
@@ -420,12 +423,14 @@ function estqEditar(id) {
   const r = ESTQ.rolos.find((x) => x.id === id);
   if (!r) return;
   ESTQ.editando = r;
+  ESTQ.entradaMexida = false;
   const col = estqColecao(r.colecao);
   estqAbrirModal(`Rolo ${r.codigo}`, `
     ${estqCampo('Coleção *', estqControleColecao(r.colecao), { larga: true })}
     ${estqCampo('Cor', `<span id="estq-f-cor-wrap">${estqControleCor(col, r.cor)}</span>`)}
     ${estqCampo('Largura do rolo (m) *', `<span id="estq-f-larg-wrap">${estqControleLargura(col, r.largura_m)}</span>`)}
-    ${estqCampo('Metros hoje', `<input type="text" id="estq-f-metros" inputmode="decimal" value="${esc(String(r.metros).replace('.', ','))}">`, { dica: r.metros_entrada != null ? `entrou com ${estqM(r.metros_entrada)}. Depois do corte, prefira “Registrar sobra”.` : '' })}
+    ${estqCampo('Metros hoje', `<input type="text" id="estq-f-metros" inputmode="decimal" value="${esc(String(r.metros).replace('.', ','))}" oninput="estqMetrosMudou()">`, { dica: 'Depois do corte, prefira “Registrar sobra”.' })}
+    ${estqCampo('Metros na entrada', `<input type="text" id="estq-f-entrada" inputmode="decimal" value="${r.metros_entrada != null ? esc(String(r.metros_entrada).replace('.', ',')) : ''}" oninput="ESTQ.entradaMexida = true">`, { dica: 'O que o rolo tinha ao chegar — o número grande da etiqueta. Corrija aqui um erro de digitação do cadastro.' })}
     ${estqCampo('Situação', `<select id="estq-f-sit">${Object.entries(ESTQ_SITUACAO).map(([k, v]) => `<option value="${k}" ${r.situacao === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`)}
     ${estqCampo('Grupo de iguais', `<input type="text" id="estq-f-grupo" maxlength="40" value="${esc(r.grupo || '')}" placeholder="vazio = não é igual a outros">`, { dica: 'O mesmo rótulo num rolo do mesmo tecido, cor e largura = iguais.' })}
     ${estqCampo('Lote', `<input type="text" id="estq-f-lote" maxlength="80" value="${esc(r.lote || '')}">`)}
@@ -435,6 +440,15 @@ function estqEditar(id) {
     ${estqCampo('Observação', `<textarea id="estq-f-obs" rows="2" maxlength="2000">${esc(r.obs || '')}</textarea>`, { larga: true })}
     ${r.reservas.length ? `<div class="estq-dica estq-larga" style="font-size:11px;color:var(--amber)">Reservado para ${esc(r.reservas.map((x) => `${x.pedido} (${estqM(x.metros)})`).join(', '))}: o tecido, a cor e a largura deste rolo não mudam enquanto houver reserva.</div>` : ''}`,
   `<button class="btn btn-outline" onclick="closeModal()">Cancelar</button><button class="btn btn-red" id="estq-f-salvar" onclick="estqSalvarEdicao(${r.id})">Salvar</button>`);
+}
+/** o rolo que ainda não foi usado (os metros de hoje = os da entrada, sem reserva): corrigir os metros de hoje é
+ *  corrigir o cadastro — os da entrada acompanham, à vista, enquanto ninguém mexer neles */
+function estqMetrosMudou() {
+  const r = ESTQ.editando;
+  const ent = document.getElementById('estq-f-entrada');
+  if (!r || !ent || ESTQ.entradaMexida) return;
+  const naoUsado = r.metros_entrada != null && Math.abs(Number(r.metros_entrada) - Number(r.metros)) <= 0.004 && !(r.reservas || []).length;
+  if (naoUsado) ent.value = estqVal('estq-f-metros');
 }
 async function estqSalvarEdicao(id) {
   const r = ESTQ.editando;
@@ -449,6 +463,10 @@ async function estqSalvarEdicao(id) {
   if (larg == null || Number.isNaN(larg) || Math.abs(larg - r.largura_m) > 0.0005) body.largura_m = estqVal('estq-f-larg');
   const metros = estqNumero(estqVal('estq-f-metros'));
   if (metros == null || Number.isNaN(metros) || Math.abs(metros - r.metros) > 0.004) body.metros = estqVal('estq-f-metros');
+  const entrada = estqNumero(estqVal('estq-f-entrada'));
+  if (estqVal('estq-f-entrada') !== '' || r.metros_entrada != null) {
+    if (entrada == null || Number.isNaN(entrada) || r.metros_entrada == null || Math.abs(entrada - r.metros_entrada) > 0.004) body.metros_entrada = estqVal('estq-f-entrada');
+  }
   if (estqVal('estq-f-sit') !== r.situacao) body.situacao = estqVal('estq-f-sit');
   if (estqVal('estq-f-grupo').toUpperCase() !== (r.grupo || '')) body.grupo = estqVal('estq-f-grupo');
   if (estqVal('estq-f-lote') !== (r.lote || '')) body.lote = estqVal('estq-f-lote');
@@ -704,6 +722,7 @@ function estqEtqEscolha() {
   } else tamanho = R.tamanho(R.TAMANHOS[Number(estqVal('estq-etq-tam'))] || R.PADRAO);
   const copias = Number(estqVal('estq-etq-copias'));
   if (!erro && !(Number.isInteger(copias) && copias >= 1 && copias <= R.COPIAS_MAX)) erro = `Cópias de cada rolo: de 1 a ${R.COPIAS_MAX}.`;
+  if (!erro && g.rolos.length > R.ROLOS_MAX) erro = `São ${g.rolos.length} rolos — imprima em partes (no máximo ${R.ROLOS_MAX.toLocaleString('pt-BR')} rolos de uma vez): filtre a lista ou selecione menos.`;
   if (!erro && g.rolos.length * copias > R.ETIQUETAS_MAX) erro = `São ${g.rolos.length * copias} etiquetas — imprima em partes (no máximo ${R.ETIQUETAS_MAX.toLocaleString('pt-BR')} de uma vez).`;
   const qrEl = document.getElementById('estq-etq-qr');
   return { rolos: g.rolos, tamanho, copias: erro ? 1 : copias, qr: !!(qrEl && qrEl.checked), erro };
@@ -737,18 +756,65 @@ function estqEtqAtualizar() {
   const avisos = [];
   if (e.rolos.some((r) => R.geometria(T, r.codigo, { comQR: e.qr }).barras_finas)) avisos.push('O código de barras fica fino demais para o leitor neste tamanho — use uma etiqueta maior (ou sem QR).');
   if (e.qr && typeof qrcode !== 'function') avisos.push('O QR não carregou nesta página — a etiqueta sai sem QR (recarregue com Ctrl+F5).');
-  // o que não coube na prévia (as linhas do fim são as cortadas: a ordem é a da importância)
-  const caixa = prev.querySelector('.etr-linhas');
-  if (caixa) {
-    // (as medidas são da etiqueta sem a ampliação; offset* contam do canto da etiqueta, como os da caixa). A linha que
-    // não cabe vai inteira para a 2ª coluna, fora da etiqueta; a que cabe pode sair com reticências.
-    const fundo = caixa.offsetTop + caixa.clientHeight + 0.5;
-    const direita = caixa.offsetLeft + caixa.clientWidth - 1;
-    const cortadas = [...caixa.children].filter((el) => el.offsetLeft >= direita || el.offsetTop + el.offsetHeight > fundo
-      || el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
-    if (cortadas.length) avisos.push(`Não ${cortadas.length > 1 ? 'couberam' : 'coube'} inteiro neste tamanho: ${cortadas.map((el) => `«${el.textContent.trim().slice(0, 40)}»`).join(', ')} — veja a prévia; uma etiqueta maior mostra tudo.`);
+  // o que não coube — medido em CADA rolo da impressão (um de cada texto diferente), não só no da prévia
+  const cortes = estqEtqMedirCortes(e.rolos, T, e.qr);
+  if (cortes.length) {
+    const trecho = (c) => c.cortados.map((t) => `«${t.slice(0, 40)}»`).join(', ');
+    const maior = T.altura_mm < R.ALTA_MM ? ' — numa etiqueta maior cabe mais' : '';
+    if (n === 1) avisos.push(`Não coube inteiro neste tamanho: ${trecho(cortes[0])} — veja a prévia${maior}.`);
+    else {
+      const nRolos = cortes.reduce((a, c) => a + c.codigos.length, 0);
+      const quais = cortes.slice(0, 4).map((c) => `${c.codigos.slice(0, 3).join(', ')}${c.codigos.length > 3 ? ` e mais ${c.codigos.length - 3}` : ''}: ${trecho(c)}`).join('; ');
+      avisos.push(`Em ${nRolos} dos ${n} rolos não coube tudo neste tamanho — ${quais}${cortes.length > 4 ? '; …' : ''}${maior}.`);
+    }
   }
   aviso.innerHTML = avisos.map((a) => `<div class="estq-etq-alerta">⚠ ${esc(a)}</div>`).join('');
+}
+
+/** desenha FORA da tela a etiqueta de cada texto diferente da impressão e devolve [{ codigos, cortados: [texto] }] */
+function estqEtqMedirCortes(rolos, T, comQR) {
+  const R = window.PCPEtiquetaRolo;
+  const grupos = new Map();
+  for (const r of rolos) {
+    const k = R.assinaturaDoTexto(r, T);
+    if (!grupos.has(k)) grupos.set(k, { rolo: r, codigos: [] });
+    grupos.get(k).codigos.push(r.codigo);
+  }
+  const lista = [...grupos.values()];
+  const medida = document.createElement('div');
+  medida.setAttribute('aria-hidden', 'true');
+  medida.style.cssText = 'position:absolute;left:-10000px;top:0;visibility:hidden;pointer-events:none';
+  // o QR só ocupa o lugar dele (o desenho não muda o encaixe do texto)
+  const qrDoLugar = comQR ? () => '<svg viewBox="0 0 1 1" xmlns="http://www.w3.org/2000/svg"></svg>' : null;
+  medida.innerHTML = `<style>${R.css(T)}</style>` + lista.map((g) => R.html(g.rolo, { tamanho: T, qr: qrDoLugar })).join('');
+  document.body.appendChild(medida);
+  const out = [];
+  try {
+    const etqs = medida.querySelectorAll('.etr');
+    lista.forEach((g, i) => {
+      const cortados = estqEtqCortados(etqs[i]);
+      if (cortados.length) out.push({ codigos: g.codigos, cortados });
+    });
+  } finally { medida.remove(); }
+  return out;
+}
+/** as linhas de UMA etiqueta que não saem inteiras: a que foi para a 2ª coluna (fora da etiqueta), a cortada com
+ *  reticências e, dentro da 1ª linha, o grupo de IGUAIS cortado (o código e os metros nunca cortam). As medidas são
+ *  as da etiqueta (offset* contam do canto dela, como os da caixa das linhas). */
+function estqEtqCortados(etq) {
+  const caixa = etq && etq.querySelector('.etr-linhas');
+  if (!caixa) return [];
+  const fundo = caixa.offsetTop + caixa.clientHeight + 0.5;
+  const direita = caixa.offsetLeft + caixa.clientWidth - 1;
+  const fora = (el) => el.offsetLeft >= direita || el.offsetTop + el.offsetHeight > fundo;
+  const corta = (el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+  const out = [];
+  for (const el of caixa.children) {
+    if (fora(el) || corta(el)) { out.push(el.textContent.trim()); continue; }
+    const ig = el.querySelector('.etr-ig');
+    if (ig && corta(ig)) out.push(ig.textContent.trim());
+  }
+  return out;
 }
 
 async function estqImprimirEtiquetasAgora() {
@@ -766,6 +832,13 @@ async function estqImprimirEtiquetasAgora() {
     w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Etiquetas dos rolos</title></head><body style="font:14px Arial,sans-serif;padding:16px">Preparando as etiquetas…</body></html>');
     w.document.close();
   } catch (er) { /* segue: a janela recebe o documento abaixo */ }
+  // a janela fechada (pelo operador ou por um bloqueador) = nada a imprimir: nem registra
+  const fechada = () => { try { return !!w.closed; } catch (er) { return true; } };
+  const naoImprimiu = (registrou) => {
+    if (btn) btn.disabled = false;
+    toast(`A janela de impressão foi fechada antes de as etiquetas ficarem prontas — nada foi impresso${registrou ? ' (o rolo aparece com a etiqueta registrada)' : ''}. Clique em Imprimir de novo.`);
+  };
+  if (fechada()) { naoImprimiu(false); return; }
   let resp;
   try {
     resp = await api('pcp/tecido/rolos/etiquetas', { method: 'POST', body: { ids: e.rolos.map((r) => r.id) } });
@@ -782,16 +855,20 @@ async function estqImprimirEtiquetasAgora() {
   // a janela herda a proteção da página (CSP): quem pede a impressão é esta página, depois que a janela carrega
   // (o ouvinte entra depois do document.open, que apaga os ouvintes da janela) — o mesmo das etiquetas das peças
   let pedida = false;
-  const imprimirJanela = () => { if (pedida) return; pedida = true; try { w.focus(); w.print(); } catch (er) { /* o operador dá Ctrl+P */ } };
-  try {
-    w.document.open();
-    w.document.write(html);
-    w.addEventListener('load', () => setTimeout(imprimirJanela, 250), { once: true });
-    w.document.close();
-    setTimeout(imprimirJanela, 1500);
-  } catch (er) {
-    toast('A janela de impressão foi fechada antes de as etiquetas ficarem prontas — imprima de novo.');
+  const imprimirJanela = () => { if (pedida || fechada()) return; pedida = true; try { w.focus(); w.print(); } catch (er) { /* o operador dá Ctrl+P */ } };
+  // (no Chromium, escrever numa janela fechada não dá erro: por isso a janela é conferida antes e depois)
+  let entregue = false;
+  if (!fechada()) {
+    try {
+      w.document.open();
+      w.document.write(html);
+      w.addEventListener('load', () => setTimeout(imprimirJanela, 250), { once: true });
+      w.document.close();
+      setTimeout(imprimirJanela, 1500);
+      entregue = !fechada();
+    } catch (er) { entregue = false; }
   }
+  if (!entregue) { naoImprimiu(true); await renderEstoque(); return; }
   closeModal();
   const falta = (resp.faltando || []).length;
   toast(`${rolos.length * e.copias} etiqueta(s) de ${rolos.length} rolo(s) para a impressora${falta ? ` — ${falta} rolo(s) não existem mais (a lista foi recarregada)` : ''}.`);
@@ -820,23 +897,53 @@ function estqEtiquetaDoRolo(id) {
 // ── O CAMPO "ROLO": o leitor de código de barras digita o código do rolo e tecla Enter ───────────
 function estqBuscaMudou() {
   ESTQ.busca = estqNorm(estqVal('estq-busca'));
+  // campo vazio: a situação que a busca trocou para "Todas" (rolo esgotado, QR) volta à de antes
+  const sit = document.getElementById('estq-situacao');
+  if (!ESTQ.busca && ESTQ.situacaoAntes && sit && sit.value === 'todas') {
+    sit.value = ESTQ.situacaoAntes;
+    ESTQ.situacaoAntes = null;
+    estqDesenhar();      // a lista volta já (com o que está carregado) e se acerta quando a situação de antes chega
+    renderEstoque();
+    return;
+  }
+  if (!ESTQ.busca) ESTQ.situacaoAntes = null;
   estqDesenhar();
 }
-/** Enter no campo Rolo: o rolo que não está na situação da tela (esgotado, inativo) é procurado em todas */
+/** o texto do campo Rolo fica SELECIONADO: a próxima leitura do leitor substitui o código em vez de emendar nele */
+function estqBuscaPronta() {
+  const inp = document.getElementById('estq-busca');
+  if (inp) { try { inp.focus({ preventScroll: true }); inp.select(); } catch (e) { /* campo fora da tela */ } }
+}
+/** Enter no campo Rolo (o leitor de código de barras tecla Enter no fim): o rolo que não está na situação da tela
+ *  (esgotado, inativo) é procurado em todas; o que não existe em nenhuma é avisado e a situação volta à de antes */
 async function estqBuscaEnter() {
-  const b = estqNorm(estqVal('estq-busca'));
+  const texto = estqVal('estq-busca');
+  const b = estqNorm(texto);
   ESTQ.busca = b;
   if (!b) { estqDesenhar(); return; }
   const achado = ESTQ.rolos.find((r) => estqNorm(r.codigo) === b);
-  if (achado) { estqDesenhar(); estqDestacarRolo(achado); return; }
+  if (achado) { estqDesenhar(); estqDestacarRolo(achado); estqBuscaPronta(); return; }
+  const algum = () => ESTQ.rolos.some(estqPassa);
+  const naoAchou = () => toast(`Rolo “${texto}” não encontrado no estoque.`);
   const sit = document.getElementById('estq-situacao');
   if (sit && sit.value !== 'todas') {
+    const antes = sit.value;
     sit.value = 'todas';
-    ESTQ.aoCarregar = () => { const r = ESTQ.rolos.find((x) => estqNorm(x.codigo) === b); if (r) estqDestacarRolo(r); };
+    ESTQ.aoCarregar = () => {
+      const r = ESTQ.rolos.find((x) => estqNorm(x.codigo) === b);
+      if (r) { ESTQ.situacaoAntes = ESTQ.situacaoAntes || antes; estqDestacarRolo(r); estqBuscaPronta(); return; }
+      if (algum()) { ESTQ.situacaoAntes = ESTQ.situacaoAntes || antes; toast('Procurado em todas as situações (esgotados e inativos também).'); estqBuscaPronta(); return; }
+      // não existe em situação nenhuma: a tela volta à situação de antes
+      sit.value = antes;
+      ESTQ.aoCarregar = () => { naoAchou(); estqBuscaPronta(); };
+      renderEstoque();
+    };
     await renderEstoque();
     return;
   }
   estqDesenhar();
+  if (!algum()) naoAchou();
+  estqBuscaPronta();
 }
 function estqDestacarRolo(r) {
   const tr = document.querySelector(`#estq-tabela tr[data-estq-id="${r.id}"]`);
@@ -853,7 +960,10 @@ function estqAbrirRolo(codigo) {
   if (!cod) return;
   if (!(podeVer('estoque') || podeVer('fila'))) { toast('Sem permissão para o Estoque de tecido.'); return; }
   const sit = document.getElementById('estq-situacao');
-  if (sit) sit.value = 'todas';
+  if (sit) {
+    if (sit.value !== 'todas' && !ESTQ.situacaoAntes) ESTQ.situacaoAntes = sit.value;   // apagar o campo volta a ela
+    sit.value = 'todas';
+  }
   const inp = document.getElementById('estq-busca');
   if (inp) inp.value = cod;
   ESTQ.busca = estqNorm(cod);

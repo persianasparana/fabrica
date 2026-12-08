@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy — ETIQUETA DOS ROLOS DE TECIDO (08/12/2026, versão 2026.12.08e).
+# Deploy — ETIQUETA DOS ROLOS DE TECIDO (08/12/2026, versão 2026.12.08f).
 #   Pedido do cliente: "preciso de uma etiqueta para os rolos quando chegar, identificar quem é quem para a produção".
 #   O que entra (aba Estoque de tecido):
 #   · a ETIQUETA DO ROLO: o código do rolo (R-0007 — o mesmo do plano de corte do tecido) em letra grande, em CÓDIGO DE
@@ -404,8 +404,8 @@ grep -q "regra === 'sheer_folga_dobrada'" server/src/producao.js && grep -q "son
   || { echo "ERRO: producao.js / conferir-lista-materiais.js sem a regra do sheer (Nucleo v14.107)"; exit 1; }
 grep -q "a migração única das Estruturas" server/test/producao.test.mjs \
   || { echo "ERRO: npm test nao cobre a regra do sheer"; exit 1; }
-grep -q "export const VERSAO = '2026.12.08e';" server/src/server.js \
-  || { echo "ERRO: server.js nao esta na versao 2026.12.08e no /healthz — rode git pull antes"; exit 1; }
+grep -q "export const VERSAO = '2026.12.08f';" server/src/server.js \
+  || { echo "ERRO: server.js nao esta na versao 2026.12.08f no /healthz — rode git pull antes"; exit 1; }
 # ── etiqueta dos rolos de tecido (08/12/2026): desenho puro, tela, colunas no boot, rota e teste
 [ -f pcp/public/assets/js/etiqueta-rolo.js ] && [ -f server/test/etiqueta-rolo.test.mjs ] \
   || { echo "ERRO: faltam pcp/public/assets/js/etiqueta-rolo.js / server/test/etiqueta-rolo.test.mjs — rode git pull antes"; exit 1; }
@@ -415,8 +415,16 @@ grep -q "r.post('/rolos/etiquetas', requireCsrf, LER, ETIQUETA" server/src/route
   || { echo "ERRO: falta a rota POST /api/pcp/tecido/rolos/etiquetas (registrarEtiquetas)"; exit 1; }
 grep -q "function estqEtiquetas(" pcp/public/assets/js/tecido-estoque.js && grep -q "function estqAbrirRolo(" pcp/public/assets/js/tecido-estoque.js \
   || { echo "ERRO: tecido-estoque.js sem a tela das etiquetas dos rolos / o QR do rolo"; exit 1; }
-grep -qF 'assets/js/etiqueta-rolo.js?v=20261208e' pcp/public/index.html && grep -qF 'assets/js/tecido-estoque.js?v=20261208e' pcp/public/index.html \
-  || { echo "ERRO: index.html sem etiqueta-rolo.js / tecido-estoque.js na versao 20261208e"; exit 1; }
+grep -qF 'assets/js/etiqueta-rolo.js?v=20261208f' pcp/public/index.html && grep -qF 'assets/js/tecido-estoque.js?v=20261208f' pcp/public/index.html \
+  || { echo "ERRO: index.html sem etiqueta-rolo.js / tecido-estoque.js na versao 20261208f"; exit 1; }
+# a revisao adversarial (08/12): teto da lista recebida antes do laco, 500 rolos na tela como no servidor, metros na
+# entrada editaveis, o aviso do que nao coube medido em cada rolo e o grupo de iguais que quebra na etiqueta alta
+grep -qF "export const MAX_IDS_RECEBIDOS_ETIQUETAS" server/src/tecido-estoque.js && grep -qF "'metros_entrada', 'grupo'" server/src/tecido-estoque-db.js \
+  || { echo "ERRO: tecido-estoque.js / tecido-estoque-db.js sem as correcoes da revisao (teto dos ids, metros na entrada)"; exit 1; }
+grep -qF "const ROLOS_MAX = 500;" pcp/public/assets/js/etiqueta-rolo.js && grep -qF ".etr-alta .etr-ig { white-space:normal" pcp/public/assets/js/etiqueta-rolo.js \
+  || { echo "ERRO: etiqueta-rolo.js sem as correcoes da revisao (500 rolos, iguais em 2 linhas na etiqueta alta)"; exit 1; }
+grep -qF "function estqEtqMedirCortes(" pcp/public/assets/js/tecido-estoque.js && grep -qF "function estqBuscaPronta(" pcp/public/assets/js/tecido-estoque.js \
+  || { echo "ERRO: tecido-estoque.js sem as correcoes da revisao (aviso de cada rolo, leitor no campo Rolo)"; exit 1; }
 grep -q "estqAbrirRolo(roloQR.trim())" pcp/public/assets/js/app.js \
   || { echo "ERRO: app.js sem o atalho do QR do rolo (index.html?rolo=)"; exit 1; }
 grep -q "test/etiqueta-rolo.test.mjs" server/package.json \
@@ -684,7 +692,7 @@ grep -q "function quadroDosRolosFisicos(" pcp/public/assets/js/producao.js && gr
   || { echo "ERRO: producao.js (pagina) sem o quadro dos rolos fisicos / a divisao a mao"; exit 1; }
 grep -q "producao.js?v=20261208d" pcp/public/producao.html && grep -q "producao-divisao.js?v=20261207a" pcp/public/producao.html \
   || { echo "ERRO: producao.html nao versiona producao.js em 20261208b / producao-divisao.js em 20261207a"; exit 1; }
-grep -q "tecido-estoque.js?v=20261208e" pcp/public/index.html && grep -q 'id="sec-estoque"' pcp/public/index.html \
+grep -q "tecido-estoque.js?v=20261208f" pcp/public/index.html && grep -q 'id="sec-estoque"' pcp/public/index.html \
   || { echo "ERRO: index.html sem a aba Estoque de tecido (ou sem a versao 20261207a do script)"; exit 1; }
 grep -q "Estoque de tecido" pcp/public/assets/js/manual.js && grep -q "Escolher as pe" pcp/public/assets/js/manual.js \
   || { echo "ERRO: o manual nao explica o estoque de tecido / a divisao a mao"; exit 1; }
@@ -944,8 +952,8 @@ echo "== health OK =="
 #    responde 401 sem sessao, exista ou nao, entao rota nova nao serve de sonda)
 NO_AR="$(curl -s http://127.0.0.1:3020/healthz || true)"
 case "$NO_AR" in
-  *'"versao":"2026.12.08e"'*) echo "== processo no ar e o desta entrega (healthz: versao 2026.12.08e) ==" ;;
-  *) echo "ERRO: o /healthz nao diz a versao 2026.12.08e (respondeu: ${NO_AR:-nada}) — o processo no ar e o ANTIGO."
+  *'"versao":"2026.12.08f"'*) echo "== processo no ar e o desta entrega (healthz: versao 2026.12.08f) ==" ;;
+  *) echo "ERRO: o /healthz nao diz a versao 2026.12.08f (respondeu: ${NO_AR:-nada}) — o processo no ar e o ANTIGO."
      echo "      Tente: pm2 delete fabrica-server && cd /var/www/fabrica/server && pm2 start src/server.js --name fabrica-server && pm2 save"
      exit 1 ;;
 esac
@@ -993,7 +1001,7 @@ for ARQ in pcp/producao.html pcp/assets/js/producao.js pcp/assets/js/producao-ca
 done
 echo "== paginas no ar (producao.html + producao.js + producao-cadastros.js + etiquetas.js + etiqueta-desenho.js + tecido-estoque.js + producao-divisao.js + etiqueta-rolo.js) =="
 
-# ── a correcao UNICA da altura do tecido sheer nas Estruturas (decisao do cliente de 27/11: 2 x altura + folga)
+# ── a correcao UNICA da altura do tecido sheer nas Estruturas (decisao do cliente de 08/12: (altura + folga do tubo) x 2)
 SHEER_DEPOIS="$(sudo -u postgres psql fabrica_db -At -P pager=off -c "$SQL_SHEER" 2>/dev/null || true)"
 echo "== Estruturas SHEER — a formula da altura do tecido =="
 if [ -z "$SHEER_DEPOIS" ]; then
@@ -1005,8 +1013,15 @@ else
   echo "   ANTES:"; echo "${SHEER_ANTES:-(vazio)}" | sed 's/^/     /'
   echo "   AGORA:"; echo "$SHEER_DEPOIS" | sed 's/^/     /'
 fi
-SEM_DOBRO="$(echo "$SHEER_DEPOIS" | grep -v '2 *\* *A' | grep -c . || true)"
-[ "${SEM_DOBRO:-0}" = "0" ] || echo "   ATENCAO: $SEM_DOBRO Estrutura(s) sheer acima NAO estao com '2*A + folga' — confira no editor de Estrutura (a Visao geral do lote acusa a diferenca para o Nucleo)."
+# a regra em vigor (08/12): '(A + 15) * 2' no tubo 32 e '(A + 20) * 2' no 40/47 — a de 27/11 ('2*A + folga') ficou para tras
+SEM_REGRA="$(echo "$SHEER_DEPOIS" | grep -Ev '\(A *\+ *[0-9]+([.,][0-9]+)?\) *\* *2' | grep -c . || true)"
+if [ "${SEM_REGRA:-0}" = "0" ]; then
+  [ -z "$SHEER_DEPOIS" ] || echo "   (todas com '(A + folga) * 2' — a regra de 08/12, a mesma do Nucleo v14.107; nao mexa nelas)"
+else
+  echo "   ATENCAO: $SEM_REGRA Estrutura(s) sheer acima NAO estao com '(A + folga) * 2' (a regra de 08/12) — foram editadas no PCP"
+  echo "   depois do cadastro original e o boot nao as tocou: confira no editor de Estrutura (a Visao geral do lote acusa a"
+  echo "   diferenca para o Nucleo)."
+fi
 
 # ── pedidos que JA tinham documento de producao impresso: o plano deles e emitido no MODO COMPATIVEL (igual
 #    ao papel que esta na bancada). O PCP reemite quando quiser passar o pedido para as regras novas.
@@ -1040,84 +1055,21 @@ sudo -u postgres psql fabrica_db -At -P pager=off -c "SELECT '   '||m.nome||' | 
 
 echo
 echo "DEPOIS DO DEPLOY (Ctrl+F5 no PCP):"
-echo " ★★★★ ETIQUETA DOS ROLOS (aba Estoque de tecido): ao cadastrar rolos ('+ Rolos') a tela ja' oferece as etiquetas dos"
+echo " ★★★ ETIQUETA DOS ROLOS (aba Estoque de tecido): ao cadastrar rolos ('+ Rolos') a tela ja' oferece as etiquetas dos"
 echo "    rolos novos. Para os que ja estao no estoque: '🏷 Etiquetas dos rolos' -> 'os N rolo(s) da lista ainda sem etiqueta'"
 echo "    (a lista marca 'sem etiqueta'), ou '🏷 Etiqueta' na linha do rolo. Tamanho padrao 100 x 24 mm (a etiqueta das"
 echo "    pecas, a que ja esta na Argox); 2 copias = uma para cada ponta do rolo. Imprima UMA primeiro e confira na Argox"
 echo "    (o leitor de codigo de barras no campo 'Rolo' acha o rolo; o QR no celular abre o rolo no PCP). Cole a etiqueta na"
-echo "    ponta do tubo do rolo."
-echo " ★★★ IMPRIMIR SO UMA PARTE (aba Etiquetas): digite o pedido e Pre-visualizar. No quadro 'Imprimir so uma parte'"
-echo "    escolha a PARTE, o AMBIENTE, o ROLO do tecido ou o ITEM, ou busque a peca pelo codigo — o botao vira"
-echo "    'Imprimir a selecao — N etiqueta(s)'. A numeracao e a da impressao completa (037/350) e imprimir uma selecao NAO"
-echo "    emite o plano. 'So as que ainda nao tem etiqueta' tira o que ja saiu em cada setor. Uma peca: o botao de imprimir"
-echo "    em cima da etiqueta da previa, ou 'Ver a lista das pecas' do setor. No Lote de producao, a linha Etiquetas tem o"
-echo "    atalho de cada parte. O dialogo de impressao agora abre sozinho (antes era preciso Ctrl+P)."
-echo " ★★ ETIQUETAS — QR EM CIMA E SEPARACAO (aba Etiquetas -> 'Modelos de etiqueta' -> Editar o modelo): o modelo em uso"
-echo "    sai IGUAL ate alguem mudar (so o '::' do rotulo escrito com ':' virou ':'). No bloco 'Desenho':"
-echo "    a) 'QR' -> 'em cima do codigo de barras': os campos ganham a largura do QR (no modelo de producao, 53,5 -> 64,5 mm);"
-echo "    b) 'Separar as informacoes' -> 'contorno em volta de cada informacao' (ou a linha fechando cada uma, que nao"
-echo "       ocupa altura). A previa diz se algum campo deixou de caber — o contorno gasta um pouco de altura por linha;"
-echo "    c) Salvar e imprimir UMA etiqueta (o botao ↻ em cima dela na previa) para conferir na Argox antes do lote."
-echo " ★ ETIQUETAS (aba Etiquetas -> 'Modelos de etiqueta', no fim da pagina): o modelo em uso sai IGUAL — agora com o"
-echo "    lado do comando (nao saia) e a virgula nas medidas. Para os campos novos e o codigo EMBAIXO dos campos:"
-echo "    a) carregue um pedido na previa da aba (ex.: PED-2026/0025) e clique 'Duplicar' no modelo de producao;"
-echo "    b) 'Comecar de uma sugestao' (Corte do perfil / Corte do tecido / Montagem) ou troque os campos — o tubo no tipo"
-echo "       e' o campo 'Produto + tubo' (Cortina Rolo · tubo 32); a previa mostra uma peca de verdade e diz o que nao"
-echo "       coube; ◀ ▶ troca a peca;"
-echo "    c) marque o(s) setor(es) da copia e 'Ao salvar, tirar esse(s) setor(es) do(s) outro(s) modelo(s)' -> Salvar."
-echo "       Cada setor usa o 1o modelo que o lista (o padrao vem antes); a copia sem setor marcado viraria o CORINGA dos"
-echo "       setores sem modelo (Fechamento, Embalagem, PH50... passariam a imprimir) — o editor avisa;"
-echo "    d) imprima UMA etiqueta (o botao ↻ em cima dela na previa) e confira na Argox antes do lote."
-echo "    Os campos 'Corte do tecido L x A' e 'Cortes de perfil da peca' vem do plano de producao do pedido (pedido sem"
-echo "    plano: saem vazios)."
-echo " ★ CONFERENCIA DOS CORTES: o aviso fica GRAVADO no plano emitido. No Lote de producao do PED-2026/0025 ->"
-echo "    'Conferir com o plano de agora': deve aparecer 'A conferencia dos cortes mudou: 3 -> 1' -> 'Reemitir' (motivo:"
-echo "    conferencia dos cortes corrigida). Nenhum rolo, corte ou faixa muda. Sobra UMA regra diferente na 'Soft Sheer"
-echo "    Mini — Bando Vision': a altura do tecido (PCP '(A+20)*2' x Nucleo 2 x altura + 15). O documento corta o tecido"
-echo "    pelo Nucleo (o mesmo numero dos rolos). Decida qual vale e acerte o cadastro do lado errado."
-echo " 0. LOGIN (entrou junto o fix(auth) de 20/08): entre com o seu usuario; se alguem ficar bloqueado,"
-echo "    cd /var/www/fabrica/server && node bin/reset-senha.js --listar  (e --desbloquear)."
-echo " 00. ESTOQUE DE TECIDO (aba nova no PCP — de' a permissao 'Estoque de tecido' em Usuarios; quem ve/edita a fila ja' entra):"
-echo "    a) '+ Rolos': escolha a colecao, a cor e a largura e digite os metros de cada rolo (varios de uma vez:"
-echo "       '50 51 47 43' = 4 rolos). Cada rolo ganha um codigo (R-0001...) — escreva-o no rolo."
-echo "    b) IGUAIS: marque os rolos sem diferenca entre si (mesmo tom e mesma faixa) — 'todos como iguais' no"
-echo "       cadastro, ou selecione na lista e 'Marcar selecionados como iguais'. O comodo maior que um rolo so' e'"
-echo "       dividido entre rolos iguais."
-echo "    c) Lote de producao do pedido -> 'Conferir com o plano de agora': o Corte do tecido passa a dizer o CODIGO"
-echo "       do rolo de cada faixa; o que o estoque nao cobre sai como 'rolo a comprar' (Lista de compra)."
-echo "    d) EMITIR (ou reemitir) o plano RESERVA os rolos para o pedido. Depois do corte: Estoque de tecido ->"
-echo "       'Dar baixa pelo plano de um pedido' (ou 'Registrar sobra' com os metros medidos)."
-echo "    e) Para escolher A MAO as pecas de cada rolo: Corte do tecido -> 'Comodos maiores que um rolo' ->"
-echo "       'Escolher as pecas de cada rolo' -> 'Gravar e recalcular o plano'."
-echo "    Plano JA' EMITIDO antes deste deploy nao muda sozinho: 'Conferir com o plano de agora' -> 'Reemitir'."
-echo " 0. DATA DE ENTREGA: a data do pedido vem do Comercial (combinada com o cliente ao virar pedido, ou a da aprovacao +"
-echo "    dias). No Editar Pedido, o bloco 'Entrega' mostra a data e o botao 'Alterar data de entrega' (nova data +"
-echo "    justificativa): grava no Comercial e nos itens, e fica no historico do pedido. O pedido do Comercial nao aceita"
-echo "    mais a data livre no Editar Pedido nem no item (o PCP usa o botao). Quando a gestao muda a data no Comercial, o"
-echo "    PCP acompanha em ate 15 min (os itens que seguiam a data do pedido)."
-echo " 0b. MARGENS NO CORTE DO TECIDO: o documento diz a LARGURA UTIL de cada rolo (a largura menos o esquadro das duas"
-echo "    laterais), desenha as tiras laterais e traz o quadro 'MARGENS DESTE PLANO' — cada margem com o numero da tela do"
-echo "    Motor de calculo, onde e' descontada (largura ou altura) e quando (por rolo, por faixa, por peca). Com o"
-echo "    esquadro da largura em ZERO (como chega) nada muda: cadastre-o no Motor de calculo -> Regras gerais ->"
-echo "    Margens de producao ('Esquadro da largura do rolo', lisos e sheer). Plano JA EMITIDO nao muda sozinho:"
-echo "    'Conferir com o plano de agora' -> 'Reemitir'."
-echo " 1. MONTAGEM LIBERADA PELO CORTE: a regra olha o que a peca TEM para cortar — o tecido num setor que corta tecido"
-echo "    e os perfis num setor que corta perfis. O NOME do setor diz o que ele corta ('Corte Tecido RL' o tecido,"
-echo "    'Corte Perfil' os perfis; PH50, Cortina, Bando Vertical e PH25mm sao celulas: cortam o que a peca levar)."
-echo "    A peca de rolo nao precisa mais passar pelas celulas para a montagem da parte ser liberada. A conferencia"
-echo "    acima diz o que cada setor corta e quantas Estruturas tem o roteiro cadastrado."
-echo " 2. ROTEIRO na Estrutura do Produto (PCP > Estrutura do Produto): com ele, a peca precisa de todos os setores de"
-echo "    corte do roteiro dela; sem ele, basta um setor para o tecido e um para os perfis. Vale cadastrar: o roteiro"
-echo "    tambem ordena a bipagem e o Planejamento de carga."
-echo " 3. QUADRO DO ANDAMENTO (Lote de producao > Visao geral): so aparecem os setores por onde as pecas do pedido"
-echo "    passam; os demais ficam numa nota abaixo do quadro e a coluna volta quando uma peca for bipada no setor."
-echo " 4. PECAS SEM ESTRUTURA (cortina, cortina fixa, celular, vertical, toldo): o caminho delas na fabrica agora tem"
-echo "    tela — PCP > Planejado x consumido > Parametros > 'Pecas sem Estrutura do Produto — o caminho de cada linha'."
-echo "    Se a conferencia acima disse ATENCAO (o caminho cita setor que nao existe), a bipagem RECUSA a peca fora do"
-echo "    caminho que sobrou: escreva os setores certos, na ordem (ex.: Cortina, Embalagem) e salve."
-echo " As orientacoes do lote de producao (documentos, plano emitido, etiquetas, margens) continuam em deploy/README.md."
-
-echo "== CUSTO REAL DA MATERIA-PRIMA (so administrador) =="
-echo "    Lote de producao -> Planejado x consumido -> 'Custo real da materia-prima'. No 1o pedido: escolha o CODIGO do Nucleo"
-echo "    de cada perfil e componente (fica gravado para os proximos) ou digite o custo; depois 'Registrar custo real'."
-registrar_deploy "etiqueta dos rolos de tecido" "ETIQUETA DOS ROLOS DE TECIDO (pedido do cliente 08/12): codigo do rolo em letra grande, Code 128 e QR (abre o rolo no PCP), iguais, metros de entrada, colecao/cor/largura, lote, faixa e entrada; 100 x 24 padrao; oferecida ao cadastrar; lista marca sem etiqueta (pcp_tecido_rolos.etiqueta_vezes/etiqueta_em); campo Rolo para o leitor; POST /api/pcp/tecido/rolos/etiquetas. Cumulativo: leva o custo real e o corte do sheer (Nucleo v14.107 antes). npm test 220" "fabrica-server"
+echo "    ponta do tubo do rolo. Rolo cadastrado com os metros errados: 'Editar' -> 'Metros na entrada' (o numero grande"
+echo "    da etiqueta) e imprima de novo. No maximo 500 rolos por impressao."
+echo " ★★ CORTE DO SHEER — (altura + folga do tubo) x 2: as Estruturas sheer foram corrigidas no boot (quadro acima: '(A + 15)"
+echo "    * 2' no tubo 32 e '(A + 20) * 2' no 40/47 — e' a regra; nao volte para '2*A + folga'). O plano JA EMITIDO nao muda"
+echo "    sozinho: no PED-2026/0025, Lote de producao -> 'Conferir com o plano de agora' -> 'Reemitir' (motivo: corte do sheer"
+echo "    (altura + folga) x 2 — 15 cm a mais de tecido por peca no tubo 32, 20 cm no 40/47; os rolos reservados sao"
+echo "    refeitos) e REIMPRIMA as etiquetas das pecas do pedido (a peca 1,28 x 3,03 passa de 'A 621,0' para 'A 636,0')."
+echo " ★ CUSTO REAL DA MATERIA-PRIMA (so administrador): Lote de producao -> Planejado x consumido -> 'Custo real da"
+echo "    materia-prima'. No 1o pedido: escolha o CODIGO do Nucleo de cada perfil e componente (fica gravado para os"
+echo "    proximos) ou digite o custo; depois 'Registrar custo real'."
+echo " As orientacoes das entregas anteriores (etiquetas por selecao, QR e separacao, desenho do modelo, estoque de tecido,"
+echo " data de entrega, margens, lote de producao) continuam em deploy/README.md."
+registrar_deploy "etiqueta dos rolos de tecido" "ETIQUETA DOS ROLOS DE TECIDO (pedido do cliente 08/12): codigo do rolo em letra grande, Code 128 e QR (abre o rolo no PCP), iguais, metros de entrada, colecao/cor/largura, lote, faixa e entrada; 100 x 24 padrao; oferecida ao cadastrar; lista marca sem etiqueta (pcp_tecido_rolos.etiqueta_vezes/etiqueta_em); campo Rolo para o leitor; POST /api/pcp/tecido/rolos/etiquetas. Revisao adversarial corrigida (teto dos ids antes do laco, 500 rolos na tela, janela fechada, aviso de cada rolo, iguais em 2 linhas na alta, leitor no campo Rolo, metros na entrada editaveis). Cumulativo: leva o custo real e o corte do sheer (Nucleo v14.107 antes). npm test 225" "fabrica-server"

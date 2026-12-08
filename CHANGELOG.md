@@ -14,7 +14,12 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
   100 × 50 / 100 × 70 / outro; cópias por rolo. Oferecida ao cadastrar os rolos; "🏷 Etiqueta" por rolo e "🏷 Etiquetas dos rolos"
   (selecionados / sem etiqueta / todos); a lista marca "sem etiqueta". Campo "Rolo" para o leitor de código de barras e atalho
   `index.html?rolo=` do QR. Rota `POST /api/pcp/tecido/rolos/etiquetas`; colunas `etiqueta_vezes`/`etiqueta_em` (boot). Muda
-  preço? Não. Testes 220.
+  preço? Não. Testes 225 (versão 2026.12.08f).
+- Revisão adversarial antes do deploy, corrigida: lista de ids com teto antes do laço (uma lista enorme parava o servidor);
+  no máximo 500 rolos por impressão também na tela; janela fechada antes da resposta não diz mais "para a impressora"; o aviso
+  do que não coube vale para cada rolo e pega o grupo de iguais cortado, que na etiqueta alta passa a quebrar em 2 linhas; o
+  leitor no campo Rolo (a próxima leitura substitui; "não encontrado"; apagar volta a situação); métricas pelos rolos achados;
+  "Metros na entrada" editável; o script de deploy sem o ATENÇÃO falso do sheer e com reemitir/reimprimir o PED-2026/0025.
 
 ## 08/12/2026 — custo real da matéria-prima do pedido, com as perdas (pendente de deploy, `aplicar-custo-real.sh`, cumulativo com o sheer)
 - Pedido do cliente: registrar no fim da produção o custo REAL da matéria-prima, contando como custo as sobras pequenas demais.

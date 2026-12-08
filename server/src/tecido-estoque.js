@@ -145,6 +145,15 @@ export function validarRolo(bruto, { parcial = false } = {}) {
     if (!parcial && !(m > 0)) throw erroDeCampo('O rolo tem de ter mais de 0 m', 'metros');
     out.metros = m;
   }
+  // os metros com que o rolo ENTROU (o número grande da etiqueta): no cadastro são os próprios metros; na edição
+  // corrigem o erro de digitação do cadastro (revisão de 08/12: antes, só excluindo e recadastrando o rolo)
+  if (parcial && tem('metros_entrada')) {
+    const n = lerMedida(d.metros_entrada, 'm');
+    if (n == null || Number.isNaN(n)) throw erroDeCampo('Metros na entrada inválidos — use vírgula nos decimais (ex.: 50 ou 47,5)', 'metros_entrada');
+    const m = arred2(n);
+    if (!(m > 0) || m > MAX_METROS_ROLO) throw erroDeCampo(`Metros na entrada inválidos — o rolo entra com mais de 0 e até ${fmtNum(MAX_METROS_ROLO)} m`, 'metros_entrada');
+    out.metros_entrada = m;
+  }
   if (pede('grupo')) {
     const g = texto(d.grupo).toUpperCase();
     if (g.length > 40) throw erroDeCampo('Grupo de iguais muito longo (máx. 40 caracteres)', 'grupo');
@@ -332,20 +341,28 @@ export function formatarRolo(row, { pedido = null } = {}) {
 }
 
 export const MAX_ETIQUETAS_DE_UMA_VEZ = 500;
+// a lista que CHEGA (com repetidos) também tem teto: acima dele nem se percorre (revisão de 08/12: uma lista de 200 mil
+// ids, abaixo do limite do corpo JSON, parava o processo da Fábrica por ~17 s antes de o teto de 500 ser conferido)
+export const MAX_IDS_RECEBIDOS_ETIQUETAS = 4 * MAX_ETIQUETAS_DE_UMA_VEZ;
 
 /**
  * Os ids dos rolos de uma impressão de etiquetas (08/12/2026), na ORDEM em que vieram (a da tela), sem repetir.
- * Lista vazia, id inválido ou mais de 500 rolos = 422 com o campo.
+ * Lista vazia, id inválido, mais de 500 rolos ou mais de 2.000 ids recebidos = 422 com o campo.
  */
 export function lerIdsDasEtiquetas(ids) {
   if (!Array.isArray(ids) || !ids.length) throw erroDeCampo('Escolha os rolos das etiquetas (ids)', 'ids');
+  const demais = () => erroDeCampo(`No máximo ${MAX_ETIQUETAS_DE_UMA_VEZ} rolos de uma vez`, 'ids');
+  if (ids.length > MAX_IDS_RECEBIDOS_ETIQUETAS) throw demais();
+  const vistos = new Set();
   const lista = [];
   for (const x of ids) {
     const n = typeof x === 'string' && /^\s*\d+\s*$/.test(x) ? Number(x) : x;
     if (!Number.isInteger(n) || n <= 0 || n > 2147483647) throw erroDeCampo('Rolo inválido na lista das etiquetas', 'ids');
-    if (!lista.includes(n)) lista.push(n);
+    if (vistos.has(n)) continue;
+    vistos.add(n);
+    lista.push(n);
+    if (lista.length > MAX_ETIQUETAS_DE_UMA_VEZ) throw demais();
   }
-  if (lista.length > MAX_ETIQUETAS_DE_UMA_VEZ) throw erroDeCampo(`No máximo ${MAX_ETIQUETAS_DE_UMA_VEZ} rolos de uma vez`, 'ids');
   return lista;
 }
 

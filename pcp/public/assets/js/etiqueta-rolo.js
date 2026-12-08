@@ -43,6 +43,7 @@
   const ALTA_MM = 40;             // daqui para cima, a etiqueta "alta": o código de barras numa faixa embaixo
   const COPIAS_MAX = 10;
   const ETIQUETAS_MAX = 1000;     // de uma vez (rolos × cópias) — mais que isso a janela de impressão fica pesada
+  const ROLOS_MAX = 500;          // rolos de uma vez — o MESMO teto do servidor (MAX_ETIQUETAS_DE_UMA_VEZ; o teste compara)
   const PT = 0.3528;              // 1 pt em mm
   const FONTES_BAIXA = { codigo: 14, iguais: 7, metros: 9, colecao: 8.5, linha: 6.5 };   // 100 × 24
   const FONTES_ALTA = { codigo: 26, iguais: 10, metros: 13, colecao: 12.5, linha: 9 };     // 100 × 50
@@ -209,6 +210,9 @@
       + `${c} .etr-l1 { display:flex; flex-wrap:wrap; align-items:baseline; column-gap:1.6mm; row-gap:0; white-space:nowrap; min-width:0; }\n`
       + `${c} .etr-cod { font-weight:900; font-size:${f.codigo}pt; line-height:1.05; letter-spacing:.02em; flex:0 0 auto; }\n`
       + `${c} .etr-ig { font-weight:700; font-size:${f.iguais}pt; line-height:1.15; padding:0 .8mm; outline:.25mm solid #000; outline-offset:-.25mm; flex:0 1 auto; min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; }\n`
+      // na etiqueta ALTA a letra dos iguais é grande: o grupo longo (o cadastro aceita 40 letras) QUEBRA em até 2 linhas,
+      // como a coleção — cortado com reticências, dois grupos diferentes saíam iguais no papel (revisão de 08/12)
+      + `${c}.etr-alta .etr-ig { white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }\n`
       + `${c} .etr-m { margin-left:auto; font-weight:700; font-size:${f.metros}pt; line-height:1.1; flex:0 0 auto; }\n`
       + `${c} .etr-col { font-weight:700; font-size:${f.colecao}pt; line-height:1.12; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }\n`
       + `${c}.etr-alta .etr-col { white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }\n`
@@ -219,6 +223,16 @@
       + `${c} .etr-faixa .etr-bar { margin-top:0; }\n`
       + `${c} .etr-qr svg, ${c} .etr-bar svg { display:block; width:100%; height:100%; }\n`
       + `@media screen { ${c} { outline:1px dashed #bbb; margin:0 0 4px; } }\n`;
+  }
+
+  /**
+   * O que decide o ENCAIXE do texto de uma etiqueta: as linhas e o tamanho do código. Rolos com a mesma assinatura
+   * ocupam a etiqueta do mesmo jeito — a janela mede UM de cada para dizer quais rolos perdem linhas no tamanho escolhido.
+   */
+  function assinaturaDoTexto(r, t) {
+    const T = tamanho(t);
+    const L = linhas(r, { alta: T.altura_mm >= ALTA_MM });
+    return JSON.stringify([String((r && r.codigo) || '').length, L.iguais, L.metros, L.colecao, L.tecido, L.hoje, L.detalhe, L.reservas, L.obs]);
   }
 
   /** o documento da janela de impressão: cada rolo com as suas cópias, na ordem dos rolos */
@@ -238,7 +252,7 @@
   }
 
   return {
-    TAMANHOS, PADRAO, LIMITES, MARGEM_MM, PONTO_MM, PONTOS_ALVO, PONTOS_MIN, ZONA_MODULOS, ALTA_MM, COPIAS_MAX, ETIQUETAS_MAX,
-    tamanho, classeDoTamanho, copiasValidas, geometria, dataLocal, linhas, html, css, documento,
+    TAMANHOS, PADRAO, LIMITES, MARGEM_MM, PONTO_MM, PONTOS_ALVO, PONTOS_MIN, ZONA_MODULOS, ALTA_MM, COPIAS_MAX, ETIQUETAS_MAX, ROLOS_MAX,
+    tamanho, classeDoTamanho, copiasValidas, geometria, dataLocal, linhas, html, css, documento, assinaturaDoTexto,
   };
 });

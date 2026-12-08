@@ -23,7 +23,7 @@ import {
 
 const TRAVA = 'pcp_tecido_reservas';
 const MAX_ID = 2147483647;
-const COLUNAS_EDITAVEIS = ['colecao', 'cor', 'largura_m', 'metros', 'grupo', 'lote', 'faixa_tecido_cm', 'faixa_tela_cm', 'obs', 'situacao'];
+const COLUNAS_EDITAVEIS = ['colecao', 'cor', 'largura_m', 'metros', 'metros_entrada', 'grupo', 'lote', 'faixa_tecido_cm', 'faixa_tela_cm', 'obs', 'situacao'];
 
 // o rolo com as reservas (pedido, metros, versão) num JSON só — sem N+1
 const SELECT_ROLO = `

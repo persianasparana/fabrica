@@ -10,7 +10,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { lerIdsDasEtiquetas, formatarRolo, MAX_ETIQUETAS_DE_UMA_VEZ } from '../src/tecido-estoque.js';
+import { lerIdsDasEtiquetas, formatarRolo, validarRolo, MAX_ETIQUETAS_DE_UMA_VEZ, MAX_IDS_RECEBIDOS_ETIQUETAS } from '../src/tecido-estoque.js';
 
 const require = createRequire(import.meta.url);
 const R = require('../../pcp/public/assets/js/etiqueta-rolo.js');
@@ -188,4 +188,65 @@ test('o rolo formatado diz se a etiqueta já foi impressa', () => {
   const f = formatarRolo({ ...base, etiqueta_vezes: 2, etiqueta_em: '2026-12-08T13:10:00.000Z' });
   assert.equal(f.etiqueta_vezes, 2);
   assert.equal(f.etiqueta_em, '2026-12-08T13:10:00.000Z');
+});
+
+// ── revisão adversarial (08/12/2026) ─────────────────────────────────────────────────────────────────────────────
+test('os ids: a lista recebida tem teto ANTES do laço — uma lista enorme é recusada na hora (não para o processo)', () => {
+  const enorme = Array.from({ length: 200000 }, (_, i) => i + 1);
+  const t0 = process.hrtime.bigint();
+  assert.throws(() => lerIdsDasEtiquetas(enorme), (e) => e.status === 422 && e.campo === 'ids');
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  assert.ok(ms < 50, `recusou em ${ms.toFixed(1)} ms (antes: ~17 s)`);
+  // até o teto bruto, os repetidos contam uma vez só (a tela não repete; a rota aceita)
+  const repetidos = Array.from({ length: MAX_IDS_RECEBIDOS_ETIQUETAS }, (_, i) => (i % MAX_ETIQUETAS_DE_UMA_VEZ) + 1);
+  assert.equal(lerIdsDasEtiquetas(repetidos).length, MAX_ETIQUETAS_DE_UMA_VEZ);
+  assert.throws(() => lerIdsDasEtiquetas([...repetidos, 1]), (e) => e.status === 422 && e.campo === 'ids');
+  // 100 mil ids distintos: recusados no 501º (o laço não percorre o resto)
+  const t1 = process.hrtime.bigint();
+  assert.throws(() => lerIdsDasEtiquetas(enorme.slice(0, MAX_IDS_RECEBIDOS_ETIQUETAS)), (e) => e.status === 422);
+  assert.ok(Number(process.hrtime.bigint() - t1) / 1e6 < 50);
+});
+
+test('a tela e o servidor têm o MESMO teto de rolos por impressão', () => {
+  assert.equal(R.ROLOS_MAX, MAX_ETIQUETAS_DE_UMA_VEZ);
+  assert.ok(R.ETIQUETAS_MAX >= R.ROLOS_MAX, 'as cópias multiplicam, os rolos não passam do teto do servidor');
+});
+
+test('na etiqueta ALTA o grupo de iguais longo quebra em até 2 linhas (cortado, dois grupos saíam iguais no papel)', () => {
+  for (const T of [{ largura_mm: 100, altura_mm: 50 }, { largura_mm: 100, altura_mm: 70 }, { largura_mm: 62.5, altura_mm: 40 }]) {
+    const c = R.css(T);
+    const k = `.etr.${R.classeDoTamanho(T)}.etr-alta .etr-ig { white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2;`;
+    assert.ok(c.includes(k), `${T.largura_mm} × ${T.altura_mm}`);
+  }
+  // na baixa (100 × 24) fica numa linha (o espaço de altura é pouco; o aviso da janela diz quando corta): a regra é só
+  // da etiqueta com a classe etr-alta, que a de 24 mm não tem
+  assert.ok(!R.html(ROLO, { tamanho: { largura_mm: 100, altura_mm: 24 }, qr: qrFalso }).includes('etr-alta'));
+  // o HTML do grupo de 40 letras (o máximo do campo) sai inteiro — quem decide o que aparece é o CSS
+  const grupo = 'LOTE FORNECEDOR 2389 TONALIDADE CLARA 01';
+  const h = R.html({ ...ROLO, grupo }, { tamanho: { largura_mm: 100, altura_mm: 50 }, qr: qrFalso });
+  assert.ok(h.includes(`<span class="etr-ig">IGUAIS ${grupo}</span>`));
+});
+
+test('a assinatura do texto: rolos de mesmo texto encaixam igual (mede-se um); lote, iguais ou cor diferentes, não', () => {
+  const T = { largura_mm: 100, altura_mm: 24 };
+  const a = R.assinaturaDoTexto(ROLO, T);
+  assert.equal(R.assinaturaDoTexto({ ...ROLO, id: 8, codigo: 'R-0008' }, T), a, 'só o código (mesmo tamanho) muda');
+  for (const muda of [{ lote: 'LOTE-FORNECEDOR-2026-12-08-XYZ' }, { grupo: 'LOTE FORNECEDOR 2389 TONALIDADE CLARA 01' }, { cor: 'BEGE' },
+    { colecao: 'BLACKOUT PREMIUM LINHO TEXTURIZADO EXCLUSIVO' }, { metros: 30 }, { codigo: 'R-10000' }]) {
+    assert.notEqual(R.assinaturaDoTexto({ ...ROLO, ...muda }, T), a, JSON.stringify(muda));
+  }
+  // na alta entram as reservas e a observação (na baixa, não aparecem)
+  const comObs = { ...ROLO, obs: 'rolo com avaria na ponta' };
+  assert.equal(R.assinaturaDoTexto(comObs, T), a);
+  assert.notEqual(R.assinaturaDoTexto(comObs, { largura_mm: 100, altura_mm: 50 }), R.assinaturaDoTexto(ROLO, { largura_mm: 100, altura_mm: 50 }));
+});
+
+test('metros na entrada: corrigíveis na edição (o número grande da etiqueta), > 0 e até 2000; no cadastro são os metros', () => {
+  assert.deepEqual(validarRolo({ metros_entrada: '50' }, { parcial: true }), { metros_entrada: 50 });
+  assert.deepEqual(validarRolo({ metros_entrada: '47,5' }, { parcial: true }), { metros_entrada: 47.5 });
+  for (const ruim of ['', '0', '-3', 'abc', '2001']) {
+    assert.throws(() => validarRolo({ metros_entrada: ruim }, { parcial: true }), (e) => e.status === 422 && e.campo === 'metros_entrada', ruim);
+  }
+  const cadastro = validarRolo({ colecao: 'X', largura_m: '2,80', metros: '50', metros_entrada: '999' });
+  assert.equal('metros_entrada' in cadastro, false, 'no cadastro a entrada é sempre os metros do rolo');
 });

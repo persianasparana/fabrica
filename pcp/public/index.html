@@ -14,7 +14,7 @@
 <script src="assets/js/app.js?v=20261208e" defer></script>
 <script src="assets/js/comercial.js?v=20261130c" defer></script>
 <script src="assets/js/etiqueta-desenho.js?v=20261208a" defer></script>
-<script src="assets/js/etiqueta-rolo.js?v=20261208e" defer></script>
+<script src="assets/js/etiqueta-rolo.js?v=20261208f" defer></script>
 <script src="assets/js/etiquetas-selecao.js?v=20261208b" defer></script>
 <script src="assets/js/etiquetas.js?v=20261208b" defer></script>
 <script src="assets/js/regras-estrutura.js" defer></script>
@@ -22,7 +22,7 @@
 <script src="assets/js/manual.js?v=20261208e" defer></script>
 <script src="assets/js/carga.js" defer></script>
 <script src="assets/js/necessidade.js" defer></script>
-<script src="assets/js/tecido-estoque.js?v=20261208e" defer></script>
+<script src="assets/js/tecido-estoque.js?v=20261208f" defer></script>
 <script src="assets/js/producao-cadastros.js?v=20261130b" defer></script>
 </head>
 <div id="app">
@@ -372,7 +372,7 @@
         <label class="estq-filtro">Coleção <select id="estq-colecao" onchange="estqFiltroMudou('colecao')"><option value="">Todas</option></select></label>
         <label class="estq-filtro">Cor <select id="estq-cor" onchange="estqFiltroMudou('cor')"><option value="">Todas</option></select></label>
         <label class="estq-filtro">Largura <select id="estq-largura" onchange="estqFiltroMudou('largura')"><option value="">Todas</option></select></label>
-        <label class="estq-filtro">Situação <select id="estq-situacao" onchange="renderEstoque()">
+        <label class="estq-filtro">Situação <select id="estq-situacao" onchange="ESTQ.situacaoAntes = null; renderEstoque()">
           <option value="disponivel" selected>Disponíveis</option><option value="esgotado">Esgotados</option><option value="inativo">Inativos</option><option value="todas">Todos</option>
         </select></label>
         <label class="estq-filtro">Rolo <input type="text" id="estq-busca" class="estq-busca" enterkeyhint="search" placeholder="código (leitor) ou lote" autocomplete="off" spellcheck="false" oninput="estqBuscaMudou()" onkeydown="if(event.key==='Enter'){event.preventDefault();estqBuscaEnter();}"></label>
