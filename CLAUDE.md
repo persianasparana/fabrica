@@ -318,6 +318,10 @@ imprimir por parte, por rolo, por ambiente e etc. ou até mesmo uma só peça."*
   filtro entra em `etiquetas-selecao.js` da página (`opcoes`/`selecionadas`/`descricao`) e o servidor não muda; (b) a
   impressão de seleção nunca emite plano nem reserva rolo — não ligar sem decisão; (c) a numeração "037/350" é do pedido
   inteiro: não renumerar a seleção.
+- ⚠ **Achado no ensaio do deploy (08/12):** a guarda `grep -qF "WHERE id = $1 …"` do script do QR (publicado e não aplicado)
+  tinha `$1` entre aspas DUPLAS — com `set -u` o bash para com "unbound variable" e o deploy abortaria em produção. Corrigido
+  nos dois scripts (aspas simples). O `deploy/checar-guardas.py` não pega esse caso (lê o texto como literal); quem pega é o
+  ensaio inteiro no `/var/www` simulado — guarda nova com `$` no texto procurado vai SEMPRE entre aspas simples.
 - ⚠ **Limites/opções (não feitos):** filtro por FAIXA ou por BARRA do corte dos perfis (hoje: rolo do tecido); um "rolo" é o
   do documento Corte do tecido — com rodadas por parte, o mesmo nº de rolo pode aparecer em rodadas diferentes (a chave é o
   tecido + largura + nº, como no documento).
