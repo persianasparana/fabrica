@@ -1,0 +1,113 @@
+/**
+ * A ESPECIFICAÇÃO COMPLETA da peça para o documento 4 · Entrega e instalação (08/12/2026) — sem banco, sem rede.
+ * Tudo o que a venda preencheu sai em texto; opção que não vale para a peça ("adormecida") e código sem nome não saem.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { especificacaoDaPeca, opcoesDaVenda, precisaDosRotulos, rotulosVazios, valorDoAtributo, lerAcabamento } from '../src/especificacao-peca.js';
+
+const texto = (lista) => lista.map((x) => (x.rotulo ? `${x.rotulo}: ${x.texto}` : x.texto));
+const ROT = (() => {
+  const r = rotulosVazios();
+  r.motores.m6 = 'Udinesse B (RF) 35, tubo 47';
+  r.controles.a3 = 'Udinesse Controle 6 canais';
+  r.cortina.pecas = { cortina: 'Cortina', forro: 'Forro' };
+  r.cortina.estilos = { franzido: 'Franzido', gomos: 'Gomos (wave)' };
+  r.cortina.mecanismos = { trilho_suico_alto: 'Trilho suíço caixa alta' };
+  r.cortina.aberturas = { central: 'Abertura central (tecido cortado no meio)' };
+  r.cortina.emissores = { cm_emissor_1c: 'Emissor 1 canal' };
+  r.celular.motorizacoes = { bateria: 'Motor a bateria' };
+  r.celular.controles = { c1: 'Controle 1 canal' };
+  r.ph50Comandos = { fita: 'Fita' };
+  return r;
+})();
+
+// o item 1 do PED-2026/0025 (Neodent) como está no PCP — rolô manual, bandô Vision, campos do formulário da venda
+const NEODENT = {
+  produto: 'Cortina Rolô', colecao: 'SHEAR ELEGANCE TRADICIONAL', cor_tecido: 'OFF WHITE', cor_perfil: 'Branco', acionamento: 'Manual',
+  observacoes: 'Sentido esquerda para direita',
+  atributos: { janela: 'Vão Alumínio', acabamento: 'Com bandô Vision', afastamento: 0, enrolamento: 'Padrão', cor_componentes: 'Branco', lado_do_comando: 'Direito', peca_lado_a_lado: true, altura_do_comando: 1.9, local_de_instalacao: 'Livre', tipo_do_local_de_instalacao: 'Perfil de alumínio.' },
+  spec_nucleo: { v: 1, tipo: 'Cortina Rolô', colecao: 'SHEAR ELEGANCE TRADICIONAL', cor: 'OFF WHITE', acabamento: 'Com bandô Vision', acionamento: 'Manual', produto_sku: 'soft_sheer', cotacao: { produto: '__auto', tubo_equiparado: null }, nucleoTuboAuto: 32, nucleoProdutoNome: 'Rolô Soft Sheer (Sheer Stripe) (tubo 32)' },
+};
+
+test('peça da Neodent: tudo o que a venda preencheu, na ordem da instalação', () => {
+  const e = texto(especificacaoDaPeca({ item: NEODENT, medidas: { comando: 150 }, produtoNome: 'Rolô Soft Sheer (Sheer Stripe) (tubo 32)' }));
+  assert.deepEqual(e, [
+    'Tecido: SHEAR ELEGANCE TRADICIONAL · OFF WHITE', 'Acionamento: Manual', 'Acabamento: Com bandô Vision', 'Cor do perfil: Branco',
+    'Janela: Vão Alumínio', 'Afastamento: 0', 'Enrolamento: Padrão', 'Cor dos componentes: Branco', 'Lado do comando: Direito',
+    'Peça lado a lado: sim', 'Altura do comando: 1,90 m', 'Local de instalação: Livre', 'Tipo do local de instalação: Perfil de alumínio.',
+    'Comando: 150,0 cm', 'Obs.: Sentido esquerda para direita',
+  ]);
+  const obs = especificacaoDaPeca({ item: NEODENT }).find((x) => x.rotulo === 'Obs.');
+  assert.equal(obs.destaque, true);
+});
+
+test('rolô motorizado: motor e controle ESCOLHIDOS pelo nome; sem nome (Núcleo fora) o código não sai', () => {
+  const item = { ...NEODENT, acionamento: 'Motorizado', atributos: { acabamento: 'Com bandô Vision' }, observacoes: null,
+    spec_nucleo: { ...NEODENT.spec_nucleo, acionamento: 'Motorizado', nucleoMotorSku: 'm6', nucleoEmissorSku: 'a3', nucleoTrilhoPlus: true } };
+  assert.deepEqual(texto(especificacaoDaPeca({ item, rotulos: ROT })), [
+    'Tecido: SHEAR ELEGANCE TRADICIONAL · OFF WHITE', 'Acionamento: Motorizado', 'Motor: Udinesse B (RF) 35, tubo 47',
+    'Controle: Udinesse Controle 6 canais', 'Com trilho plus (barra estabilizadora)', 'Acabamento: Com bandô Vision', 'Cor do perfil: Branco',
+  ]);
+  const sem = texto(especificacaoDaPeca({ item }));
+  assert.ok(!sem.some((t) => /m6|a3/.test(t)), 'código sem nome do Núcleo não sai');
+  // controle "__sem": o cliente já tem
+  const s2 = { ...item, spec_nucleo: { ...item.spec_nucleo, nucleoEmissorSku: '__sem' } };
+  assert.ok(texto(especificacaoDaPeca({ item: s2, rotulos: ROT })).includes('Sem controle (o cliente já tem)'));
+  // peça MANUAL com motor gravado: a escolha ficou adormecida, não sai
+  const s3 = { ...item, acionamento: 'Manual', spec_nucleo: { ...item.spec_nucleo, acionamento: 'Manual' } };
+  assert.ok(!texto(especificacaoDaPeca({ item: s3, rotulos: ROT })).some((t) => t.startsWith('Motor:')));
+});
+
+test('box: perfil de afastamento só nas posições que valem; trilho plus adormecido com box', () => {
+  const spec = { produto_sku: 'premium', acionamento: 'Manual', acabamento: 'Com bandô box somente guias laterais', nucleoTrilhoPlus: false,
+    nucleoAfastamento: { sku: 'af_5', tamanho: '5 cm', lados: ['esq', 'dir', 'inf', 'sup'] } };
+  const o = texto(opcoesDaVenda(spec, ROT));
+  assert.deepEqual(o, ['Perfil de afastamento 5 cm: esquerda, direita, superior']);   // inferior fora: "somente guias laterais"
+  assert.equal(lerAcabamento('Com bandô box somente guias laterais').guiaInferior, false);
+});
+
+test('bandô reto: abas por lado e revestimento; bandô sem aba não mostra aba', () => {
+  const spec = { produto_sku: 'soft', acabamento: 'Bandô reto', nucleoBandoReto: { abaEsqCm: 16, abaDirCm: 0, revestimento: { colecao: 'AM 3059', cor: 'BEGE' } } };
+  assert.deepEqual(texto(opcoesDaVenda(spec, ROT)), ['Abas do bandô: esquerda 16 cm · direita sem aba', 'Revestimento do bandô: AM 3059 · BEGE']);
+  assert.deepEqual(texto(opcoesDaVenda({ ...spec, acabamento: 'Com bandô Vision' }, ROT)), []);
+});
+
+test('cortina de tecido: peça, estilo, mecanismo, abertura, volume, barra, altura do comando, curvas, controle', () => {
+  const item = { produto: 'Cortina de Tecido', colecao: 'Linho Wide', cor_tecido: 'Areia', acionamento: 'Manual', atributos: {},
+    spec_nucleo: { produto_sku: 'cortina', nucleoCortina: { peca: 'cortina', estilo: 'gomos', mecanismo: 'trilho_suico_alto', abertura: 'central', volume: 2.5, barra: 0.15, alturaComando: 1.2, curvas: 2, emissor: 'cm_emissor_1c' } } };
+  assert.deepEqual(texto(especificacaoDaPeca({ item, produtoNome: 'Cortina de Tecido', rotulos: ROT })), [
+    'Tecido: Linho Wide · Areia', 'Acionamento: Manual', 'Estilo: Gomos (wave)', 'Mecanismo: Trilho suíço caixa alta',
+    'Abertura central (tecido cortado no meio)', 'Volume: 2,5×', 'Barra: 0,15 m', 'Altura do comando: 1,20 m', 'Curvas do trilho: 2', 'Controle: Emissor 1 canal',
+  ]);
+  // "Peça: Cortina" não sai — o nome do produto já diz; um FORRO sai
+  assert.ok(texto(especificacaoDaPeca({ item: { ...item, spec_nucleo: { ...item.spec_nucleo, nucleoCortina: { peca: 'forro' } } }, produtoNome: 'Cortina de Tecido', rotulos: ROT })).includes('Peça: Forro'));
+  // sem os nomes do Núcleo: id legível sai, código com "_" não
+  const sem = texto(especificacaoDaPeca({ item, produtoNome: 'Cortina de Tecido' }));
+  assert.ok(sem.includes('Estilo: Gomos') && sem.includes('Abertura: Central') && !sem.some((t) => /trilho_suico|cm_emissor/.test(t)));
+  // a altura do comando do formulário não repete a da cortina
+  const dup = { ...item, atributos: { altura_do_comando: 1.2 } };
+  assert.equal(texto(especificacaoDaPeca({ item: dup, rotulos: ROT })).filter((t) => t.startsWith('Altura do comando')).length, 1);
+});
+
+test('PH 50mm, Celular e painel japonês', () => {
+  assert.deepEqual(texto(opcoesDaVenda({ produto_sku: '__ph50', nucleoPh50: { comando: 'fita', monocomando: true } }, ROT)), ['Comando: Fita', 'Monocomando']);
+  assert.deepEqual(texto(opcoesDaVenda({ produto_sku: 'celular', nucleoCelular: { motorizacao: 'bateria', controle: 'c1', angulo: true, fonteBateria: true } }, ROT, { acionamento: 'Motorizado' })),
+    ['Motorização: Motor a bateria', 'Controle 1 canal', 'Celular em ângulo', 'Com fonte para carregar o motor']);   // o nome já começa por "Controle"
+  assert.deepEqual(texto(opcoesDaVenda({ produto_sku: '__painel', nucleoPainel: { vias: 3, varetas: true, comando: false } }, ROT)), ['3 vias', 'Com varetas', 'Sem comando (panos soltos)']);
+  // o que o nome do produto já diz não repete
+  assert.deepEqual(texto(opcoesDaVenda({ produto_sku: '__painel', nucleoPainel: { vias: 3 } }, ROT, { jaImpresso: ['Painel japonês 3 vias'] })), []);
+});
+
+test('tubo equiparado, valores do formulário e a pergunta "precisa dos nomes do Núcleo?"', () => {
+  assert.deepEqual(texto(opcoesDaVenda({ produto_sku: 'soft', cotacao: { tubo_equiparado: 47 } }, ROT)), ['Tubo: 47 mm (igual ao das outras peças do ambiente)']);
+  assert.equal(valorDoAtributo('peca_lado_a_lado', false), 'não');
+  assert.equal(valorDoAtributo('altura_do_comando', '0,9'), '0,90 m');
+  assert.equal(valorDoAtributo('qualquer', 2.125), '2,125');
+  assert.equal(valorDoAtributo('lista', ['a', 'b']), 'a, b');
+  assert.equal(valorDoAtributo('obj', { x: 1 }), '');
+  assert.equal(precisaDosRotulos([NEODENT.spec_nucleo]), false);
+  assert.equal(precisaDosRotulos([NEODENT.spec_nucleo, { nucleoMotorSku: 'm6' }]), true);
+  assert.equal(precisaDosRotulos([{ nucleoEmissorSku: '__sem' }]), false);
+  assert.deepEqual(especificacaoDaPeca({ item: null }), []);
+});

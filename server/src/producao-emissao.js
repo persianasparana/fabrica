@@ -15,6 +15,8 @@ import {
   validarApontamento, resumoDoPlano, usoDoEstoqueNoPlano, ETAPAS,
 } from './plano-emitido.js';
 import { gravarReservas, reservasDoPedido } from './tecido-estoque-db.js';
+import { especificacaoDaPeca, precisaDosRotulos, rotulosVazios } from './especificacao-peca.js';
+import { buscarRotulosDasOpcoes } from './produtos-client.js';
 
 const ORIGENS = ['emissao', 'impressao', 'apontamento', 'implantacao'];
 
@@ -46,13 +48,36 @@ const cabecalho = (e, extra = {}) => (e ? {
  *   · `aoVivo` → o plano calculado AGORA (com `emissao.diferencas` contra o emitido, quando há);
  *   · pedido não emitido → o plano calculado agora, `emissao: null`.
  */
+/**
+ * 08/12/2026 — a ESPECIFICAÇÃO COMPLETA de cada peça (tudo o que a venda preencheu: acionamento, motor/controle,
+ * lado e altura do comando, local de instalação, cores, bandô, opções da cortina…), calculada NA HORA pelo item do
+ * PCP (`especificacao-peca.js`). Vale para o plano de agora e para o EMITIDO: o retrato não a guarda, então ela não
+ * entra na comparação "plano igual ao emitido" e o plano já emitido não precisa ser reemitido para mostrá-la.
+ * Peça do retrato que saiu da fila fica sem a chave (o documento mostra o básico, como antes).
+ */
+async function comEspecificacao(doc, fila) {
+  if (!doc || !Array.isArray(doc.pecas) || !doc.pecas.length || !fila) return doc;
+  const { itens = [], pecas = [] } = fila;
+  const rotulos = precisaDosRotulos(itens.map((i) => i.spec_nucleo)) ? await buscarRotulosDasOpcoes().catch(() => rotulosVazios()) : rotulosVazios();
+  const item = new Map(itens.map((i) => [Number(i.id), i]));
+  const peca = new Map(pecas.map((p) => [Number(p.id), p]));
+  return {
+    ...doc,
+    pecas: doc.pecas.map((p) => {
+      const pc = peca.get(Number(p.id));
+      const it = pc ? item.get(Number(pc.item_id)) : null;
+      return it ? { ...p, especificacao: especificacaoDaPeca({ item: it, medidas: pc.medidas, produtoNome: p.produto_nome, rotulos }) } : p;
+    }),
+  };
+}
+
 export async function producaoDoPedidoEmitida(pedido, { aoVivo = false } = {}) {
   const codigo = String(pedido || '').trim();
   if (!codigo) throw new HttpError(422, 'Informe ?pedido=');
   const emitida = await emissaoAtual(codigo, { comPlano: true });
-  if (!emitida) return { ...(await producaoDoPedido(codigo)), emissao: null };
+  if (!emitida) return { ...(await comEspecificacao(await producaoDoPedido(codigo), await filaDoPedido(codigo))), emissao: null };
   if (aoVivo) {
-    const agora = await producaoDoPedido(codigo);
+    const agora = await comEspecificacao(await producaoDoPedido(codigo), await filaDoPedido(codigo));
     // sem a lista de materiais (ou sem o plano por peça, quando há peça sem Estrutura) o plano de agora está pela
     // metade: comparar diria que o tecido "sumiu" e que todas as peças trocaram de rolo — não se compara
     const f = agora.fontes || {};
@@ -65,7 +90,7 @@ export async function producaoDoPedidoEmitida(pedido, { aoVivo = false } = {}) {
   const { itens, pecas, setores } = await filaDoPedido(codigo);
   if (!itens.length) throw new HttpError(404, 'Pedido não encontrado na fila do PCP');
   const cfg = await carregarProducaoCfg();
-  const doc = aplicarAndamento(emitida.plano, { pecas, setores, cfg });
+  const doc = await comEspecificacao(aplicarAndamento(emitida.plano, { pecas, setores, cfg }), { itens, pecas });
   const fila = assinaturaDaFila(itens, pecas);
   const antes = (emitida.resumo && emitida.resumo.fila) || null;
   const { rows: info } = await q(

@@ -28,6 +28,9 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (08/12/2026)
+- **Pendente de deploy (08/12/2026, 6ª entrega): DOCUMENTO DE INSTALAÇÃO COM A ESPECIFICAÇÃO COMPLETA DA PEÇA** —
+  `deploy/aplicar-especificacao-instalacao.sh` (versão `2026.12.08g`; cumulativo sobre a etiqueta dos rolos; sem migration; não
+  muda preço, plano de corte, consumo nem o plano emitido). Seção "Estado (08/12/2026, 6ª entrega)" abaixo.
 - **Pendente de deploy (08/12/2026, 5ª entrega): ETIQUETA DOS ROLOS DE TECIDO** — `deploy/aplicar-etiqueta-rolo.sh` (versão
   `2026.12.08f`; **cumulativo: leva o custo real e o corte do sheer abaixo**, que exige o **Núcleo v14.107 ANTES**; colunas
   `pcp_tecido_rolos.etiqueta_vezes`/`etiqueta_em` no boot; não muda preço, plano nem consumo). Seção "Estado (08/12/2026,
@@ -290,6 +293,39 @@ cd server && node bin/install.js         # schema + seed + admin (admin/Senha123
 COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node src/server.js  # :3021 via .env
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
+
+## Estado (08/12/2026, 6ª entrega) — PENDENTE DE DEPLOY (`aplicar-especificacao-instalacao.sh`, cumulativo): **ESPECIFICAÇÃO COMPLETA NO DOCUMENTO DE INSTALAÇÃO**
+Pedido do cliente (08/12): *"Preciso corrigir o documento que é gerado para a instalação pois só está as informações básicas das
+peças lá e preciso das informações completas de cada produto."* (perguntado: é o documento **4 · Entrega e instalação** do lote,
+não o Relatório de Instalação da Logística). **Apurado (PED-2026/0025):** o documento mostrava produto, coleção, cor, acabamento e
+só os detalhes de "lado"/"janela"; a altura do comando, o local e o tipo do local de instalação, o enrolamento, a cor dos
+componentes e do perfil, o acionamento, a observação da peça ("Sentido esquerda para direita")… ficavam de fora — e, nas peças
+motorizadas e nas cortinas, motor/controle e as opções da venda (estão no `spec_nucleo` como códigos).
+- **`server/src/especificacao-peca.js`** (puro; `test/especificacao-peca.test.mjs`): `especificacaoDaPeca({ item, medidas,
+  produtoNome, rotulos })` → `[{ rotulo, texto, destaque? }]` na ordem da instalação: tecido, acionamento, as OPÇÕES DO MOTOR
+  (`opcoesDaVenda` — porte da regra do PDF do pedido do Comercial, `agenda-consultores/backend/src/reports/opcoes-da-peca.ts`
+  v2.140.0: motor/controle escolhidos, trilho plus, tubo equiparado, perfil de afastamento nas posições que valem, abas e
+  revestimento do bandô, cortina, PH 50mm, Celular, painel; só o preenchido, opção adormecida não sai, código sem nome não sai,
+  o que o nome do produto já diz não repete), acabamento, cor do perfil, TODOS os atributos do formulário da venda (nome legível;
+  sim/não; altura do comando em metros), medidas extras (comando, furos) e a observação (destaque). Rótulo repetido sai uma vez.
+- **`produtos-client.js buscarRotulosDasOpcoes()`**: sku/id → nome pelas listas do Núcleo (`/catalogo/motores`, `acionamentos`,
+  `cortina`, `celular`, `ph50`) — as mesmas do Comercial; cache 60 s; Núcleo fora = listas vazias (a opção de código não sai).
+- **`GET /pcp/pedido/producao`**: cada peça ganha **`especificacao`**, calculada NA HORA pelo item (`producao-emissao.js
+  comEspecificacao`; `filaDoPedido` passou a ler `spec_nucleo`). Vale para o plano de agora E para o EMITIDO: o retrato NÃO a
+  guarda — não entra em `diferencasDoPlano` nem pede reemissão (provado: emitido × agora = 0 diferenças). Peça do retrato que
+  saiu da fila fica sem a chave (o documento mostra o básico).
+- **Documento 4 · Entrega e instalação** (`producao.js docEntrega`): uma linha de especificação por grupo de peças seguidas
+  iguais (o mesmo jeito da Montagem; parte inteira igual = no cabeçalho, repetida a cada folha); as linhas das peças ficam com
+  etiqueta, medida, situação, saiu, instalada. Servidor anterior (sem `especificacao`): o básico de antes + todos os `detalhes`.
+- Provado na réplica com os dados de produção (PED-2026/0025, 350 peças, Núcleo 14.106.1): 350 peças com a especificação, 142
+  grupos, os 10 campos que faltavam presentes, nenhum "true" solto, 0 erros de JS; 29 folhas A4; plano emitido = 350 com a
+  especificação, retrato sem a chave, "conferir com o plano de agora" = 0 diferenças. `npm test` = 232. Versão `2026.12.08g`;
+  `producao.js?v=20261208g`.
+- ⚠ **Para quem for mexer:** (a) opção nova na peça da venda (chave `nucleo*` nova, campo novo do formulário) — a Fábrica a mostra
+  sozinha se vier em `atributos`; se vier no `spec_nucleo`, acrescente em `opcoesDaVenda` (e no `opcoes-da-peca.ts` do Comercial:
+  as duas regras são a mesma); (b) não ponha a `especificacao` no retrato do plano (`retratoDoPlano`): ela mudaria a comparação
+  e pediria reemissão de todo plano emitido; (c) `detalhes` da peça (Montagem, etiquetas) não mudou — "Peca lado a lado: true"
+  segue lá; trocar o texto dos `detalhes` faz todo plano emitido acusar "especificação alterada".
 
 ## Estado (08/12/2026, 5ª entrega) — PENDENTE DE DEPLOY (`aplicar-etiqueta-rolo.sh`, cumulativo): **ETIQUETA DOS ROLOS DE TECIDO**
 Pedido do cliente (08/12): *"preciso de uma etiqueta para os rolos quando chegar identificar quem é quem para a produção."*

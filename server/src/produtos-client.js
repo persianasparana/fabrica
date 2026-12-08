@@ -92,6 +92,53 @@ export async function buscarVariantesCorte() {
  * (a tela de Parâmetros mostra de onde vem cada número; edita-se no painel do Núcleo). Sem cache: é uma tela
  * de cadastro. `null` = Núcleo fora do ar ou anterior à v14.104.
  */
+// ─── NOMES das opções da venda (08/12/2026 — a especificação completa da peça nos documentos) ───
+// motor/controle de rolô, peças/estilos/mecanismos/aberturas/controles da cortina, motorização e controle da
+// Celular, comando da PH 50mm: sku/id → o nome que o vendedor viu na tela. As MESMAS listas que o Comercial lê
+// para o PDF do pedido (rotulosDasOpcoes, v2.140.0). Cache de 60 s; Núcleo fora = listas vazias (a opção de
+// código sem nome não sai no documento — nunca "m0").
+let rotulosCache = null;
+export async function buscarRotulosDasOpcoes() {
+  const r = { motores: {}, controles: {}, cortina: { pecas: {}, estilos: {}, mecanismos: {}, aberturas: {}, emissores: {} }, celular: { motorizacoes: {}, controles: {} }, ph50Comandos: {} };
+  if (!chave()) return r;
+  if (rotulosCache && Date.now() - rotulosCache.em < TTL) return rotulosCache.valor;
+  const pegar = async (caminho) => {
+    try {
+      const resp = await fetch(`${base()}/catalogo/${caminho}`, { headers: { 'X-Service-Key': chave() }, signal: AbortSignal.timeout(2500) });
+      if (!resp.ok) return null;
+      const j = await resp.json().catch(() => null);
+      return j && j.data != null ? j.data : null;
+    } catch {
+      return null;
+    }
+  };
+  const lista = (v) => (Array.isArray(v) ? v : []);
+  const [motores, controles, cortina, celular, ph50] = await Promise.all([pegar('motores'), pegar('acionamentos'), pegar('cortina'), pegar('celular'), pegar('ph50')]);
+  // "Marca Nome" (o " · " do nome do catálogo vira vírgula: no documento ele separa as informações da peça)
+  const marcaNome = (l) => [l.marca, l.nome].map((x) => String(x ?? '').trim().replace(/\s*·\s*/g, ', ')).filter(Boolean).join(' ');
+  for (const l of lista(motores)) if (l && l.id && marcaNome(l)) r.motores[String(l.id)] = marcaNome(l);
+  for (const l of lista(controles)) if (l && l.id && marcaNome(l)) r.controles[String(l.id)] = marcaNome(l);
+  const c = cortina && typeof cortina === 'object' ? cortina : {};
+  for (const [campo, destino] of [['pecas', 'pecas'], ['estilos', 'estilos'], ['mecanismos', 'mecanismos'], ['aberturas', 'aberturas']]) {
+    for (const x of lista(c[campo])) if (x && x.id) r.cortina[destino][String(x.id)] = String(x.nome ?? x.id);
+  }
+  for (const grupo of Object.values(c.emissores && typeof c.emissores === 'object' ? c.emissores : {})) {
+    for (const e of lista(grupo)) if (e && e.sku) r.cortina.emissores[String(e.sku)] = String(e.nome ?? e.sku);
+  }
+  const cel = celular && typeof celular === 'object' ? celular : {};
+  for (const m of lista(cel.motorizacoes)) if (m && m.id && m.nome) r.celular.motorizacoes[String(m.id)] = String(m.nome);
+  for (const g of Object.values(cel.controles && typeof cel.controles === 'object' ? cel.controles : {})) {
+    for (const x of lista(g)) if (x && x.id && x.nome) r.celular.controles[String(x.id)] = String(x.nome);
+  }
+  const p50 = ph50 && typeof ph50 === 'object' ? ph50 : {};
+  for (const x of lista(p50.comandos)) if (x && x.valor && x.label) r.ph50Comandos[String(x.valor)] = String(x.label);
+  // só guarda quando veio alguma coisa (Núcleo fora do ar não "esquenta" um cache vazio)
+  if (Object.keys(r.motores).length || Object.keys(r.cortina.mecanismos).length || Object.keys(r.celular.motorizacoes).length) {
+    rotulosCache = { em: Date.now(), valor: r };
+  }
+  return r;
+}
+
 export async function buscarMargensProducao() {
   if (!chave()) return null;
   try {

@@ -7,6 +7,13 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 08/12/2026 — documento de instalação com a especificação completa da peça (pendente de deploy, `aplicar-especificacao-instalacao.sh`, cumulativo)
+- Pedido do cliente: o documento 4 · Entrega e instalação só trazia o básico da peça. Agora cada grupo de peças iguais traz
+  tudo o que a venda preencheu: acionamento, motor/controle, lado e altura do comando, local e tipo do local de instalação,
+  enrolamento, cores, bandô/box, opções da cortina/PH 50mm/Celular/painel e a observação da peça (a mesma regra do PDF do
+  pedido do Comercial; nomes vindos do Núcleo). Calculada na hora (`especificacao` em cada peça do `GET /pcp/pedido/producao`):
+  vale para o plano já emitido sem reemitir. Muda preço? Não. Testes 232 (versão 2026.12.08g).
+
 ## 08/12/2026 — etiqueta dos rolos de tecido (pendente de deploy, `aplicar-etiqueta-rolo.sh`, cumulativo com o custo real e o sheer)
 - Pedido do cliente: "preciso de uma etiqueta para os rolos quando chegar, identificar quem é quem para a produção". Na aba Estoque de
   tecido: a etiqueta do rolo — código (o mesmo do plano de corte) em letra grande, em código de barras e em QR (abre o rolo no PCP),
