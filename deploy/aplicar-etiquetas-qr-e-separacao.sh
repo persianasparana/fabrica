@@ -583,7 +583,7 @@ grep -q "Estoque de tecido" pcp/public/assets/js/manual.js && grep -q "Escolher 
   || { echo "ERRO: faltam os arquivos das etiquetas (etiquetas-modelo.js, etiqueta-desenho.js e os testes) — rode git pull antes"; exit 1; }
 grep -q "export function tuboDaPeca(" server/src/etiquetas-modelo.js && grep -q "export function modeloUsaPlano(" server/src/etiquetas-modelo.js \
   || { echo "ERRO: etiquetas-modelo.js sem o tubo da peca / os campos do plano"; exit 1; }
-grep -qF "import { validarModelo, normCampos, normLayout, idDeSetor, idDoModelo } from '../etiquetas-modelo.js';" server/src/routes/etiquetas.js \
+grep -qF "import { validarModelo, normCampos, layoutParaGravar, idDeSetor, idDoModelo } from '../etiquetas-modelo.js';" server/src/routes/etiquetas.js \
   && grep -qF 'layout     = CASE WHEN $9 THEN $10::jsonb ELSE layout END,' server/src/routes/etiquetas.js \
   || { echo "ERRO: a rota dos modelos nao grava o desenho da etiqueta (layout)"; exit 1; }
 grep -q "ALTER TABLE pcp_etiqueta_modelos ADD COLUMN IF NOT EXISTS layout JSONB" server/src/db.js \
@@ -616,6 +616,20 @@ grep -q "function etqEdEstadoDoQR(" pcp/public/assets/js/etiquetas.js && grep -q
   || { echo "ERRO: o editor de modelos (etiquetas.js) sem a posicao do QR / a separacao das informacoes"; exit 1; }
 grep -q "QR EM CIMA do código de barras" server/test/etiqueta-desenho.test.mjs \
   || { echo "ERRO: os testes da posicao do QR nao estao no checkout"; exit 1; }
+# ── a verificacao de 08/12 (antes do deploy): o QR so empilha quando cabe, a linha da separacao fora do encaixe, a tela
+#    antiga nao apaga as opcoes, os avisos novos do editor
+grep -q "function colunaDoCodigo(modelo, L)" pcp/public/assets/js/etiqueta-desenho.js \
+  && grep -qF "outline:0.25mm solid #000; outline-offset:0;" pcp/public/assets/js/etiqueta-desenho.js \
+  && grep -qF ".et-cp::after { content:''; position:absolute;" pcp/public/assets/js/etiqueta-desenho.js \
+  || { echo "ERRO: etiqueta-desenho.js sem as correcoes da verificacao (QR so quando cabe / separacao fora do encaixe)"; exit 1; }
+grep -q "export function layoutParaGravar(enviado, gravado)" server/src/etiquetas-modelo.js \
+  && grep -qF "layoutParaGravar(d.layout, atual" server/src/routes/etiquetas.js \
+  || { echo "ERRO: o servidor sem a regra que preserva o QR em cima / a separacao ao salvar por uma tela antiga"; exit 1; }
+grep -q "function etqEdCortado(c)" pcp/public/assets/js/etiquetas.js && grep -q "function etqEdCodigoFora(et)" pcp/public/assets/js/etiquetas.js \
+  || { echo "ERRO: o editor de modelos sem os avisos novos (campo cortado, codigo fora da etiqueta)"; exit 1; }
+grep -q "QR em cima só quando CABE" server/test/etiqueta-desenho.test.mjs \
+  && grep -q "a aba aberta ANTES do deploy" server/test/etiqueta-modelo.test.mjs \
+  || { echo "ERRO: os testes da verificacao de 08/12 nao estao no checkout"; exit 1; }
 grep -q "Separar as informações" pcp/public/assets/js/manual.js \
   || { echo "ERRO: o manual nao explica a posicao do QR / a separacao das informacoes"; exit 1; }
 echo "== commit da entrega confirmado =="
@@ -923,4 +937,4 @@ echo "    Se a conferencia acima disse ATENCAO (o caminho cita setor que nao exi
 echo "    caminho que sobrou: escreva os setores certos, na ordem (ex.: Cortina, Embalagem) e salve."
 echo " As orientacoes do lote de producao (documentos, plano emitido, etiquetas, margens) continuam em deploy/README.md."
 
-registrar_deploy "etiquetas: QR e separacao" "ETIQUETAS — o QR EM CIMA (ou embaixo) do codigo de barras e a SEPARACAO DAS INFORMACOES (pedido do cliente, 08/12, vendo a previa: mudar a posicao do QR; algo que mostre o inicio e o fim de cada informacao): opcoes do modelo no editor — QR ao lado / em cima / embaixo do codigo de barras no desenho codigo a direita (os campos ganham a largura do QR: 53,5 -> 64,5 mm no modelo de producao) e cada informacao com contorno de 0,25 mm ou fechada por uma linha (fundo cinza nao: a Argox so imprime preto, sai pontilhado); o rotulo escrito com : no fim nao sai mais com ::. Sem migration (no layout JSONB que ja existe). npm test 190. Cumulativo: cobre as etiquetas de 07/12 (ja aplicadas) e o que elas cobrem" "fabrica-server"
+registrar_deploy "etiquetas: QR e separacao" "ETIQUETAS — o QR EM CIMA (ou embaixo) do codigo de barras e a SEPARACAO DAS INFORMACOES (pedido do cliente, 08/12, vendo a previa: mudar a posicao do QR; algo que mostre o inicio e o fim de cada informacao): opcoes do modelo no editor — QR ao lado / em cima / embaixo do codigo de barras no desenho codigo a direita (os campos ganham a largura do QR: 53,5 -> 64,5 mm no modelo de producao) e cada informacao com contorno de 0,25 mm ou fechada por uma linha (fundo cinza nao: a Argox so imprime preto, sai pontilhado); o rotulo escrito com : no fim nao sai mais com ::. Sem migration (no layout JSONB que ja existe). Verificacao antes do deploy: o QR so fica em cima quando cabe (8 mm + barras 3 mm; senao ao lado, com aviso), a linha da separacao nao mexe no encaixe (o papel nao corta mais a ultima linha), a tela antiga nao apaga as opcoes, avisos novos no editor. npm test 194. Cumulativo: cobre as etiquetas de 07/12 (ja aplicadas) e o que elas cobrem" "fabrica-server"

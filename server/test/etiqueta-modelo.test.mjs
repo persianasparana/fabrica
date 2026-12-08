@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CAMPOS_ETIQUETA, CAMPOS_DO_PLANO, modeloUsaPlano, tuboDaPeca, pecaDeRolo, validarModelo, normCampos, normLayout, numNaFaixa,
-  QR_POSICOES, CAIXAS,
+  QR_POSICOES, CAIXAS, layoutParaGravar, layoutEhPadrao,
   idDeSetor, idDoModelo, CHAVE_ATTR,
 } from '../src/etiquetas-modelo.js';
 import { createRequire } from 'node:module';
@@ -178,4 +178,32 @@ test('o desenho de 08/12: a posição do QR e a separação das informações �
   // a página e o servidor aceitam os MESMOS valores
   assert.deepEqual(E.QR_POSICOES, QR_POSICOES);
   assert.deepEqual(E.CAIXAS, CAIXAS);
+});
+
+test('gravar o desenho: a aba aberta ANTES do deploy (editor sem as opções de 08/12) não apaga o QR em cima nem a separação', () => {
+  const gravado = { posicao: 'direita', numero: true, qr_posicao: 'acima', caixas: 'contorno', qr_mm: null, barras_mm: null, margem_mm: null };
+  // o editor anterior grava null quando, para ele, tudo é o padrão — as opções que ele não conhece ficam
+  const a = layoutParaGravar(null, gravado);
+  assert.deepEqual([a.qr_posicao, a.caixas, a.qr_mm], ['acima', 'contorno', null]);
+  // ... ou o desenho com os números dele, sem as chaves novas
+  const b = layoutParaGravar({ posicao: 'direita', qr_mm: 9.5, barras_mm: 6.5, margem_mm: 1, numero: true }, gravado);
+  assert.deepEqual([b.qr_posicao, b.caixas, b.qr_mm, b.barras_mm, b.margem_mm], ['acima', 'contorno', 9.5, 6.5, 1]);
+  // o editor de hoje manda as duas: voltar ao padrão vale (e o banco guarda null, o desenho de sempre)
+  const todoPadrao = { posicao: 'direita', qr_mm: null, barras_mm: null, margem_mm: null, numero: true, qr_posicao: 'lado', caixas: 'nenhuma' };
+  assert.equal(layoutParaGravar(todoPadrao, gravado), null);
+  assert.equal(layoutParaGravar({ ...todoPadrao, qr_posicao: null, caixas: null }, gravado), null, 'null escrito = mandou o padrão');
+  const c = layoutParaGravar({ ...todoPadrao, caixas: 'divisoria' }, gravado);
+  assert.deepEqual([c.qr_posicao, c.caixas], ['lado', 'divisoria']);
+  // POST (nada gravado): o padrão vira null; o resto, o que veio
+  assert.equal(layoutParaGravar(null, null), null);
+  assert.equal(layoutParaGravar({}, null), null);
+  assert.equal(layoutParaGravar(todoPadrao, null), null);
+  assert.deepEqual(layoutParaGravar({ qr_posicao: 'abaixo' }, null),
+    { posicao: 'direita', numero: true, qr_posicao: 'abaixo', caixas: 'nenhuma', qr_mm: null, barras_mm: null, margem_mm: null });
+  // sem nada gravado de novo, o null do editor anterior continua sendo o desenho de sempre
+  assert.equal(layoutParaGravar(null, { posicao: 'embaixo', qr_mm: 15, barras_mm: 5, numero: true }), null);
+  // o padrão: qualquer número, o código embaixo, o número em texto desligado, o QR fora do lado ou a separação = desenho próprio
+  assert.ok(layoutEhPadrao(null) && layoutEhPadrao({}) && layoutEhPadrao(todoPadrao));
+  for (const x of [{ qr_mm: 10 }, { barras_mm: 5 }, { margem_mm: 1 }, { posicao: 'embaixo' }, { numero: false },
+    { qr_posicao: 'acima' }, { caixas: 'contorno' }]) assert.ok(!layoutEhPadrao(x), JSON.stringify(x));
 });

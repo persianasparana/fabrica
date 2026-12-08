@@ -27,7 +27,7 @@ import {
   CAMPOS_ETIQUETA, dadosEtiquetas, gerarCodigosFaltantes, modelosAtivos, registrarImpressao,
 } from '../etiquetas.js';
 import { ordenarEtiquetasPeloPlano, lerEscolhas, resumoDaSequencia } from '../etiquetas-sequencia.js';
-import { validarModelo, normCampos, normLayout, idDeSetor, idDoModelo } from '../etiquetas-modelo.js';
+import { validarModelo, normCampos, layoutParaGravar, idDeSetor, idDoModelo } from '../etiquetas-modelo.js';
 
 const r = Router();
 r.use(requireAuth);
@@ -58,6 +58,7 @@ r.post('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
   const d = req.body || {};
   validarModelo(d);
   await liberarNomeDeExcluido(String(d.nome).trim());
+  const layout = layoutParaGravar(d.layout, null);
   const { rows } = await q(
     `INSERT INTO pcp_etiqueta_modelos (nome, largura_mm, altura_mm, setores, campos, codigo, padrao, layout)
      VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8::jsonb)
@@ -70,7 +71,7 @@ r.post('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
       JSON.stringify(normCampos(d.campos)),
       d.codigo || 'AMBOS',
       d.padrao === true,
-      d.layout ? JSON.stringify(normLayout(d.layout)) : null,
+      layout ? JSON.stringify(layout) : null,
     ]
   );
   if (!rows[0]) throw new HttpError(409, 'Já existe um modelo com esse nome');
@@ -85,6 +86,12 @@ r.put('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
   const d = req.body || {};
   validarModelo(d, true);
   if (d.nome != null) await liberarNomeDeExcluido(String(d.nome).trim());
+  // o desenho: a opção de 08/12 que não vem no corpo (tela anterior ao deploy) fica como está gravada
+  let layout = null;
+  if (d.layout !== undefined) {
+    const { rows: atual } = await q('SELECT layout FROM pcp_etiqueta_modelos WHERE id = $1 AND ativo = TRUE', [id]);
+    layout = layoutParaGravar(d.layout, atual[0] ? atual[0].layout : null);
+  }
   let result;
   try {
     result = await q(
@@ -110,7 +117,7 @@ r.put('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
         d.codigo || null,
         typeof d.padrao === 'boolean' ? d.padrao : null,
         d.layout !== undefined,
-        d.layout ? JSON.stringify(normLayout(d.layout)) : null,
+        layout ? JSON.stringify(layout) : null,
       ]
     );
   } catch (e) {

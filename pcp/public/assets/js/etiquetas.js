@@ -593,7 +593,10 @@ function etqEdEstadoDoQR(modelo) {
   const motivo = L.posicao === 'embaixo' ? 'com o código embaixo dos campos, o QR fica à direita'
     : (semQR ? 'o modelo não imprime QR' : '');
   sel.disabled = !!motivo;
-  if (nota) nota.textContent = motivo ? ` (${motivo})` : '';
+  // pedido em cima/embaixo, mas a etiqueta é baixa demais: o QR fica ao lado (o desenho diz por quê)
+  const recusada = !motivo ? ETQ.geometria(modelo).pilha_recusada : null;
+  const baixa = recusada ? `etiqueta baixa demais: o QR fica ao lado — precisa de ${ETQ.numBR(recusada.altura_min)} mm de altura` : '';
+  if (nota) nota.textContent = motivo ? ` (${motivo})` : (baixa ? ` (${baixa})` : '');
 }
 
 /** a etiqueta ampliada cabe na largura da prévia: até 3 ×, nunca menor que o tamanho real (sem rolar para o lado) */
@@ -615,29 +618,96 @@ window.addEventListener('resize', () => {
   etqEdZoomTimer = setTimeout(() => { if (etqEditor) etqEdAjustarZoom(); }, 150);
 });
 
+/**
+ * O texto do campo passa da largura dele (sai com “…”)? Compara a largura do TEXTO (Range) com a do espaço útil do
+ * campo, na mesma escala — o scrollWidth é arredondado ao pixel e deixava passar o corte de 1 ou 2 pixels.
+ */
+function etqEdCortado(c) {
+  if (c.classList.contains('et-vl')) return c.scrollHeight > c.clientHeight + 2;
+  if (c.scrollWidth > c.clientWidth + 1) return true;
+  const r = c.getBoundingClientRect();
+  if (!c.offsetWidth || !r.width) return false;
+  const k = r.width / c.offsetWidth; // a escala da prévia ampliada
+  const st = getComputedStyle(c);
+  const util = (c.clientWidth - (parseFloat(st.paddingLeft) || 0) - (parseFloat(st.paddingRight) || 0)) * k;
+  const rg = document.createRange();
+  rg.selectNodeContents(c);
+  return rg.getBoundingClientRect().width > util + 0.1 * k;
+}
+
+/**
+ * O QR, as barras ou o número em texto passam da margem da etiqueta? Margem grande, QR maior que a altura, barras
+ * altas. 'borda' = passam da borda da etiqueta (saem cortados); 'margem' = só invadem a margem; null = cabem.
+ */
+function etqEdCodigoFora(et) {
+  const rEt = et.getBoundingClientRect();
+  if (!et.offsetWidth || !rEt.width) return null;
+  const k = rEt.width / et.offsetWidth;
+  const st = getComputedStyle(et);
+  const px = (v) => (parseFloat(v) || 0) * k;
+  const bl = px(st.borderLeftWidth); const br = px(st.borderRightWidth); const bt = px(st.borderTopWidth); const bb = px(st.borderBottomWidth);
+  const borda = { l: rEt.left + bl, r: rEt.right - br, t: rEt.top + bt, b: rEt.bottom - bb };
+  const area = { l: borda.l + px(st.paddingLeft), r: borda.r - px(st.paddingRight), t: borda.t + px(st.paddingTop), b: borda.b - px(st.paddingBottom) };
+  const tol = 0.3 * k;
+  const passa = (r, a) => r.left < a.l - tol || r.right > a.r + tol || r.top < a.t - tol || r.bottom > a.b + tol;
+  let res = null;
+  for (const x of et.querySelectorAll('.et-qr, .et-bar, .et-num')) {
+    const r = x.getBoundingClientRect();
+    if (!r.width && !r.height) continue;
+    if (passa(r, borda)) return 'borda';
+    if (passa(r, area)) res = 'margem';
+  }
+  return res;
+}
+
+/**
+ * A etiqueta COMO SAI NA IMPRESSÃO, fora da tela: o mesmo CSS da janela de impressão (sem a borda tracejada da prévia),
+ * em tamanho real. Os avisos medem NELA — a prévia ampliada arredonda as medidas pelo zoom e tem a borda da prévia: o
+ * encaixe dela podia diferir do papel na última linha (o editor dizia que cabia e a impressão cortava).
+ */
+function etqEdCopiaDeMedida(modelo, e) {
+  let box = document.getElementById('etq-ed-medida');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'etq-ed-medida';
+    box.setAttribute('aria-hidden', 'true');
+    box.style.cssText = 'position:absolute;left:-10000px;top:0;visibility:hidden;pointer-events:none;';
+    document.body.appendChild(box);
+  }
+  const m = { ...modelo, id: 'editor-medida' };
+  box.innerHTML = `<style>${etqCSS(m, true)}</style>${etqHTML(e, m)}`;
+  return box.querySelector('.et');
+}
+
 /** o que não coube, o que saiu cortado e o que ficou vazio nesta peça; a largura de cada barra do código */
 function etqEdAvisos(modelo, e) {
   const box = document.getElementById('etq-ed-avisos');
-  const et = document.querySelector('#etq-ed-previa .etq-ed-zoom .et');
+  const et = etqEdCopiaDeMedida(modelo, e) || document.querySelector('#etq-ed-previa .etq-ed-zoom .et');
   if (!box || !et) return;
+  // folga da medida: a cópia está em tamanho real (1 px = 0,26 mm) — 0,25 px só absorve o arredondamento do navegador
+  const TOL = 0.25;
   const cont = et.querySelector('.et-campos');
   const r0 = cont.getBoundingClientRect();
   const fora = []; const cortados = [];
   et.querySelectorAll('.et-cp').forEach((c) => {
     const r = c.getBoundingClientRect();
     const nome = etqNomeDoCampo(c.getAttribute('data-campo'));
-    if (r.bottom > r0.bottom + 1 || r.right > r0.right + 1) fora.push(nome);
-    else if (c.scrollWidth > c.clientWidth + 1 || c.scrollHeight > c.clientHeight + 2) cortados.push(nome);
+    if (r.bottom > r0.bottom + TOL || r.right > r0.right + TOL) fora.push(nome);
+    else if (etqEdCortado(c)) cortados.push(nome);
   });
+  // a linha separadora também pode ficar fora (embaixo) — antes o editor não conferia
+  const linhasFora = [...et.querySelectorAll('.et-hr')].filter((h) => h.getBoundingClientRect().bottom > r0.bottom + TOL).length;
+  if (linhasFora) fora.push(linhasFora > 1 ? `${linhasFora} linhas separadoras` : 'Linha separadora');
   // o número do código em texto na faixa de baixo: cortado (“…”) ou encostando no QR
   const num = et.querySelector('.et-codb .et-num'); const qrBox = et.querySelector('.et-qr');
-  const numCortado = !!num && (num.scrollWidth > num.clientWidth + 1
+  const numCortado = !!num && (etqEdCortado(num)
     || (qrBox && num.getBoundingClientRect().right > qrBox.getBoundingClientRect().left + 0.5));
   const Ld = ETQ.layoutDe(modelo);
   const embaixo = Ld.posicao === 'embaixo';
   // 08/12/2026 — o QR na coluna do código (em cima ou embaixo das barras): o número cortado e o que não coube na coluna
   const numColuna = et.querySelector('.et-emp .et-cod .et-num');
-  const numColunaCortado = !!numColuna && numColuna.scrollWidth > numColuna.clientWidth + 1;
+  const numColunaCortado = !!numColuna && etqEdCortado(numColuna);
+  const codigoFora = etqEdCodigoFora(et);
   const chavesDoModelo = new Set(modelo.campos.map((c) => c.chave));
   const vazios = modelo.campos.filter((c) => !['_texto', '_linha'].includes(c.chave) && !ETQ.valor(c.chave, e, chavesDoModelo)).map((c) => {
     const d = etqCampos.find((x) => x.chave === c.chave);
@@ -646,8 +716,11 @@ function etqEdAvisos(modelo, e) {
   const g = ETQ.geometria(modelo, e.codigo);
   const linhas = [];
   if (!modelo.campos.length) linhas.push(['erro', 'O modelo não tem campos.']);
+  // "ponha o QR em cima do código" só quando ele caberia em cima nesta etiqueta
+  const mAcima = { ...modelo, layout: { ...(modelo.layout || {}), qr_posicao: 'acima' } };
+  const cabeEmCima = !!(ETQ.colunaDoCodigo(mAcima, ETQ.layoutDe(mAcima)) || {}).cabe;
   const dicaEspaco = embaixo ? ' ou tire campos'
-    : `, tire campos${Ld.qr_posicao === 'lado' && g.qr ? ', ponha o QR em cima do código' : ''} ou use o código embaixo`;
+    : `, tire campos${Ld.qr_posicao === 'lado' && g.qr && cabeEmCima ? ', ponha o QR em cima do código' : ''} ou use o código embaixo`;
   if (fora.length) linhas.push(['erro', `<b>Não couberam</b> (ficam fora da etiqueta): ${fora.map(esc).join(', ')}. Diminua a letra${dicaEspaco}${Ld.caixas === 'contorno' ? ' (o contorno ocupa um pouco de altura em cada linha; a “linha fechando cada informação” não ocupa)' : ''}.`]);
   if (cortados.length) linhas.push(['atencao', `<b>Saem cortados</b> (com “…”): ${cortados.map(esc).join(', ')}. Use ¶ (várias linhas), ⟷ (linha inteira) ou uma letra menor.`]);
   if (!fora.length && !cortados.length && modelo.campos.length) linhas.push(['ok', 'Todos os campos com valor nesta peça cabem inteiros.']);
@@ -656,11 +729,25 @@ function etqEdAvisos(modelo, e) {
   if (numColunaCortado) linhas.push(['atencao', '<b>O número do código em texto não cabe inteiro</b> na coluna do código (sai cortado, com “…”). Aumente o QR (a coluna acompanha) ou use o QR ao lado do código.']);
   if (g.empilhado) {
     if (Ld.qr_mm != null && g.qr < Ld.qr_mm - 0.05) {
-      linhas.push(['atencao', `<b>O QR ficou com ${g.qr.toLocaleString('pt-BR')} mm</b> (pedido: ${Number(Ld.qr_mm).toLocaleString('pt-BR')} mm) — com as barras na mesma coluna não cabe mais. Diminua as barras, a margem ou use uma etiqueta mais alta.`]);
+      linhas.push(['atencao', `<b>O QR ficou com ${g.qr.toLocaleString('pt-BR')} mm</b> (pedido: ${Number(Ld.qr_mm).toLocaleString('pt-BR')} mm) — ${g.barras
+        ? 'com as barras na mesma coluna não cabe mais. Diminua as barras, a margem ou use uma etiqueta mais alta.'
+        : 'com o código em texto na mesma coluna não cabe mais. Diminua a margem ou use uma etiqueta mais alta.'}`]);
+    }
+    if (g.barras && Ld.barras_mm != null && g.barras.h < Ld.barras_mm - 0.05) {
+      linhas.push(['atencao', `<b>As barras ficaram com ${g.barras.h.toLocaleString('pt-BR')} mm de altura</b> (pedido: ${Number(Ld.barras_mm).toLocaleString('pt-BR')} mm) — com o QR na mesma coluna não cabe mais. Diminua o QR, a margem ou use uma etiqueta mais alta.`]);
     }
     if (g.barras && g.barras.h < ETQ.BARRAS_MIN_PILHA_MM - 0.05) {
       linhas.push(['erro', `<b>As barras ficaram com ${g.barras.h.toLocaleString('pt-BR')} mm de altura</b> — baixas demais para o leitor. Diminua o QR ou use o QR ao lado do código.`]);
     }
+  }
+  if (g.pilha_recusada) {
+    const onde = g.pilha_recusada.qr_posicao === 'abaixo' ? 'embaixo do' : 'em cima do';
+    linhas.push(['atencao', `<b>O QR ficou ao lado do código</b>: para o QR ${onde} código de barras a etiqueta precisa de pelo menos ${ETQ.numBR(g.pilha_recusada.altura_min)} mm de altura — o QR com 8 mm${g.barras ? ' e as barras com 3 mm' : ''}, menos que isso o leitor não garante a leitura. Use uma etiqueta mais alta ou uma margem menor${g.barras && Ld.numero ? ', ou tire o número em texto' : ''}.`]);
+  }
+  if (codigoFora === 'borda') {
+    linhas.push(['erro', `<b>O código não cabe na etiqueta</b>: o QR, as barras ou o número em texto passam da borda e saem cortados. ${embaixo ? 'Diminua o QR, as barras ou a margem' : 'Diminua o QR, as barras ou a margem, ou use o código embaixo'}.`]);
+  } else if (codigoFora === 'margem') {
+    linhas.push(['atencao', `<b>O código invade a margem</b>: o QR, as barras ou o número em texto passam da margem da etiqueta (a impressora pode não imprimir perto da borda). ${embaixo ? 'Diminua o QR, as barras ou a margem' : 'Diminua o QR, as barras ou a margem, ou use o código embaixo'}.`]);
   }
   if (g.barras && !g.barras.modulo_mm && g.barras.w < 1) {
     linhas.push(['erro', `<b>Não sobra espaço para o código de barras</b>${embaixo ? ' na faixa de baixo' : ''}. ${embaixo ? 'Diminua o QR, tire o número em texto' : 'Use o código embaixo'} ou uma etiqueta mais larga.`]);
@@ -812,17 +899,17 @@ function etqCancelarEditor() {
   etqEditor = null; etqRenderModelos();
 }
 
-/** o desenho a gravar: null quando é o de sempre (código à direita, tudo automático, número em texto, QR ao lado do
- *  código, sem separação entre as informações) */
+/** o desenho a gravar — SEMPRE com as opções de 08/12 escritas (qr_posicao, caixas): o servidor preserva a opção que
+ *  NÃO vem no corpo (é a tela anterior, aberta antes do deploy, que não as conhece) e grava null quando tudo é o de
+ *  sempre (código à direita, tudo automático, número em texto, QR ao lado do código, sem separação) */
 function etqLayoutParaGravar(L) {
-  if (!L) return null;
-  const qrPos = ETQ.QR_POSICOES.includes(L.qr_posicao) ? L.qr_posicao : 'lado';
-  const caixas = ETQ.CAIXAS.includes(L.caixas) ? L.caixas : 'nenhuma';
-  const padrao = L.posicao !== 'embaixo' && L.qr_mm == null && L.barras_mm == null && L.margem_mm == null && L.numero !== false
-    && qrPos === 'lado' && caixas === 'nenhuma';
-  return padrao ? null : {
-    posicao: L.posicao === 'embaixo' ? 'embaixo' : 'direita', qr_mm: L.qr_mm, barras_mm: L.barras_mm, margem_mm: L.margem_mm,
-    numero: L.numero !== false, qr_posicao: qrPos, caixas,
+  const l = L || {};
+  const n = (v) => (v == null || v === '' ? null : v);
+  return {
+    posicao: l.posicao === 'embaixo' ? 'embaixo' : 'direita', qr_mm: n(l.qr_mm), barras_mm: n(l.barras_mm), margem_mm: n(l.margem_mm),
+    numero: l.numero !== false,
+    qr_posicao: ETQ.QR_POSICOES.includes(l.qr_posicao) ? l.qr_posicao : 'lado',
+    caixas: ETQ.CAIXAS.includes(l.caixas) ? l.caixas : 'nenhuma',
   };
 }
 

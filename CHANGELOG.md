@@ -13,15 +13,24 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 - **QR** (opção do modelo, no desenho "código à direita"): ao lado do código de barras (como sempre), **em cima** ou
   **embaixo** dele, na mesma coluna. O QR deixa de ter uma coluna só dele: no modelo da prévia (100 × 24 mm, QR 9,5 mm,
   margem 1 mm) o espaço dos campos passa de 53,5 × 22 mm para **64,5 × 22 mm**; as barras ficam com os mesmos 32 mm.
-  Automático: QR de 8 a 14 mm e as barras com o resto (nunca abaixo de 3 mm); QR pedido maior do que cabe encolhe e o
-  editor avisa.
+  Automático: QR de 8 a 14 mm e as barras com o resto (nunca abaixo de 3 mm); QR ou barras pedidos maiores do que cabe
+  encolhem e o editor avisa. **Etiqueta baixa demais** para o QR com 8 mm em cima das barras com 3 mm (abaixo de
+  16,8 mm de altura com as margens automáticas): o QR fica **ao lado**, como sempre, e o editor diz a altura que faltou —
+  abaixo de 8 mm o leitor não garante a leitura do QR.
 - **Separar as informações**: um **contorno** fino (0,25 mm = 2 pontos da Argox) em volta de cada informação, ou uma
   **linha** fechando cada uma (não ocupa altura). Fundo cinza testado e descartado: a Argox é térmica, só imprime preto —
-  o cinza sai pontilhado e as letras pequenas se perdem nos pontos.
-- Correção: o rótulo escrito com ":" no fim ("Enrl:", "Com:") saía com "::" — agora um só.
+  o cinza sai pontilhado e as letras pequenas se perdem nos pontos. A linha não é borda (borda fina é arredondada pelo
+  navegador conforme o zoom e a impressão cortava a última linha que a prévia dizia caber): o encaixe é o mesmo na
+  tela e no papel.
+- Correção: o rótulo escrito com ":" (ou espaço) no fim ("Enrl:", "Com:") saía com "::" — agora um só.
+- **Editor**: avisos novos — o QR que ficou ao lado (e por quê), as barras menores que o pedido, o código (QR, barras ou
+  número) passando da margem, a linha separadora fora da etiqueta e o campo cortado por 1 ou 2 pixels (antes passava).
+  Só o QR na coluna: a largura da coluna é a do código de cada peça (o espaço dos campos que o editor mostra é o desenhado).
+- **Aba aberta antes do deploy**: salvar o modelo por ela não apaga mais o QR em cima nem a separação (o servidor
+  preserva a opção que a tela antiga não manda).
 - O modelo em uso **não muda de desenho** sozinho (sem as opções, o mesmo HTML e o mesmo CSS — conferido em 5.400
   combinações contra o código anterior). Não muda preço, plano nem consumo.
-- Migration: nenhuma (as opções vivem no `layout` JSONB do modelo). Testes: 190. Deploy:
+- Migration: nenhuma (as opções vivem no `layout` JSONB do modelo). Testes: 194. Deploy:
   `deploy/aplicar-etiquetas-qr-e-separacao.sh` (cumulativo; versão `2026.12.08a`).
 
 ## 07/12/2026 (3ª entrega) — etiquetas: mais campos, o desenho do modelo e o editor com prévia (em produção desde 08/12/2026 03:48, commit 2728cc7)

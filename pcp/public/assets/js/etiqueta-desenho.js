@@ -304,8 +304,31 @@
       caixas: l && CAIXAS.includes(l.caixas) ? l.caixas : 'nenhuma',
     };
   }
-  /** o QR vai na coluna do código (em cima ou embaixo das barras)? Só no desenho "à direita", com QR impresso */
+  /** o modelo PEDE o QR na coluna do código (em cima ou embaixo das barras)? Só no desenho "à direita", com QR impresso */
   const qrEmpilhado = (L, temQR) => !!temQR && L.posicao !== 'embaixo' && L.qr_posicao !== 'lado';
+
+  /**
+   * A coluna do código com o QR em cima (ou embaixo) das barras: a altura que sobra para o QR e as barras, e se ela
+   * CABE nesta etiqueta. Abaixo de 8 mm o QR do PCP (33 módulos) fica com menos de 2 pontos da Argox por módulo e a
+   * leitura deixa de ser garantida; abaixo de 3 mm as barras não são lidas. Quando não cabe, o QR fica AO LADO (o
+   * desenho de sempre) e o editor avisa — melhor que imprimir um QR que ninguém lê. A decisão é do MODELO (não depende
+   * da peça): o HTML, o CSS e a conta do espaço usam esta mesma função.
+   * @returns null quando o modelo não pede o QR na coluna; senão { resto, numLinha, minimo, cabe, altura_min }
+   */
+  function colunaDoCodigo(modelo, L) {
+    const cod = (modelo && modelo.codigo) || 'AMBOS';
+    const temBarras = cod === 'BARRAS' || cod === 'AMBOS';
+    const temQR = cod === 'QR' || cod === 'AMBOS';
+    if (!qrEmpilhado(L, temQR)) return null;
+    const H = Number(modelo && modelo.altura_mm) || 24;
+    const mv = L.margem_mm != null ? L.margem_mm : 1.2;
+    const numLinha = (L.numero || !temBarras) ? NUM_LINHA_MM : 0;
+    const itens = 1 + (temBarras ? 1 : 0) + (numLinha ? 1 : 0);
+    const fixo = 2 * mv + numLinha + GAP_PILHA_MM * (itens - 1);
+    const resto = Math.max(0, H - fixo);
+    const minimo = QR_PILHA_MIN_MM + (temBarras ? BARRAS_MIN_PILHA_MM : 0);
+    return { resto, numLinha, minimo, cabe: resto >= minimo - 1e-9, altura_min: round(minimo + fixo, 1) };
+  }
 
   /**
    * A conta do espaço da etiqueta (mm) — a mesma que o CSS usa:
@@ -350,21 +373,34 @@
     // à direita (o desenho de sempre): [campos][bloco do código: barras + número][QR] — o bloco do código tem a
     // largura de sempre mesmo sem barras (só com o número), como antes
     const blocoCod = Math.min(W * 0.32, 34);
-    if (qrEmpilhado(L, temQR)) {
+    const pilha = colunaDoCodigo(modelo, L);
+    if (pilha && pilha.cabe) {
       // 08/12/2026 — o QR em cima (ou embaixo) das barras: [campos][coluna do código: QR + barras + número]. O QR
       // deixa de ter uma coluna só dele e os campos ganham a largura dele. A altura da coluna se divide: o número, as
-      // folgas, as barras (nunca abaixo de 3 mm) e o QR (o pedido no modelo, se couber; senão o que sobra)
-      const numLinha = (L.numero || !temBarras) ? NUM_LINHA_MM : 0;
-      const itens = 1 + (temBarras ? 1 : 0) + (numLinha ? 1 : 0);
-      const resto = Math.max(0, internoH - numLinha - GAP_PILHA_MM * (itens - 1));
+      // folgas, o QR (nunca abaixo de 8 mm) e as barras (nunca abaixo de 3 mm) — o que o modelo pedir, se couber
+      const { resto, numLinha } = pilha;
       let q; let bhp = 0;
       if (temBarras) {
-        q = L.qr_mm != null ? L.qr_mm : Math.min(QR_PILHA_MAX_MM, Math.max(QR_PILHA_MIN_MM, resto * 0.55));
-        q = Math.max(0, Math.min(q, resto - BARRAS_MIN_PILHA_MM));
-        bhp = Math.max(0, L.barras_mm != null ? Math.min(L.barras_mm, resto - q) : resto - q);
+        if (L.qr_mm != null) {
+          // o QR pedido vale (até onde as barras ainda ficam com 3 mm); as barras pedidas, até onde sobrar
+          q = Math.min(L.qr_mm, resto - BARRAS_MIN_PILHA_MM);
+          bhp = L.barras_mm != null ? Math.min(L.barras_mm, resto - q) : resto - q;
+        } else if (L.barras_mm != null) {
+          // as barras pedidas valem (até onde o QR ainda fica com 8 mm); o QR automático fica com o resto
+          bhp = Math.min(L.barras_mm, resto - QR_PILHA_MIN_MM);
+          q = Math.min(QR_PILHA_MAX_MM, resto - bhp);
+        } else {
+          // tudo automático: o QR com um pouco mais da metade (entre 8 e 14 mm), as barras com o resto
+          q = Math.min(QR_PILHA_MAX_MM, Math.max(QR_PILHA_MIN_MM, resto * 0.55), resto - BARRAS_MIN_PILHA_MM);
+          bhp = resto - q;
+        }
       } else {
         q = Math.min(L.qr_mm != null ? L.qr_mm : Math.max(10, Math.min(H - 3, 20)), resto);
       }
+      // centésimos para baixo: o QR e as barras somados nunca passam do que sobra (o CSS usa estes números)
+      q = paraBaixo(q); bhp = paraBaixo(bhp);
+      // só o QR (sem barras): a coluna tem a largura do QR ou a do código em texto DESTA peça — o HTML põe a largura
+      // na própria etiqueta, para o espaço dos campos ser o desta conta
       const numW = numLinha ? Math.min(blocoCod, String(codigo || '').length * MM_POR_CARACTERE_COLUNA + 1) : 0;
       const colW = temBarras ? Math.max(blocoCod, q) : Math.max(q, numW);
       return {
@@ -376,11 +412,14 @@
     }
     const bh = temBarras ? (L.barras_mm != null ? L.barras_mm : Math.max(6, H * 0.45)) : 0;
     const camposW = internoW - blocoCod - gap - (temQR ? qr + gap : 0);
-    return {
+    const g = {
       W, H, posicao: 'direita', margem: { v: mv, h: mh }, qr,
       barras: temBarras ? { w: round(blocoCod), h: round(bh), modulo_mm: mods ? round(blocoCod / mods, 3) : null } : null,
       campos: { w: round(camposW), h: round(internoH) },
     };
+    // o modelo pediu o QR na coluna, mas a etiqueta é baixa demais: o QR ficou ao lado (o editor diz o porquê)
+    if (pilha) g.pilha_recusada = { qr_posicao: L.qr_posicao, altura_min: pilha.altura_min };
+    return g;
   }
   /** a altura da faixa do código no desenho "embaixo": as barras e/ou o número em texto (0 = sem faixa) */
   function faixaDoCodigo(L, temBarras, bh) {
@@ -388,6 +427,8 @@
     return L.numero ? 2.6 : 0;
   }
   function round(v, casas = 2) { const f = 10 ** casas; return Math.round(v * f) / f; }
+  /** centésimos de mm para baixo (a folga de 1e-6 absorve o erro do ponto flutuante: 18,2 × 0,55 = 10,01) */
+  function paraBaixo(v) { return Math.floor(v * 100 + 1e-6) / 100; }
 
   // ─── HTML e CSS ────────────────────────────────────────────────────────────────────────────
   /** a classe do modelo: cada modelo tem o SEU CSS (duas etiquetas de modelos diferentes na mesma página não brigam) */
@@ -437,11 +478,14 @@
       return `<div class="${classe} et-emb"><div class="et-col"><div class="et-campos">${campos}</div>${faixa}</div>${qr}</div>`;
     }
     const numero = L.numero || !temBarras ? `<div class="et-num">${esc(e.codigo)}</div>` : '';
-    if (qrEmpilhado(L, temQR)) {
-      // 08/12/2026 — a coluna do código: o QR em cima das barras (ou embaixo do número); o número fica sob as barras
+    const coluna = colunaDoCodigo(modelo, L);
+    if (coluna && coluna.cabe) {
+      // 08/12/2026 — a coluna do código: o QR em cima das barras (ou embaixo do número); o número fica sob as barras.
+      // Só o QR (sem barras): a largura da coluna é a desta peça (o código em texto de cada peça tem o seu tamanho)
       const barras = temBarras ? `<div class="et-bar">${svg}</div>` : '';
       const pilha = L.qr_posicao === 'abaixo' ? `${barras}${numero}${qr}` : `${qr}${barras}${numero}`;
-      return `<div class="${classe} et-emp"><div class="et-campos">${campos}</div><div class="et-cod">${pilha}</div></div>`;
+      const largura = temBarras ? '' : ` style="width:${geometria(modelo, e.codigo).cod.w}mm"`;
+      return `<div class="${classe} et-emp"><div class="et-campos">${campos}</div><div class="et-cod"${largura}>${pilha}</div></div>`;
     }
     const blocoCod = (temBarras || temQR)
       ? `<div class="et-cod">${temBarras ? `<div class="et-bar">${svg}</div>${numero}` : numero}</div>${qr}`
@@ -505,17 +549,24 @@
    *   · 'divisoria' — uma linha vertical fecha cada informação (não gasta altura: para etiqueta cheia).
    * O espaço entre as linhas passa a ser a margem de baixo de cada campo (o `row-gap` dobrava na linha forçada pelo
    * "linha nova" — com as caixas, a diferença aparece). 'nenhuma' = nada muda no CSS.
+   * A linha NÃO é borda: borda fina é arredondada pelo navegador conforme o zoom (na impressão 0,25 mm vira 1 px =
+   * 0,265 mm; na prévia ampliada, 0,18 mm) e, somada linha a linha, a impressão cortava a última linha que a prévia
+   * dizia caber. O contorno é um `outline` (desenhado por fora, sem ocupar lugar) com o espaço dele reservado em
+   * margem; a divisória é um traço posicionado dentro da folga da direita. O encaixe é o mesmo na tela e no papel.
    */
   function cssDasCaixas(s, L) {
+    // contorno: as caixas com a altura do próprio texto (esticadas, o texto pequeno ficava colado no alto da caixa)
     if (L.caixas === 'contorno') return `
-  ${s} .et-campos { column-gap:1mm; row-gap:0; }
-  ${s} .et-cp { box-sizing:border-box; border:0.25mm solid #000; border-radius:0.6mm; padding:0.1mm 0.6mm 0; line-height:1.1; margin-bottom:0.4mm; }`;
+  ${s} .et-campos { column-gap:1mm; row-gap:0; align-items:center; }
+  ${s} .et-cp { box-sizing:border-box; outline:0.25mm solid #000; outline-offset:0; border-radius:0.6mm; padding:0.1mm 0.6mm 0; line-height:1.1; margin:0.25mm 0.25mm 0.65mm; }`;
     // a divisória não entra no campo que ocupa a linha inteira (o fim dele é o fim da linha) nem no destaque (fundo preto)
     if (L.caixas === 'divisoria') return `
   ${s} .et-campos { column-gap:1mm; row-gap:0; }
-  ${s} .et-cp { box-sizing:border-box; border-right:0.25mm solid #000; padding-right:1mm; margin-bottom:0.4mm; }
-  ${s} .et-cp.et-li { border-right:0; padding-right:0; }
-  ${s} .et-cp.et-dq { border-right:0; padding-right:0.6mm; }`;
+  ${s} .et-cp { box-sizing:border-box; position:relative; padding-right:1.25mm; margin-bottom:0.4mm; }
+  ${s} .et-cp::after { content:''; position:absolute; top:0; right:0; bottom:0; border-right:0.25mm solid #000; }
+  ${s} .et-cp.et-li { padding-right:0; }
+  ${s} .et-cp.et-dq { padding-right:0.6mm; }
+  ${s} .et-cp.et-li::after, ${s} .et-cp.et-dq::after { content:none; }`;
     return '';
   }
 
@@ -605,7 +656,7 @@
   return {
     esc, code128, modulosCode128, barrasSVG, numBR, dataCurta,
     ATRIBUTOS, rotuloDoAtributo, valorDoAtributo, valor,
-    FONTE_PT, tamanhoPt, MODULO_ALVO_MM, MODULO_MIN_MM, QR_POSICOES, CAIXAS, BARRAS_MIN_PILHA_MM, layoutDe, geometria,
-    classeDoModelo, htmlDoCampo, html, css, SUGESTOES, EXEMPLO,
+    FONTE_PT, tamanhoPt, MODULO_ALVO_MM, MODULO_MIN_MM, QR_POSICOES, CAIXAS, BARRAS_MIN_PILHA_MM, QR_PILHA_MIN_MM,
+    layoutDe, colunaDoCodigo, geometria, classeDoModelo, htmlDoCampo, html, css, SUGESTOES, EXEMPLO,
   };
 });

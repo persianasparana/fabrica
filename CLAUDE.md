@@ -215,7 +215,7 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
 - `server/test/carga.test.mjs`, `nucleo-spec.test.mjs`, `lista-materiais.test.mjs`, `ambiente.test.mjs`,
   `producao.test.mjs`, `estrutura-peca.test.mjs`, `producao-estrutura.test.mjs` e `plano-emitido.test.mjs` — as
   suítes sem banco (com `sequencia-plano.test.mjs`, `entrega.test.mjs`, `tecido-estoque.test.mjs`,
-  `rolos-fisicos.test.mjs`, `etiqueta-modelo.test.mjs` e `etiqueta-desenho.test.mjs` — `npm test`, 190 casos);
+  `rolos-fisicos.test.mjs`, `etiqueta-modelo.test.mjs` e `etiqueta-desenho.test.mjs` — `npm test`, 194 casos);
   `npm run check` = `node --check` nos módulos principais.
 - `pcp/public/assets/js/` — `app.js` (fila/editar pedido/estrutura), `comercial.js`
   (análise/liberação), `ordem-corte-plano.js` (FFD/desenho/CSV), `ficha-producao.js`,
@@ -280,37 +280,69 @@ mm), as informações umas coladas nas outras ("PEÇA: 01/01 PRODUTO: … COR PE
 com ":" pelo cliente; o desenho põe outro).
 - **`layout.qr_posicao`** = `'lado'` (como sempre) | `'acima'` | `'abaixo'` — só no desenho `posicao: 'direita'` com QR
   impresso (`qrEmpilhado` em `etiqueta-desenho.js`): a coluna do código (`.et-cod`) empilha QR + barras + número
-  (`'abaixo'`: barras + número + QR) e a raiz ganha a classe `et-emp`. `geometria` (ramo empilhado): a altura interna se
-  divide entre o número (2,2 mm), as folgas (0,6 mm) e as barras (nunca abaixo de 3 mm — `BARRAS_MIN_PILHA_MM`); o QR é o
-  pedido no modelo se couber, senão o que sobra (automático: 55 % do resto, entre 8 e 14 mm); a coluna tem a largura das
-  barras de sempre (`min(W × 0,32, 34)`), o QR centrado; os campos ganham `qr + 1,5 mm` de largura. Devolve `empilhado`,
-  `qr_posicao` e `cod.w`. Só QR (`codigo: 'QR'`): QR + número na coluna. Sem QR (`BARRAS`/`NENHUM`) ou código embaixo: a
-  posição do QR não muda nada (o editor desabilita o seletor e diz por quê — `etqEdEstadoDoQR`).
+  (`'abaixo'`: barras + número + QR) e a raiz ganha a classe `et-emp`. **Só empilha quando CABE**
+  (`colunaDoCodigo(modelo, L)` — a decisão é do MODELO e o HTML, o CSS e a `geometria` usam a mesma função): o QR com pelo
+  menos 8 mm (`QR_PILHA_MIN_MM`; abaixo disso o QR de 33 módulos tem menos de 2 pontos da Argox por módulo e não foi lido
+  na simulação) e as barras com 3 mm (`BARRAS_MIN_PILHA_MM`), mais o número (2,2 mm) e as folgas (0,6 mm); senão o QR fica
+  **ao lado** (o desenho de sempre) e `geometria` devolve `pilha_recusada {qr_posicao, altura_min}` (com as margens
+  automáticas, 16,8 mm de altura). Repartição: QR pedido vale (até as barras ficarem com 3 mm); barras pedidas com QR
+  automático valem (até o QR ficar com 8 mm) e o QR fica com o resto (até 14 mm); tudo automático = QR com 55 % do resto
+  (8–14 mm); centésimos para baixo (`paraBaixo`: a soma nunca passa). A coluna tem a largura das barras de sempre
+  (`min(W × 0,32, 34)`), o QR centrado; os campos ganham `qr + 1,5 mm`. Devolve `empilhado`, `qr_posicao` e `cod.w`. Só QR
+  (`codigo: 'QR'`): QR + número na coluna, com a largura **desta peça** posta na própria etiqueta (`style="width:…"` em
+  `.et-cod`, como as barras do "embaixo"). Sem QR (`BARRAS`/`NENHUM`) ou código embaixo: a posição do QR não muda nada (o
+  editor desabilita o seletor e diz por quê — `etqEdEstadoDoQR`, que também diz quando a etiqueta é baixa demais).
 - **`layout.caixas`** = `'nenhuma'` (como sempre) | `'contorno'` | `'divisoria'` — só CSS (`cssDasCaixas`, ACRESCENTA
   regras ao CSS de sempre; o HTML não muda): contorno de 0,25 mm (2 pontos da Argox) com cantos de 0,6 mm em cada
-  `.et-cp`, ou `border-right` fechando cada uma (sem no campo de linha inteira e no destaque). Nos dois, o espaço entre as
+  `.et-cp` (caixas com a altura do próprio texto: `align-items:center`), ou um traço fechando cada uma (sem no campo de
+  linha inteira e no destaque). **A linha NÃO é borda:** borda fina é arredondada pelo navegador conforme o zoom (na
+  impressão 0,25 mm vira 1 px = 0,265 mm; na prévia ampliada, 0,18 mm) e, somada linha a linha, a impressão cortava a
+  última linha que a prévia dizia caber (achado da verificação, provado no PDF a 203 dpi). O contorno é `outline` com o
+  espaço dele reservado em `margin` (0,25 mm); a divisória é `::after` posicionado na folga da direita
+  (`position:relative` no campo). O encaixe é o mesmo na tela e no papel. Nos dois, o espaço entre as
   linhas passa a ser a margem de baixo do campo (`row-gap:0`): o `row-gap` dobrava na linha forçada por "linha nova" e,
   com as caixas, a diferença aparecia. **Fundo cinza testado e descartado** (simulado a 203 dpi, 1 bit): a Argox é
   térmica, o cinza sai pontilhado e as letras de 5–6 pt se perdem nos pontos — o servidor recusa `caixas: 'fundo'` (422).
 - **Rótulo**: os dois-pontos são do desenho — o rótulo com ":" (ou espaços) no fim não sai mais com "::"
   (`htmlDoCampo`); rótulo só com ":" = sem rótulo.
 - **Servidor** (`etiquetas-modelo.js`): `QR_POSICOES`, `CAIXAS`; `validarModelo` recusa valor fora da lista (e o que
-  não é texto) com 422; `normLayout` grava os dois (padrão `'lado'`/`'nenhuma'`). **Editor** (`etiquetas.js`): os
-  seletores "QR" e "Separar as informações" no bloco Desenho; avisos novos — o número cortado na coluna, o QR menor que o
-  pedido, as barras baixas; "Não couberam" sugere o QR em cima e lembra que o contorno gasta altura; `etqLayoutParaGravar`
-  grava `null` só quando tudo é o padrão (inclusive `lado`/`nenhuma`).
+  não é texto) com 422; `normLayout` grava os dois (padrão `'lado'`/`'nenhuma'`). **`layoutParaGravar(enviado,
+  gravado)`** (POST e PUT): a opção de 08/12 que **não vem no corpo** preserva a gravada — a aba aberta ANTES do deploy
+  roda o editor anterior, que não conhece `qr_posicao`/`caixas` e apagaria as duas ao salvar; tudo no padrão = `null` (o
+  banco guarda null, como antes). **Editor** (`etiquetas.js`): os seletores "QR" e "Separar as informações" no bloco
+  Desenho; `etqLayoutParaGravar` manda SEMPRE as duas opções escritas (voltar ao padrão = `'lado'`/`'nenhuma'`). Avisos:
+  o QR que ficou ao lado (altura que faltou), o QR ou as barras menores que o pedido (o texto do "Só QR" não fala de
+  barras), o código (QR/barras/número) passando da margem (`etqEdCodigoFora`), o número cortado na coluna, a linha
+  separadora fora (`.et-hr`) e o campo cortado por 1–2 px (`etqEdCortado`: largura do texto por `Range` × espaço útil, na
+  mesma escala — o `scrollWidth` arredondado deixava passar); "Não couberam" sugere o QR em cima só quando ele caberia e
+  lembra que o contorno gasta altura.
 - **Contrato preservado:** modelo sem as chaves (ou com `lado`/`nenhuma`) = o MESMO HTML, o mesmo CSS e a mesma
   geometria do código anterior — conferido em 5.400 combinações (larguras, alturas, códigos impressos, desenhos, códigos
   de peça; roteiro no scratchpad da sessão) e nos testes.
-- Testes sem banco: `npm test` = **190** (`etiqueta-desenho.test.mjs`: QR em cima/embaixo — a prévia do cliente 53,5 →
-  64,5 mm —, automático em 5 tamanhos, QR grande demais, só QR, sem QR, código embaixo, etiqueta minúscula; separação —
-  só acrescenta regras, só preto e branco, HTML igual; o "::"; `etiqueta-modelo.test.mjs`: validação e gravação).
+- Testes sem banco: `npm test` = **194** (`etiqueta-desenho.test.mjs`: QR em cima/embaixo — a prévia do cliente 53,5 →
+  64,5 mm —, automático em 5 tamanhos, QR grande demais, só QR com a largura da peça, sem QR, código embaixo; a coluna só
+  quando cabe — 16 mil combinações de altura, margem, QR, barras e número, HTML × CSS × conta decidindo igual, o QR nunca
+  abaixo de 8 mm empilhado, o limite exato de 16,8 mm; as barras pedidas; separação — só acrescenta regras, nenhuma borda
+  que ocupe lugar no campo, só preto e branco, HTML igual; o "::"; `etiqueta-modelo.test.mjs`: validação, gravação e a aba
+  antiga que não apaga as opções).
   `server.js VERSAO = '2026.12.08a'`; `index.html` com `etiqueta-desenho.js`, `etiquetas.js`, `manual.js` e `style.css` em
   `?v=20261208a`. Prévias renderizadas (tela e simulação da Argox a 203 dpi) no scratchpad da sessão.
+- **Verificação independente (08/12, antes do deploy — revisão do código, editor de verdade na réplica e matriz de 80 mil
+  combinações com impressão simulada a 203 dpi e leitura dos códigos):** o contrato vale (0 diferenças em 752 mil
+  comparações fora o "::"); achados corrigidos na mesma entrega — o contorno (e, raramente, a divisória) cortava a última
+  linha no papel com o editor dizendo que cabia; o QR automático empilhado caía abaixo de 8 mm (até sumir) em etiqueta
+  baixa, sem aviso, e não era lido; as barras pedidas encolhiam sem aviso; o "Só QR" com a largura da coluna pelo código de
+  exemplo; a aba antiga apagando as opções; o aviso do "Só QR" falando de barras; caixas esticadas com o texto no alto; e
+  três pré-existentes nos avisos (campo cortado por 1–2 px, linha separadora fora, código fora da margem). Não mexidos
+  (pré-existentes, documentados): no desenho de sempre o QR automático e as barras não se limitam pela área com margem
+  grande, nem as barras altas no "embaixo" — agora o editor AVISA (`etqEdCodigoFora`); a borda tracejada da prévia faz a
+  coluna empilhada encostar 0,23 mm na margem só na tela.
 - ⚠ **Para quem for mexer:** (a) opção nova de desenho = `layoutDe` (página) + `normLayout`/`validarModelo` (servidor) +
-  `etqLayoutParaGravar` (editor) — o teste confere que página e servidor aceitam os MESMOS valores; (b) nada de cinza no
-  papel — a Argox só imprime preto (o teste das caixas confere as cores); (c) a coluna empilhada tem altura fixa: elemento
-  novo nela entra na conta de `geometria` (ramo `empilhado`).
+  `etqLayoutParaGravar` (editor) + `CHAVES_NOVAS_DO_LAYOUT` (se a tela anterior não a conhece) — o teste confere que página
+  e servidor aceitam os MESMOS valores; (b) nada de cinza no papel — a Argox só imprime preto (o teste das caixas confere as
+  cores); (c) a coluna empilhada tem altura fixa: elemento novo nela entra em `colunaDoCodigo` e na conta de `geometria`;
+  (d) linha desenhada num campo NUNCA como borda (o encaixe da prévia ampliada e o do papel divergem): `outline` ou
+  pseudo-elemento fora do fluxo.
 - ⚠ **Pendências/opções (decisão do cliente):** o modelo de produção não foi trocado — as opções entram pelo editor; a 1ª
   impressão com o contorno precisa ser conferida na Argox (a linha de 0,25 mm = 2 pontos).
 

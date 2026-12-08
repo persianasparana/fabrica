@@ -211,3 +211,32 @@ export function normLayout(l) {
   for (const [k, min, max] of FAIXAS_DO_LAYOUT) out[k] = l[k] != null && l[k] !== '' ? numNaFaixa(l[k], min, max) : null;
   return out;
 }
+
+/** as opções do desenho de 08/12/2026 — a tela anterior a elas não as conhece */
+export const CHAVES_NOVAS_DO_LAYOUT = ['qr_posicao', 'caixas'];
+
+/** o desenho de sempre? (código à direita, tudo automático, número em texto, QR ao lado, sem separação) */
+export function layoutEhPadrao(l) {
+  const n = normLayout(l);
+  return !n || (n.posicao === 'direita' && n.numero !== false && n.qr_posicao === 'lado' && n.caixas === 'nenhuma'
+    && FAIXAS_DO_LAYOUT.every(([k]) => n[k] == null));
+}
+
+/**
+ * O desenho a GRAVAR (08/12/2026). `enviado` é o `layout` do corpo (null = o desenho de sempre); `gravado`, o que
+ * está no banco (null no POST). A aba do PCP aberta ANTES do deploy roda o editor anterior, que não conhece
+ * `qr_posicao` nem `caixas`: salvar por ela apagaria em silêncio o QR em cima e a separação. Por isso a opção que
+ * NÃO VEM no corpo preserva a gravada (o editor de hoje sempre manda as duas; quem quer voltar ao padrão manda
+ * 'lado'/'nenhuma'). Tudo no padrão = null (o desenho de sempre — o banco guarda null, como antes).
+ */
+export function layoutParaGravar(enviado, gravado) {
+  const novo = normLayout(enviado) || normLayout({});
+  const objeto = enviado != null && typeof enviado === 'object' && !Array.isArray(enviado);
+  const antes = normLayout(gravado);
+  if (antes) {
+    for (const k of CHAVES_NOVAS_DO_LAYOUT) {
+      if (!objeto || !Object.prototype.hasOwnProperty.call(enviado, k)) novo[k] = antes[k];
+    }
+  }
+  return layoutEhPadrao(novo) ? null : novo;
+}
