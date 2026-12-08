@@ -28,10 +28,17 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (09/12/2026)
+- **Pendente de deploy (09/12/2026, 6ª entrega): DOCUMENTO DE INSTALAÇÃO COM A ESPECIFICAÇÃO COMPLETA DA PEÇA** —
+  `deploy/aplicar-especificacao-instalacao.sh` (versão `2026.12.09f`; **cumulativo sobre a 5ª entrega abaixo** — o resumo por rodada
+  do Corte dos perfis, 2026.12.09e —, que vai junto se ainda não tiver sido aplicada; sem migration; não muda preço, plano de corte,
+  consumo nem o plano emitido). É o trabalho de 08/12 (`917f316`, versão 2026.12.08g, que nunca chegou a ser aplicado — a produção
+  seguiu com quatro entregas em 09/12), trazido para cima da produção; no papel, toda folha começa pelo cômodo e pela especificação
+  das peças dela. Seção "Estado (09/12/2026, 6ª entrega)" abaixo.
 - **Pendente de deploy (09/12/2026, 5ª entrega): CORTE DOS PERFIS — A QUEBRA DE PÁGINA ENTRE UM PERFIL E OUTRO + RESUMO POR RODADA E POR
   PERFIL** — `deploy/aplicar-perfis-resumo-rodada.sh` (versão `2026.12.09e`; cumulativo sobre a 4ª entrega abaixo, em produção desde
   09/12/2026 16:17 — o script dela aborta depois do `git pull` e aponta este; só a página do lote; sem migration; não muda plano, barras,
-  etiquetas nem preço). Seção "Estado (09/12/2026, 5ª entrega)" abaixo.
+  etiquetas nem preço). **Superado pelo script da 6ª entrega** (cumulativo): depois do `git pull`, este aborta na guarda da versão e
+  aponta o `aplicar-especificacao-instalacao.sh`. Seção "Estado (09/12/2026, 5ª entrega)" abaixo.
 - **Em produção desde 09/12/2026 16:17 (commit 92ddb93; 4ª entrega): CORTE DOS PERFIS — OS CORTES DA MESMA PEÇA NA MESMA SEQUÊNCIA EM TODOS OS PERFIS** —
   `deploy/aplicar-perfis-mesma-sequencia.sh` (versão `2026.12.09d`; cumulativo sobre as etiquetas por rodada abaixo, em produção desde
   09/12/2026 13:56 — o script delas aborta depois do `git pull` e aponta este; migração única no boot: `perfil_guia` = «Bandô Vision»
@@ -323,6 +330,52 @@ cd server && node bin/install.js         # schema + seed + admin (admin/Senha123
 COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node src/server.js  # :3021 via .env
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
+
+## Estado (09/12/2026, 6ª entrega) — PENDENTE DE DEPLOY (`aplicar-especificacao-instalacao.sh`, versão 2026.12.09f, cumulativo sobre a 2026.12.09e): **ESPECIFICAÇÃO COMPLETA NO DOCUMENTO DE INSTALAÇÃO**
+Pedido do cliente (08/12): *"Preciso corrigir o documento que é gerado para a instalação pois só está as informações básicas das
+peças lá e preciso das informações completas de cada produto."* (perguntado: é o documento **4 · Entrega e instalação** do lote,
+não o Relatório de Instalação da Logística). **Apurado (PED-2026/0025):** o documento mostrava produto, coleção, cor, acabamento e
+só os detalhes de "lado"/"janela"; a altura do comando, o local e o tipo do local de instalação, o enrolamento, a cor dos
+componentes e do perfil, o acionamento, a observação da peça ("Sentido esquerda para direita")… ficavam de fora — e, nas peças
+motorizadas e nas cortinas, motor/controle e as opções da venda (estão no `spec_nucleo` como códigos).
+- **`server/src/especificacao-peca.js`** (puro; `test/especificacao-peca.test.mjs`): `especificacaoDaPeca({ item, medidas,
+  produtoNome, rotulos })` → `[{ rotulo, texto, destaque? }]` na ordem da instalação: tecido, acionamento, as OPÇÕES DO MOTOR
+  (`opcoesDaVenda` — porte da regra do PDF do pedido do Comercial, `agenda-consultores/backend/src/reports/opcoes-da-peca.ts`
+  v2.140.0: motor/controle escolhidos, trilho plus, tubo equiparado, perfil de afastamento nas posições que valem, abas e
+  revestimento do bandô, cortina, PH 50mm, Celular, painel; só o preenchido, opção adormecida não sai, código sem nome não sai,
+  o que o nome do produto já diz não repete), acabamento, cor do perfil, TODOS os atributos do formulário da venda (nome legível;
+  sim/não; altura do comando em metros), medidas extras (comando, furos) e a observação (destaque). Rótulo repetido sai uma vez.
+- **`produtos-client.js buscarRotulosDasOpcoes()`**: sku/id → nome pelas listas do Núcleo (`/catalogo/motores`, `acionamentos`,
+  `cortina`, `celular`, `ph50`) — as mesmas do Comercial; cache 60 s; Núcleo fora = listas vazias (a opção de código não sai).
+- **`GET /pcp/pedido/producao`**: cada peça ganha **`especificacao`**, calculada NA HORA pelo item (`producao-emissao.js
+  comEspecificacao`; `filaDoPedido` passou a ler `spec_nucleo`). Vale para o plano de agora E para o EMITIDO: o retrato NÃO a
+  guarda — não entra em `diferencasDoPlano` nem pede reemissão (provado: emitido × agora = 0 diferenças). Peça do retrato que
+  saiu da fila fica sem a chave (o documento mostra o básico).
+- **Documento 4 · Entrega e instalação** (`producao.js docEntrega`): uma linha de especificação por grupo de peças seguidas
+  iguais (o mesmo jeito da Montagem; parte inteira igual = no cabeçalho, repetida a cada folha); as linhas das peças ficam com
+  etiqueta, medida, situação, saiu, instalada. Servidor anterior (sem `especificacao`): o básico de antes + todos os `detalhes`.
+- **No papel, a especificação na MESMA folha das peças** (09/12, ao trazer para a produção): no A4 a folha virava no meio de um
+  grupo e 7 das 29 folhas do PED-2026/0025 começavam com peças sem a especificação delas (estava na folha anterior). Agora cada
+  cômodo — ou o pedaço dele que cabe numa folha — é um `<tbody class="blk">` que não se divide (`break-inside: avoid`,
+  `producao.html`; `blocosDoComodo`, conta em "linhas de peça": `BLOCO_MAX` = 27, a especificação pesa pelo tamanho do texto); o
+  cômodo maior que isso (28 peças no 0025) é dividido e cada pedaço repete o cômodo e a especificação, marcados "continuação".
+  Toda folha começa pelo cômodo e pela especificação das peças dela; custa espaço em branco: 29 → 33 folhas no 0025.
+- Provado na réplica com os dados de produção (PED-2026/0025, 350 peças, Núcleo 14.106.1): 350 peças com a especificação, 142
+  grupos, os 10 campos que faltavam presentes, nenhum "true" solto, 0 erros de JS; 29 folhas A4; plano emitido = 350 com a
+  especificação, retrato sem a chave, "conferir com o plano de agora" = 0 diferenças. `npm test` = 232. Versão `2026.12.08g`;
+  `producao.js?v=20261208g`.
+- **09/12/2026 — trazido para a produção.** O commit de 08/12 (`917f316`, versão 2026.12.08g) ficou só na branch da federação e nunca
+  foi aplicado; a produção seguiu com 2026.12.09a–d e a 2026.12.09e ficou pronta em outra conversa. A mesma especificação foi trazida
+  para cima da 2026.12.09e como **2026.12.09f** (`producao.js?v=20261209f`), com o script de deploy refeito sobre o da 09e (376
+  guardas). Provado de novo na réplica (PED-2026/0025, Núcleo 14.106.0): 350 peças com a especificação, 0 erros de JS, 33 folhas A4
+  e todas começando pelo cômodo; `npm test` = 253.
+- ⚠ **Para quem for mexer:** (a) opção nova na peça da venda (chave `nucleo*` nova, campo novo do formulário) — a Fábrica a mostra
+  sozinha se vier em `atributos`; se vier no `spec_nucleo`, acrescente em `opcoesDaVenda` (e no `opcoes-da-peca.ts` do Comercial:
+  as duas regras são a mesma); (b) não ponha a `especificacao` no retrato do plano (`retratoDoPlano`): ela mudaria a comparação
+  e pediria reemissão de todo plano emitido; (c) `detalhes` da peça (Montagem, etiquetas) não mudou — "Peca lado a lado: true"
+  segue lá; trocar o texto dos `detalhes` faz todo plano emitido acusar "especificação alterada"; (d) linha nova no documento de
+  instalação entra DENTRO do bloco (`blocosDoComodo`) — linha fora dele pode ficar numa folha e a especificação noutra.
+- **Não mexido:** a Montagem (documento 3) agrupa do mesmo jeito e a folha ainda pode virar no meio de um grupo lá.
 
 ## Estado (09/12/2026, 5ª entrega) — PENDENTE DE DEPLOY (`aplicar-perfis-resumo-rodada.sh`, versão 2026.12.09e): **CORTE DOS PERFIS — A QUEBRA ENTRE UM PERFIL E OUTRO + RESUMO POR RODADA E POR PERFIL**
 Pedido do cliente (09/12): *"a quebra de página do layout das rodadas do corte de perfil dentro do lote de produção, preciso que

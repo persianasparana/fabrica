@@ -7,6 +7,17 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 09/12/2026 (6ª entrega) — documento de instalação com a especificação completa da peça (pendente de deploy, `aplicar-especificacao-instalacao.sh`, cumulativo sobre a 5ª)
+- Pedido do cliente: o documento 4 · Entrega e instalação do lote só trazia o básico da peça. Agora cada grupo de peças iguais traz
+  tudo o que a venda preencheu: acionamento, motor/controle, lado e altura do comando, local e tipo do local de instalação,
+  enrolamento, cores, bandô/box, opções da cortina/PH 50mm/Celular/painel e a observação da peça (a mesma regra do PDF do pedido do
+  Comercial; nomes vindos do Núcleo). Calculada na hora (`especificacao` em cada peça do `GET /pcp/pedido/producao`): vale para o
+  plano já emitido sem reemitir. Muda preço? Não. É o trabalho de 08/12 (`917f316`, versão 2026.12.08g, nunca aplicado) trazido para
+  cima da 2026.12.09e — versão `2026.12.09f`; `npm test` 253.
+- No papel, a especificação fica na mesma folha das peças: o cômodo (ou o pedaço dele que cabe numa folha) não se divide entre duas
+  folhas, e o cômodo maior que uma folha repete o cômodo e a especificação ("continuação"). Antes, 7 das 29 folhas do PED-2026/0025
+  começavam com peças cuja especificação estava na folha anterior; agora são 33 folhas, todas começando pelo cômodo.
+
 ## 09/12/2026 (5ª entrega) — corte dos perfis: a quebra de página entre um perfil e outro + resumo por rodada e por perfil (pendente de deploy, `aplicar-perfis-resumo-rodada.sh`)
 - Pedido do cliente: *"a quebra de página do layout das rodadas do corte de perfil dentro do lote de produção, preciso que esteja
   entre um perfil e outro, fora que seria melhor ter um resumo por rodada e por perfil para as contabilizações de barras, metros e

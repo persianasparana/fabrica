@@ -1222,17 +1222,73 @@
   function docEntrega() {
     const d = estado.d;
     const partes = partesNaOrdem().filter((p) => !estado.parte || p.parte === estado.parte);
-    const blocos = partes.map((parte, i) => {
-      const a = parte.andamento;
-      const comodos = parte.comodos.map((c) => {
-        const pecas = c.pecas.map(peca).filter(Boolean);
-        const linhas = pecas.map((p) => `<tr>
+    // 08/12/2026 — a especificação COMPLETA da peça (tudo o que a venda preencheu: acionamento, motor/controle, lado e
+    // altura do comando, local e tipo do local de instalação, cores, bandô, opções da cortina, observação…). Quem monta
+    // é o servidor (`especificacao` da peça); servidor anterior: o que a peça já trazia (o básico de antes + detalhes)
+    const especDaPeca = (p) => {
+      const lista = Array.isArray(p.especificacao) ? p.especificacao : [
+        { rotulo: 'Tecido', texto: [p.colecao, p.cor].filter(Boolean).join(' · ') }, { rotulo: 'Acionamento', texto: p.acionamento },
+        { rotulo: 'Acabamento', texto: p.acabamento }, { rotulo: 'Cor do perfil', texto: p.cor_perfil },
+        ...(p.detalhes || []), { rotulo: 'Obs.', texto: p.observacoes, destaque: true },
+      ].filter((x) => x && x.texto);
+      const itens = lista.map((x) => (x.destaque
+        ? `<b>${esc(x.rotulo ? `${x.rotulo} ` : '')}${esc(x.texto)}</b>`
+        : `${x.rotulo ? `${esc(x.rotulo)}: ` : ''}<b>${esc(x.texto)}</b>`));
+      return `${p.so_tecido ? '<b>SOMENTE TECIDO (troca de tela)</b> · ' : ''}<b>${esc(p.produto_nome || p.produto || '')}</b>${p.modo === 'motor' ? ' · <b>MOTORIZADA</b>' : ''}${itens.length ? ` · ${itens.join(' · ')}` : ''}`;
+    };
+    const linhaPeca = (p) => `<tr>
           <td>${idDaPeca(p)}${p.etiqueta && p.item_seq != null ? `<span class="doitem">item ${p.item_seq}</span>` : ''}</td>
-          <td>${esc(p.produto_nome || p.produto || '')}${p.modo === 'motor' ? ' · <b>motorizada</b>' : ''}${p.so_tecido ? ' · <b>só o tecido</b>' : ''}<div class="sec2">${esc([p.colecao, p.cor].filter(Boolean).join(' · '))}${p.acabamento ? ` · ${esc(p.acabamento)}` : ''}${(p.detalhes || []).filter((x) => /lado|janela/i.test(x.rotulo)).map((x) => ` · ${esc(x.rotulo)}: ${esc(x.texto)}`).join('')}</div></td>
           <td class="n forte">${cm(p.largura_cm)} × ${cm(p.altura_cm)}</td>
           <td class="c">${p.guardada ? 'na expedição' : (p.embalada ? 'embalada' : '<span class="sec2">em produção</span>')}</td>
-          <td class="c"><span class="cx"></span></td><td class="c"><span class="cx"></span></td></tr>`).join('');
-        return `${c.comodo ? `<tr class="grupo"><th colspan="6"><span class="rot">${rotComodo()}</span>${esc(c.comodo)} <span class="sec2">· ${pecas.length} peça(s)</span></th></tr>` : ''}${linhas}`;
+          <td class="c"><span class="cx"></span></td><td class="c"><span class="cx"></span></td></tr>`;
+    // 09/12/2026 — no PAPEL a especificação fica na MESMA folha das peças a que ela vale: cada bloco — o cômodo, ou o
+    // pedaço dele que cabe numa folha — é um <tbody class="blk"> que não se divide entre duas folhas (`break-inside:
+    // avoid`, producao.html). O cômodo maior que uma folha é dividido, e cada pedaço repete o cômodo e a especificação
+    // ("continuação"). A conta é em "linhas de peça" (≈ 9 mm no A4, onde cabem ≈ 30 debaixo do cabeçalho da tabela):
+    // o bloco vai até BLOCO_MAX, contando a especificação pelo tamanho do texto (2 a 4 linhas) com folga
+    const BLOCO_MAX = 27;
+    const altDaSpec = (spec) => 1 + 0.4 * Math.ceil(String(spec).replace(/<[^>]*>/g, '').length / 110);
+    const blocosDoComodo = (comodo, grupos, unica) => {
+      const n = grupos.reduce((s, g) => s + g.pecas.length, 0);
+      const linhaComodo = (cont) => (comodo ? `<tr class="grupo"><th colspan="5"><span class="rot">${rotComodo()}</span>${esc(comodo)} <span class="sec2">· ${cont ? `continuação — ${n} peça(s) no ${rotComodo().toLowerCase()}` : `${n} peça(s)`}</span></th></tr>` : '');
+      // os itens do rótulo são os das peças DESTE pedaço (o grupo pode juntar itens iguais: 166 e 167)
+      const linhaSpec = (pecas, spec, cont) => (unica ? '' : `<tr class="item"><td colspan="5"><b>${rotuloDosItens(pecas.map((p) => p.item_seq))}</b>${cont ? ' <span class="sec2">(continuação)</span>' : ''} · ${spec}</td></tr>`);
+      const vazio = comodo ? 1 : 0;
+      const blocos = [];
+      let atual = null;
+      const abrir = () => { atual = { html: linhaComodo(blocos.length > 0), alt: vazio }; blocos.push(atual); };
+      abrir();
+      for (const g of grupos) {
+        const alt = unica ? 0 : altDaSpec(g.spec);
+        let i = 0;
+        while (i < g.pecas.length) {
+          // a especificação nunca fica sozinha no fim de um bloco: com ela vai ao menos uma peça
+          if (atual.alt > vazio && atual.alt + alt + 1 > BLOCO_MAX) abrir();
+          const fatia = g.pecas.slice(i, i + Math.max(1, Math.floor(BLOCO_MAX - atual.alt - alt)));
+          atual.html += linhaSpec(fatia, g.spec, i > 0) + fatia.map(linhaPeca).join('');
+          atual.alt += alt + fatia.length;
+          i += fatia.length;
+          if (i < g.pecas.length) abrir();
+        }
+      }
+      return blocos.map((b) => `<tbody class="blk">${b.html}</tbody>`).join('');
+    };
+    const blocos = partes.map((parte, i) => {
+      const a = parte.andamento;
+      // a parte inteira com a mesma especificação: ela sai UMA vez, no cabeçalho da tabela (repete a cada folha);
+      // senão, uma linha de especificação a cada grupo de peças seguidas iguais (o mesmo jeito da Montagem)
+      const specs = new Set(parte.comodos.flatMap((c) => c.pecas.map((id) => { const p = peca(id); return p ? especDaPeca(p) : null; })).filter(Boolean));
+      const unica = specs.size === 1 ? [...specs][0] : null;
+      const comodos = parte.comodos.map((c) => {
+        const grupos = [];
+        for (const id of c.pecas) {
+          const p = peca(id);
+          if (!p) continue;
+          const spec = especDaPeca(p);
+          const g = grupos[grupos.length - 1];
+          if (g && g.spec === spec) g.pecas.push(p); else grupos.push({ spec, pecas: [p] });
+        }
+        return blocosDoComodo(c.comodo, grupos, unica);
       }).join('');
       const inst = (parte.separacao && parte.separacao.instalacao) || [];
       const material = inst.length ? `<h2>Material de instalação ${temPartes() ? `da ${esc(parte.parte)}` : 'do pedido'} — separar SÓ quando ${temPartes() ? 'a parte' : 'o pedido'} sair para instalar</h2>
@@ -1244,8 +1300,8 @@
       const situacao = a.na_expedicao ? 'toda na expedição' : (a.pronta ? 'PRONTA — todas embaladas' : `embaladas ${a.embaladas} de ${parte.pecas}`);
       return `<div class="sec${i && d.resumo.pecas > 40 ? ' quebra' : ''}"><span class="g">${esc(String(parte.parte).toUpperCase())}</span><span class="d">${temPartes() ? `${parte.rodada}ª a entregar · ` : ''}${parte.pecas} peça(s) = ${parte.pecas} volume(s)${nComodos ? ` · ${nComodos} ${rotComodo().toLowerCase()}(s)` : ''}</span>
           <span class="dir">${situacao}</span></div>
-        <table><thead><tr><th style="width:104px">Etiqueta</th><th>Peça</th><th class="n" style="width:112px">Medida L × A (cm)</th><th class="c" style="width:92px">Situação</th><th class="c" style="width:58px">Saiu</th><th class="c" style="width:62px">Instalada</th></tr></thead>
-        <tbody>${comodos}</tbody></table>
+        <table><thead>${unica ? `<tr class="item"><th colspan="5"><span class="rot">${temPartes() ? 'Todas as peças desta parte' : 'Todas as peças do pedido'}</span>${unica}</th></tr>` : ''}<tr><th style="width:104px">Etiqueta</th><th class="n" style="width:118px">Medida L × A (cm)</th><th class="c" style="width:92px">Situação</th><th class="c" style="width:58px">Saiu</th><th class="c" style="width:62px">Instalada</th></tr></thead>
+        ${comodos}</table>
         ${material}
         ${visto(['Material separado por (almoxarifado)', 'Data', 'Conferido e recebido por (instalador)', 'Visto'])}`;
     }).join('');
@@ -1254,6 +1310,7 @@
       ${avisos(d.avisos)}
       ${comoFazer([
     `<b>${temPartes() ? 'Uma parte por entrega.' : 'O pedido numa entrega.'}</b> Confira pela etiqueta cada volume que sai — a lista diz de que ${rotComodo().toLowerCase()} é cada peça.`,
+    '<b>Antes de instalar, leia a linha de cada grupo de peças</b>: ela traz tudo o que foi vendido — acionamento e lado do comando, altura do comando, local de instalação, cores, bandô ou box, observação.',
     `<b>Só agora</b> separe o material de instalação ${temPartes() ? 'da parte' : 'do pedido'} (a lista no fim): ele não foi para a produção.`,
     'Na volta, anote o que foi <b>usado</b> e o que foi <b>devolvido</b>, e marque a peça instalada.',
     temPartes() ? 'A agenda e a baixa da entrega são feitas na <b>Logística</b>, por parte (Expedição → Por partes).' : 'A agenda e a baixa da entrega são feitas na <b>Logística</b> (Expedição).',

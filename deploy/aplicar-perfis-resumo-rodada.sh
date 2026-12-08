@@ -541,7 +541,7 @@ grep -q "regra === 'sheer_folga_dobrada'" server/src/producao.js && grep -q "son
 grep -q "a migração única das Estruturas" server/test/producao.test.mjs \
   || { echo "ERRO: npm test nao cobre a regra do sheer"; exit 1; }
 grep -q "export const VERSAO = '2026.12.09e';" server/src/server.js \
-  || { echo "ERRO: server.js nao esta na versao 2026.12.09e no /healthz — rode git pull antes"; exit 1; }
+  || { echo "ERRO: server.js nao esta na versao 2026.12.09e no /healthz — se o git pull trouxe uma versao mais nova, rode deploy/aplicar-especificacao-instalacao.sh (cumulativo); senao, rode git pull antes"; exit 1; }
 # ── a quebra entre um perfil e outro + resumo por rodada e por perfil (09/12/2026, 2026.12.09e)
 grep -qF "function contaDasBarras(x, barras)" pcp/public/assets/js/producao.js && grep -qF "function resumoPorRodada(rodadas)" pcp/public/assets/js/producao.js && grep -qF 'RESUMO DA RODADA ${nRodada(r.n)} — por perfil' pcp/public/assets/js/producao.js \
   || { echo "ERRO: producao.js (pagina) sem o resumo por rodada e por perfil — rode git pull antes"; exit 1; }

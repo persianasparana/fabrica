@@ -17,7 +17,7 @@ export async function filaDoPedido(pedido) {
   const { rows: itens } = await q(
     `SELECT i.id, i.produto, i.produto_id, i.produto_sku, i.colecao, i.cor_tecido, i.cor_perfil, i.acionamento,
             i.ambiente, i.grupo_pedido, i.ambiente_origem, i.observacoes, i.atributos, i.qnt, i.cliente, i.prioridade,
-            to_char(i.data_cliente, 'YYYY-MM-DD') AS data_cliente
+            to_char(i.data_cliente, 'YYYY-MM-DD') AS data_cliente, i.spec_nucleo
      FROM pcp_itens i WHERE i.pedido = $1 ORDER BY i.id`, [pedido]);
   const { rows: pecas } = await q(
     `SELECT pp.id, pp.item_id, pp.numero, pp.cod_barras, pp.largura, pp.altura, pp.medidas, pp.gaveta_id,
