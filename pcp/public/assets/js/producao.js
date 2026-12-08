@@ -373,10 +373,15 @@
     // setor já imprimiu e se essa ordem ainda é a do plano (reemitir o plano pode mudar a ordem do corte)
     const etq = d.etiquetas || null;
     const linkEtiquetas = `index.html?etiquetas=${encodeURIComponent(estado.pedido)}`;
+    // 08/12/2026 — dá para imprimir só uma parte (ou um rolo, um ambiente, uma peça): cada setor diz quantas peças do
+    // pedido já têm etiqueta, e o atalho de cada parte abre a aba Etiquetas já filtrada nela
+    const etiquetasPorParte = temPartes() && (d.partes || []).length
+      ? `<div class="no-print sec2" style="margin-top:3px">Imprimir só uma parte: ${(d.partes || []).map((p) => `<a href="${linkEtiquetas}&parte=${encodeURIComponent(p.parte)}" target="_blank" rel="noopener">${esc(p.parte)}</a>`).join(' · ')}</div>`
+      : '';
     const impressaoDasEtiquetas = () => {
-      if (!etq || !etq.vezes) return '<span class="sec2">ainda não impressas</span>';
-      const setoresEtq = (etq.setores || []).map((x) => `${esc(x.setor)}: ${x.nome ? esc(x.nome.toLowerCase()) : 'ordem dos itens'}${x.versao != null ? ` (plano v${x.versao})` : ''}${x.em_dia === false ? ' — <b>FORA DA ORDEM do plano</b>' : ''}`);
-      return `<b>impressas ${etq.vezes}×</b> · última em ${esc(quando(etq.ultima))}${etq.por ? ` · ${esc(etq.por)}` : ''}${setoresEtq.length ? `<br><span class="sec2">${setoresEtq.join('<br>')}</span>` : ''}`;
+      if (!etq || !etq.vezes) return `<span class="sec2">ainda não impressas</span>${etiquetasPorParte}`;
+      const setoresEtq = (etq.setores || []).map((x) => `${esc(x.setor)}: ${x.nome ? esc(x.nome.toLowerCase()) : 'ordem dos itens'}${x.versao != null ? ` (plano v${x.versao})` : ''}${x.pecas_total != null ? ` · ${x.completas ? 'todas as' : `${x.pecas_impressas} de`} ${x.pecas_total} peça(s)` : ''}${x.em_dia === false ? ' — <b>FORA DA ORDEM do plano</b>' : ''}`);
+      return `<b>impressas ${etq.vezes}×</b>${etq.parciais ? ` (${etq.parciais} delas só de uma parte)` : ''} · última em ${esc(quando(etq.ultima))}${etq.por ? ` · ${esc(etq.por)}` : ''}${setoresEtq.length ? `<br><span class="sec2">${setoresEtq.join('<br>')}</span>` : ''}${etiquetasPorParte}`;
     };
     const foraDeOrdem = etq && etq.desatualizadas ? (etq.setores || []).filter((x) => x.em_dia === false) : [];
     const avisoDasEtiquetas = foraDeOrdem.length

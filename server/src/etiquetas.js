@@ -18,6 +18,8 @@
  */
 import { q } from './db.js';
 import { tuboDaPeca, pecaDeRolo } from './etiquetas-modelo.js';
+import { partesDosPedidos } from './producao-pedido.js';
+import { contarImpressoes, vezesImpressa } from './etiquetas-selecao.js';
 
 // o dicionário de campos, os campos do plano e o tubo da peça moram no módulo PURO (07/12/2026)
 export { CAMPOS_ETIQUETA, CAMPOS_DO_PLANO, modeloUsaPlano, tuboDaPeca, pecaDeRolo } from './etiquetas-modelo.js';
@@ -126,7 +128,13 @@ export async function dadosEtiquetas(pedidos, { setorIds = null, pecaIds = null 
   if (!modelos.length) return { grupos: [], pedidos: lista, avisos: ['Nenhum modelo de etiqueta ativo — cadastre um na aba Etiquetas.'] };
 
   const { itemSeq, pecaSeq } = await posicoesNoPedido(pecas.map((p) => p.pedido));
-  const etiquetaDe = (p, setorNome) => {
+  // 08/12/2026 — a PARTE e o CÔMODO de cada peça (as regras do lote de produção — `producao-pedido.js partesDosPedidos`)
+  // e quantas vezes ela já teve etiqueta impressa em cada setor: a tela escolhe as etiquetas por parte, ambiente… e
+  // "só as que ainda não têm etiqueta"
+  const pedidosDasPecas = [...new Set(pecas.map((p) => p.pedido))];
+  const [partes, impressoes] = await Promise.all([partesDosPedidos(pedidosDasPecas), impressoesDosPedidos(pedidosDasPecas)]);
+  const etiquetaDe = (p, setor) => {
+    const setorNome = setor.nome;
     const spec = p.spec_nucleo && typeof p.spec_nucleo === 'object' ? p.spec_nucleo : null;
     const deRolo = pecaDeRolo({ sku: p.produto_sku, spec, estruturaFamilia: p.estrutura_familia });
     const tubo = tuboDaPeca({ spec, estruturaTubo: p.estrutura_tubo, estruturaFamilia: p.estrutura_familia, sku: p.produto_sku });
@@ -170,6 +178,10 @@ export async function dadosEtiquetas(pedidos, { setorIds = null, pecaIds = null 
       cortes: [],
       setor: setorNome,
       concluida: !!p.conclusao,
+      // 08/12/2026 — para escolher as etiquetas: a parte (só no pedido por partes), o cômodo (o da montagem) e quantas
+      // vezes a peça já teve etiqueta impressa NESTE setor
+      ...partesDaPeca(partes, p),
+      impressa: vezesImpressa(impressoes, p.peca_id, setor.id),
     };
   };
 
@@ -181,12 +193,31 @@ export async function dadosEtiquetas(pedidos, { setorIds = null, pecaIds = null 
     grupos.push({
       setor: { id: Number(s.id), nome: s.nome, cor: s.cor, ordem: s.ordem },
       modelo,
-      etiquetas: pecas.map((p) => etiquetaDe(p, s.nome)),
+      etiquetas: pecas.map((p) => etiquetaDe(p, s)),
     });
   }
   if (!grupos.length) avisos.push('Nenhum setor com modelo de etiqueta (verifique os modelos na aba Etiquetas).');
 
   return { grupos, pedidos: lista, avisos };
+}
+
+/** a parte e o cômodo da peça (`partesDosPedidos`); sem a informação, o ambiente da peça */
+function partesDaPeca(partes, p) {
+  const doPedido = partes && partes.get(p.pedido);
+  const it = doPedido && doPedido.porItem ? doPedido.porItem.get(Number(p.item_id)) : null;
+  if (it) return { parte: it.parte || null, comodo: it.comodo || null };
+  return { parte: null, comodo: p.ambiente || p.grupo_pedido || null };
+}
+
+/** quantas vezes cada peça dos pedidos já teve etiqueta impressa, por setor (o histórico — `contarImpressoes`) */
+async function impressoesDosPedidos(pedidos) {
+  if (!pedidos.length) return new Map();
+  const { rows } = await q(
+    `SELECT l.setor_id, l.detalhe, l.pecas FROM pcp_etiqueta_log l
+     WHERE EXISTS (SELECT 1 FROM jsonb_array_elements_text(l.pedidos) e WHERE e = ANY($1))`,
+    [pedidos]
+  );
+  return contarImpressoes(rows);
 }
 
 /**

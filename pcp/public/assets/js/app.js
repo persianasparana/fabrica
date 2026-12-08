@@ -2980,9 +2980,11 @@ document.getElementById('btn-sair').addEventListener('click', sair);
     // Deep-link do QR das etiquetas próprias (leitura por celular)
     const codigoQR = new URLSearchParams(location.search).get('codigo');
     if (codigoQR) abrirPecaPorCodigo(codigoQR.trim());
-    // Atalho do Lote de produção: index.html?etiquetas=PED-… abre a aba Etiquetas com a prévia do pedido
+    // Atalho do Lote de produção: index.html?etiquetas=PED-…[&parte=PARTE 1] abre a aba Etiquetas com a prévia do
+    // pedido (e, com a parte, já filtrada nela — 08/12/2026)
     const pedidoEtq = new URLSearchParams(location.search).get('etiquetas');
-    if (pedidoEtq && typeof etqAbrirPedido === 'function' && podeVer('etiquetas')) etqAbrirPedido(pedidoEtq.trim());
+    const parteEtq = new URLSearchParams(location.search).get('parte');
+    if (pedidoEtq && typeof etqAbrirPedido === 'function' && podeVer('etiquetas')) etqAbrirPedido(pedidoEtq.trim(), { parte: parteEtq });
   } catch (e) {
     // 401 já redirecionou para o login; demais erros ficam visíveis
     console.error(e);

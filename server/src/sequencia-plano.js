@@ -50,7 +50,7 @@ export function rodadasDoPlano(doc) {
  * A ordem das peças em cada documento do lote.
  * @param doc  o plano de produção do pedido (o EMITIDO ou o calculado agora — `montarProducao`)
  * @returns {
- *   tecido:   [{ id, rolo_m?, rolo_n?, faixa_n?, fora?, sem_posicao? }],
+ *   tecido:   [{ id, rolo_m?, rolo_n?, faixa_n?, tecido?, rolo_codigo?, rolo_comprar?, fora?, sem_posicao? }],
  *   perfis:   [{ id, perfil?, barra_n?, sem_posicao? }],
  *   montagem: [{ id, parte?, comodo?, sem_posicao? }],
  *   pedido:   [{ id, item_seq, numero }],
@@ -83,20 +83,25 @@ export function sequenciasDoPlano(doc) {
   const tecido = nova();
   const larguras = (d.tecido || []).flatMap((t) => (t.larguras || []).map((l) => ({ t, l })));
   const fora = (d.tecido_fora_do_plano || []).map((id) => porId.get(Number(id))).filter(Boolean);
-  const daFaixa = (l, rolo, f) => { for (const ref of f.pecas || []) por(tecido, ref.id, { rolo_m: Number(l.largura_rolo) || null, rolo_n: rolo.n != null ? Number(rolo.n) : null, faixa_n: f.n != null ? Number(f.n) : null }); };
+  // 08/12/2026 — com o TECIDO (coleção · cor) e o rolo do estoque: é por eles que a etiqueta é escolhida "por rolo"
+  // (a impressão digital da ordem — `assinaturaDaSequencia` — só lê os ids: as chaves a mais não a mudam)
+  const daFaixa = (t, l, rolo, f) => {
+    const fisico = rolo.estoque && txt(rolo.estoque.codigo) ? { rolo_codigo: txt(rolo.estoque.codigo) } : (rolo.a_comprar ? { rolo_comprar: true } : {});
+    for (const ref of f.pecas || []) por(tecido, ref.id, { rolo_m: Number(l.largura_rolo) || null, rolo_n: rolo.n != null ? Number(rolo.n) : null, faixa_n: f.n != null ? Number(f.n) : null, tecido: nomeDoTecido(t), ...fisico });
+  };
   if (rodadas.length) {
     const prioridade = new Map((d.partes || []).map((pt) => [pt.parte, pt.rodada]));
     const comCorte = rodadas.filter((r) => (r.tecido || []).length || r.fora_do_plano > 0);
     for (const r of comCorte) {
-      for (const { l } of larguras) {
+      for (const { t, l } of larguras) {
         const rolos = l.rolo_a_rolo ? (l.rolos || []).filter((x) => x.rodada === r.n)
           : (l.rolos || []).map((x) => ({ ...x, faixas: (x.faixas || []).filter((f) => f.rodada === r.n) })).filter((x) => x.faixas.length);
-        for (const rolo of rolos) for (const f of rolo.faixas || []) daFaixa(l, rolo, f);
+        for (const rolo of rolos) for (const f of rolo.faixas || []) daFaixa(t, l, rolo, f);
       }
       for (const p of fora.filter((x) => prioridade.get(x.parte) === r.n)) por(tecido, p.id, { fora: true });
     }
   } else {
-    for (const { l } of larguras) for (const rolo of l.rolos || []) for (const f of rolo.faixas || []) daFaixa(l, rolo, f);
+    for (const { t, l } of larguras) for (const rolo of l.rolos || []) for (const f of rolo.faixas || []) daFaixa(t, l, rolo, f);
     for (const p of fora) por(tecido, p.id, { fora: true });
   }
 
@@ -128,6 +133,34 @@ export function sequenciasDoPlano(doc) {
     pedido: pecas.map((x) => ({ id: Number(x.id), item_seq: x.item_seq != null ? Number(x.item_seq) : null, numero: x.numero != null ? Number(x.numero) : null })),
     total: pecas.length,
     tem: { tecido: t.posicionadas > 0, perfis: p.posicionadas > 0, montagem: m.posicionadas > 0 },
+  };
+}
+
+/** o tecido de um grupo do plano, em palavras: "SHEAR ELEGANCE TRADICIONAL · OFF WHITE" */
+export function nomeDoTecido(t) {
+  return [txt(t && t.colecao), txt(t && t.cor)].filter(Boolean).join(' · ') || 'tecido';
+}
+
+/**
+ * 08/12/2026 — o ROLO do tecido de onde a peça sai, para escolher as etiquetas "por rolo": o tecido, a largura, o nº
+ * do rolo no documento Corte do tecido (e o código do rolo do estoque) e a faixa. `chave` = a mesma em todas as peças do
+ * rolo. null = o corte do tecido não cita a peça; a peça "fora dos rolos" (cortada à parte) tem `fora`.
+ * @param x  a entrada da peça na sequência `tecido` (`sequenciasDoPlano`)
+ */
+export function roloDaPeca(x) {
+  if (!x || x.sem_posicao) return null;
+  if (x.fora) return { chave: 'fora', fora: true, tecido: null, largura_m: null, n: null, codigo: null, a_comprar: false, faixa: null, nome: 'fora dos rolos — cortada à parte' };
+  const tecido = txt(x.tecido) || null;
+  const largura = x.rolo_m != null && Number.isFinite(Number(x.rolo_m)) ? Number(x.rolo_m) : null;
+  const n = x.rolo_n != null && Number.isFinite(Number(x.rolo_n)) ? Number(x.rolo_n) : null;
+  const codigo = txt(x.rolo_codigo) || null;
+  const nome = [tecido, largura != null ? `${nBR(largura)} m` : null, n != null ? `rolo ${n}` : null].filter(Boolean).join(' · ')
+    + (codigo ? ` (${codigo})` : (x.rolo_comprar ? ' (a comprar)' : ''));
+  return {
+    chave: [tecido || '', largura != null ? largura : '', n != null ? n : ''].join('|'),
+    fora: false, tecido, largura_m: largura, n, codigo, a_comprar: !!x.rolo_comprar,
+    faixa: x.faixa_n != null && Number.isFinite(Number(x.faixa_n)) ? Number(x.faixa_n) : null,
+    nome: nome || 'rolo',
   };
 }
 

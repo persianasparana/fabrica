@@ -7,9 +7,11 @@
  *   PUT  /modelos?id=N                 atualiza modelo              (admin, CSRF)
  *   DELETE /modelos?id=N               desativa modelo              (admin, CSRF)
  *   GET  /dados?pedidos=a,b[&setores=1,2][&seq=1:tecido,2:montagem]   prévia (sem registrar)
- *   POST /imprimir { pedidos:[], setor_ids?, peca_ids?, sequencias?: { [setorId]: tipo } }   gera códigos
+ *   POST /imprimir { pedidos:[], setor_ids?, peca_ids?, sequencias?: { [setorId]: tipo },
+ *                    selecao?: { pecas: [ids], nao_impressas?: bool, descricao?: '' } }   gera códigos
  *        faltantes + registra log + devolve os dados de impressão (CSRF)
- *   GET  /log?pedido=x                 histórico recente (com a sequência em que cada impressão saiu)
+ *   GET  /log?pedido=x                 histórico recente (com a sequência em que cada impressão saiu e, na impressão
+ *                                      de uma seleção, o que foi escolhido)
  *
  * 29/11/2026 — as etiquetas de cada setor saem NA SEQUÊNCIA DO PLANO de produção (o documento que o setor
  * segue: corte do tecido, corte dos perfis ou montagem). `seq` / `sequencias` = a escolha feita na hora, por
@@ -18,6 +20,12 @@
  * documento do lote. Pedido não emitido que já teve o Plano de corte por peça (antigo) impresso segue na ordem
  * dos itens — a etiqueta acompanha o papel que está na bancada. Regra: `sequencia-plano.js`; banco e plano:
  * `etiquetas-sequencia.js`.
+ *
+ * 08/12/2026 — IMPRIMIR SÓ UMA PARTE: `selecao` (as peças que a tela escolheu — parte, ambiente, rolo do tecido, item,
+ * busca, uma peça só). As etiquetas são montadas para o pedido INTEIRO, na sequência do plano, e só então separadas: a
+ * posição de cada peça ("037/350", rolo · faixa) é a mesma da impressão completa. A seleção NÃO emite o plano (vale o da
+ * prévia: o emitido ou, sem ele, o calculado agora) — uma etiqueta de teste não pode reservar os rolos do estoque. Regra:
+ * `etiquetas-selecao.js`.
  */
 import { Router } from 'express';
 import { requireAuth, requireAdmin, requireCsrf, requirePerm, audit } from '../auth.js';
@@ -27,6 +35,7 @@ import {
   CAMPOS_ETIQUETA, dadosEtiquetas, gerarCodigosFaltantes, modelosAtivos, registrarImpressao,
 } from '../etiquetas.js';
 import { ordenarEtiquetasPeloPlano, lerEscolhas, resumoDaSequencia } from '../etiquetas-sequencia.js';
+import { lerSelecao, aplicarSelecao, gruposDoHistorico } from '../etiquetas-selecao.js';
 import { validarModelo, normCampos, layoutParaGravar, idDeSetor, idDoModelo } from '../etiquetas-modelo.js';
 
 const r = Router();
@@ -165,6 +174,15 @@ r.post('/imprimir', requirePerm('etiquetas', 'editar'), requireCsrf, ah(async (r
   const setorIds = Array.isArray(req.body?.setor_ids) ? req.body.setor_ids.map(Number).filter(Boolean) : null;
   if (!pedidos.length && !(pecaIds && pecaIds.length))
     throw new HttpError(422, 'Envie { pedidos: [...] } ou { peca_ids: [...] }');
+  // 08/12/2026 — IMPRIMIR SÓ UMA PARTE: as peças escolhidas na prévia, dentro dos pedidos dela
+  const lida = lerSelecao(req.body ? req.body.selecao : undefined);
+  if (lida.erro) throw new HttpError(422, lida.erro);
+  const sel = lida.selecao;
+  if (sel) {
+    if (!pedidos.length) throw new HttpError(422, 'A seleção vale para os pedidos da prévia: envie { pedidos: [...], selecao: { pecas: [...] } }.');
+    if (pecaIds && pecaIds.length) throw new HttpError(422, 'Envie a seleção OU peca_ids, não os dois.');
+    return imprimirSelecao(req, res, { pedidos, setorIds, sel });
+  }
 
   // Peças antigas sem código ganham o código próprio agora (idempotente).
   let gerados = 0;
@@ -198,6 +216,52 @@ r.post('/imprimir', requirePerm('etiquetas', 'editar'), requireCsrf, ah(async (r
   res.json({ ...dados, reimpressao, codigos_gerados: gerados });
 }));
 
+/**
+ * A impressão de uma SELEÇÃO de peças: as etiquetas do pedido inteiro (a posição de cada peça no plano é a de sempre),
+ * na sequência da prévia — sem emitir o plano —, e só as escolhidas saem. O histórico guarda o que foi escolhido.
+ */
+async function imprimirSelecao(req, res, { pedidos, setorIds, sel }) {
+  // só as peças escolhidas ganham o código próprio agora (as outras, quando forem impressas)
+  const { rowCount: gerados } = await q(
+    `UPDATE pcp_pecas pp SET cod_barras = 'PP' || pp.item_id || '-' || pp.numero, vinculada_em = now(), updated_at = now()
+     FROM pcp_itens i
+     WHERE i.id = pp.item_id AND i.pedido = ANY($1) AND pp.id = ANY($2::bigint[]) AND pp.cod_barras IS NULL`,
+    [pedidos, sel.pecas]
+  );
+  const { detalhe, ...dados } = await ordenarEtiquetasPeloPlano(await dadosEtiquetas(pedidos, { setorIds }), {
+    escolhas: lerEscolhas(req.body && req.body.sequencias), emitir: false, soEmitido: false,
+    userId: req.session.user.id, userNome: req.session.user.full_name,
+  });
+  const escolha = aplicarSelecao(dados.grupos || [], sel);
+  if (!escolha.grupos.length) {
+    if (escolha.fora.length === sel.pecas.length) throw new HttpError(422, 'Nenhuma das peças escolhidas está nos pedidos e setores da prévia — gere a prévia de novo.');
+    if (sel.nao_impressas) throw new HttpError(422, 'Nada a imprimir: as peças escolhidas já têm etiqueta impressa em todos os setores escolhidos. Desmarque "só as que ainda não têm etiqueta" para reimprimir.');
+    throw new HttpError(422, 'Nada a imprimir com essa seleção (nenhum setor com modelo de etiqueta para estas peças).');
+  }
+  const avisos = [...(dados.avisos || [])];
+  if (escolha.fora.length) avisos.push(`${escolha.fora.length} peça(s) escolhida(s) não estão mais nos pedidos da prévia — ficaram de fora. Gere a prévia de novo.`);
+  if (escolha.ja_impressas.length) avisos.push(`${escolha.ja_impressas.length} peça(s) escolhida(s) já tinham etiqueta impressa em todos os setores escolhidos — ficaram de fora ("só as que ainda não têm etiqueta").`);
+  const unicas = new Map();
+  for (const g of escolha.grupos) for (const e of g.etiquetas) if (!unicas.has(e.peca_id)) unicas.set(e.peca_id, e);
+  // no histórico, só os pedidos que tiveram etiqueta nesta impressão (a prévia pode ter outros)
+  const pedidosQueSaem = pedidos.filter((p) => [...unicas.values()].some((e) => e.pedido === p));
+  const { reimpressao } = await registrarImpressao(pedidosQueSaem.length ? pedidosQueSaem : pedidos, [...unicas.values()], {
+    setorIds, userId: req.session.user.id, userNome: req.session.user.full_name,
+    detalhe: detalhe ? {
+      ...detalhe, grupos: gruposDoHistorico(detalhe.grupos, escolha.grupos), completo: false,
+      selecao: { descricao: sel.descricao || null, pecas: unicas.size, nao_impressas: sel.nao_impressas },
+    } : { completo: false, selecao: { descricao: sel.descricao || null, pecas: unicas.size, nao_impressas: sel.nao_impressas } },
+  });
+  await audit(req.session.user.id, 'pcp', 'etiqueta.imprimir.selecao', { entityType: 'pcp_etiqueta' });
+  res.json({
+    ...dados, grupos: escolha.grupos, avisos, reimpressao, codigos_gerados: gerados,
+    selecao: {
+      pecas: unicas.size, etiquetas: escolha.grupos.reduce((s, g) => s + g.etiquetas.length, 0), descricao: sel.descricao || null,
+      fora: escolha.fora.length, ja_impressas: escolha.ja_impressas.length,
+    },
+  });
+}
+
 r.get('/log', requirePerm('etiquetas', 'ver'), ah(async (req, res) => {
   const pedido = String(req.query.pedido || '').trim();
   const { rows } = await q(
@@ -212,7 +276,12 @@ r.get('/log', requirePerm('etiquetas', 'ver'), ah(async (req, res) => {
   // em que SEQUÊNCIA saiu, em palavras: "Corte: corte do tecido · Montagem: montagem e embalagem (plano v2)"
   const { rows: setores } = await q('SELECT id, nome FROM pcp_setores');
   const nome = new Map(setores.map((s) => [Number(s.id), s.nome]));
-  res.json({ data: rows.map(({ detalhe, ...l }) => ({ ...l, sequencia: resumoDaSequencia(detalhe, nome) })) });
+  // 08/12/2026 — a impressão de uma seleção (ou de uma peça avulsa) é PARCIAL; a seleção diz o que foi escolhido
+  res.json({ data: rows.map(({ detalhe, ...l }) => ({
+    ...l, sequencia: resumoDaSequencia(detalhe, nome),
+    parcial: !!(detalhe && detalhe.completo === false),
+    selecao: detalhe && detalhe.selecao && detalhe.selecao.descricao ? String(detalhe.selecao.descricao) : null,
+  })) });
 }));
 
 export default r;

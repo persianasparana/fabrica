@@ -22,8 +22,9 @@ import { emissaoAtual, emitirPlano } from './producao-emissao.js';
 import { producaoDoPedido, carregarProducaoCfg, impressoesDoPedido } from './producao-pedido.js';
 import {
   SEQUENCIAS_DE_ETIQUETA, NOME_DA_SEQUENCIA, COMO_DA_SEQUENCIA, sequenciasDoPlano, sequenciaDoSetor, ondeNoPlano,
-  assinaturaDaSequencia, ordenarPelaSequencia, dadosDoPlanoPorPeca, etiquetaComOPlano,
+  assinaturaDaSequencia, ordenarPelaSequencia, dadosDoPlanoPorPeca, etiquetaComOPlano, roloDaPeca,
 } from './sequencia-plano.js';
+import { coberturaDasEtiquetas } from './etiquetas-selecao.js';
 import { modeloUsaPlano } from './etiquetas-modelo.js';
 
 /** as sequências que a tela oferece, com o nome do documento e como ele anda */
@@ -168,6 +169,8 @@ export async function ordenarEtiquetasPeloPlano(dados, { escolhas = null, emitir
           seq_total: lista ? lista.length : null,
           onde: p ? ondeNoPlano(efetivo, p.x) : '',
           corte_tecido: noTecido.has(Number(e.peca_id)) ? ondeNoPlano('tecido', noTecido.get(Number(e.peca_id))) : '',
+          // 08/12/2026 — o rolo do tecido de onde a peça sai (a tela escolhe as etiquetas "por rolo")
+          rolo: noTecido.has(Number(e.peca_id)) ? roloDaPeca(noTecido.get(Number(e.peca_id))) : null,
           fora_do_plano: !!(lista && !p),
         });
       }
@@ -222,51 +225,27 @@ export function resumoDaSequencia(detalhe, nomeDoSetor = new Map()) {
 }
 
 /**
- * As etiquetas já impressas do pedido, para a Visão geral do lote: por setor, a última impressão do pedido
- * INTEIRO (reimpressão de peça avulsa não conta), em que sequência saiu e se essa ordem ainda é a do plano.
+ * As etiquetas já impressas do pedido, para a Visão geral do lote: por setor, a última impressão (do pedido inteiro, de
+ * um setor ou de uma seleção — 08/12/2026), em que sequência saiu, quantas peças do pedido já têm etiqueta e se a ordem
+ * em que cada etiqueta da pilha foi impressa ainda é a do plano. A regra é `etiquetas-selecao.js coberturaDasEtiquetas`.
  * @param doc  o plano que a tela está mostrando (o emitido, ou o de agora)
- * @returns { vezes, ultima, por, setores: [{ setor_id, setor, tipo, nome, versao, quando, por, em_dia }], desatualizadas }
+ * @returns { vezes, parciais, ultima, por, setores: [{ setor_id, setor, tipo, nome, versao, quando, por, em_dia,
+ *            pecas_impressas, pecas_total, completas }], desatualizadas }
  *   `em_dia`: true = a ordem impressa é a do plano; false = o plano mudou de ordem depois; null = não dá para
  *   saber (impressão antiga, ou etiquetas na ordem dos itens)
  */
 export async function etiquetasImpressas(pedido, doc) {
   const codigo = String(pedido || '').trim();
-  const vazio = { vezes: 0, ultima: null, por: null, setores: [], desatualizadas: false };
-  if (!codigo) return vazio;
-  const { rows } = await q(
-    `SELECT l.id, l.setor_id, l.por_nome, l.detalhe, to_char(l.created_at, 'YYYY-MM-DD HH24:MI') AS quando
-     FROM pcp_etiqueta_log l
-     WHERE EXISTS (SELECT 1 FROM jsonb_array_elements_text(l.pedidos) e WHERE e = $1)
-     ORDER BY l.created_at DESC, l.id DESC LIMIT 80`, [codigo]);
-  // só a impressão do pedido inteiro (`completo`); as de antes desta regra não têm `detalhe` — contam como inteiras
-  const inteiras = rows.filter((r) => !r.detalhe || r.detalhe.completo !== false);
-  if (!inteiras.length) return vazio;
-  const { rows: setores } = await q('SELECT id, nome, ordem FROM pcp_setores ORDER BY ordem, id');
-  const nomeDoSetor = new Map(setores.map((s) => [Number(s.id), s.nome]));
-  const ordemDoSetor = new Map(setores.map((s, i) => [Number(s.id), i]));
-  const agora = doc ? sequenciasDoPlano(doc) : null;
-  const porSetor = new Map();
-  for (const r of inteiras) {
-    const d = r.detalhe || null;
-    const plano = d && Array.isArray(d.planos) ? d.planos.find((x) => x && x.pedido === codigo) || null : null;
-    const grupos = d && Array.isArray(d.grupos) ? d.grupos : (r.setor_id != null ? [{ setor_id: Number(r.setor_id), tipo: null }] : []);
-    for (const g of grupos) {
-      const sid = Number(g.setor_id);
-      if (!Number.isFinite(sid) || porSetor.has(sid)) continue;
-      // o que valeu NESTE pedido (o documento pode não existir no plano dele: aí foi a ordem dos itens)
-      const doPedido = Array.isArray(g.pedidos) ? g.pedidos.find((x) => x && x.pedido === codigo) : null;
-      const tipo = SEQUENCIAS_DE_ETIQUETA.includes(doPedido && doPedido.tipo) ? doPedido.tipo : (SEQUENCIAS_DE_ETIQUETA.includes(g.tipo) ? g.tipo : null);
-      const impressa = plano && plano.ordem && tipo && tipo !== 'pedido' ? plano.ordem[tipo] || null : null;
-      const emDia = impressa && agora ? impressa === assinaturaDaSequencia(agora[tipo]) : null;
-      porSetor.set(sid, {
-        setor_id: sid, setor: nomeDoSetor.get(sid) || `setor ${sid}`, tipo, nome: tipo ? NOME_DA_SEQUENCIA[tipo] : null,
-        versao: plano && plano.versao != null ? Number(plano.versao) : null, quando: r.quando, por: r.por_nome || null, em_dia: emDia,
-      });
-    }
-  }
-  const lista = [...porSetor.values()].sort((a, b) => (ordemDoSetor.get(a.setor_id) ?? 1e9) - (ordemDoSetor.get(b.setor_id) ?? 1e9));
-  return {
-    vezes: inteiras.length, ultima: inteiras[0].quando, por: inteiras[0].por_nome || null,
-    setores: lista, desatualizadas: lista.some((s) => s.em_dia === false),
-  };
+  if (!codigo) return coberturaDasEtiquetas([], { codigo });
+  const [{ rows }, { rows: setores }, { rows: pecas }] = await Promise.all([
+    q(`SELECT l.id, l.setor_id, l.por_nome, l.detalhe, l.pecas, to_char(l.created_at, 'YYYY-MM-DD HH24:MI') AS quando
+       FROM pcp_etiqueta_log l
+       WHERE EXISTS (SELECT 1 FROM jsonb_array_elements_text(l.pedidos) e WHERE e = $1)
+       ORDER BY l.created_at DESC, l.id DESC LIMIT 400`, [codigo]),
+    q('SELECT id, nome, ordem, ativo FROM pcp_setores ORDER BY ordem, id'),
+    q('SELECT pp.id FROM pcp_pecas pp JOIN pcp_itens i ON i.id = pp.item_id WHERE i.pedido = $1', [codigo]),
+  ]);
+  return coberturaDasEtiquetas(rows, {
+    codigo, pecas: pecas.map((p) => Number(p.id)), agora: doc ? sequenciasDoPlano(doc) : null, setores,
+  });
 }
