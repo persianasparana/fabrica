@@ -29,9 +29,9 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
 
 ## Estado atual (08/12/2026)
 - **Pendente de deploy (08/12/2026, 3ª entrega): CORTE DO SHEER (altura + folga do tubo) × 2** — `deploy/aplicar-corte-sheer-folga.sh`
-  (versão `2026.12.08c`; **cumulativo: leva as etiquetas por seleção e o QR/separação, ainda não aplicados** — os scripts deles
-  abortam depois do `git pull` e apontam este). Exige o **Núcleo v14.107 ANTES**. Seção "Estado (08/12/2026, 3ª entrega)" abaixo.
-- **Pendente de deploy (08/12/2026, 2ª entrega): ETIQUETAS — IMPRIMIR SÓ UMA PARTE (por parte, rolo, ambiente, item ou uma
+  (versão `2026.12.08c`; cumulativo sobre as etiquetas por seleção, em produção desde 08/12/2026 16:09 — o script delas aborta
+  depois do `git pull` e aponta este). Exige o **Núcleo v14.107 ANTES**. Seção "Estado (08/12/2026, 3ª entrega)" abaixo.
+- **Em produção desde 08/12/2026 16:09 (commit a4f5262; 2ª entrega): ETIQUETAS — IMPRIMIR SÓ UMA PARTE (por parte, rolo, ambiente, item ou uma
   peça)** — `deploy/aplicar-etiquetas-por-selecao.sh` (versão `2026.12.08b`; **cumulativo: leva junto o QR e a separação
   abaixo, que ainda não foram aplicados** — o script deles aborta depois do `git pull` e aponta este; sem migration; não
   muda preço, plano nem consumo). Na aba Etiquetas, o quadro "Imprimir só uma parte"; a numeração é a da impressão
