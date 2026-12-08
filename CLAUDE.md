@@ -27,15 +27,21 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
 - Coordenação entre conversas: docs no repo `compras` (`PLANO-INTEGRACAO-ERP.md`,
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
-## Estado atual (07/12/2026)
-- **Pendente de deploy (07/12/2026, 3ª entrega): ETIQUETAS — mais campos, o desenho do modelo e o editor com prévia** —
+## Estado atual (08/12/2026)
+- **Pendente de deploy (08/12/2026): ETIQUETAS — o QR EM CIMA do código de barras e a SEPARAÇÃO DAS INFORMAÇÕES** —
+  `deploy/aplicar-etiquetas-qr-e-separacao.sh` (versão `2026.12.08a`; cumulativo sobre as etiquetas de 07/12, já
+  aplicadas; sem migration — as opções vivem no `layout` JSONB do modelo; não muda preço, plano nem consumo). Opções do
+  MODELO no editor: o QR ao lado, em cima ou embaixo do código de barras (os campos ganham a largura do QR) e cada
+  informação com contorno ou fechada por uma linha; o "::" do rótulo escrito com ":" saiu. O modelo em uso não muda
+  sozinho. Seção "Estado (08/12/2026)" abaixo.
+- **Em produção desde 08/12/2026 03:48 (07/12/2026, 3ª entrega): ETIQUETAS — mais campos, o desenho do modelo e o editor com prévia** —
   `deploy/aplicar-etiquetas-desenho.sh` (versão `2026.12.07c`; cumulativo: leva junto a conferência dos cortes abaixo,
   que não chegou a ser aplicada, e o estoque de tecido; coluna `pcp_etiqueta_modelos.layout` no boot; não muda preço,
   plano nem consumo). O tubo no tipo da peça ("Cortina Rolô · tubo 32"), o item e a peça no pedido, o comando, o corte do
   tecido e os cortes de perfil do plano; o código embaixo dos campos; o editor com prévia de peça real; o lado do comando
   passa a sair. O modelo em uso não muda de desenho. Revisão adversarial corrigida na mesma entrega (tubo vendido vence o
   do plano; a impressão na ordem dos itens não emite plano). Exige o Núcleo v14.106 (já no ar desde 07/12). Seção "Estado (07/12/2026, 3ª entrega)" abaixo.
-- **Pendente de deploy (07/12/2026, 2ª entrega): CONFERÊNCIA DOS CORTES sem o alarme falso do rolete** —
+- **Em produção desde 08/12/2026 03:48, DENTRO do deploy das etiquetas (07/12/2026, 2ª entrega): CONFERÊNCIA DOS CORTES sem o alarme falso do rolete** —
   `deploy/aplicar-conferencia-dos-cortes.sh` (versão `2026.12.07b`; cumulativo sobre o estoque de tecido; sem migration;
   nenhum corte, plano, preço ou consumo muda). Relato do cliente com o PCP-CT-2026/0025 v5: o Corte do tecido acusava 3
   regras diferentes na "Soft Sheer Mini — Bandô Vision" — duas eram alarme falso (`estrutura-peca.js conferirCortes`: o
@@ -209,7 +215,7 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
 - `server/test/carga.test.mjs`, `nucleo-spec.test.mjs`, `lista-materiais.test.mjs`, `ambiente.test.mjs`,
   `producao.test.mjs`, `estrutura-peca.test.mjs`, `producao-estrutura.test.mjs` e `plano-emitido.test.mjs` — as
   suítes sem banco (com `sequencia-plano.test.mjs`, `entrega.test.mjs`, `tecido-estoque.test.mjs`,
-  `rolos-fisicos.test.mjs`, `etiqueta-modelo.test.mjs` e `etiqueta-desenho.test.mjs` — `npm test`, 180 casos);
+  `rolos-fisicos.test.mjs`, `etiqueta-modelo.test.mjs` e `etiqueta-desenho.test.mjs` — `npm test`, 190 casos);
   `npm run check` = `node --check` nos módulos principais.
 - `pcp/public/assets/js/` — `app.js` (fila/editar pedido/estrutura), `comercial.js`
   (análise/liberação), `ordem-corte-plano.js` (FFD/desenho/CSV), `ficha-producao.js`,
@@ -265,7 +271,50 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (07/12/2026, 3ª entrega) — PENDENTE DE DEPLOY (`aplicar-etiquetas-desenho.sh`): **ETIQUETAS — MAIS CAMPOS, O DESENHO DO MODELO E O EDITOR COM PRÉVIA**
+## Estado (08/12/2026) — PENDENTE DE DEPLOY (`aplicar-etiquetas-qr-e-separacao.sh`): **ETIQUETAS — O QR EM CIMA DO CÓDIGO DE BARRAS E A SEPARAÇÃO DAS INFORMAÇÕES**
+Pedido do cliente (08/12), vendo a prévia do editor com o modelo de produção (PED-2026/0025): *"achei ótimo, só queria ver
+uma coisa, a possibilidade de mudar a posição do qrcode, pois se ele ficar em cima do codigo de barras talvez fique
+melhor, outra coisa, seria bom ter algum tipo de fundo que seja visível o inicio e o fim de uma informação, como uma
+margem para não confundir informações"*. Na prévia: o QR numa coluna só dele à direita das barras (campos com 53,5 × 22
+mm), as informações umas coladas nas outras ("PEÇA: 01/01 PRODUTO: … COR PER: …") e "ENRL::"/"COM::" (rótulos escritos
+com ":" pelo cliente; o desenho põe outro).
+- **`layout.qr_posicao`** = `'lado'` (como sempre) | `'acima'` | `'abaixo'` — só no desenho `posicao: 'direita'` com QR
+  impresso (`qrEmpilhado` em `etiqueta-desenho.js`): a coluna do código (`.et-cod`) empilha QR + barras + número
+  (`'abaixo'`: barras + número + QR) e a raiz ganha a classe `et-emp`. `geometria` (ramo empilhado): a altura interna se
+  divide entre o número (2,2 mm), as folgas (0,6 mm) e as barras (nunca abaixo de 3 mm — `BARRAS_MIN_PILHA_MM`); o QR é o
+  pedido no modelo se couber, senão o que sobra (automático: 55 % do resto, entre 8 e 14 mm); a coluna tem a largura das
+  barras de sempre (`min(W × 0,32, 34)`), o QR centrado; os campos ganham `qr + 1,5 mm` de largura. Devolve `empilhado`,
+  `qr_posicao` e `cod.w`. Só QR (`codigo: 'QR'`): QR + número na coluna. Sem QR (`BARRAS`/`NENHUM`) ou código embaixo: a
+  posição do QR não muda nada (o editor desabilita o seletor e diz por quê — `etqEdEstadoDoQR`).
+- **`layout.caixas`** = `'nenhuma'` (como sempre) | `'contorno'` | `'divisoria'` — só CSS (`cssDasCaixas`, ACRESCENTA
+  regras ao CSS de sempre; o HTML não muda): contorno de 0,25 mm (2 pontos da Argox) com cantos de 0,6 mm em cada
+  `.et-cp`, ou `border-right` fechando cada uma (sem no campo de linha inteira e no destaque). Nos dois, o espaço entre as
+  linhas passa a ser a margem de baixo do campo (`row-gap:0`): o `row-gap` dobrava na linha forçada por "linha nova" e,
+  com as caixas, a diferença aparecia. **Fundo cinza testado e descartado** (simulado a 203 dpi, 1 bit): a Argox é
+  térmica, o cinza sai pontilhado e as letras de 5–6 pt se perdem nos pontos — o servidor recusa `caixas: 'fundo'` (422).
+- **Rótulo**: os dois-pontos são do desenho — o rótulo com ":" (ou espaços) no fim não sai mais com "::"
+  (`htmlDoCampo`); rótulo só com ":" = sem rótulo.
+- **Servidor** (`etiquetas-modelo.js`): `QR_POSICOES`, `CAIXAS`; `validarModelo` recusa valor fora da lista (e o que
+  não é texto) com 422; `normLayout` grava os dois (padrão `'lado'`/`'nenhuma'`). **Editor** (`etiquetas.js`): os
+  seletores "QR" e "Separar as informações" no bloco Desenho; avisos novos — o número cortado na coluna, o QR menor que o
+  pedido, as barras baixas; "Não couberam" sugere o QR em cima e lembra que o contorno gasta altura; `etqLayoutParaGravar`
+  grava `null` só quando tudo é o padrão (inclusive `lado`/`nenhuma`).
+- **Contrato preservado:** modelo sem as chaves (ou com `lado`/`nenhuma`) = o MESMO HTML, o mesmo CSS e a mesma
+  geometria do código anterior — conferido em 5.400 combinações (larguras, alturas, códigos impressos, desenhos, códigos
+  de peça; roteiro no scratchpad da sessão) e nos testes.
+- Testes sem banco: `npm test` = **190** (`etiqueta-desenho.test.mjs`: QR em cima/embaixo — a prévia do cliente 53,5 →
+  64,5 mm —, automático em 5 tamanhos, QR grande demais, só QR, sem QR, código embaixo, etiqueta minúscula; separação —
+  só acrescenta regras, só preto e branco, HTML igual; o "::"; `etiqueta-modelo.test.mjs`: validação e gravação).
+  `server.js VERSAO = '2026.12.08a'`; `index.html` com `etiqueta-desenho.js`, `etiquetas.js`, `manual.js` e `style.css` em
+  `?v=20261208a`. Prévias renderizadas (tela e simulação da Argox a 203 dpi) no scratchpad da sessão.
+- ⚠ **Para quem for mexer:** (a) opção nova de desenho = `layoutDe` (página) + `normLayout`/`validarModelo` (servidor) +
+  `etqLayoutParaGravar` (editor) — o teste confere que página e servidor aceitam os MESMOS valores; (b) nada de cinza no
+  papel — a Argox só imprime preto (o teste das caixas confere as cores); (c) a coluna empilhada tem altura fixa: elemento
+  novo nela entra na conta de `geometria` (ramo `empilhado`).
+- ⚠ **Pendências/opções (decisão do cliente):** o modelo de produção não foi trocado — as opções entram pelo editor; a 1ª
+  impressão com o contorno precisa ser conferida na Argox (a linha de 0,25 mm = 2 pontos).
+
+## Estado (07/12/2026, 3ª entrega) — EM PRODUÇÃO desde 08/12/2026 03:48 (commit 2728cc7, `aplicar-etiquetas-desenho.sh`): **ETIQUETAS — MAIS CAMPOS, O DESENHO DO MODELO E O EDITOR COM PRÉVIA**
 Pedido do cliente (07/12; as palavras dele ficaram na conversa anterior, o resumo é este): a etiqueta com **mais campos
 (o tubo no tipo da peça, por exemplo)**, **melhor uso do espaço** da etiqueta de 100 × 24 mm, um **editor mais
 flexível** e a **revisão do Corte dos perfis**. **Apurado:** o tipo da peça que chega do Comercial é só "Cortina Rolô" (o

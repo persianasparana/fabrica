@@ -245,3 +245,98 @@ test('as sugestões do editor gravam sem erro e só usam campos do dicionário',
     assert.ok(E.valor(k, EX), `exemplo sem "${k}"`);
   }
 });
+
+// ─── 08/12/2026 — pedido do cliente vendo a prévia: "mudar a posição do QR (em cima do código de barras talvez fique
+// melhor)" e "algum tipo de fundo que deixe visível o início e o fim de uma informação" ─────────────────────────────
+/** o modelo da prévia do cliente: código à direita, QR 9,5 mm, barras 6,5 mm, margem 1 mm */
+const DA_PREVIA = { ...DE_ANTES, layout: { posicao: 'direita', qr_mm: 9.5, barras_mm: 6.5, margem_mm: 1, numero: true } };
+const comLayout = (m, extra) => ({ ...m, layout: { ...m.layout, ...extra } });
+const qrFalso = () => '<svg id="qr"></svg>';
+
+test('QR EM CIMA do código de barras: o QR entra na coluna do código e os campos ganham a largura dele', () => {
+  const lado = E.geometria(DA_PREVIA, 'PP232-1');
+  const acima = E.geometria(comLayout(DA_PREVIA, { qr_posicao: 'acima' }), 'PP232-1');
+  // a prévia do cliente dizia "Espaço dos campos: 53,5 × 22 mm"; com o QR em cima, 64,5 × 22 mm (+ o QR e uma folga)
+  assert.deepEqual([lado.campos.w, lado.campos.h], [53.5, 22]);
+  assert.deepEqual([acima.campos.w, acima.campos.h], [64.5, 22]);
+  assert.deepEqual([acima.qr, acima.barras.h, acima.barras.w, acima.barras.modulo_mm], [9.5, 6.5, 32, lado.barras.modulo_mm]);
+  assert.ok(acima.empilhado && !lado.empilhado);
+  // a coluna cabe na altura: QR + folga + barras + folga + número
+  assert.ok(acima.qr + 0.6 + acima.barras.h + 0.6 + 2.2 <= acima.campos.h + 1e-9);
+  const h = E.html({ ...EX, codigo: 'PP232-1' }, comLayout(DA_PREVIA, { qr_posicao: 'acima' }), { qr: qrFalso });
+  assert.match(h, /^<div class="et etm-1 et-emp"><div class="et-campos">/);
+  assert.match(h, /<div class="et-cod"><div class="et-qr"><svg id="qr"><\/svg><\/div><div class="et-bar"><svg [^>]+>.*<\/svg><\/div><div class="et-num">PP232-1<\/div><\/div><\/div>$/);
+  // embaixo: as barras e o número em cima, o QR embaixo
+  const hb = E.html({ ...EX, codigo: 'PP232-1' }, comLayout(DA_PREVIA, { qr_posicao: 'abaixo' }), { qr: qrFalso });
+  assert.match(hb, /<div class="et-cod"><div class="et-bar"><svg [^>]+>.*<\/svg><\/div><div class="et-num">PP232-1<\/div><div class="et-qr"><svg id="qr"><\/svg><\/div><\/div><\/div>$/);
+  // o CSS: a coluna com a largura das barras; o QR do tamanho pedido; o número nunca sai da coluna
+  const c = E.css(comLayout(DA_PREVIA, { qr_posicao: 'acima' }), true);
+  for (const m of ['.et-cod { width:32mm; flex:0 0 auto; display:flex; flex-direction:column; justify-content:center; gap:0.6mm; }',
+    '.et-qr { width:9.5mm; height:9.5mm', '.et-bar { height:6.5mm; flex:0 0 auto; }', 'white-space:nowrap; overflow:hidden; text-overflow:ellipsis']) {
+    assert.ok(c.includes(m), `CSS sem "${m}"`);
+  }
+});
+
+test('QR em cima: tamanhos automáticos, QR grande demais, só QR, sem QR e o código embaixo — nada passa da etiqueta', () => {
+  const internoH = (g) => g.H - 2 * g.margem.v;
+  // automático: o QR entre 8 e 14 mm e as barras com o resto, nunca abaixo de 3 mm
+  for (const [W, H] of [[100, 24], [100, 30], [100, 40], [80, 20], [60, 25]]) {
+    const g = E.geometria({ ...DE_ANTES, largura_mm: W, altura_mm: H, layout: { qr_posicao: 'acima' } }, 'PP232-1');
+    assert.ok(g.qr >= 8 && g.qr <= 14, `${W}×${H}: QR ${g.qr}`);
+    assert.ok(g.barras.h >= E.BARRAS_MIN_PILHA_MM, `${W}×${H}: barras ${g.barras.h}`);
+    assert.ok(g.qr + g.barras.h + 2.2 + 1.2 <= internoH(g) + 0.01, `${W}×${H}: a coluna passa da etiqueta`);
+    assert.ok(g.campos.w > E.geometria({ ...DE_ANTES, largura_mm: W, altura_mm: H }, 'PP232-1').campos.w, `${W}×${H}: os campos não ganharam largura`);
+  }
+  // o QR pedido maior do que cabe com as barras: o QR encolhe, as barras ficam com 3 mm (o editor avisa)
+  const grande = E.geometria(comLayout(DA_PREVIA, { qr_posicao: 'acima', qr_mm: 20 }), 'PP232-1');
+  assert.ok(grande.qr < 20 && Math.abs(grande.barras.h - E.BARRAS_MIN_PILHA_MM) < 0.01, JSON.stringify(grande));
+  // só QR: o QR com o número embaixo, na coluna — os campos ganham quase a largura toda
+  const soQR = { ...DE_ANTES, codigo: 'QR', layout: { qr_posicao: 'acima' } };
+  const gq = E.geometria(soQR, 'PP232-1');
+  assert.equal(gq.barras, null);
+  assert.ok(gq.campos.w > E.geometria({ ...DE_ANTES, codigo: 'QR' }, 'PP232-1').campos.w + 15);
+  assert.match(E.html({ ...EX, codigo: 'PP232-1' }, soQR, { qr: qrFalso }), /<div class="et-cod"><div class="et-qr"><svg id="qr"><\/svg><\/div><div class="et-num">PP232-1<\/div><\/div><\/div>$/);
+  // sem QR (só barras / nenhum) e com o código embaixo: a posição do QR não muda nada
+  for (const m of [{ ...DE_ANTES, codigo: 'BARRAS' }, { ...DE_ANTES, codigo: 'NENHUM' },
+    { ...DE_ANTES, layout: { posicao: 'embaixo', qr_mm: 15, barras_mm: 5 } }]) {
+    const com = comLayout(m, { qr_posicao: 'acima' });
+    assert.equal(E.html({ ...EX, codigo: 'PP171-1' }, com, { qr: qrFalso }), E.html({ ...EX, codigo: 'PP171-1' }, { ...m, layout: m.layout || {} }, { qr: qrFalso }));
+    assert.equal(E.css(com, true), E.css({ ...m, layout: m.layout || {} }, true));
+  }
+  // etiqueta pequena: nada de NaN nem medida negativa
+  const mini = E.geometria({ ...DE_ANTES, largura_mm: 30, altura_mm: 10, layout: { qr_posicao: 'acima', qr_mm: 40, barras_mm: 20 } }, 'PP232-1');
+  assert.ok([mini.qr, mini.barras.h, mini.barras.w, mini.campos.w].every((v) => Number.isFinite(v) && v >= 0), JSON.stringify(mini));
+  assert.ok(!/NaN|undefined|[:\s]-\d/.test(E.css({ ...DE_ANTES, largura_mm: 30, altura_mm: 10, layout: { qr_posicao: 'abaixo', qr_mm: 40 } }, true)));
+});
+
+test('SEPARAR as informações: contorno ou linha vertical, em preto puro (a Argox não tem cinza); o HTML não muda', () => {
+  for (const base of [DA_PREVIA, comLayout(DA_PREVIA, { qr_posicao: 'acima' }), { ...DE_ANTES, layout: { posicao: 'embaixo', qr_mm: 15 } }]) {
+    const nada = E.css(base, true);
+    assert.equal(E.css(comLayout(base, { caixas: 'nenhuma' }), true), nada, 'nenhuma = o CSS de sempre');
+    assert.equal(E.css(comLayout(base, { caixas: 'fundo' }), true), nada, 'valor desconhecido = o CSS de sempre');
+    const ct = E.css(comLayout(base, { caixas: 'contorno' }), true);
+    const dv = E.css(comLayout(base, { caixas: 'divisoria' }), true);
+    assert.ok(ct.startsWith(nada) && dv.startsWith(nada), 'as caixas só ACRESCENTAM regras');
+    assert.match(ct, /\.et-cp \{ box-sizing:border-box; border:0\.25mm solid #000;/);
+    assert.match(dv, /\.et-cp \{ box-sizing:border-box; border-right:0\.25mm solid #000;/);
+    assert.match(dv, /\.et-cp\.et-li \{ border-right:0;/);
+    assert.match(dv, /\.et-cp\.et-dq \{ border-right:0;/);
+    // o espaço entre as linhas é a margem de cada campo (o "linha nova" não dobra o espaço)
+    for (const x of [ct, dv]) assert.match(x, /\.et-campos \{ column-gap:1mm; row-gap:0; \}/);
+    // só preto e branco no papel
+    for (const x of [ct, dv]) for (const cor of x.match(/#[0-9a-fA-F]{3,6}\b/g)) assert.ok(['#000', '#fff'].includes(cor), cor);
+    // o HTML é o mesmo (as caixas são só CSS)
+    const e = { ...EX, codigo: 'PP232-1' };
+    assert.equal(E.html(e, comLayout(base, { caixas: 'contorno' }), { qr: qrFalso }), E.html(e, base, { qr: qrFalso }));
+  }
+});
+
+test('o rótulo escrito com ":" no fim não sai com "::" (ENRL:: Padrão, na prévia do cliente)', () => {
+  assert.match(E.htmlDoCampo({ chave: 'enrolamento', rotulo: 'Enrl:' }, EX), /<span class="et-rot">Enrl:<\/span> Padrão<\/span>$/);
+  assert.match(E.htmlDoCampo({ chave: 'altura_comando', rotulo: 'Com :: ' }, EX), /<span class="et-rot">Com:<\/span> 1,90 m<\/span>$/);
+  assert.match(E.htmlDoCampo({ chave: 'enrolamento', rotulo: 'Enrl' }, EX), /<span class="et-rot">Enrl:<\/span> Padrão/);
+  // rótulo só com ":" (ou espaços) = sem rótulo
+  assert.match(E.htmlDoCampo({ chave: 'enrolamento', rotulo: ' : ' }, EX), /^<span class="et-cp" data-campo="enrolamento" style="[^"]*">Padrão<\/span>$/);
+  // o texto fixo sai como foi escrito
+  assert.match(E.htmlDoCampo({ chave: '_texto', rotulo: 'Atenção:' }, EX), />Atenção:<\/span>$/);
+});

@@ -8,8 +8,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CAMPOS_ETIQUETA, CAMPOS_DO_PLANO, modeloUsaPlano, tuboDaPeca, pecaDeRolo, validarModelo, normCampos, normLayout, numNaFaixa,
+  QR_POSICOES, CAIXAS,
   idDeSetor, idDoModelo, CHAVE_ATTR,
 } from '../src/etiquetas-modelo.js';
+import { createRequire } from 'node:module';
+
+/** o desenho da página (o mesmo módulo que a prévia e a impressão usam) */
+const E = createRequire(import.meta.url)('../../pcp/public/assets/js/etiqueta-desenho.js');
 
 /** os campos que existiam antes desta entrega: os modelos gravados usam estas chaves */
 const CHAVES_DE_ANTES = [
@@ -146,11 +151,31 @@ test('o que fica gravado: só as chaves conhecidas; as opções só quando ligad
   assert.deepEqual(b, { chave: 'attr:lado_do_comando', rotulo: 'x'.repeat(60), tam: 'M', negrito: false });
   assert.deepEqual(normCampos(null), []);
   assert.deepEqual(normLayout({ posicao: 'embaixo', qr_mm: '15', barras_mm: 99, margem_mm: '', numero: false, extra: 1 }),
-    { posicao: 'embaixo', numero: false, qr_mm: 15, barras_mm: null, margem_mm: null });
-  assert.deepEqual(normLayout({}), { posicao: 'direita', numero: true, qr_mm: null, barras_mm: null, margem_mm: null });
+    { posicao: 'embaixo', numero: false, qr_posicao: 'lado', caixas: 'nenhuma', qr_mm: 15, barras_mm: null, margem_mm: null });
+  assert.deepEqual(normLayout({}), { posicao: 'direita', numero: true, qr_posicao: 'lado', caixas: 'nenhuma', qr_mm: null, barras_mm: null, margem_mm: null });
   assert.equal(normLayout(null), null);
   assert.equal(normLayout([]), null);
   assert.equal(numNaFaixa('7,25', 4, 24), 7.3);
   assert.equal(numNaFaixa('abc', 4, 24), null);
   assert.equal(numNaFaixa(25, 4, 24), null);
+});
+
+test('o desenho de 08/12: a posição do QR e a separação das informações — o que vale, o que é recusado e o que fica gravado', () => {
+  assert.doesNotThrow(() => validarModelo({ layout: { qr_posicao: 'acima', caixas: 'contorno' } }, true));
+  assert.doesNotThrow(() => validarModelo({ layout: { qr_posicao: 'abaixo', caixas: 'divisoria' } }, true));
+  assert.doesNotThrow(() => validarModelo({ layout: { qr_posicao: 'lado', caixas: 'nenhuma' } }, true));
+  assert.doesNotThrow(() => validarModelo({ layout: { posicao: 'direita' } }, true), 'sem as chaves = o desenho de antes');
+  recusa(() => validarModelo({ layout: { qr_posicao: 'cima' } }, true), /Posição do QR/);
+  recusa(() => validarModelo({ layout: { qr_posicao: ['acima'] } }, true), /Posição do QR/);
+  // o fundo cinza não é opção: a Argox é térmica e só imprime preto (sairia pontilhado)
+  recusa(() => validarModelo({ layout: { caixas: 'fundo' } }, true), /Separação das informações/);
+  assert.deepEqual(QR_POSICOES, ['lado', 'acima', 'abaixo']);
+  assert.deepEqual(CAIXAS, ['nenhuma', 'contorno', 'divisoria']);
+  const g = normLayout({ posicao: 'direita', qr_mm: '9,5', qr_posicao: 'acima', caixas: 'contorno' });
+  assert.deepEqual([g.qr_posicao, g.caixas, g.qr_mm], ['acima', 'contorno', 9.5]);
+  const lixo = normLayout({ qr_posicao: '<b>', caixas: 'fundo' });
+  assert.deepEqual([lixo.qr_posicao, lixo.caixas], ['lado', 'nenhuma']);
+  // a página e o servidor aceitam os MESMOS valores
+  assert.deepEqual(E.QR_POSICOES, QR_POSICOES);
+  assert.deepEqual(E.CAIXAS, CAIXAS);
 });

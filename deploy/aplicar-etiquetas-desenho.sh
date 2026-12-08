@@ -295,7 +295,7 @@ grep -q "p.trilho_plus = spec.nucleoTrilhoPlus" server/src/ordem-corte-nucleo.js
 grep -q "sonda-sem-trilho-plus" server/bin/conferir-lista-materiais.js \
   || { echo "ERRO: conferir-lista-materiais.js sem a sonda do Nucleo v14.103"; exit 1; }
 grep -q "export const VERSAO = '2026.12.07c';" server/src/server.js \
-  || { echo "ERRO: server.js nao esta na versao 2026.12.07c no /healthz — rode git pull antes"; exit 1; }
+  || { echo "ERRO: server.js nao esta na versao 2026.12.07c no /healthz. Checkout atrasado? Rode git pull. Ja passou desta entrega? O script atual e deploy/aplicar-etiquetas-qr-e-separacao.sh (cumulativo: leva as etiquetas de 07/12)"; exit 1; }
 # ── conferencia dos cortes (07/12): o par de medida igual vence o nome parecido; o aviso diz de onde sai cada medida
 grep -q "igualLivreNosDoisLados" server/src/estrutura-peca.js \
   || { echo "ERRO: estrutura-peca.js sem a correcao da conferencia dos cortes (o rolete seria comparado com a Base Duo)"; exit 1; }

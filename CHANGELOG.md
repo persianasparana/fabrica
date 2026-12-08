@@ -7,7 +7,24 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 07/12/2026 (3ª entrega) — etiquetas: mais campos, o desenho do modelo e o editor com prévia (pendente de deploy)
+## 08/12/2026 — etiquetas: o QR em cima do código de barras e a separação das informações (pendente de deploy)
+- Pedido do cliente, vendo a prévia do editor com o modelo de produção: poder mudar a posição do QR ("se ele ficar em cima
+  do código de barras talvez fique melhor") e "algum tipo de fundo que seja visível o início e o fim de uma informação".
+- **QR** (opção do modelo, no desenho "código à direita"): ao lado do código de barras (como sempre), **em cima** ou
+  **embaixo** dele, na mesma coluna. O QR deixa de ter uma coluna só dele: no modelo da prévia (100 × 24 mm, QR 9,5 mm,
+  margem 1 mm) o espaço dos campos passa de 53,5 × 22 mm para **64,5 × 22 mm**; as barras ficam com os mesmos 32 mm.
+  Automático: QR de 8 a 14 mm e as barras com o resto (nunca abaixo de 3 mm); QR pedido maior do que cabe encolhe e o
+  editor avisa.
+- **Separar as informações**: um **contorno** fino (0,25 mm = 2 pontos da Argox) em volta de cada informação, ou uma
+  **linha** fechando cada uma (não ocupa altura). Fundo cinza testado e descartado: a Argox é térmica, só imprime preto —
+  o cinza sai pontilhado e as letras pequenas se perdem nos pontos.
+- Correção: o rótulo escrito com ":" no fim ("Enrl:", "Com:") saía com "::" — agora um só.
+- O modelo em uso **não muda de desenho** sozinho (sem as opções, o mesmo HTML e o mesmo CSS — conferido em 5.400
+  combinações contra o código anterior). Não muda preço, plano nem consumo.
+- Migration: nenhuma (as opções vivem no `layout` JSONB do modelo). Testes: 190. Deploy:
+  `deploy/aplicar-etiquetas-qr-e-separacao.sh` (cumulativo; versão `2026.12.08a`).
+
+## 07/12/2026 (3ª entrega) — etiquetas: mais campos, o desenho do modelo e o editor com prévia (em produção desde 08/12/2026 03:48, commit 2728cc7)
 - Pedido do cliente: a etiqueta com mais campos (o tubo no tipo da peça, por exemplo), melhor uso do espaço da etiqueta
   de 100 × 24 mm, um editor de modelos mais flexível e a revisão do Corte dos perfis.
 - **Campos novos**: Produto + tubo ("Cortina Rolô · tubo 32" — o tubo efetivo do plano de corte; sem plano, o que a venda

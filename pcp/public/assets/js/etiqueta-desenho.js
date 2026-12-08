@@ -9,9 +9,15 @@
  *       pt = a letra em pontos (vence o P/M/G) · quebra = começa numa linha nova · linha_inteira = ocupa a linha ·
  *       varias_linhas = o texto longo continua na linha de baixo (em vez de "…") · destaque = fundo preto, letra branca.
  *       `_texto` = um texto fixo (o rótulo) · `_linha` = uma linha divisória.
- *   · `layout` — `{ posicao: 'direita' | 'embaixo', qr_mm, barras_mm, numero, margem_mm }`; sem `layout`, o desenho de
- *       sempre (campos à esquerda, barras e QR à direita) — o modelo que ninguém editou sai IGUAL ao de antes.
- *       `embaixo`: as barras ficam numa faixa embaixo dos campos e os campos ganham a largura da etiqueta até o QR.
+ *   · `layout` — `{ posicao: 'direita' | 'embaixo', qr_mm, barras_mm, numero, margem_mm, qr_posicao, caixas }`; sem
+ *       `layout`, o desenho de sempre (campos à esquerda, barras e QR à direita) — o modelo que ninguém editou sai
+ *       IGUAL ao de antes. `embaixo`: as barras ficam numa faixa embaixo dos campos e os campos ganham a largura da
+ *       etiqueta até o QR.
+ *       08/12/2026 (pedido do cliente, vendo a prévia): `qr_posicao` = 'lado' (como sempre) | 'acima' | 'abaixo' — no
+ *       desenho "à direita", o QR em cima (ou embaixo) do código de barras, na mesma coluna: os campos ganham a largura
+ *       do QR; `caixas` = 'nenhuma' (como sempre) | 'contorno' | 'divisoria' — cada informação numa caixa de linha
+ *       fina (ou fechada por uma linha vertical) para se ver onde começa e onde termina. Os dois ausentes = o desenho
+ *       de antes.
  *
  * O código de barras (Code 128 B) é desenhado aqui, em SVG. O QR vem de fora (`opts.qr`, o gerador vendorizado da
  * página). Todo texto passa por `esc`.
@@ -267,6 +273,21 @@
   const MODULO_MIN_MM = 0.19;
   /** a largura de um caractere do código em texto na faixa "embaixo" (6,5 pt, negrito, com o espaçamento) */
   const MM_POR_CARACTERE = 1.5;
+  // 08/12/2026 — o QR em cima (ou embaixo) do código de barras: a coluna do código empilha QR, barras e número
+  /** onde fica o QR no desenho "à direita" e como as informações se separam */
+  const QR_POSICOES = ['lado', 'acima', 'abaixo'];
+  const CAIXAS = ['nenhuma', 'contorno', 'divisoria'];
+  /** o espaço entre o QR, as barras e o número na coluna do código */
+  const GAP_PILHA_MM = 0.6;
+  /** a linha do código em texto (5,5 pt) na coluna do código */
+  const NUM_LINHA_MM = 2.2;
+  /** com o QR na coluna, as barras não ficam mais baixas que isto (o leitor precisa de altura para ler) */
+  const BARRAS_MIN_PILHA_MM = 3;
+  /** o QR automático na coluna: um pouco mais da metade do que sobra, entre 8 e 14 mm */
+  const QR_PILHA_MIN_MM = 8;
+  const QR_PILHA_MAX_MM = 14;
+  /** a largura de um caractere do código em texto na coluna (5,5 pt, com o espaçamento) */
+  const MM_POR_CARACTERE_COLUNA = 1.25;
 
   /** o desenho do modelo, com os padrões preenchidos */
   function layoutDe(modelo) {
@@ -279,8 +300,12 @@
       barras_mm: l ? num(l.barras_mm) : null,
       numero: !l || l.numero !== false,
       margem_mm: l ? num(l.margem_mm) : null,
+      qr_posicao: l && QR_POSICOES.includes(l.qr_posicao) ? l.qr_posicao : 'lado',
+      caixas: l && CAIXAS.includes(l.caixas) ? l.caixas : 'nenhuma',
     };
   }
+  /** o QR vai na coluna do código (em cima ou embaixo das barras)? Só no desenho "à direita", com QR impresso */
+  const qrEmpilhado = (L, temQR) => !!temQR && L.posicao !== 'embaixo' && L.qr_posicao !== 'lado';
 
   /**
    * A conta do espaço da etiqueta (mm) — a mesma que o CSS usa:
@@ -325,6 +350,30 @@
     // à direita (o desenho de sempre): [campos][bloco do código: barras + número][QR] — o bloco do código tem a
     // largura de sempre mesmo sem barras (só com o número), como antes
     const blocoCod = Math.min(W * 0.32, 34);
+    if (qrEmpilhado(L, temQR)) {
+      // 08/12/2026 — o QR em cima (ou embaixo) das barras: [campos][coluna do código: QR + barras + número]. O QR
+      // deixa de ter uma coluna só dele e os campos ganham a largura dele. A altura da coluna se divide: o número, as
+      // folgas, as barras (nunca abaixo de 3 mm) e o QR (o pedido no modelo, se couber; senão o que sobra)
+      const numLinha = (L.numero || !temBarras) ? NUM_LINHA_MM : 0;
+      const itens = 1 + (temBarras ? 1 : 0) + (numLinha ? 1 : 0);
+      const resto = Math.max(0, internoH - numLinha - GAP_PILHA_MM * (itens - 1));
+      let q; let bhp = 0;
+      if (temBarras) {
+        q = L.qr_mm != null ? L.qr_mm : Math.min(QR_PILHA_MAX_MM, Math.max(QR_PILHA_MIN_MM, resto * 0.55));
+        q = Math.max(0, Math.min(q, resto - BARRAS_MIN_PILHA_MM));
+        bhp = Math.max(0, L.barras_mm != null ? Math.min(L.barras_mm, resto - q) : resto - q);
+      } else {
+        q = Math.min(L.qr_mm != null ? L.qr_mm : Math.max(10, Math.min(H - 3, 20)), resto);
+      }
+      const numW = numLinha ? Math.min(blocoCod, String(codigo || '').length * MM_POR_CARACTERE_COLUNA + 1) : 0;
+      const colW = temBarras ? Math.max(blocoCod, q) : Math.max(q, numW);
+      return {
+        W, H, posicao: 'direita', qr_posicao: L.qr_posicao, empilhado: true, margem: { v: mv, h: mh }, qr: round(q),
+        barras: temBarras ? { w: round(colW), h: round(bhp), modulo_mm: mods ? round(colW / mods, 3) : null } : null,
+        campos: { w: round(internoW - colW - gap), h: round(internoH) },
+        cod: { w: round(colW) },
+      };
+    }
     const bh = temBarras ? (L.barras_mm != null ? L.barras_mm : Math.max(6, H * 0.45)) : 0;
     const camposW = internoW - blocoCod - gap - (temQR ? qr + gap : 0);
     return {
@@ -357,7 +406,9 @@
     if (c.linha_inteira || c.varias_linhas) cls.push('et-li');
     if (c.varias_linhas) cls.push('et-vl');
     if (c.destaque) cls.push('et-dq');
-    const rot = chave !== '_texto' && c.rotulo ? `<span class="et-rot">${esc(c.rotulo)}:</span> ` : '';
+    // os dois-pontos são do desenho: o rótulo escrito com ":" no fim ("Enrl:") não sai com "::" (08/12/2026)
+    const rotulo = String(c.rotulo || '').replace(/[\s:：]+$/u, '');
+    const rot = chave !== '_texto' && rotulo.trim() ? `<span class="et-rot">${esc(rotulo)}:</span> ` : '';
     const estilo = `font-size:${tamanhoPt(c)}pt;${c.negrito ? 'font-weight:800;' : ''}`;
     return `${c.quebra ? '<span class="et-br"></span>' : ''}<span class="${cls.join(' ')}" data-campo="${esc(chave)}" style="${estilo}">${rot}${esc(v)}</span>`;
   }
@@ -386,6 +437,12 @@
       return `<div class="${classe} et-emb"><div class="et-col"><div class="et-campos">${campos}</div>${faixa}</div>${qr}</div>`;
     }
     const numero = L.numero || !temBarras ? `<div class="et-num">${esc(e.codigo)}</div>` : '';
+    if (qrEmpilhado(L, temQR)) {
+      // 08/12/2026 — a coluna do código: o QR em cima das barras (ou embaixo do número); o número fica sob as barras
+      const barras = temBarras ? `<div class="et-bar">${svg}</div>` : '';
+      const pilha = L.qr_posicao === 'abaixo' ? `${barras}${numero}${qr}` : `${qr}${barras}${numero}`;
+      return `<div class="${classe} et-emp"><div class="et-campos">${campos}</div><div class="et-cod">${pilha}</div></div>`;
+    }
     const blocoCod = (temBarras || temQR)
       ? `<div class="et-cod">${temBarras ? `<div class="et-bar">${svg}</div>${numero}` : numero}</div>${qr}`
       : `<div class="et-cod">${numero || `<div class="et-num">${esc(e.codigo)}</div>`}</div>`;
@@ -402,7 +459,7 @@
     const L = layoutDe(modelo);
     const g = geometria(modelo);
     const s = `.et.${classeDoModelo(modelo)}`;
-    const qrLado = g.qr || Math.max(10, Math.min(H - 3, 20));
+    const qrLado = g.empilhado ? g.qr : (g.qr || Math.max(10, Math.min(H - 3, 20)));
     const comum = `
   ${s} { width:${W}mm; height:${H}mm; box-sizing:border-box; overflow:hidden;
         display:flex; align-items:stretch; gap:1.5mm; padding:${g.margem.v}mm ${g.margem.h}mm;
@@ -425,12 +482,41 @@
   ${s} .et-campos { flex:1 1 auto; min-height:0; }
   ${s} .et-codb { flex:0 0 auto; height:${faixaDoCodigo(L, !!g.barras, bh)}mm; display:flex; align-items:center; gap:3mm; overflow:hidden; }
   ${s} .et-bar { height:${bh}mm; flex:0 0 auto; margin-left:2mm; }
-  ${s} .et-num { font-size:6.5pt; font-weight:700; letter-spacing:.06em; white-space:nowrap; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }`;
+  ${s} .et-num { font-size:6.5pt; font-weight:700; letter-spacing:.06em; white-space:nowrap; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }` + cssDasCaixas(s, L);
+    }
+    if (g.empilhado) {
+      // 08/12/2026 — a coluna do código com o QR em cima (ou embaixo) das barras; o número nunca sai da coluna
+      return comum + `
+  ${s} .et-cod { width:${g.cod.w}mm; flex:0 0 auto; display:flex; flex-direction:column; justify-content:center; gap:${GAP_PILHA_MM}mm; }
+  ${s} .et-bar { height:${g.barras ? g.barras.h : 0}mm; flex:0 0 auto; }
+  ${s} .et-num { font-size:5.5pt; line-height:1.1; text-align:center; letter-spacing:.06em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:0 0 auto; }` + cssDasCaixas(s, L);
     }
     return comum + `
   ${s} .et-cod { width:${Math.min(W * 0.32, 34)}mm; display:flex; flex-direction:column; justify-content:center; }
   ${s} .et-bar { height:${L.barras_mm != null ? L.barras_mm : Math.max(6, H * 0.45)}mm; }
-  ${s} .et-num { font-size:5.5pt; text-align:center; letter-spacing:.06em; margin-top:0.4mm; }`;
+  ${s} .et-num { font-size:5.5pt; text-align:center; letter-spacing:.06em; margin-top:0.4mm; }` + cssDasCaixas(s, L);
+  }
+
+  /**
+   * 08/12/2026 — "um fundo que mostre o início e o fim de cada informação" (pedido do cliente). A Argox é térmica:
+   * só imprime preto — um fundo cinza sai PONTILHADO e as letras pequenas se perdem nos pontos (testado a 203 dpi).
+   * Por isso, em preto puro:
+   *   · 'contorno'  — cada informação numa caixa de linha fina (0,25 mm = 2 pontos da Argox), cantos arredondados;
+   *   · 'divisoria' — uma linha vertical fecha cada informação (não gasta altura: para etiqueta cheia).
+   * O espaço entre as linhas passa a ser a margem de baixo de cada campo (o `row-gap` dobrava na linha forçada pelo
+   * "linha nova" — com as caixas, a diferença aparece). 'nenhuma' = nada muda no CSS.
+   */
+  function cssDasCaixas(s, L) {
+    if (L.caixas === 'contorno') return `
+  ${s} .et-campos { column-gap:1mm; row-gap:0; }
+  ${s} .et-cp { box-sizing:border-box; border:0.25mm solid #000; border-radius:0.6mm; padding:0.1mm 0.6mm 0; line-height:1.1; margin-bottom:0.4mm; }`;
+    // a divisória não entra no campo que ocupa a linha inteira (o fim dele é o fim da linha) nem no destaque (fundo preto)
+    if (L.caixas === 'divisoria') return `
+  ${s} .et-campos { column-gap:1mm; row-gap:0; }
+  ${s} .et-cp { box-sizing:border-box; border-right:0.25mm solid #000; padding-right:1mm; margin-bottom:0.4mm; }
+  ${s} .et-cp.et-li { border-right:0; padding-right:0; }
+  ${s} .et-cp.et-dq { border-right:0; padding-right:0.6mm; }`;
+    return '';
   }
 
   // ─── Modelos sugeridos (o editor oferece; o PCP confere na prévia e salva) ───────────────────
@@ -519,7 +605,7 @@
   return {
     esc, code128, modulosCode128, barrasSVG, numBR, dataCurta,
     ATRIBUTOS, rotuloDoAtributo, valorDoAtributo, valor,
-    FONTE_PT, tamanhoPt, MODULO_ALVO_MM, MODULO_MIN_MM, layoutDe, geometria,
+    FONTE_PT, tamanhoPt, MODULO_ALVO_MM, MODULO_MIN_MM, QR_POSICOES, CAIXAS, BARRAS_MIN_PILHA_MM, layoutDe, geometria,
     classeDoModelo, htmlDoCampo, html, css, SUGESTOES, EXEMPLO,
   };
 });

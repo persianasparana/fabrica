@@ -145,6 +145,10 @@ export function validarModelo(d, partial = false) {
     if (typeof l !== 'object' || Array.isArray(l)) throw new HttpError(422, 'Desenho da etiqueta inválido');
     if (l.posicao != null && !POSICOES_DO_CODIGO.includes(String(l.posicao)))
       throw new HttpError(422, `Posição do código inválida (use ${POSICOES_DO_CODIGO.join(' ou ')})`);
+    if (l.qr_posicao != null && (typeof l.qr_posicao !== 'string' || !QR_POSICOES.includes(l.qr_posicao)))
+      throw new HttpError(422, `Posição do QR inválida (use ${QR_POSICOES.join(', ')})`);
+    if (l.caixas != null && (typeof l.caixas !== 'string' || !CAIXAS.includes(l.caixas)))
+      throw new HttpError(422, `Separação das informações inválida (use ${CAIXAS.join(', ')})`);
     for (const [k, min, max, nome] of FAIXAS_DO_LAYOUT) {
       if (l[k] != null && l[k] !== '' && numNaFaixa(l[k], min, max) == null)
         throw new HttpError(422, `${nome} inválido (entre ${String(min).replace('.', ',')} e ${max} mm)`);
@@ -169,6 +173,11 @@ export function idDoModelo(v) { return idDeSetor(v); }
 // margem). Quem desenha é `pcp/public/assets/js/etiqueta-desenho.js`; o que não vier fica como sempre foi.
 export const PT_MIN = 4; export const PT_MAX = 24;
 export const POSICOES_DO_CODIGO = ['direita', 'embaixo'];
+// 08/12/2026 (pedido do cliente vendo a prévia): o QR em cima (ou embaixo) do código de barras, na mesma coluna — no
+// desenho "à direita"; e cada informação separada por um contorno ou por uma linha vertical (a Argox só imprime preto:
+// um fundo cinza sairia pontilhado). Ausentes = 'lado' e 'nenhuma', o desenho de antes.
+export const QR_POSICOES = ['lado', 'acima', 'abaixo'];
+export const CAIXAS = ['nenhuma', 'contorno', 'divisoria'];
 export const FAIXAS_DO_LAYOUT = [
   ['qr_mm', 8, 40, 'Tamanho do QR'], ['barras_mm', 3, 20, 'Altura das barras'], ['margem_mm', 0.5, 5, 'Margem'],
 ];
@@ -197,6 +206,8 @@ export const normCampos = (campos) => (campos || []).map((c) => {
 export function normLayout(l) {
   if (l == null || typeof l !== 'object' || Array.isArray(l)) return null;
   const out = { posicao: POSICOES_DO_CODIGO.includes(String(l.posicao)) ? String(l.posicao) : 'direita', numero: l.numero !== false };
+  out.qr_posicao = QR_POSICOES.includes(l.qr_posicao) ? l.qr_posicao : 'lado';
+  out.caixas = CAIXAS.includes(l.caixas) ? l.caixas : 'nenhuma';
   for (const [k, min, max] of FAIXAS_DO_LAYOUT) out[k] = l[k] != null && l[k] !== '' ? numNaFaixa(l[k], min, max) : null;
   return out;
 }
