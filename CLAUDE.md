@@ -56,7 +56,9 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   plano de agora" mostra a trava antes do clique (`emissao.trava_corte {comecou, pecas_bipadas, setores, rolos_sem_reserva,
   tecido[], frase}`; o botão Reemitir some — para o administrador vira "Reemitir mesmo assim"). Reemitir o que NÃO mexe nos
   rolos (conferência, perfil, especificação) continua livre. Testes 166 (+ `scratchpad/trava/e2e-trava.mjs` contra o banco
-  da réplica — o SQL da trava, 8 casos — não versionado). ⚠ **Fica a divergência REAL (cadastro, decisão do cliente):** a Tecido (Altura) dessa Estrutura é
+  da réplica — o SQL da trava, 8 casos — não versionado). ⚠ A bipagem ainda não está implantada na fábrica (cliente, 08/12):
+  na prática a trava dispara pela reserva (sobra ou baixa lançada); a marcação "manta cortada" pelo PCP vem na Fase 1a de
+  `docs/DESENHO-CORTE-DO-TECIDO-E-SOBRAS.md` (decisões do cliente de 08/12 registradas lá). ⚠ **Fica a divergência REAL (cadastro, decisão do cliente):** a Tecido (Altura) dessa Estrutura é
   `(A+20)*2` em produção (editada em 01/12 19:53; a irmã "Soft Sheer Mini — Trilho Plus" segue `2*A + 15`) e o Núcleo
   corta 2 × altura + 15 (folga do tubo 32, decisão de 27/11) — 25 cm a mais por peça no PCP; o documento corta o tecido
   pelo Núcleo (o mesmo número do plano de rolos).
