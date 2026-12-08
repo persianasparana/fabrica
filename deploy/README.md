@@ -12,7 +12,7 @@ outra branch no servidor (incidente 16/07/2026). Primeira instalação: `docs/DE
 | 03/08/2026 | `a9009df` | Plano de Corte via Núcleo — `aplicar-plano-corte-nucleo.sh` |
 | 21/07/2026 | `06f5dbe` | F3 BOM+custo na OC + seleção por SKU |
 
-Pendente: `e981f14 fix(auth)` (só na branch de federação), a revisão de 16/11/2026
+Pendente: `e981f14 fix(auth)` (só na branch de federação — em produção desde 07/12/2026 14:10, com o estoque de tecido), a revisão de 16/11/2026
 (`SESSION_SECRET` obrigatória — **confira que o `server/.env` tem a chave antes de reiniciar**) e a
 **lista de materiais como a venda** (25/11/2026 — `aplicar-lista-como-a-venda.sh`; exige o Núcleo
 v14.97 e o Comercial v2.140.1 ANTES — as duas últimas entraram em 26/11/2026 17:48) e o **plano de corte
@@ -41,7 +41,8 @@ alarme falso do rolete** — 2ª entrega, `2026.12.07b`, que não chegou a ser a
 `aplicar-conferencia-dos-cortes.sh` e o `aplicar-estoque-de-tecido.sh` abortam nas guardas (procuram as versões
 `2026.12.07b`/`2026.12.07a`) e apontam o script atual. Depois do deploy: o modelo de etiqueta em uso sai igual (agora com o
 lado do comando); os campos novos e o código embaixo entram pelo editor — Etiquetas → Modelos de etiqueta → Duplicar.
-⚠ **Entra junto** o `e981f14 fix(auth)` (estava só na branch de federação desde 20/08/2026): o login deixa de diferenciar
+⚠ O `e981f14 fix(auth)` (estava só na branch de federação desde 20/08/2026) **já está no ar** desde 07/12 14:10 — entrou com o
+estoque de tecido: o login deixa de diferenciar
 maiúsculas/minúsculas no usuário; bloqueio = 5 erros por usuário e 15 por endereço; o login certo limpa os dois contadores.
 Sem variável nova. Sem `TRUST_PROXY=1` no `server/.env`, atrás do Nginx todos vêm de 127.0.0.1 e 15 senhas erradas de
 qualquer pessoa travam o login de todos por 15 min — o script avisa na conferência.

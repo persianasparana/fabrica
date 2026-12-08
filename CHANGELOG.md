@@ -44,7 +44,7 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 - Nenhum corte, plano, rolo, preço ou consumo muda. Sem migration. Testes: 163. Deploy:
   `deploy/aplicar-conferencia-dos-cortes.sh` (cumulativo; versão `2026.12.07b`).
 
-## 07/12/2026 — estoque de tecido do PCP + plano de corte por rolo físico (pendente de deploy; depende do Núcleo v14.106)
+## 07/12/2026 — estoque de tecido do PCP + plano de corte por rolo físico (em produção desde 07/12/2026 14:10 — commit `4c3aadc`; o Núcleo v14.106 entrou antes, às 14:06)
 - Pedido do cliente (04/12), com o pedido 2026/1453: *"preciso que as peças desses ambientes estejam dentro do mesmo rolo
   (…) em rolos diferentes pode dar diferença de tonalidade e até mesmo da faixa"*; *"um controle de rolos que vou usar na
   produção, pois os rolos que vieram para essa produção são de quantidades diferentes"*.
@@ -63,7 +63,7 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 - Migration: no boot (`pcp_tecido_rolos`, `pcp_tecido_reservas`, `pcp_tecido_divisao`). Testes: 161. Deploy:
   `deploy/aplicar-estoque-de-tecido.sh` (cumulativo; **Núcleo v14.106 antes** — o script sonda e aborta).
 
-## 30/11/2026 (4ª entrega) — a data de entrega vem do Comercial; o PCP altera com justificativa (pendente de deploy; depende do Comercial v2.146.0)
+## 30/11/2026 (4ª entrega) — a data de entrega vem do Comercial; o PCP altera com justificativa (em produção desde 01/12/2026 16:42 — commit `02a570c`; o Comercial v2.146.0 entrou no mesmo minuto)
 - Pedido do cliente: *"percebi que eu não consegui selecionar uma data de entrega na hora de virar pedido, só a quantidade
   de dias, eu preciso ter como fazer isso, além do mais o PCP precisa dessa informação, além de poder alterar (com
   justificativa) o prazo de entrega"*. O dono da data é o Comercial (v2.146.0).
@@ -387,9 +387,9 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 ## 02–03/09/2026 — perfil de afastamento na Ficha e etiqueta (`87dcd08`, `0f3650e`) · 01/09 — profundidade e cor no painel (`9f86444`)
 - Atributo legível "Perfil … — laterais + inferior + superior"; visual do painel no padrão do Compras. Sem migration.
 
-## 20/08/2026 — fix(auth): login recusava credencial certa (`e981f14`) — **PENDENTE DE DEPLOY**
-- Caixa do nome de usuário e bloqueio por IP (`TRUST_PROXY`). Só na branch de federação; precisa
-  ir à `claude/unified-server-status-7633oz` e ser publicado.
+## 20/08/2026 — fix(auth): login recusava credencial certa (`e981f14`) — em produção desde 07/12/2026 14:10
+- Caixa do nome de usuário e bloqueio por IP (`TRUST_PROXY`). Estava só na branch de federação; entrou na
+  `claude/unified-server-status-7633oz` e foi ao ar com o estoque de tecido (commit `4c3aadc`).
 
 ## 14/08/2026 — acessório do Comercial não entra na fila (`e06a710`)
 - A liberação pula itens ACESSORIO (par da Agenda v2.61.0). Sem migration.
