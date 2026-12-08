@@ -8,20 +8,21 @@
 <link rel="icon" type="image/png" href="assets/brand/logos/favicon.png">
 <link rel="apple-touch-icon" href="assets/brand/logos/apple-touch-icon.png">
 <link rel="stylesheet" href="assets/fonts/manrope.css">
-<link rel="stylesheet" href="assets/css/style.css?v=20261208a">
+<link rel="stylesheet" href="assets/css/style.css?v=20261208e">
 <script src="assets/vendor/qrcode.js" defer></script>
 <script src="assets/js/ordem-corte-plano.js" defer></script>
-<script src="assets/js/app.js?v=20261208b" defer></script>
+<script src="assets/js/app.js?v=20261208e" defer></script>
 <script src="assets/js/comercial.js?v=20261130c" defer></script>
 <script src="assets/js/etiqueta-desenho.js?v=20261208a" defer></script>
+<script src="assets/js/etiqueta-rolo.js?v=20261208e" defer></script>
 <script src="assets/js/etiquetas-selecao.js?v=20261208b" defer></script>
 <script src="assets/js/etiquetas.js?v=20261208b" defer></script>
 <script src="assets/js/regras-estrutura.js" defer></script>
 <script src="assets/js/expedicao.js" defer></script>
-<script src="assets/js/manual.js?v=20261208b" defer></script>
+<script src="assets/js/manual.js?v=20261208e" defer></script>
 <script src="assets/js/carga.js" defer></script>
 <script src="assets/js/necessidade.js" defer></script>
-<script src="assets/js/tecido-estoque.js?v=20261207a" defer></script>
+<script src="assets/js/tecido-estoque.js?v=20261208e" defer></script>
 <script src="assets/js/producao-cadastros.js?v=20261130b" defer></script>
 </head>
 <div id="app">
@@ -374,6 +375,7 @@
         <label class="estq-filtro">Situação <select id="estq-situacao" onchange="renderEstoque()">
           <option value="disponivel" selected>Disponíveis</option><option value="esgotado">Esgotados</option><option value="inativo">Inativos</option><option value="todas">Todos</option>
         </select></label>
+        <label class="estq-filtro">Rolo <input type="text" id="estq-busca" class="estq-busca" enterkeyhint="search" placeholder="código (leitor) ou lote" autocomplete="off" spellcheck="false" oninput="estqBuscaMudou()" onkeydown="if(event.key==='Enter'){event.preventDefault();estqBuscaEnter();}"></label>
         <button class="btn btn-outline" onclick="renderEstoque()" title="Recarregar o estoque">↻</button>
       </div>
       <div class="toolbar">
@@ -381,6 +383,7 @@
         <button class="btn btn-outline" data-estq-escrita id="estq-btn-iguais" onclick="estqMarcarIguais()" title="Rolos sem diferença entre si (mesmo tom, mesma faixa) — só eles podem dividir um cômodo maior que um rolo">Marcar selecionados como iguais</button>
         <button class="btn btn-outline" data-estq-escrita id="estq-btn-desmarcar" onclick="estqDesmarcarIguais()">Desmarcar iguais</button>
         <button class="btn btn-outline" data-estq-escrita onclick="estqBaixaPedido()" title="Depois do corte: desconta de cada rolo o que o plano emitido do pedido reservou">Dar baixa pelo plano de um pedido</button>
+        <button class="btn btn-outline" data-estq-etiqueta id="estq-btn-etiquetas" onclick="estqEtiquetasDaTela()" title="A etiqueta de cada rolo: o código (o mesmo do plano de corte), os iguais, os metros e o tecido — com código de barras e QR">🏷 Etiquetas dos rolos</button>
         <span id="estq-info" style="font-size:11px;color:var(--text3);margin-left:auto"></span>
       </div>
       <div style="font-size:11px;color:var(--text3);margin-bottom:12px">

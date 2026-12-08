@@ -7,6 +7,15 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 08/12/2026 — etiqueta dos rolos de tecido (pendente de deploy, `aplicar-etiqueta-rolo.sh`, cumulativo com o custo real e o sheer)
+- Pedido do cliente: "preciso de uma etiqueta para os rolos quando chegar, identificar quem é quem para a produção". Na aba Estoque de
+  tecido: a etiqueta do rolo — código (o mesmo do plano de corte) em letra grande, em código de barras e em QR (abre o rolo no PCP),
+  iguais, metros de entrada, coleção/cor/largura, lote, faixa e data de entrada. 100 × 24 mm (a etiqueta das peças, já na Argox) ou
+  100 × 50 / 100 × 70 / outro; cópias por rolo. Oferecida ao cadastrar os rolos; "🏷 Etiqueta" por rolo e "🏷 Etiquetas dos rolos"
+  (selecionados / sem etiqueta / todos); a lista marca "sem etiqueta". Campo "Rolo" para o leitor de código de barras e atalho
+  `index.html?rolo=` do QR. Rota `POST /api/pcp/tecido/rolos/etiquetas`; colunas `etiqueta_vezes`/`etiqueta_em` (boot). Muda
+  preço? Não. Testes 220.
+
 ## 08/12/2026 — custo real da matéria-prima do pedido, com as perdas (pendente de deploy, `aplicar-custo-real.sh`, cumulativo com o sheer)
 - Pedido do cliente: registrar no fim da produção o custo REAL da matéria-prima, contando como custo as sobras pequenas demais.
   Só administrador: Lote de produção → Planejado × consumido → "Custo real da matéria-prima". Usado (apontado ou planejado) × custo

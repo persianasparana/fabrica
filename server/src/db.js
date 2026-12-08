@@ -856,6 +856,10 @@ export async function migrate() {
       atualizado_em   TIMESTAMPTZ NOT NULL DEFAULT now()
     )`);
   await q(`CREATE INDEX IF NOT EXISTS idx_tecido_rolos_tecido ON pcp_tecido_rolos (colecao, cor, largura_m)`);
+  // ETIQUETA DO ROLO (08/12/2026): quantas vezes a etiqueta do rolo foi impressa e a última vez — a tela do estoque
+  // mostra "sem etiqueta" no rolo que ainda não tem (imprimir não é editar o rolo: `atualizado_em` não muda).
+  await q(`ALTER TABLE pcp_tecido_rolos ADD COLUMN IF NOT EXISTS etiqueta_vezes INT NOT NULL DEFAULT 0`);
+  await q(`ALTER TABLE pcp_tecido_rolos ADD COLUMN IF NOT EXISTS etiqueta_em TIMESTAMPTZ`);
   // RESERVAS: os metros de cada rolo que o plano EMITIDO de um pedido vai usar (gravadas na emissão do plano;
   // limpas pela baixa do pedido, pela sobra registrada ou pela reemissão). Um registro por rolo × pedido.
   await q(`

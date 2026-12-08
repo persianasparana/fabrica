@@ -326,7 +326,27 @@ export function formatarRolo(row, { pedido = null } = {}) {
     reservado_m: reservado,
     disponivel_m: row.situacao === 'disponivel' ? Math.max(0, arred2(metros - deOutros)) : 0,
     reservas,
+    etiqueta_vezes: Number(row.etiqueta_vezes) || 0,
+    etiqueta_em: row.etiqueta_em ?? null,
   };
+}
+
+export const MAX_ETIQUETAS_DE_UMA_VEZ = 500;
+
+/**
+ * Os ids dos rolos de uma impressão de etiquetas (08/12/2026), na ORDEM em que vieram (a da tela), sem repetir.
+ * Lista vazia, id inválido ou mais de 500 rolos = 422 com o campo.
+ */
+export function lerIdsDasEtiquetas(ids) {
+  if (!Array.isArray(ids) || !ids.length) throw erroDeCampo('Escolha os rolos das etiquetas (ids)', 'ids');
+  const lista = [];
+  for (const x of ids) {
+    const n = typeof x === 'string' && /^\s*\d+\s*$/.test(x) ? Number(x) : x;
+    if (!Number.isInteger(n) || n <= 0 || n > 2147483647) throw erroDeCampo('Rolo inválido na lista das etiquetas', 'ids');
+    if (!lista.includes(n)) lista.push(n);
+  }
+  if (lista.length > MAX_ETIQUETAS_DE_UMA_VEZ) throw erroDeCampo(`No máximo ${MAX_ETIQUETAS_DE_UMA_VEZ} rolos de uma vez`, 'ids');
+  return lista;
 }
 
 /**

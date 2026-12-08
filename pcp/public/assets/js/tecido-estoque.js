@@ -9,6 +9,7 @@
 let ESTQ = {
   rolos: [], resumo: [], cartoes: [], colecoes: [], mapaColecoes: new Map(), nucleo: null, motivo: null, colecoesEm: 0,
   sel: new Set(), filtro: { colecao: '', cor: '', largura: '' }, editando: null,
+  busca: '', buscaExata: false, aoCarregar: null,
 };
 const ESTQ_SITUACAO = { disponivel: 'disponível', esgotado: 'esgotado', inativo: 'inativo' };
 const ESTQ_SITUACAO_PLURAL = { disponivel: 'disponíveis', esgotado: 'esgotados', inativo: 'inativos', todas: 'todas as situações' };
@@ -71,6 +72,7 @@ async function renderEstoque() {
   if (!info) return;
   const pode = estqPodeEditar();
   document.querySelectorAll('#sec-estoque [data-estq-escrita]').forEach((b) => { b.style.display = pode ? '' : 'none'; });
+  document.querySelectorAll('#sec-estoque [data-estq-etiqueta]').forEach((b) => { b.style.display = estqPodeEtiquetar() ? '' : 'none'; });
   info.textContent = 'Carregando…';
   const situacao = document.getElementById('estq-situacao').value;
   try {
@@ -86,6 +88,7 @@ async function renderEstoque() {
   ESTQ.sel = new Set([...ESTQ.sel].filter((id) => ids.has(id)));
   estqPopularFiltros();
   estqDesenhar();
+  if (ESTQ.aoCarregar) { const fn = ESTQ.aoCarregar; ESTQ.aoCarregar = null; fn(); }
 }
 
 // ── FILTROS (na tela: coleção, cor, largura; a situação vai ao servidor) ─────────────────────────
@@ -112,9 +115,14 @@ function estqPopularFiltros() {
   f.largura = sel('estq-largura', 'Todas', larguras, f.largura);
 }
 const estqPassaCor = (r, cor) => !cor || (cor === ESTQ_SEM_COR ? !r.cor : estqNorm(r.cor) === cor);
+// a busca (08/12/2026): o código do rolo — o leitor de código de barras digita "R-0007" — ou o lote. Código EXATO
+// mostra só aquele rolo, sejam quais forem os outros filtros (a situação vem do servidor: ver estqBuscaEnter).
 const estqPassa = (r) => {
+  const b = ESTQ.busca;
+  if (b && ESTQ.buscaExata) return estqNorm(r.codigo) === b;
   const f = ESTQ.filtro;
-  return (!f.colecao || estqNorm(r.colecao) === f.colecao) && estqPassaCor(r, f.cor) && (!f.largura || estqChaveLarg(r.largura_m) === f.largura);
+  return (!f.colecao || estqNorm(r.colecao) === f.colecao) && estqPassaCor(r, f.cor) && (!f.largura || estqChaveLarg(r.largura_m) === f.largura)
+    && (!b || estqNorm(r.codigo).includes(b) || estqNorm(r.lote).includes(b));
 };
 function estqFiltroMudou(qual) {
   ESTQ.filtro[qual] = document.getElementById(`estq-${qual}`).value;
@@ -148,9 +156,15 @@ function estqSituacaoBadge(s) {
 
 function estqDesenhar() {
   const pode = estqPodeEditar();
+  const podeEtq = estqPodeEtiquetar();
+  const marca = pode || podeEtq;   // a caixinha de seleção serve aos iguais (quem edita) e às etiquetas
+  ESTQ.buscaExata = !!ESTQ.busca && ESTQ.rolos.some((r) => estqNorm(r.codigo) === ESTQ.busca);
   const lista = ESTQ.rolos.filter(estqPassa);
   const f = ESTQ.filtro;
-  const cartoes = ESTQ.resumo.filter((g) => (!f.colecao || estqNorm(g.colecao) === f.colecao) && estqPassaCor(g, f.cor) && (!f.largura || estqChaveLarg(g.largura_m) === f.largura));
+  const daBusca = ESTQ.busca ? new Set(lista.map(estqChaveTecido)) : null;
+  const cartoes = ESTQ.resumo.filter((g) => (daBusca
+    ? daBusca.has(estqChaveTecido(g))
+    : (!f.colecao || estqNorm(g.colecao) === f.colecao) && estqPassaCor(g, f.cor) && (!f.largura || estqChaveLarg(g.largura_m) === f.largura)));
   ESTQ.cartoes = cartoes;
   const soma = (k) => cartoes.reduce((a, g) => a + (Number(g[k]) || 0), 0);
   const situacao = document.getElementById('estq-situacao').value;
@@ -181,9 +195,9 @@ function estqDesenhar() {
   const todosMarcados = lista.length > 0 && lista.every((r) => ESTQ.sel.has(r.id));
   document.getElementById('estq-tabela').innerHTML = lista.length ? `<table>
     <thead><tr>
-      ${pode ? `<th style="width:28px"><input type="checkbox" ${todosMarcados ? 'checked' : ''} onchange="estqSelecionarTodos(this.checked)" title="selecionar todos os rolos da lista" aria-label="selecionar todos"></th>` : ''}
+      ${marca ? `<th style="width:28px"><input type="checkbox" ${todosMarcados ? 'checked' : ''} onchange="estqSelecionarTodos(this.checked)" title="selecionar todos os rolos da lista" aria-label="selecionar todos"></th>` : ''}
       <th>Código</th><th>Coleção</th><th>Cor</th><th style="text-align:right">Largura</th><th style="text-align:right">Metros hoje</th>
-      <th>Reservado (pedido: m)</th><th style="text-align:right">Disponível</th><th>Iguais</th><th>Lote</th><th>Faixa tecido / tela</th><th>Situação</th>${pode ? '<th></th>' : ''}
+      <th>Reservado (pedido: m)</th><th style="text-align:right">Disponível</th><th>Iguais</th><th>Lote</th><th>Faixa tecido / tela</th><th>Situação</th>${marca ? '<th></th>' : ''}
     </tr></thead>
     <tbody>${lista.map((r) => {
       const acimaDoRolo = r.reservado_m > r.metros + 0.01;
@@ -193,8 +207,8 @@ function estqDesenhar() {
           ? `<button class="btn btn-outline estq-acao" onclick="estqMudarSituacao(${r.id}, 'inativo')" title="Rolo reservado não se exclui: inativo, ele sai do estoque e o histórico fica">Inativar</button>`
           : `<button class="btn btn-outline estq-acao" style="color:var(--red);border-color:var(--red)" onclick="estqExcluir(${r.id})">Excluir</button>`);
       return `<tr class="${ESTQ.sel.has(r.id) ? 'estq-sel' : ''}" data-estq-id="${r.id}">
-        ${pode ? `<td><input type="checkbox" ${ESTQ.sel.has(r.id) ? 'checked' : ''} onchange="estqSelecionar(${r.id}, this.checked)" aria-label="selecionar ${esc(r.codigo)}"></td>` : ''}
-        <td style="font-family:monospace;font-weight:700">${esc(r.codigo)}</td>
+        ${marca ? `<td><input type="checkbox" ${ESTQ.sel.has(r.id) ? 'checked' : ''} onchange="estqSelecionar(${r.id}, this.checked)" aria-label="selecionar ${esc(r.codigo)}"></td>` : ''}
+        <td style="font-family:monospace;font-weight:700;white-space:nowrap">${esc(r.codigo)}${estqMarcaEtiqueta(r)}</td>
         <td class="td-produto">${esc(r.colecao)}</td>
         <td>${r.cor ? esc(r.cor) : '<span style="color:var(--text3)">—</span>'}</td>
         <td style="text-align:right">${estqLarg(r.largura_m)}</td>
@@ -205,13 +219,14 @@ function estqDesenhar() {
         <td>${r.lote ? esc(r.lote) : '<span style="color:var(--text3)">—</span>'}</td>
         <td style="font-size:11px">${estqFaixaTexto(r)}</td>
         <td>${estqSituacaoBadge(r.situacao)}${r.obs ? ` <span title="${esc(r.obs)}" style="cursor:help">📝</span>` : ''}</td>
-        ${pode ? `<td style="white-space:nowrap">
-          <button class="btn btn-outline estq-acao" onclick="estqEditar(${r.id})">Editar</button>
+        ${marca ? `<td style="white-space:nowrap">
+          ${podeEtq ? `<button class="btn btn-outline estq-acao" onclick="estqEtiquetaDoRolo(${r.id})" title="Imprimir a etiqueta deste rolo (código, iguais, metros, tecido — com código de barras e QR)">🏷 Etiqueta</button>` : ''}
+          ${pode ? `<button class="btn btn-outline estq-acao" onclick="estqEditar(${r.id})">Editar</button>
           <button class="btn btn-outline estq-acao" onclick="estqSobra(${r.id})">Registrar sobra</button>
-          ${acao}</td>` : ''}
+          ${acao}` : ''}</td>` : ''}
       </tr>`;
     }).join('')}</tbody></table>`
-    : `<div style="color:var(--text3);font-size:12px">${ESTQ.rolos.length ? 'Nenhum rolo com este filtro.' : 'Nenhum rolo nesta situação.'}</div>`;
+    : `<div style="color:var(--text3);font-size:12px">${ESTQ.busca ? `Nenhum rolo com “${esc(estqVal('estq-busca'))}”${document.getElementById('estq-situacao').value !== 'todas' ? ' nesta situação — tecle Enter no campo Rolo para procurar em todas' : ''}.` : (ESTQ.rolos.length ? 'Nenhum rolo com este filtro.' : 'Nenhum rolo nesta situação.')}</div>`;
   estqAtualizarBotoes();
 }
 
@@ -221,6 +236,8 @@ function estqAtualizarBotoes() {
   const b2 = document.getElementById('estq-btn-desmarcar');
   if (b1) b1.textContent = `Marcar selecionados como iguais${n ? ` (${n})` : ''}`;
   if (b2) b2.textContent = `Desmarcar iguais${n ? ` (${n})` : ''}`;
+  const b3 = document.getElementById('estq-btn-etiquetas');
+  if (b3) b3.textContent = `🏷 Etiquetas dos rolos${n ? ` (${n} selecionado${n > 1 ? 's' : ''})` : ''}`;
 }
 function estqSelecionar(id, marcado) {
   if (marcado) ESTQ.sel.add(id); else ESTQ.sel.delete(id);
@@ -387,6 +404,10 @@ async function estqSalvarNovos() {
     const cods = (r.data || []).map((x) => x.codigo);
     toast(`${cods.length} rolo(s) cadastrado(s): ${cods.length > 3 ? `${cods[0]} … ${cods[cods.length - 1]}` : cods.join(', ')}${r.grupo && body.marcar_iguais ? ` — iguais (grupo ${r.grupo})` : ''}.`);
     await renderEstoque();
+    // a etiqueta é feita para a chegada do rolo: a tela já oferece as dos rolos novos (fechar = imprimir depois)
+    if ((r.data || []).length && estqPodeEtiquetar()) {
+      estqEtiquetas([{ k: 'novos', rotulo: `os ${cods.length} rolo(s) cadastrado(s) agora`, rolos: r.data }], { titulo: 'Etiquetas dos rolos cadastrados' });
+    }
   } catch (e) {
     btn.disabled = false;
     estqMarcarCampo(e.campo);
@@ -574,3 +595,272 @@ const estqMarcarIguais = estqUmaVez(estqMarcarIguaisAgora);
 const estqDesmarcarIguais = estqUmaVez(estqDesmarcarIguaisAgora);
 const estqMudarSituacao = estqUmaVez(estqMudarSituacaoAgora);
 const estqExcluir = estqUmaVez(estqExcluirAgora);
+
+// ── ETIQUETA DOS ROLOS (08/12/2026) ─────────────────────────────────────────────────────────────
+// Pedido do cliente: "preciso de uma etiqueta para os rolos quando chegar, identificar quem é quem para a produção".
+// O desenho é do módulo puro etiqueta-rolo.js (PCPEtiquetaRolo): o código do rolo em letra grande, em código de barras
+// (o leitor no campo Rolo acha o rolo) e em QR (o celular abre o rolo no PCP), os iguais, os metros, o tecido, o lote.
+// Aqui: quais rolos, o tamanho, as cópias, a prévia e a janela de impressão. Imprimir registra no servidor — a lista
+// mostra "sem etiqueta" no rolo que ainda não tem. Quem imprime: quem edita o estoque ou quem imprime etiquetas.
+const ESTQ_ETQ_PREFS = 'pcp.estoque.etiquetaRolo';
+const estqPodeEtiquetar = () => estqPodeEditar() || podeEditar('etiquetas');
+let ESTQ_ETQ = null;   // { grupos: [{ k, rotulo, rolos }], titulo }
+
+function estqMarcaEtiqueta(r) {
+  if (!r.etiqueta_vezes) return '<br><span class="st st-atencao estq-semetq" title="A etiqueta deste rolo ainda não foi impressa">sem etiqueta</span>';
+  let quando = '';
+  try {
+    quando = r.etiqueta_em ? new Date(r.etiqueta_em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+  } catch (e) { quando = ''; }
+  return ` <span class="estq-cometq" title="Etiqueta impressa ${Number(r.etiqueta_vezes)} vez(es)${quando ? ` — a última em ${esc(quando)}` : ''}">🏷</span>`;
+}
+
+function estqEtqPrefs() {
+  const R = window.PCPEtiquetaRolo;
+  let p = null;
+  try { p = JSON.parse(localStorage.getItem(ESTQ_ETQ_PREFS) || 'null'); } catch (e) { p = null; }
+  if (!p || typeof p !== 'object') p = {};
+  return { tamanho: R.tamanho(p.tamanho || R.PADRAO), copias: R.copiasValidas(p.copias), qr: p.qr !== false };
+}
+function estqEtqGuardarPrefs(prefs) {
+  try { localStorage.setItem(ESTQ_ETQ_PREFS, JSON.stringify(prefs)); } catch (e) { /* sem armazenamento: vale só agora */ }
+}
+
+/** o QR do rolo: abre o Estoque de tecido já no rolo (index.html?rolo=R-0007) — com margem branca no próprio desenho */
+function estqQRSVG(codigo) {
+  try {
+    if (typeof qrcode !== 'function') return null;
+    const url = new URL('?rolo=' + encodeURIComponent(codigo), document.baseURI).href;
+    const qr = qrcode(0, 'M');
+    qr.addData(url);
+    qr.make();
+    const n = qr.getModuleCount();
+    let d = '';
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n;) {
+        if (!qr.isDark(y, x)) { x++; continue; }
+        let fim = x;
+        while (fim < n && qr.isDark(y, fim)) fim++;
+        d += `M${x} ${y}h${fim - x}v1h-${fim - x}z`;
+        x = fim;
+      }
+    }
+    return `<svg viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg">`
+      + `<rect x="-2" y="-2" width="${n + 4}" height="${n + 4}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+  } catch (e) { return null; }
+}
+
+/** a janela das etiquetas; `grupos` = as escolhas de rolos ("os selecionados", "os ainda sem etiqueta"…) */
+function estqEtiquetas(grupos, { titulo = '' } = {}) {
+  if (!estqPodeEtiquetar()) { toast('Você não tem permissão para imprimir as etiquetas dos rolos.'); return; }
+  const R = window.PCPEtiquetaRolo;
+  if (!R || !window.PCPEtiqueta) { toast('A etiqueta do rolo não carregou — recarregue a página (Ctrl+F5).'); return; }
+  const gs = (grupos || []).filter((g) => g && Array.isArray(g.rolos) && g.rolos.length);
+  if (!gs.length) { toast('Nenhum rolo para imprimir.'); return; }
+  const prefs = estqEtqPrefs();
+  ESTQ_ETQ = { grupos: gs, titulo };
+  const iTam = R.TAMANHOS.findIndex((t) => t.largura_mm === prefs.tamanho.largura_mm && t.altura_mm === prefs.tamanho.altura_mm);
+  const opTam = R.TAMANHOS.map((t, i) => `<option value="${i}" ${i === iTam ? 'selected' : ''}>${esc(t.nome)}</option>`).join('')
+    + `<option value="outro" ${iTam < 0 ? 'selected' : ''}>Outro tamanho…</option>`;
+  const quais = gs.length > 1
+    ? `<div class="form-group estq-larga"><label>Quais rolos</label>${gs.map((g, i) => `<label class="estq-check"><input type="radio" name="estq-etq-quais" value="${i}" ${i === 0 ? 'checked' : ''} onchange="estqEtqAtualizar()"> ${esc(g.rotulo)}</label>`).join('')}</div>`
+    : '';
+  const L = R.LIMITES;
+  estqAbrirModal(titulo || 'Etiquetas dos rolos', `
+    ${quais}
+    <div class="estq-larga" id="estq-etq-resumo" style="font-size:12px"></div>
+    ${estqCampo('Tamanho da etiqueta', `<select id="estq-etq-tam" onchange="estqEtqAtualizar()">${opTam}</select>`, { dica: 'O padrão é a mesma etiqueta das peças — a que já está na impressora.' })}
+    ${estqCampo('Cópias de cada rolo', `<input type="text" id="estq-etq-copias" inputmode="numeric" value="${prefs.copias}" oninput="estqEtqAtualizar()">`, { dica: `De 1 a ${R.COPIAS_MAX} — ex.: 2 = uma para cada ponta do rolo.` })}
+    <div class="form-group estq-larga" id="estq-etq-outro" style="${iTam < 0 ? '' : 'display:none'}"><label>Outro tamanho (largura × altura, mm)</label>
+      <span style="display:flex;gap:6px;align-items:center"><input type="text" id="estq-etq-w" inputmode="decimal" style="width:80px" value="${esc(String(prefs.tamanho.largura_mm).replace('.', ','))}" oninput="estqEtqAtualizar()"> × <input type="text" id="estq-etq-h" inputmode="decimal" style="width:80px" value="${esc(String(prefs.tamanho.altura_mm).replace('.', ','))}" oninput="estqEtqAtualizar()"> mm</span>
+      <div class="estq-dica">Largura de ${L.largura_min} a ${L.largura_max} mm e altura de ${L.altura_min} a ${L.altura_max} mm — o tamanho do rolo de etiquetas que está na impressora.</div></div>
+    <div class="form-group estq-larga"><label class="estq-check"><input type="checkbox" id="estq-etq-qr" ${prefs.qr ? 'checked' : ''} onchange="estqEtqAtualizar()"> com QR (o celular abre o rolo no PCP)</label></div>
+    <div class="estq-larga">
+      <div class="estq-dica" style="margin-bottom:4px">Prévia — <span id="estq-etq-previa-de"></span></div>
+      <div class="estq-etq-previa" id="estq-etq-previa"></div>
+      <div id="estq-etq-aviso"></div>
+      <div class="estq-dica" style="margin-top:6px">Cole a etiqueta na ponta do tubo do rolo (ou na embalagem), onde se lê com o rolo na prateleira. O código do rolo é o mesmo do plano de corte do tecido.</div>
+    </div>`,
+  '<button class="btn btn-outline" onclick="closeModal()">Fechar</button><button class="btn btn-red" id="estq-etq-imprimir" onclick="estqImprimirEtiquetas()">Imprimir</button>');
+  estqEtqAtualizar();
+}
+
+/** o que está escolhido na janela: os rolos, o tamanho, as cópias e o QR (com o erro, se houver) */
+function estqEtqEscolha() {
+  const R = window.PCPEtiquetaRolo;
+  const st = ESTQ_ETQ;
+  if (!st || !R) return null;
+  const marcado = document.querySelector('input[name="estq-etq-quais"]:checked');
+  const g = st.grupos[marcado ? Number(marcado.value) : 0] || st.grupos[0];
+  const L = R.LIMITES;
+  let tamanho = null;
+  let erro = '';
+  if (estqVal('estq-etq-tam') === 'outro') {
+    const w = estqNumero(estqVal('estq-etq-w'));
+    const h = estqNumero(estqVal('estq-etq-h'));
+    if (!(w >= L.largura_min && w <= L.largura_max && h >= L.altura_min && h <= L.altura_max)) {
+      erro = `Tamanho fora dos limites: largura de ${L.largura_min} a ${L.largura_max} mm e altura de ${L.altura_min} a ${L.altura_max} mm.`;
+    } else tamanho = R.tamanho({ largura_mm: w, altura_mm: h });
+  } else tamanho = R.tamanho(R.TAMANHOS[Number(estqVal('estq-etq-tam'))] || R.PADRAO);
+  const copias = Number(estqVal('estq-etq-copias'));
+  if (!erro && !(Number.isInteger(copias) && copias >= 1 && copias <= R.COPIAS_MAX)) erro = `Cópias de cada rolo: de 1 a ${R.COPIAS_MAX}.`;
+  if (!erro && g.rolos.length * copias > R.ETIQUETAS_MAX) erro = `São ${g.rolos.length * copias} etiquetas — imprima em partes (no máximo ${R.ETIQUETAS_MAX.toLocaleString('pt-BR')} de uma vez).`;
+  const qrEl = document.getElementById('estq-etq-qr');
+  return { rolos: g.rolos, tamanho, copias: erro ? 1 : copias, qr: !!(qrEl && qrEl.checked), erro };
+}
+
+function estqEtqAtualizar() {
+  const R = window.PCPEtiquetaRolo;
+  const e = estqEtqEscolha();
+  if (!e) return;
+  const outro = document.getElementById('estq-etq-outro');
+  if (outro) outro.style.display = estqVal('estq-etq-tam') === 'outro' ? '' : 'none';
+  const n = e.rolos.length;
+  const jaTem = e.rolos.filter((r) => Number(r.etiqueta_vezes) > 0).length;
+  const cods = e.rolos.map((r) => r.codigo);
+  document.getElementById('estq-etq-resumo').innerHTML = `<b>${n} rolo(s)</b>: ${esc(cods.length > 8 ? `${cods.slice(0, 4).join(', ')} … ${cods.slice(-2).join(', ')}` : cods.join(', '))}`
+    + (jaTem ? ` <span style="color:var(--amber)">· ${jaTem} já ${jaTem > 1 ? 'têm' : 'tem'} etiqueta (reimpressão)</span>` : '');
+  const btn = document.getElementById('estq-etq-imprimir');
+  if (btn) { btn.disabled = !!e.erro; btn.textContent = e.erro ? 'Imprimir' : `Imprimir ${n * e.copias} etiqueta(s)`; }
+  const prev = document.getElementById('estq-etq-previa');
+  const aviso = document.getElementById('estq-etq-aviso');
+  const de = document.getElementById('estq-etq-previa-de');
+  if (e.erro) { prev.innerHTML = ''; de.textContent = ''; aviso.innerHTML = `<div class="estq-etq-alerta">⚠ ${esc(e.erro)}</div>`; return; }
+  estqEtqGuardarPrefs({ tamanho: e.tamanho, copias: e.copias, qr: e.qr });
+  const T = e.tamanho;
+  const r0 = e.rolos[0];
+  const px = 96 / 25.4;
+  const k = Math.min(2.2, 430 / (T.largura_mm * px), 300 / (T.altura_mm * px));
+  de.textContent = `${r0.codigo}${n > 1 ? ` (a 1ª de ${n})` : ''} · ${String(T.largura_mm).replace('.', ',')} × ${String(T.altura_mm).replace('.', ',')} mm, ampliada ${k.toFixed(1).replace('.', ',')}×`;
+  prev.innerHTML = `<style>${R.css(T)}</style><div class="estq-etq-escala" style="width:${Math.ceil(T.largura_mm * px * k)}px;height:${Math.ceil(T.altura_mm * px * k)}px">`
+    + `<div style="transform:scale(${k});transform-origin:0 0;width:${T.largura_mm}mm">${R.html(r0, { tamanho: T, qr: e.qr ? estqQRSVG : null })}</div></div>`;
+  const avisos = [];
+  if (e.rolos.some((r) => R.geometria(T, r.codigo, { comQR: e.qr }).barras_finas)) avisos.push('O código de barras fica fino demais para o leitor neste tamanho — use uma etiqueta maior (ou sem QR).');
+  if (e.qr && typeof qrcode !== 'function') avisos.push('O QR não carregou nesta página — a etiqueta sai sem QR (recarregue com Ctrl+F5).');
+  // o que não coube na prévia (as linhas do fim são as cortadas: a ordem é a da importância)
+  const caixa = prev.querySelector('.etr-linhas');
+  if (caixa) {
+    // (as medidas são da etiqueta sem a ampliação; offset* contam do canto da etiqueta, como os da caixa). A linha que
+    // não cabe vai inteira para a 2ª coluna, fora da etiqueta; a que cabe pode sair com reticências.
+    const fundo = caixa.offsetTop + caixa.clientHeight + 0.5;
+    const direita = caixa.offsetLeft + caixa.clientWidth - 1;
+    const cortadas = [...caixa.children].filter((el) => el.offsetLeft >= direita || el.offsetTop + el.offsetHeight > fundo
+      || el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
+    if (cortadas.length) avisos.push(`Não ${cortadas.length > 1 ? 'couberam' : 'coube'} inteiro neste tamanho: ${cortadas.map((el) => `«${el.textContent.trim().slice(0, 40)}»`).join(', ')} — veja a prévia; uma etiqueta maior mostra tudo.`);
+  }
+  aviso.innerHTML = avisos.map((a) => `<div class="estq-etq-alerta">⚠ ${esc(a)}</div>`).join('');
+}
+
+async function estqImprimirEtiquetasAgora() {
+  const R = window.PCPEtiquetaRolo;
+  const e = estqEtqEscolha();
+  if (!e || !e.rolos.length) { toast('Nenhum rolo para imprimir.'); return; }
+  if (e.erro) { toast(e.erro); return; }
+  const btn = document.getElementById('estq-etq-imprimir');
+  if (btn) btn.disabled = true;
+  // a janela abre AGORA, no clique: depois de esperar o servidor o navegador pode bloquear o pop-up
+  const w = window.open('', '_blank');
+  if (!w) { if (btn) btn.disabled = false; toast('Permita pop-ups para imprimir as etiquetas.'); return; }
+  try {
+    w.document.open();
+    w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Etiquetas dos rolos</title></head><body style="font:14px Arial,sans-serif;padding:16px">Preparando as etiquetas…</body></html>');
+    w.document.close();
+  } catch (er) { /* segue: a janela recebe o documento abaixo */ }
+  let resp;
+  try {
+    resp = await api('pcp/tecido/rolos/etiquetas', { method: 'POST', body: { ids: e.rolos.map((r) => r.id) } });
+  } catch (er) {
+    try { w.close(); } catch (er2) { /* já fechada */ }
+    if (btn) btn.disabled = false;
+    toast('Erro: ' + er.message);
+    return;
+  }
+  const rolos = resp.data || [];
+  const cods = rolos.map((r) => r.codigo);
+  const titulo = `Etiquetas dos rolos — ${cods.length > 3 ? `${cods[0]} … ${cods[cods.length - 1]}` : cods.join(', ')}`;
+  const html = R.documento(rolos, { tamanho: e.tamanho, copias: e.copias, qr: e.qr ? estqQRSVG : null, titulo });
+  // a janela herda a proteção da página (CSP): quem pede a impressão é esta página, depois que a janela carrega
+  // (o ouvinte entra depois do document.open, que apaga os ouvintes da janela) — o mesmo das etiquetas das peças
+  let pedida = false;
+  const imprimirJanela = () => { if (pedida) return; pedida = true; try { w.focus(); w.print(); } catch (er) { /* o operador dá Ctrl+P */ } };
+  try {
+    w.document.open();
+    w.document.write(html);
+    w.addEventListener('load', () => setTimeout(imprimirJanela, 250), { once: true });
+    w.document.close();
+    setTimeout(imprimirJanela, 1500);
+  } catch (er) {
+    toast('A janela de impressão foi fechada antes de as etiquetas ficarem prontas — imprima de novo.');
+  }
+  closeModal();
+  const falta = (resp.faltando || []).length;
+  toast(`${rolos.length * e.copias} etiqueta(s) de ${rolos.length} rolo(s) para a impressora${falta ? ` — ${falta} rolo(s) não existem mais (a lista foi recarregada)` : ''}.`);
+  await renderEstoque();
+}
+const estqImprimirEtiquetas = estqUmaVez(estqImprimirEtiquetasAgora);
+
+/** o botão da barra: os selecionados, os da lista ainda sem etiqueta ou todos os da lista */
+function estqEtiquetasDaTela() {
+  const lista = ESTQ.rolos.filter(estqPassa);
+  const sel = ESTQ.rolos.filter((r) => ESTQ.sel.has(r.id));
+  const sem = lista.filter((r) => !r.etiqueta_vezes);
+  const grupos = [];
+  if (sel.length) grupos.push({ k: 'sel', rotulo: `os ${sel.length} rolo(s) selecionado(s)`, rolos: sel });
+  if (sem.length) grupos.push({ k: 'sem', rotulo: `os ${sem.length} rolo(s) da lista ainda sem etiqueta`, rolos: sem });
+  if (lista.length && lista.length !== sem.length) grupos.push({ k: 'lista', rotulo: `todos os ${lista.length} rolo(s) da lista`, rolos: lista });
+  if (!grupos.length) { toast('Nenhum rolo na lista.'); return; }
+  estqEtiquetas(grupos);
+}
+function estqEtiquetaDoRolo(id) {
+  const r = ESTQ.rolos.find((x) => x.id === id);
+  if (!r) return;
+  estqEtiquetas([{ k: 'um', rotulo: `o rolo ${r.codigo}`, rolos: [r] }], { titulo: `Etiqueta do rolo ${r.codigo}` });
+}
+
+// ── O CAMPO "ROLO": o leitor de código de barras digita o código do rolo e tecla Enter ───────────
+function estqBuscaMudou() {
+  ESTQ.busca = estqNorm(estqVal('estq-busca'));
+  estqDesenhar();
+}
+/** Enter no campo Rolo: o rolo que não está na situação da tela (esgotado, inativo) é procurado em todas */
+async function estqBuscaEnter() {
+  const b = estqNorm(estqVal('estq-busca'));
+  ESTQ.busca = b;
+  if (!b) { estqDesenhar(); return; }
+  const achado = ESTQ.rolos.find((r) => estqNorm(r.codigo) === b);
+  if (achado) { estqDesenhar(); estqDestacarRolo(achado); return; }
+  const sit = document.getElementById('estq-situacao');
+  if (sit && sit.value !== 'todas') {
+    sit.value = 'todas';
+    ESTQ.aoCarregar = () => { const r = ESTQ.rolos.find((x) => estqNorm(x.codigo) === b); if (r) estqDestacarRolo(r); };
+    await renderEstoque();
+    return;
+  }
+  estqDesenhar();
+}
+function estqDestacarRolo(r) {
+  const tr = document.querySelector(`#estq-tabela tr[data-estq-id="${r.id}"]`);
+  if (tr) {
+    tr.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    tr.classList.add('estq-achado');
+    setTimeout(() => tr.classList.remove('estq-achado'), 2500);
+  }
+  toast(`Rolo ${r.codigo} — ${r.colecao}${r.cor ? ` · ${r.cor}` : ''} · ${estqLarg(r.largura_m)} · ${estqM(r.metros)} (${ESTQ_SITUACAO[r.situacao] || r.situacao})${r.grupo ? ` · iguais ${r.grupo}` : ''}`);
+}
+/** o QR da etiqueta do rolo lido no celular (index.html?rolo=R-0007): abre o Estoque de tecido no rolo */
+function estqAbrirRolo(codigo) {
+  const cod = String(codigo || '').trim().slice(0, 40);
+  if (!cod) return;
+  if (!(podeVer('estoque') || podeVer('fila'))) { toast('Sem permissão para o Estoque de tecido.'); return; }
+  const sit = document.getElementById('estq-situacao');
+  if (sit) sit.value = 'todas';
+  const inp = document.getElementById('estq-busca');
+  if (inp) inp.value = cod;
+  ESTQ.busca = estqNorm(cod);
+  ESTQ.filtro = { colecao: '', cor: '', largura: '' };
+  ESTQ.aoCarregar = () => {
+    const r = ESTQ.rolos.find((x) => estqNorm(x.codigo) === ESTQ.busca);
+    if (r) estqDestacarRolo(r); else toast(`Rolo ${cod} não encontrado no estoque.`);
+  };
+  goTo('estoque');
+}

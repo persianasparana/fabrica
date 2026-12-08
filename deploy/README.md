@@ -34,12 +34,17 @@ E o **esquadro da largura do rolo e as margens no Corte do tecido** (30/11/2026 
 exigiu o Núcleo v14.105 antes; cumulativo: cobre a montagem liberada pelo corte e o lote) — em produção desde 30/11/2026
 19:14.
 
-**Pendente de deploy:** o **QR em cima do código de barras e a separação das informações** na etiqueta (08/12/2026 —
-`aplicar-etiquetas-qr-e-separacao.sh`; versão `2026.12.08a`; cumulativo sobre as etiquetas de 07/12, já aplicadas; sem
-migration — as duas opções vivem no `layout` JSONB do modelo). Opções do MODELO no editor: o QR ao lado, em cima ou embaixo
-do código de barras (os campos ganham a largura do QR) e cada informação com um contorno fino ou fechada por uma linha; o
-rótulo escrito com ":" no fim deixa de sair com "::". O modelo em uso não muda sozinho. Depois do `git pull` o
-`aplicar-etiquetas-desenho.sh` aborta nas guardas (procura a versão `2026.12.07c`) e aponta este.
+**Pendente de deploy:** a **etiqueta dos rolos de tecido** (08/12/2026 — `aplicar-etiqueta-rolo.sh`; versão `2026.12.08e`;
+colunas `pcp_tecido_rolos.etiqueta_vezes`/`etiqueta_em` no boot). **Cumulativo:** leva o **custo real da matéria-prima**
+(`aplicar-custo-real.sh`, `2026.12.08d`; tabela `pcp_custo_real` no boot) e o **corte do sheer (altura + folga do tubo) × 2**
+(`aplicar-corte-sheer-folga.sh`, `2026.12.08c`), que exige o **Núcleo v14.107 ANTES** (`aplicar-v14-107-corte-sheer-folga.sh`;
+o script sonda e aborta sem ele). Depois do `git pull` os dois scripts anteriores abortam nas guardas e apontam este. Depois do
+deploy: Estoque de tecido → "🏷 Etiquetas dos rolos" → os ainda sem etiqueta (imprima UMA primeiro e confira na Argox); o plano do
+PED-2026/0025, se já emitido, precisa de "Conferir com o plano de agora" → "Reemitir" (o corte do sheer).
+
+**Em produção desde 08/12/2026 16:09:** as **etiquetas por seleção** (imprimir só uma parte) com o **QR em cima do código de
+barras e a separação das informações** (`aplicar-etiquetas-por-selecao.sh`, commit `a4f5262`, cumulativo com
+`aplicar-etiquetas-qr-e-separacao.sh`, que não chegou a rodar sozinho).
 
 **Em produção desde 08/12/2026 03:48:** as **etiquetas com mais campos, o desenho do modelo e o editor com prévia** (07/12/2026, 3ª
 entrega — `aplicar-etiquetas-desenho.sh`, commit `2728cc7`; versão `2026.12.07c`; cumulativo: leva junto a **conferência dos cortes sem o
@@ -66,6 +71,9 @@ para rodar.
 | `install.sh` | Primeira instalação no servidor (pergunta admin/senhas, cria role+banco, `npm ci`, `install-app`, PM2). Idempotente. Imprime o único passo manual (include no Nginx). |
 | `ecosystem.config.js` | Definição do processo PM2 (`cwd` = `server/`, `NODE_ENV=production`, envs do `server/.env`). |
 | `aplicar-esquadro-da-largura.sh` | Deploy do esquadro da largura do rolo e das margens no Corte do tecido (30/11/2026 — tiras laterais no desenho do rolo, largura útil no cabeçalho, faixa "sem esquadro" marcada, quadro MARGENS DESTE PLANO com onde e quando de cada margem; a Ficha de Produção com a largura útil, o "corte + margem" das faixas e a linha das margens; cartão das margens nos Parâmetros). **Cumulativo**: cobre a montagem liberada pelo corte e o lote (guardas, sondas do Núcleo v14.105/v14.104/v14.103, conferência do boot, emissão de implantação — idempotentes): guardas (132), `node --check`, `npm run check`, os testes sem banco (132), restart, `/healthz` com a versão `2026.11.30b`, páginas no ar e a conferência. Ensaiado inteiro no servidor simulado (ordem certa, Fábrica antes do Núcleo → aborta na sonda, `PULAR_SONDAS=1`, reexecução, o script anterior por engano → aborta na guarda). |
+| `aplicar-etiqueta-rolo.sh` | Deploy da ETIQUETA DOS ROLOS DE TECIDO (08/12/2026 — código do rolo grande, Code 128 e QR, iguais, metros, tecido, lote; oferecida ao cadastrar; "sem etiqueta" na lista; campo Rolo para o leitor; `POST /api/pcp/tecido/rolos/etiquetas`; versão `2026.12.08e`). **Cumulativo** (custo real, corte do sheer e o que eles cobrem): 286 guardas, `node --check`, `npm run check`, `npm test` (220), as sondas do Núcleo (v14.107 aborta sem ele), restart, versão no `/healthz`, as colunas da etiqueta e a tabela do custo real conferidas depois do boot, páginas no ar (com `etiqueta-rolo.js`) e registro. |
+| `aplicar-custo-real.sh` | Deploy do CUSTO REAL DA MATÉRIA-PRIMA (08/12/2026, só administrador; versão `2026.12.08d`; cumulativo com o corte do sheer). Superado pelo `aplicar-etiqueta-rolo.sh`: depois do `git pull` aborta na guarda de versão e aponta o atual. |
+| `aplicar-corte-sheer-folga.sh` | Deploy do CORTE DO SHEER (altura + folga do tubo) × 2 nas Estruturas do PCP (08/12/2026; versão `2026.12.08c`; exige o Núcleo v14.107). Superado pelo `aplicar-etiqueta-rolo.sh`. |
 | `aplicar-etiquetas-qr-e-separacao.sh` | Deploy do QR EM CIMA (ou embaixo) do código de barras e da SEPARAÇÃO DAS INFORMAÇÕES na etiqueta (08/12/2026 — opções do modelo no editor: QR ao lado / em cima / embaixo, contorno ou linha em cada informação; o "::" do rótulo; versão `2026.12.08a`; sem migration; cumulativo sobre `aplicar-etiquetas-desenho.sh`). |
 | `aplicar-etiquetas-desenho.sh` | Deploy das ETIQUETAS — mais campos (o tubo no tipo, o item e a peça no pedido, o comando, o corte do tecido e os cortes de perfil do plano), o desenho do modelo (código embaixo dos campos, QR, barras, margem; opções por campo), o editor com prévia de peça real e a correção do lado do comando (07/12/2026, 3ª entrega). **Cumulativo** (conferência dos cortes, estoque de tecido e o que eles cobrem): 220 guardas, `node --check`, `npm run check`, `npm test` (180), as sondas do Núcleo v14.106, restart, versão `2026.12.07c` no `/healthz`, a coluna `pcp_etiqueta_modelos.layout` conferida depois do boot, páginas no ar, a lista dos modelos de etiqueta (desenho e setores em que valem) e registro. O modelo em uso não muda de desenho. |
 | `aplicar-conferencia-dos-cortes.sh` | Deploy da CONFERÊNCIA DOS CORTES sem o alarme falso do rolete (07/12/2026, 2ª entrega — o par de medida igual vence o nome parecido; o aviso diz que os perfis saem pela Estrutura do PCP e o tecido pelo plano do Núcleo). **Cumulativo** (estoque de tecido e o que ele cobre): 198 guardas, `npm test` (163), as sondas do Núcleo v14.106, restart, versão `2026.12.07b` no `/healthz` e registro. Sem migration; nenhum corte, plano, preço ou consumo muda. |

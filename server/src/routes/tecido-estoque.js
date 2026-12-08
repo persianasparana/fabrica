@@ -8,6 +8,9 @@
  *   DELETE /api/pcp/tecido/rolos/:id         exclui (só rolo sem reserva; com reserva: inativar)   (CSRF)
  *   POST   /api/pcp/tecido/rolos/iguais      { ids, grupo? } marca como iguais · grupo null desmarca (CSRF)
  *   POST   /api/pcp/tecido/rolos/:id/sobra   { metros, pedido? } a sobra medida + limpa a reserva  (CSRF)
+ *   POST   /api/pcp/tecido/rolos/etiquetas   { ids } registra a impressão das etiquetas dos rolos e devolve os
+ *                                            rolos na ordem pedida (+ `faltando`) — quem edita o estoque ou
+ *                                            imprime etiquetas (08/12/2026)                         (CSRF)
  *   POST   /api/pcp/tecido/baixa-pedido      { pedido } baixa pelo plano (desconta as reservas)    (CSRF)
  *   GET    /api/pcp/tecido/colecoes          coleções do Núcleo (larguras, cores, faixa padrão)
  *   GET    /api/pcp/tecido/divisao?pedido=   a divisão À MÃO do pedido: [{ peca_id, rolo_id }]
@@ -23,7 +26,7 @@ import { ah, HttpError } from '../util.js';
 import { resumirRolos } from '../tecido-estoque.js';
 import {
   listarRolos, criarRolos, atualizarRolo, excluirRolo, marcarIguais, registrarSobra, baixaPeloPlano,
-  divisaoDoPedido, gravarDivisao,
+  divisaoDoPedido, gravarDivisao, registrarEtiquetas,
 } from '../tecido-estoque-db.js';
 import { consultarColecoesNucleo } from '../produtos-client.js';
 
@@ -39,6 +42,8 @@ const requireUmaDe = (...pares) => (req, res, next) => {
 };
 const LER = requireUmaDe(['estoque', 'ver'], ['fila', 'ver']);
 const ESCREVER = requireUmaDe(['estoque', 'editar'], ['fila', 'editar']);
+// a etiqueta do rolo: quem edita o estoque OU quem imprime etiquetas (e vê o estoque — sem isso não chega à tela)
+const ETIQUETA = requireUmaDe(['estoque', 'editar'], ['fila', 'editar'], ['etiquetas', 'editar']);
 
 const quem = (req) => ({
   userId: req.session.user.id,
@@ -69,6 +74,12 @@ r.post('/rolos/iguais', requireCsrf, ESCREVER, ah(async (req, res) => {
   const d = corpo(req);
   const grupo = Object.prototype.hasOwnProperty.call(d, 'grupo') ? d.grupo : undefined;
   res.json(await marcarIguais(d.ids, grupo, quem(req)));
+}));
+
+// a impressão das etiquetas dos rolos: registra (+1, quando, auditoria) e devolve os rolos na ordem pedida
+r.post('/rolos/etiquetas', requireCsrf, LER, ETIQUETA, ah(async (req, res) => {
+  const b = corpo(req);
+  res.json(await registrarEtiquetas(b.ids, quem(req)));
 }));
 
 r.put('/rolos/:id', requireCsrf, ESCREVER, ah(async (req, res) => {

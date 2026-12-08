@@ -2980,6 +2980,9 @@ document.getElementById('btn-sair').addEventListener('click', sair);
     // Deep-link do QR das etiquetas próprias (leitura por celular)
     const codigoQR = new URLSearchParams(location.search).get('codigo');
     if (codigoQR) abrirPecaPorCodigo(codigoQR.trim());
+    // QR da etiqueta do ROLO de tecido (?rolo=R-0007, 08/12/2026): abre o Estoque de tecido no rolo
+    const roloQR = new URLSearchParams(location.search).get('rolo');
+    if (roloQR && typeof estqAbrirRolo === 'function') estqAbrirRolo(roloQR.trim());
     // Atalho do Lote de produção: index.html?etiquetas=PED-…[&parte=PARTE 1] abre a aba Etiquetas com a prévia do
     // pedido (e, com a parte, já filtrada nela — 08/12/2026)
     const pedidoEtq = new URLSearchParams(location.search).get('etiquetas');

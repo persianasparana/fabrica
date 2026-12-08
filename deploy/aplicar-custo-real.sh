@@ -382,7 +382,7 @@ grep -q "regra === 'sheer_folga_dobrada'" server/src/producao.js && grep -q "son
 grep -q "a migração única das Estruturas" server/test/producao.test.mjs \
   || { echo "ERRO: npm test nao cobre a regra do sheer"; exit 1; }
 grep -q "export const VERSAO = '2026.12.08d';" server/src/server.js \
-  || { echo "ERRO: server.js nao esta na versao 2026.12.08d no /healthz — rode git pull antes"; exit 1; }
+  || { echo "ERRO: server.js nao esta na versao 2026.12.08d no /healthz — se o git pull trouxe uma versao mais nova, rode deploy/aplicar-etiqueta-rolo.sh (cumulativo); senao, rode git pull antes"; exit 1; }
 # ── custo real da materia-prima (08/12/2026): modulo puro, banco, rotas so do administrador, tela e teste
 [ -f server/src/custo-real.js ] && [ -f server/src/custo-real-db.js ] && [ -f pcp/public/custo-real.html ] && [ -f pcp/public/assets/js/custo-real.js ] \
   || { echo "ERRO: faltam os arquivos do custo real (custo-real.js, custo-real-db.js, custo-real.html) — rode git pull antes"; exit 1; }

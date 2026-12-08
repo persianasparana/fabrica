@@ -18,7 +18,7 @@ import { HttpError } from './util.js';
 import {
   validarRolo, lerListaDeMetros, lerMedida, proximoGrupo, conferirMesmoTecido, conferirDivisaoDoPedido, mesmoTecido, chaveDoRolo,
   situacaoPelosMetros, baixaNoRolo, rolosParaONucleo, filtrarPorTecidos, formatarRolo, normalizar,
-  arred2, arred3, fmtNum, erroDeCampo, texto, SITUACOES, MAX_METROS_ROLO,
+  arred2, arred3, fmtNum, erroDeCampo, texto, SITUACOES, MAX_METROS_ROLO, lerIdsDasEtiquetas,
 } from './tecido-estoque.js';
 
 const TRAVA = 'pcp_tecido_reservas';
@@ -391,6 +391,31 @@ export async function marcarIguais(ids, grupo, { userId = null, ip = null } = {}
     await audit(userId, 'pcp', desmarcar ? 'tecido.rolo.iguais.desfazer' : 'tecido.rolo.iguais', { entityType: 'tecido_rolo', entityId: codigo, ip });
   }
   return { grupo: out.rotulo, data: await listarRolos({ ids: lista }) };
+}
+
+/**
+ * ETIQUETA DO ROLO (08/12/2026): registra que as etiquetas destes rolos foram impressas (+1 em `etiqueta_vezes`,
+ * `etiqueta_em` = agora; uma linha de auditoria por rolo) e devolve os rolos — o que a etiqueta imprime — na ORDEM
+ * pedida. Não mexe em metros, reservas nem `atualizado_em` (não é edição do rolo), por isso não usa a trava do
+ * estoque. Rolo que não existe mais (excluído por outra pessoa com a tela aberta) vai em `faltando`; nenhum = 404.
+ * @returns { data: [rolos], faltando: [ids] }
+ */
+export async function registrarEtiquetas(ids, { userId = null, ip = null } = {}) {
+  const lista = lerIdsDasEtiquetas(ids);
+  const { rows } = await q(
+    'UPDATE pcp_tecido_rolos SET etiqueta_vezes = etiqueta_vezes + 1, etiqueta_em = now() WHERE id = ANY($1::int[]) RETURNING id, codigo',
+    [lista],
+  );
+  if (!rows.length) throw new HttpError(404, 'Nenhum dos rolos foi encontrado — recarregue a lista.');
+  for (const r of rows) {
+    await audit(userId, 'pcp', 'tecido.rolo.etiqueta', { entityType: 'tecido_rolo', entityId: r.codigo, ip });
+  }
+  const achados = await listarRolos({ ids: lista });
+  const ordem = new Map(lista.map((n, i) => [n, i]));
+  return {
+    data: achados.sort((a, b) => ordem.get(a.id) - ordem.get(b.id)),
+    faltando: lista.filter((n) => !rows.some((r) => Number(r.id) === n)),
+  };
 }
 
 /**
