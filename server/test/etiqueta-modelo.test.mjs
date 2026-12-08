@@ -7,7 +7,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CAMPOS_ETIQUETA, CAMPOS_DO_PLANO, modeloUsaPlano, tuboDaPeca, validarModelo, normCampos, normLayout, numNaFaixa,
+  CAMPOS_ETIQUETA, CAMPOS_DO_PLANO, modeloUsaPlano, tuboDaPeca, pecaDeRolo, validarModelo, normCampos, normLayout, numNaFaixa,
+  idDeSetor, idDoModelo, CHAVE_ATTR,
 } from '../src/etiquetas-modelo.js';
 
 /** os campos que existiam antes desta entrega: os modelos gravados usam estas chaves */
@@ -41,11 +42,15 @@ test('o modelo que mostra um campo do plano faz a etiqueta ler o plano do pedido
   assert.equal(modeloUsaPlano(null), false);
 });
 
-test('o TUBO da peça: o forçado pelo admin › o equiparado › o do Motor › o do nome cotado › o da Estrutura (rolô)', () => {
+test('o TUBO da peça: o forçado pelo admin › o equiparado › o do nome cotado › o natural do Motor › o da Estrutura (rolô)', () => {
   const venda = { nucleoTuboManual: 47, cotacao: { tubo_equiparado: 40 }, nucleoTuboAuto: 32, nucleoProdutoNome: 'Rolô (tubo 53)' };
   assert.deepEqual(tuboDaPeca({ spec: venda }), { mm: 47, origem: 'venda' });
   assert.deepEqual(tuboDaPeca({ spec: { ...venda, nucleoTuboManual: null } }), { mm: 40, origem: 'venda' });
-  assert.deepEqual(tuboDaPeca({ spec: { ...venda, nucleoTuboManual: null, cotacao: { tubo_equiparado: null } } }), { mm: 32, origem: 'venda' });
+  // o "(tubo NN)" do nome cotado é o tubo EFETIVO da cotação (já equiparado) — vence o tubo natural do Motor
+  assert.deepEqual(tuboDaPeca({ spec: { ...venda, nucleoTuboManual: null, cotacao: { tubo_equiparado: null } } }), { mm: 53, origem: 'venda' });
+  // pedido liberado antes do Comercial v2.140.1 (sem cotacao): a Soft equiparada ao 40 do ambiente — natural 32
+  assert.deepEqual(tuboDaPeca({ spec: { nucleoTuboAuto: 32, nucleoProdutoNome: 'Rolô Soft (tubo 40)' } }), { mm: 40, origem: 'venda' });
+  assert.deepEqual(tuboDaPeca({ spec: { nucleoTuboAuto: 32, nucleoProdutoNome: 'Rolô Soft' } }), { mm: 32, origem: 'venda' });
   assert.deepEqual(tuboDaPeca({ spec: { nucleoProdutoNome: 'Rolô Soft Sheer (Sheer Stripe) (tubo 32)' } }), { mm: 32, origem: 'venda' });
   assert.deepEqual(tuboDaPeca({ spec: { nucleoProdutoNome: 'Motorizada Lisa (Tubo 47mm)' } }), { mm: 47, origem: 'venda' });
   // zero, negativo e "sim/não" não são tubo
@@ -61,6 +66,55 @@ test('o TUBO da peça: o forçado pelo admin › o equiparado › o do Motor ›
   assert.deepEqual(tuboDaPeca({ spec: { nucleoTuboAuto: 40 }, estruturaTubo: '32mm', estruturaFamilia: 'SOFT' }), { mm: 40, origem: 'venda' });
   assert.equal(tuboDaPeca(), null);
   assert.equal(tuboDaPeca({ spec: [] }), null);
+});
+
+test('peça que não é de rolô não tem tubo — mesmo que a venda tenha ecoado o tubo de um rolô de mesma medida', () => {
+  // a linha pelo SKU do Núcleo (o da peça, o da venda, o sentinela "__painel"); sem SKU, a família da Estrutura
+  assert.equal(pecaDeRolo({ sku: 'soft_sheer' }), true);
+  assert.equal(pecaDeRolo({ sku: 'premium47' }), true);
+  assert.equal(pecaDeRolo({ sku: 'visionsheer' }), true);
+  assert.equal(pecaDeRolo({ sku: 'plussize' }), true);
+  for (const sku of ['painel3', 'painel4', '__painel', 'romana', 'romanateto', 'romanatetomot', 'fixa_cabecote', 'fixa_cantoneira_sheer', 'cortina_tecido', 'ph25', 'ph50aluminiocad', 'vertical', 'celular', 'toldo'])
+    assert.equal(pecaDeRolo({ sku }), false, sku);
+  assert.equal(pecaDeRolo({ spec: { produto_sku: 'painel4' } }), false);
+  assert.equal(pecaDeRolo({ spec: { cotacao: { produto: '__painel' } } }), false);
+  assert.equal(pecaDeRolo({ estruturaFamilia: 'ROMANA' }), false);
+  assert.equal(pecaDeRolo({ estruturaFamilia: 'SOFT' }), true);
+  assert.equal(pecaDeRolo({}), null, 'sem SKU e sem Estrutura: não dá para saber');
+  // o SKU da peça manda (a Estrutura escolhida à mão pode ser de outra família)
+  assert.equal(pecaDeRolo({ sku: 'painel3', estruturaFamilia: 'SOFT' }), false);
+  // o tubo: painel japonês com o tubo natural ecoado, Romana de Teto motorizada — nada
+  assert.equal(tuboDaPeca({ sku: 'painel4', spec: { nucleoTuboAuto: 40 } }), null);
+  assert.equal(tuboDaPeca({ sku: 'romanatetomot', spec: { nucleoTuboAuto: 47, nucleoProdutoNome: 'Romana de Teto Motorizada' } }), null);
+  assert.equal(tuboDaPeca({ spec: { cotacao: { produto: '__painel' }, nucleoTuboAuto: 40 } }), null);
+  // rolô e o desconhecido continuam com o tubo da venda
+  assert.deepEqual(tuboDaPeca({ sku: 'soft_sheer', spec: { nucleoTuboAuto: 32 } }), { mm: 32, origem: 'venda' });
+  assert.deepEqual(tuboDaPeca({ spec: { nucleoTuboAuto: 32 } }), { mm: 32, origem: 'venda' });
+});
+
+test('validação: setores só com IDs, código impresso só como texto, nome em branco, campo do formulário com chave segura', () => {
+  const ok = { nome: 'Corte', codigo: 'AMBOS', setores: [5, '1'], campos: [{ chave: 'attr:lado_do_comando' }, { chave: 'attr:Altura menor (m)' }] };
+  assert.doesNotThrow(() => validarModelo(ok));
+  recusa(() => validarModelo({ ...ok, setores: ['Fechamento'] }), /setores/);
+  recusa(() => validarModelo({ ...ok, setores: [1.5] }), /setores/);
+  recusa(() => validarModelo({ ...ok, setores: [null] }), /setores/);
+  recusa(() => validarModelo({ ...ok, setores: [0] }), /setores/);
+  recusa(() => validarModelo({ ...ok, setores: '5' }), /setores/);
+  recusa(() => validarModelo({ ...ok, codigo: ['BARRAS'] }), /Código impresso/);
+  recusa(() => validarModelo({ ...ok, codigo: 'barras' }), /Código impresso/);
+  recusa(() => validarModelo({ nome: '   ' }, true), /Nome/);
+  recusa(() => validarModelo({ nome: null }, true), /Nome/);
+  recusa(() => validarModelo({ nome: ['X'] }, true), /Nome/);
+  assert.doesNotThrow(() => validarModelo({ layout: null }, true), 'PUT parcial sem nome');
+  recusa(() => validarModelo({ ...ok, campos: [{ chave: 'attr:' }] }), /formulário/);
+  recusa(() => validarModelo({ ...ok, campos: [{ chave: 'attr:<b>' }] }), /formulário/);
+  recusa(() => validarModelo({ ...ok, campos: [{ chave: { x: 1 } }] }), /chave/);
+  recusa(() => validarModelo(null), /Modelo/);
+  recusa(() => validarModelo([]), /Modelo/);
+  assert.ok(CHAVE_ATTR.test('attr:tipo_do_local_de_instalacao'));
+  assert.equal(idDeSetor('5'), 5); assert.equal(idDeSetor(5), 5);
+  for (const v of [0, -1, 1.5, '1.5', 'x', '', null, undefined, true, [5], {}]) assert.equal(idDeSetor(v), null, String(v));
+  assert.equal(idDoModelo('12'), 12); assert.equal(idDoModelo('1.5'), null); assert.equal(idDoModelo(undefined), null);
 });
 
 test('validação do modelo: a letra em pt e o desenho; o modelo de antes (sem eles) passa', () => {

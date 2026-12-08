@@ -84,7 +84,7 @@ test('o LADO do comando sai (o Comercial manda `lado_do_comando`); os nomes anti
   assert.equal(E.valor('lado', {}), '');
 });
 
-test('atributos do formulário do Comercial: Sim/Não, número com vírgula e unidade, os que têm campo próprio ficam fora', () => {
+test('atributos do formulário do Comercial: Sim/Não, número com vírgula e unidade, os que têm campo próprio no modelo ficam fora', () => {
   assert.equal(E.valor('attr:peca_lado_a_lado', EX), 'Sim');
   assert.equal(E.valor('attr:peca_lado_a_lado', { atributos: { peca_lado_a_lado: false } }), 'Não');
   assert.equal(E.valor('attr:peca_lado_a_lado', { atributos: { peca_lado_a_lado: 'true' } }), 'Sim');
@@ -93,10 +93,24 @@ test('atributos do formulário do Comercial: Sim/Não, número com vírgula e un
   assert.equal(E.valor('attr:vias', { atributos: { vias: ['Esquerda', 'Direita'] } }), 'Esquerda, Direita');
   assert.equal(E.valor('attr:objeto', { atributos: { objeto: { a: 1 } } }), '');
   assert.equal(E.valor('attr:nada', EX), '');
+  // as chaves de sempre (acabamento, janela…) ficam sempre fora; o lado, a altura do comando e o enrolamento só saem
+  // de "Demais atributos" quando o modelo mostra o campo próprio deles (senão sumiriam da etiqueta)
   const demais = E.valor('atributos', EX);
   assert.match(demais, /Peça lado a lado: Sim/);
   assert.match(demais, /Local de instalação: Livre/);
-  for (const proprio of ['Lado do comando', 'Altura do comando', 'Enrolamento', 'Acabamento', 'Janela']) assert.ok(!demais.includes(proprio), proprio);
+  for (const sempreFora of ['Acabamento', 'Janela']) assert.ok(!demais.includes(sempreFora), sempreFora);
+  for (const sai of ['Lado do comando', 'Altura do comando', 'Enrolamento']) assert.ok(demais.includes(sai), sai);
+  const comOsCampos = E.valor('atributos', EX, new Set(['lado', 'altura_comando', 'enrolamento', 'attr:peca_lado_a_lado']));
+  for (const fora of ['Lado do comando', 'Altura do comando', 'Enrolamento', 'Peça lado a lado']) assert.ok(!comOsCampos.includes(fora), fora);
+  assert.match(comOsCampos, /Local de instalação: Livre/);
+  // o HTML passa as chaves do modelo: com "Lado do acionamento" no modelo, o lado não se repete em "Demais atributos"
+  const h = E.html(EX, { id: 9, campos: [{ chave: 'lado', rotulo: 'Lado' }, { chave: 'atributos' }], codigo: 'NENHUM' });
+  assert.equal((h.match(/Direito/g) || []).length, 1, 'o lado sai uma vez só');
+  const h2 = E.html(EX, { id: 9, campos: [{ chave: 'atributos' }], codigo: 'NENHUM' });
+  assert.match(h2, /Lado do comando: Direito/);
+  // só o que o formulário mandou: nada herdado do objeto
+  for (const k of ['constructor', 'toString', 'hasOwnProperty', '__proto__', 'valueOf'])
+    assert.equal(E.valor('attr:' + k, EX), '', k);
   assert.equal(E.rotuloDoAtributo('tamanho_do_gomo'), 'Tamanho do gomo');
   assert.equal(E.rotuloDoAtributo('chave_nova_do_formulario'), 'Chave nova do formulario');
 });
@@ -147,6 +161,36 @@ test('código EMBAIXO dos campos: os campos ganham a largura até o QR; a barra 
   // código comprido numa etiqueta estreita: a barra fina abaixo do mínimo — o editor avisa
   const estreita = E.geometria({ ...m, largura_mm: 50 }, 'PP123456-123');
   assert.ok(estreita.barras.modulo_mm < E.MODULO_MIN_MM);
+});
+
+test('cortes de perfil na etiqueta: quantidade 0 não sai (o documento não corta); a quantidade inteira', () => {
+  const e = { cortes: [
+    { perfil: 'Vareta Romana', cm: 118.8, qtd: 0 },
+    { perfil: 'Trilho Romana', cm: 118.5, qtd: 2 },
+    { perfil: 'Base', cm: 100, qtd: 1 },
+    { perfil: 'Tampa', cm: 50, qtd: 1.5 },
+  ] };
+  assert.equal(E.valor('cortes_perfil', e), 'Trilho Romana 2× 118,5 · Base 100,0 · Tampa 2× 50,0');
+});
+
+test('código EMBAIXO: o número em texto tem o espaço do próprio código — não passa por cima do QR', () => {
+  const m = { id: 3, largura_mm: 100, altura_mm: 24, codigo: 'AMBOS', layout: { posicao: 'embaixo', qr_mm: 15, numero: true }, campos: [] };
+  for (const cod of ['PP171-1', '78912345678901', '7891234567890123']) {
+    const g = E.geometria(m, cod);
+    const reservado = cod.length * 1.5 + 1;
+    // barras + 2 mm antes + 3 mm depois + o número cabem na coluna dos campos (que termina antes do QR)
+    assert.ok(g.barras.w + 5 + reservado <= g.campos.w + 0.01, `${cod}: ${g.barras.w} + 5 + ${reservado} > ${g.campos.w}`);
+    assert.ok(g.barras.modulo_mm >= E.MODULO_MIN_MM, `${cod}: barra fina ${g.barras.modulo_mm}`);
+  }
+  // código longo demais para os dois: a barra fina não desce de 0,19 mm — é o número que cede (sai com "…")
+  const longo = E.geometria(m, 'PED-2026/0025-PP171-12');
+  assert.ok(longo.barras.modulo_mm >= E.MODULO_MIN_MM, `barra fina ${longo.barras.modulo_mm}`);
+  assert.ok(longo.barras.w + 5 <= longo.campos.w + 0.01);
+  // código curto: as barras com a barra fina de 0,33 mm, como antes
+  assert.equal(E.geometria(m, 'PP171-1').barras.modulo_mm, 0.33);
+  // o número que mesmo assim não coubesse é cortado (reticências), nunca desenhado por cima do QR
+  assert.match(E.css(m, true), /\.et-num \{[^}]*overflow:hidden;[^}]*text-overflow:ellipsis/);
+  assert.match(E.css(m, true), /\.et-codb \{[^}]*overflow:hidden/);
 });
 
 test('as opções de cada campo: linha nova, linha inteira, várias linhas, destaque, letra em pt, texto fixo e linha', () => {

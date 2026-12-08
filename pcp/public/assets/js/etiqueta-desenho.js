@@ -151,22 +151,35 @@
     if (t === 'false') return 'Não';
     return t;
   }
-  /** chaves que têm campo próprio na etiqueta (ficam fora de "Demais atributos") */
-  const COM_CAMPO_PROPRIO = new Set([
-    'acabamento', 'janela', 'cor_componentes', 'acionamento_lado', 'lado', 'lado_comando', 'lado_do_comando',
-    'altura_do_comando', 'altura_comando', 'enrolamento',
-  ]);
+  /** chaves que têm campo próprio na etiqueta e ficam SEMPRE fora de "Demais atributos" (as de antes) */
+  const COM_CAMPO_PROPRIO = new Set(['acabamento', 'janela', 'cor_componentes', 'acionamento_lado', 'lado']);
+  /** as chaves do formulário que um campo novo mostra — saem de "Demais atributos" só quando o modelo tem o campo */
+  const CHAVES_DO_CAMPO = {
+    lado: ['lado_do_comando', 'lado_comando'],
+    altura_comando: ['altura_do_comando', 'altura_comando'],
+    enrolamento: ['enrolamento'],
+  };
+  /** o atributo `k` já sai por um campo do modelo (`chaves` = as chaves dos campos do modelo)? */
+  function atributoComCampo(k, chaves) {
+    if (COM_CAMPO_PROPRIO.has(k)) return true;
+    if (!chaves) return false;
+    if (chaves.has('attr:' + k)) return true;
+    return Object.keys(CHAVES_DO_CAMPO).some((campo) => chaves.has(campo) && CHAVES_DO_CAMPO[campo].includes(k));
+  }
+  const proprio = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
   // ─── O valor de cada campo ─────────────────────────────────────────────────────────────────
   /**
    * O texto de um campo para uma etiqueta `e` (o que `GET /pcp/etiquetas/dados` devolve por peça).
-   * Campo vazio = não sai na etiqueta.
+   * Campo vazio = não sai na etiqueta. `chaves` (opcional) = as chaves dos campos do modelo: o que já sai por um
+   * campo próprio não se repete em "Demais atributos".
    */
-  function valor(chave, e) {
+  function valor(chave, e, chaves) {
     const a = (e && e.atributos && typeof e.atributos === 'object') ? e.atributos : {};
     if (String(chave).startsWith('attr:')) {
       const k = String(chave).slice(5);
-      return valorDoAtributo(k, a[k]);
+      // só o que o formulário mandou (nada herdado do objeto: "constructor", "toString"…)
+      return proprio(a, k) ? valorDoAtributo(k, a[k]) : '';
     }
     switch (chave) {
       case 'pedido': return e.pedido || '';
@@ -215,7 +228,7 @@
       case 'cor_componentes': return valorDoAtributo('cor_componentes', a.cor_componentes);
       case 'janela': return valorDoAtributo('janela', a.janela);
       case 'atributos': return Object.entries(a)
-        .filter(([k]) => !COM_CAMPO_PROPRIO.has(k))
+        .filter(([k]) => !atributoComCampo(k, chaves || null))
         .map(([k, v]) => [k, valorDoAtributo(k, v)])
         .filter(([, v]) => v)
         .map(([k, v]) => `${rotuloDoAtributo(k)}: ${v}`)
@@ -232,9 +245,10 @@
         return `${panos}L ${t.l != null ? numFixo(t.l, 1) : '?'} × A ${t.a != null ? numFixo(t.a, 1) : '?'} cm`;
       }
       case 'cortes_perfil': return (Array.isArray(e.cortes) ? e.cortes : [])
-        .filter((c) => c && c.cm != null)
+        // quantidade 0 = o documento Corte dos perfis não corta (a fórmula deu 0)
+        .filter((c) => c && c.cm != null && c.qtd !== 0)
         // o nome do PERFIL (o material da barra) — é o título do grupo no documento Corte dos perfis
-        .map((c) => `${c.perfil || c.comp}${c.qtd > 1 ? ` ${c.qtd}×` : ''} ${numFixo(c.cm, 1)}`)
+        .map((c) => `${c.perfil || c.comp}${Number(c.qtd) > 1 ? ` ${Math.ceil(Number(c.qtd))}×` : ''} ${numFixo(c.cm, 1)}`)
         .join(' · ');
       default: return '';
     }
@@ -251,6 +265,8 @@
   const MODULO_ALVO_MM = 0.33;
   /** abaixo disso a barra fina sai com menos de 1,5 ponto da Argox de 203 dpi — o editor avisa que o leitor pode falhar */
   const MODULO_MIN_MM = 0.19;
+  /** a largura de um caractere do código em texto na faixa "embaixo" (6,5 pt, negrito, com o espaçamento) */
+  const MM_POR_CARACTERE = 1.5;
 
   /** o desenho do modelo, com os padrões preenchidos */
   function layoutDe(modelo) {
@@ -289,9 +305,17 @@
       const colW = internoW - (temQR ? qr + gap : 0);
       const bh = temBarras ? (L.barras_mm != null ? L.barras_mm : Math.max(4, Math.min(7, H * 0.24))) : 0;
       const faixa = faixaDoCodigo(L, temBarras, bh);
-      const numW = L.numero ? 18 : 0;
-      const maxW = Math.max(10, colW - numW - 5); // 2 mm antes e 3 mm depois das barras (a zona livre do leitor)
-      const bw = temBarras ? Math.max(Math.min(mods * MODULO_ALVO_MM, maxW), Math.min(25, maxW)) : 0;
+      // a faixa: [2 mm][barras][3 mm][número em texto] — 2 e 3 mm são a zona livre do leitor. O número (6,5 pt,
+      // negrito) pede ~1,5 mm por caractere do código desta etiqueta. As barras ficam com a barra fina de 0,33 mm
+      // quando cabe; encolhem até 0,19 mm para o número sair inteiro; abaixo disso é o número que cede (sai com "…")
+      const disponivel = Math.max(0, colW - 5);
+      const numW = L.numero ? Math.min(disponivel, String(codigo || '').length * MM_POR_CARACTERE + 1) : 0;
+      let bw = 0;
+      if (temBarras) {
+        bw = Math.min(mods * MODULO_ALVO_MM, Math.max(0, disponivel - numW));
+        if (bw < mods * MODULO_MIN_MM) bw = Math.min(mods * MODULO_MIN_MM, disponivel);
+        bw = Math.max(bw, Math.min(25, Math.max(0, disponivel - numW))); // código curto: pelo menos 25 mm, se couber
+      }
       return {
         W, H, posicao: 'embaixo', margem: { v: mv, h: mh }, qr,
         barras: temBarras ? { w: round(bw), h: round(bh), modulo_mm: mods ? round(bw / mods, 3) : null } : null,
@@ -324,10 +348,10 @@
   }
 
   /** o HTML de um campo (vazio = não sai) */
-  function htmlDoCampo(c, e) {
+  function htmlDoCampo(c, e, chaves) {
     const chave = String(c && c.chave || '');
     if (chave === '_linha') return '<span class="et-hr"></span>';
-    const v = chave === '_texto' ? String(c.rotulo || '').trim() : valor(chave, e);
+    const v = chave === '_texto' ? String(c.rotulo || '').trim() : valor(chave, e, chaves);
     if (!v) return '';
     const cls = ['et-cp'];
     if (c.linha_inteira || c.varias_linhas) cls.push('et-li');
@@ -347,7 +371,9 @@
     const temBarras = cod === 'BARRAS' || cod === 'AMBOS';
     const temQR = cod === 'QR' || cod === 'AMBOS';
     const L = layoutDe(modelo);
-    const campos = ((modelo && modelo.campos) || []).map((c) => htmlDoCampo(c, e)).filter(Boolean).join('');
+    const lista = (modelo && Array.isArray(modelo.campos)) ? modelo.campos : [];
+    const chaves = new Set(lista.map((c) => String(c && c.chave || '')));
+    const campos = lista.map((c) => htmlDoCampo(c, e, chaves)).filter(Boolean).join('');
     const qrSVG = temQR && typeof opts.qr === 'function' ? (opts.qr(e.codigo) || '') : '';
     const qr = temQR ? `<div class="et-qr">${qrSVG}</div>` : '';
     const svg = temBarras ? (barrasSVG(e.codigo) || '<span style="font-size:5pt">código inválido p/ barras</span>') : '';
@@ -397,9 +423,9 @@
       return comum + `
   ${s} .et-col { flex:1; min-width:0; display:flex; flex-direction:column; gap:0.5mm; }
   ${s} .et-campos { flex:1 1 auto; min-height:0; }
-  ${s} .et-codb { flex:0 0 auto; height:${faixaDoCodigo(L, !!g.barras, bh)}mm; display:flex; align-items:center; gap:3mm; }
+  ${s} .et-codb { flex:0 0 auto; height:${faixaDoCodigo(L, !!g.barras, bh)}mm; display:flex; align-items:center; gap:3mm; overflow:hidden; }
   ${s} .et-bar { height:${bh}mm; flex:0 0 auto; margin-left:2mm; }
-  ${s} .et-num { font-size:6.5pt; font-weight:700; letter-spacing:.06em; white-space:nowrap; }`;
+  ${s} .et-num { font-size:6.5pt; font-weight:700; letter-spacing:.06em; white-space:nowrap; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }`;
     }
     return comum + `
   ${s} .et-cod { width:${Math.min(W * 0.32, 34)}mm; display:flex; flex-direction:column; justify-content:center; }

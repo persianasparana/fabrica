@@ -17,17 +17,17 @@
  * destaque) é do modelo: `layout` + as opções de cada campo; quem desenha é `pcp/public/assets/js/etiqueta-desenho.js`.
  */
 import { q } from './db.js';
-import { tuboDaPeca } from './etiquetas-modelo.js';
+import { tuboDaPeca, pecaDeRolo } from './etiquetas-modelo.js';
 
 // o dicionário de campos, os campos do plano e o tubo da peça moram no módulo PURO (07/12/2026)
-export { CAMPOS_ETIQUETA, CAMPOS_DO_PLANO, modeloUsaPlano, tuboDaPeca } from './etiquetas-modelo.js';
+export { CAMPOS_ETIQUETA, CAMPOS_DO_PLANO, modeloUsaPlano, tuboDaPeca, pecaDeRolo } from './etiquetas-modelo.js';
 
 const SELECT_PECAS = `
   SELECT pp.id AS peca_id, pp.numero, pp.cod_barras, pp.largura, pp.altura,
          to_char(pp.conclusao, 'YYYY-MM-DD') AS conclusao,
          i.id AS item_id, i.pedido, i.produto, i.qnt, i.tipo, i.observacoes,
          i.cliente, i.colecao, i.cor_tecido, i.cor_perfil, i.acionamento,
-         i.ambiente, i.grupo_pedido, i.atributos, i.spec_nucleo,
+         i.ambiente, i.grupo_pedido, i.atributos, i.spec_nucleo, i.produto_sku,
          pr.nome AS estrutura_nome, pr.tubo AS estrutura_tubo, pr.familia AS estrutura_familia,
          to_char(i.chegada_pcp,  'YYYY-MM-DD') AS chegada_pcp,
          to_char(i.data_cliente, 'YYYY-MM-DD') AS data_cliente,
@@ -128,7 +128,8 @@ export async function dadosEtiquetas(pedidos, { setorIds = null, pecaIds = null 
   const { itemSeq, pecaSeq } = await posicoesNoPedido(pecas.map((p) => p.pedido));
   const etiquetaDe = (p, setorNome) => {
     const spec = p.spec_nucleo && typeof p.spec_nucleo === 'object' ? p.spec_nucleo : null;
-    const tubo = tuboDaPeca({ spec, estruturaTubo: p.estrutura_tubo, estruturaFamilia: p.estrutura_familia });
+    const deRolo = pecaDeRolo({ sku: p.produto_sku, spec, estruturaFamilia: p.estrutura_familia });
+    const tubo = tuboDaPeca({ spec, estruturaTubo: p.estrutura_tubo, estruturaFamilia: p.estrutura_familia, sku: p.produto_sku });
     const pos = pecaSeq.get(Number(p.peca_id)) || null;
     return {
       peca_id: Number(p.peca_id),
@@ -156,10 +157,12 @@ export async function dadosEtiquetas(pedidos, { setorIds = null, pecaIds = null 
       tipo: p.tipo,
       observacoes: p.observacoes,
       atributos: p.atributos || {},
-      // 07/12/2026 — o tubo (pela venda; o plano de produção, quando há, troca pelo tubo efetivo do plano de corte),
-      // o modelo como a venda cotou no Motor ("Rolô Soft Sheer (Sheer Stripe) (tubo 32)") e a Estrutura do PCP
+      // 07/12/2026 — o tubo (o que a venda cobrou; o plano de produção só completa quando a venda não disse), o modelo
+      // como a venda cotou no Motor ("Rolô Soft Sheer (Sheer Stripe) (tubo 32)") e a Estrutura do PCP. `de_rolo`:
+      // a peça é de rolô? (false = painel, romana, cortina… — sem tubo; null = não dá para saber)
       tubo: tubo ? tubo.mm : null,
       tubo_origem: tubo ? tubo.origem : null,
+      de_rolo: deRolo,
       modelo: spec && spec.nucleoProdutoNome ? String(spec.nucleoProdutoNome).trim() || null : null,
       estrutura: p.estrutura_nome || null,
       // do plano de produção (preenchidos por `etiquetas-sequencia.js` quando o pedido tem plano)

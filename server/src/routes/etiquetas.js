@@ -27,12 +27,24 @@ import {
   CAMPOS_ETIQUETA, dadosEtiquetas, gerarCodigosFaltantes, modelosAtivos, registrarImpressao,
 } from '../etiquetas.js';
 import { ordenarEtiquetasPeloPlano, lerEscolhas, resumoDaSequencia } from '../etiquetas-sequencia.js';
-import { validarModelo, normCampos, normLayout } from '../etiquetas-modelo.js';
+import { validarModelo, normCampos, normLayout, idDeSetor, idDoModelo } from '../etiquetas-modelo.js';
 
 const r = Router();
 r.use(requireAuth);
 
 const parseLista = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
+
+/**
+ * O nome de um modelo EXCLUÍDO não pode prender o nome para sempre (o nome é único na tabela, ativos e excluídos):
+ * antes de gravar um modelo com esse nome, o excluído ganha "(excluído #id)" no fim.
+ */
+async function liberarNomeDeExcluido(nome) {
+  await q(
+    `UPDATE pcp_etiqueta_modelos SET nome = left(nome, 60) || ' (excluído #' || id || ')', updated_at = now()
+     WHERE nome = $1 AND ativo = FALSE`,
+    [nome]
+  );
+}
 
 r.get('/campos', ah(async (req, res) => {
   res.json({ data: CAMPOS_ETIQUETA });
@@ -45,6 +57,7 @@ r.get('/modelos', ah(async (req, res) => {
 r.post('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
   const d = req.body || {};
   validarModelo(d);
+  await liberarNomeDeExcluido(String(d.nome).trim());
   const { rows } = await q(
     `INSERT INTO pcp_etiqueta_modelos (nome, largura_mm, altura_mm, setores, campos, codigo, padrao, layout)
      VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8::jsonb)
@@ -53,7 +66,7 @@ r.post('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
       String(d.nome).trim(),
       d.largura_mm != null ? Number(d.largura_mm) : 100,
       d.altura_mm != null ? Number(d.altura_mm) : 24,
-      JSON.stringify((d.setores || []).map(Number)),
+      JSON.stringify((d.setores || []).map(idDeSetor)),
       JSON.stringify(normCampos(d.campos)),
       d.codigo || 'AMBOS',
       d.padrao === true,
@@ -67,10 +80,11 @@ r.post('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
 }));
 
 r.put('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
-  const id = Number(req.query.id || 0);
+  const id = idDoModelo(req.query.id);
   if (!id) throw new HttpError(400, 'ID obrigatório');
   const d = req.body || {};
   validarModelo(d, true);
+  if (d.nome != null) await liberarNomeDeExcluido(String(d.nome).trim());
   let result;
   try {
     result = await q(
@@ -91,7 +105,7 @@ r.put('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
         d.nome != null ? String(d.nome).trim() : null,
         d.largura_mm != null ? Number(d.largura_mm) : null,
         d.altura_mm != null ? Number(d.altura_mm) : null,
-        d.setores !== undefined ? JSON.stringify(d.setores.map(Number)) : null,
+        d.setores !== undefined ? JSON.stringify(d.setores.map(idDeSetor)) : null,
         d.campos !== undefined ? JSON.stringify(normCampos(d.campos)) : null,
         d.codigo || null,
         typeof d.padrao === 'boolean' ? d.padrao : null,
@@ -109,7 +123,7 @@ r.put('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
 }));
 
 r.delete('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
-  const id = Number(req.query.id || 0);
+  const id = idDoModelo(req.query.id);
   if (!id) throw new HttpError(400, 'ID obrigatório');
   const result = await q(
     'UPDATE pcp_etiqueta_modelos SET ativo = FALSE, updated_at = now() WHERE id = $1 AND ativo = TRUE',

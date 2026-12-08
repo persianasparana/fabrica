@@ -115,15 +115,24 @@ export async function ordenarEtiquetasPeloPlano(dados, { escolhas = null, emitir
   const pedidos = [...new Set(grupos.flatMap((g) => g.etiquetas.map((e) => e.pedido)))];
 
   // o plano de cada pedido — quando algum setor segue o plano, ou quando o modelo de algum setor mostra um campo
-  // que vem do plano (07/12/2026: corte do tecido L × A, cortes de perfil, posição no plano)
+  // que vem do plano (07/12/2026: corte do tecido L × A, cortes de perfil, posição no plano). Só os CAMPOS (todos
+  // os setores na ordem dos itens): só o plano JÁ EMITIDO — nada é calculado no Núcleo nem emitido (emitir reserva
+  // os rolos do estoque de tecido; quem emite é a impressão na sequência do plano ou o lote)
   const planos = new Map();
-  if ([...tipoDe.values()].some((x) => x.tipo !== 'pedido') || grupos.some((g) => modeloUsaPlano(g.modelo))) {
+  const seguePlano = [...tipoDe.values()].some((x) => x.tipo !== 'pedido');
+  const soOsCampos = !seguePlano && grupos.some((g) => modeloUsaPlano(g.modelo));
+  if (seguePlano || soOsCampos) {
     for (const pedido of pedidos) {
-      const pl = await comLimite(planoParaAsEtiquetas(pedido, { emitir, soEmitido, forcar, userId, userNome }), limiteMs);
+      const pl = await comLimite(planoParaAsEtiquetas(pedido, { emitir: emitir && seguePlano, soEmitido: soEmitido || soOsCampos, forcar, userId, userNome }), limiteMs);
       planos.set(pedido, { ...pl, seqs: pl.doc ? sequenciasDoPlano(pl.doc) : null, porPeca: pl.doc ? dadosDoPlanoPorPeca(pl.doc) : null });
     }
   }
   for (const [pedido, pl] of planos) {
+    if (soOsCampos) {
+      if (pl.sem_emissao) avisar(`Pedido ${pedido}: o plano de produção ainda NÃO foi emitido — os campos do plano no modelo (corte do tecido, cortes de perfil, posição no plano) saem vazios. Emita o plano no Lote de produção (Visão geral) e gere as etiquetas de novo.`);
+      else if (!pl.doc) avisar(`Pedido ${pedido}: sem o plano de produção${pl.erro ? ` (${pl.erro})` : ''} — os campos do plano no modelo saem vazios.`);
+      continue;
+    }
     if (pl.emitiu) avisar(`Pedido ${pedido}: o plano de produção foi EMITIDO agora (versão ${pl.versao}), junto com as etiquetas — os documentos do lote passam a mostrar este mesmo plano.`);
     else if (pl.ao_vivo && emitir) avisar(`Pedido ${pedido}: o plano de produção não pôde ser emitido agora${pl.falha_ao_emitir ? ` (${pl.falha_ao_emitir})` : ''} — as etiquetas seguem o plano calculado neste momento. Confira a ordem com o documento de corte antes de usar.`);
     else if (pl.ao_vivo) avisar(`Pedido ${pedido}: o plano de produção ainda NÃO foi emitido — a sequência mostrada é a do plano calculado agora. Ao imprimir as etiquetas o plano é emitido (versão 1), como na primeira impressão de qualquer documento do lote.`);
@@ -173,6 +182,19 @@ export async function ordenarEtiquetasPeloPlano(dados, { escolhas = null, emitir
       sequencia: { tipo, nome: NOME_DA_SEQUENCIA[tipo], como: COMO_DA_SEQUENCIA[tipo], origem, pedidos: dosPedidos },
     };
   });
+
+  // o tubo do plano de corte diferente do vendido: a etiqueta fica com o VENDIDO (o separado); a variante de corte
+  // do plano é de outro tubo — a bancada confere antes de cortar
+  const tuboDiverge = new Map();
+  for (const g of saida) for (const e of g.etiquetas) {
+    if (e.tubo_plano == null) continue;
+    if (!tuboDiverge.has(e.pedido)) tuboDiverge.set(e.pedido, new Map());
+    tuboDiverge.get(e.pedido).set(Number(e.peca_id), e);
+  }
+  for (const [pedido, m] of tuboDiverge) {
+    const ex = [...m.values()][0];
+    avisar(`Pedido ${pedido}: ${m.size} peça(s) com o tubo do plano de corte diferente do vendido (ex.: ${ex.codigo} — vendido ${ex.tubo} mm, plano ${ex.tubo_plano} mm). A etiqueta mostra o tubo VENDIDO (o da lista de materiais); confira a variante de corte dessas peças no Lote de produção.`);
+  }
 
   const listaDePlanos = pedidos.map((pedido) => {
     const pl = planos.get(pedido) || null;

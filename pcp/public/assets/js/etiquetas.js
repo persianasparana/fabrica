@@ -604,21 +604,30 @@ function etqEdAvisos(modelo, e) {
     if (r.bottom > r0.bottom + 1 || r.right > r0.right + 1) fora.push(nome);
     else if (c.scrollWidth > c.clientWidth + 1 || c.scrollHeight > c.clientHeight + 2) cortados.push(nome);
   });
-  const vazios = modelo.campos.filter((c) => !['_texto', '_linha'].includes(c.chave) && !ETQ.valor(c.chave, e)).map((c) => {
+  // o número do código em texto na faixa de baixo: cortado (“…”) ou encostando no QR
+  const num = et.querySelector('.et-codb .et-num'); const qrBox = et.querySelector('.et-qr');
+  const numCortado = !!num && (num.scrollWidth > num.clientWidth + 1
+    || (qrBox && num.getBoundingClientRect().right > qrBox.getBoundingClientRect().left + 0.5));
+  const embaixo = ETQ.layoutDe(modelo).posicao === 'embaixo';
+  const chavesDoModelo = new Set(modelo.campos.map((c) => c.chave));
+  const vazios = modelo.campos.filter((c) => !['_texto', '_linha'].includes(c.chave) && !ETQ.valor(c.chave, e, chavesDoModelo)).map((c) => {
     const d = etqCampos.find((x) => x.chave === c.chave);
     return etqNomeDoCampo(c.chave) + (d && d.fonte === 'plano' ? ' (vem do plano de produção — o pedido precisa de plano)' : '');
   });
   const g = ETQ.geometria(modelo, e.codigo);
   const linhas = [];
   if (!modelo.campos.length) linhas.push(['erro', 'O modelo não tem campos.']);
-  if (fora.length) linhas.push(['erro', `<b>Não couberam</b> (ficam fora da etiqueta): ${fora.map(esc).join(', ')}. Diminua a letra, tire campos ou use o código embaixo.`]);
+  if (fora.length) linhas.push(['erro', `<b>Não couberam</b> (ficam fora da etiqueta): ${fora.map(esc).join(', ')}. Diminua a letra${embaixo ? ' ou tire campos' : ', tire campos ou use o código embaixo'}.`]);
   if (cortados.length) linhas.push(['atencao', `<b>Saem cortados</b> (com “…”): ${cortados.map(esc).join(', ')}. Use ¶ (várias linhas), ⟷ (linha inteira) ou uma letra menor.`]);
   if (!fora.length && !cortados.length && modelo.campos.length) linhas.push(['ok', 'Todos os campos com valor nesta peça cabem inteiros.']);
   if (vazios.length) linhas.push(['info', `Sem valor nesta peça (não saem): ${vazios.map(esc).join(', ')}.`]);
-  if (g.barras && g.barras.modulo_mm) {
+  if (numCortado) linhas.push(['atencao', '<b>O número do código em texto não cabe inteiro</b> na faixa de baixo (sai cortado, com “…”). Diminua o QR, tire o número em texto ou use uma etiqueta mais larga.']);
+  if (g.barras && !g.barras.modulo_mm && g.barras.w < 1) {
+    linhas.push(['erro', `<b>Não sobra espaço para o código de barras</b>${embaixo ? ' na faixa de baixo' : ''}. ${embaixo ? 'Diminua o QR, tire o número em texto' : 'Use o código embaixo'} ou uma etiqueta mais larga.`]);
+  } else if (g.barras && g.barras.modulo_mm) {
     const pontos = g.barras.modulo_mm / 0.125;
     const fino = g.barras.modulo_mm < ETQ.MODULO_MIN_MM;
-    linhas.push([fino ? 'atencao' : 'info', `Código de barras: ${g.barras.w.toLocaleString('pt-BR')} mm de largura — cada barra fina com ${g.barras.modulo_mm.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} mm (≈ ${pontos.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} pontos da Argox de 203 dpi)${fino ? '. Estreito: o leitor pode falhar — use o código embaixo ou uma etiqueta mais larga.' : '.'}`]);
+    linhas.push([fino ? 'atencao' : 'info', `Código de barras: ${g.barras.w.toLocaleString('pt-BR')} mm de largura — cada barra fina com ${g.barras.modulo_mm.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} mm (≈ ${pontos.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} pontos da Argox de 203 dpi)${fino ? `. Estreito: o leitor pode falhar — ${embaixo ? 'diminua o QR, tire o número em texto' : 'use o código embaixo'} ou uma etiqueta mais larga.` : '.'}`]);
   }
   linhas.push(['info', `Espaço dos campos: ${g.campos.w.toLocaleString('pt-BR')} × ${g.campos.h.toLocaleString('pt-BR')} mm. A prévia é a tela; confira a primeira impressão na Argox.`]);
   const COR = { erro: 'var(--red)', atencao: 'var(--amber)', ok: 'var(--green, #2E7D32)', info: 'var(--text3)' };

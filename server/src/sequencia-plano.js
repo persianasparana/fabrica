@@ -21,6 +21,7 @@
  */
 import crypto from 'node:crypto';
 import { setoresDeCorte, oQueOSetorCorta } from './producao.js';
+import { QTD_MAX_DO_CORTE } from './estrutura-peca.js';
 
 const txt = (v) => String(v == null ? '' : v).trim();
 const nBR = (v, casas = 2) => Number(v).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
@@ -217,24 +218,38 @@ export function dadosDoPlanoPorPeca(doc) {
       produto_nome: txt(p.produto_nome) || null,
       item_seq: num(p.item_seq),
       tecido_corte: l != null || a != null ? { l, a, panos: num(t.panos) > 1 ? num(t.panos) : 1 } : null,
+      // os cortes de perfil, com as MESMAS vezes do documento Corte dos perfis (`producao.js`): quantidade 0 (a
+      // fórmula deu 0, deu erro ou passou do teto) não é cortada; fração arredonda para cima
       cortes: (Array.isArray(p.cortes) ? p.cortes : []).filter((c) => c && num(c.cm) != null)
-        .map((c) => ({ comp: txt(c.comp) || txt(c.perfil), perfil: txt(c.perfil) || txt(c.comp), cm: num(c.cm), qtd: num(c.qtd) > 1 ? num(c.qtd) : 1 })),
+        .map((c) => ({ comp: txt(c.comp) || txt(c.perfil), perfil: txt(c.perfil) || txt(c.comp), cm: num(c.cm), qtd: vezesDoCorte(c.qtd) }))
+        .filter((c) => c.qtd > 0),
     });
   }
   return out;
 }
 
+/** quantas vezes um corte de perfil sai — a conta do documento Corte dos perfis (`producao.js`) */
+export function vezesDoCorte(qtd) {
+  const qn = Number(qtd);
+  return qtd === 0 ? 0 : (Number.isFinite(qn) && qn > 0 ? Math.min(QTD_MAX_DO_CORTE, Math.ceil(qn)) : 1);
+}
+
 /**
- * A etiqueta com o que o plano diz da peça: o plano vence o que a venda gravou no tubo (o tubo efetivo do plano de
- * corte é o que se corta), na Estrutura (a do plano é a que os documentos usam) e no nº do item (o mesmo do papel);
- * o modelo cotado só completa.
+ * A etiqueta com o que o plano diz da peça. O TUBO é o que a VENDA cobrou e a lista de materiais separa — o tubo do
+ * plano de corte é o da variante de corte (o nominal do produto: na linha "53" da tabela de limites ele diz 47) e só
+ * completa a peça de rolô cuja venda não disse o tubo; quando os dois divergem, a etiqueta fica com o vendido e leva
+ * `tubo_plano` (a tela avisa). A Estrutura e o nº do item são os do plano (os que os documentos usam); o modelo
+ * cotado só completa.
  */
 export function etiquetaComOPlano(e, dp) {
   if (!dp) return e;
+  const tuboDoPlano = e.de_rolo === false ? null : dp.tubo;
+  const vendido = e.tubo_origem === 'venda' && e.tubo != null;
   return {
     ...e,
-    tubo: dp.tubo != null ? dp.tubo : e.tubo,
-    tubo_origem: dp.tubo != null ? 'plano' : (e.tubo_origem || null),
+    tubo: vendido ? e.tubo : (tuboDoPlano != null ? tuboDoPlano : e.tubo),
+    tubo_origem: vendido ? 'venda' : (tuboDoPlano != null ? 'plano' : (e.tubo_origem || null)),
+    ...(vendido && tuboDoPlano != null && Number(tuboDoPlano) !== Number(e.tubo) ? { tubo_plano: tuboDoPlano } : {}),
     estrutura: dp.estrutura || e.estrutura || null,
     modelo: e.modelo || dp.produto_nome || null,
     // o nº do item como nos documentos do lote (o plano emitido é o papel da bancada)

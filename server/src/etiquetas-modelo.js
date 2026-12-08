@@ -5,6 +5,7 @@
  * quem desenha é `pcp/public/assets/js/etiqueta-desenho.js`; as rotas são `routes/etiquetas.js`.
  */
 import { HttpError } from './util.js';
+import { linhaDoSku } from './nucleo-spec.js';
 
 /**
  * Campos disponíveis para os modelos (dicionário). `attr:<chave>` também vale (qualquer campo do formulário do
@@ -63,15 +64,34 @@ export function modeloUsaPlano(modelo) {
 const FAMILIAS_DE_ROLO = new Set(['SOFT', 'PREMIUM', 'MOTORIZADAS', 'INTERMEDIARIO', 'ACOPLADA']);
 
 /**
- * O TUBO da peça (mm) para a etiqueta, pelo que a VENDA gravou: o tubo forçado pelo admin (`nucleoTuboManual`) ›
- * o tubo equiparado do ambiente (`cotacao.tubo_equiparado`) › o tubo que o Motor escolheu (`nucleoTuboAuto`) ›
- * o "(tubo NN)" do nome cotado (`nucleoProdutoNome`) — e, sem nada disso, o tubo da Estrutura do Produto do PCP (só
- * nas famílias de rolô: nas persianas horizontais o campo "tubo" da Estrutura é a lâmina). O plano de produção (o
- * tubo efetivo do plano de corte do Núcleo) vence tudo isso — quem aplica é `etiquetas-sequencia.js`.
+ * A peça é de ROLÔ (tem tubo)? Pela linha do SKU do Núcleo — o da peça (`pcp_itens.produto_sku`), senão o que a venda
+ * gravou na especificação — e, sem SKU reconhecido, pela família da Estrutura do Produto do PCP.
+ * @returns true (rolô) | false (painel, romana, cortina, cortina fixa, PH25/PH50, vertical, celular, toldo…) | null (não dá para saber)
+ */
+export function pecaDeRolo({ sku = null, spec = null, estruturaFamilia = null } = {}) {
+  const s = spec && typeof spec === 'object' && !Array.isArray(spec) ? spec : {};
+  // o sentinela do Núcleo ("__painel") também diz a linha
+  const daLinha = (x) => linhaDoSku(String(x == null ? '' : x).trim().replace(/^_+/, ''));
+  const linha = daLinha(sku) || daLinha(s.produto_sku)
+    || daLinha(s.cotacao && typeof s.cotacao === 'object' ? s.cotacao.produto : null);
+  if (linha) return linha === 'rolo';
+  const familia = String(estruturaFamilia || '').trim().toUpperCase();
+  return familia ? FAMILIAS_DE_ROLO.has(familia) : null;
+}
+
+/**
+ * O TUBO da peça (mm) para a etiqueta, pelo que a VENDA gravou — é o tubo cobrado e o que a lista de materiais separa:
+ * o tubo forçado pelo admin (`nucleoTuboManual`) › o tubo equiparado do ambiente (`cotacao.tubo_equiparado`) › o
+ * "(tubo NN)" do nome cotado (`nucleoProdutoNome` — o tubo efetivo da cotação, já com a equiparação) › o tubo que
+ * a peça teria sozinha (`nucleoTuboAuto`, o "tubo natural" que o Motor ecoa) — e, sem nada disso, o tubo da
+ * Estrutura do Produto do PCP (só nas famílias de rolô: nas persianas horizontais o campo "tubo" da Estrutura é a
+ * lâmina). Peça que NÃO é de rolô (painel, romana, cortina…) não tem tubo, mesmo que a venda tenha ecoado um.
+ * O plano de produção só completa o tubo que a venda não disse (`sequencia-plano.js etiquetaComOPlano`).
  * @returns { mm, origem: 'venda' | 'estrutura' } | null
  */
-export function tuboDaPeca({ spec = null, estruturaTubo = null, estruturaFamilia = null } = {}) {
+export function tuboDaPeca({ spec = null, estruturaTubo = null, estruturaFamilia = null, sku = null } = {}) {
   const s = spec && typeof spec === 'object' && !Array.isArray(spec) ? spec : {};
+  if (pecaDeRolo({ sku, spec: s, estruturaFamilia }) === false) return null;
   // o número do tubo: 32, "32", "32mm", "47 mm", "32,5" — o primeiro número do texto, com o sinal (negativo não é tubo)
   const mm = (v) => {
     if (v == null || v === '' || typeof v === 'boolean') return null;
@@ -79,10 +99,11 @@ export function tuboDaPeca({ spec = null, estruturaTubo = null, estruturaFamilia
     const n = m ? Number(m[0].replace(',', '.')) : NaN;
     return Number.isFinite(n) && n > 0 && n < 500 ? n : null;
   };
+  const doNome = () => { const m = /\(tubo\s*(\d+(?:[.,]\d+)?)\s*(?:mm)?\)/i.exec(String(s.nucleoProdutoNome || '')); return m ? mm(m[1]) : null; };
   const daVenda = mm(s.nucleoTuboManual)
     ?? mm(s.cotacao && typeof s.cotacao === 'object' ? s.cotacao.tubo_equiparado : null)
-    ?? mm(s.nucleoTuboAuto)
-    ?? (() => { const m = /\(tubo\s*(\d+(?:[.,]\d+)?)\s*(?:mm)?\)/i.exec(String(s.nucleoProdutoNome || '')); return m ? mm(m[1]) : null; })();
+    ?? doNome()
+    ?? mm(s.nucleoTuboAuto);
   if (daVenda) return { mm: daVenda, origem: 'venda' };
   const daEstrutura = FAMILIAS_DE_ROLO.has(String(estruturaFamilia || '').trim().toUpperCase()) ? mm(estruturaTubo) : null;
   return daEstrutura ? { mm: daEstrutura, origem: 'estrutura' } : null;
@@ -93,21 +114,26 @@ export const CODIGOS = ['NENHUM', 'BARRAS', 'QR', 'AMBOS'];
 
 /** confere o modelo que chega do editor (POST inteiro; PUT parcial) — 422 com o que está errado */
 export function validarModelo(d, partial = false) {
-  if (!partial && (!d.nome || !String(d.nome).trim())) throw new HttpError(422, 'Nome do modelo é obrigatório');
+  if (!d || typeof d !== 'object' || Array.isArray(d)) throw new HttpError(422, 'Modelo inválido');
+  if ((!partial || d.nome !== undefined) && (d.nome == null || typeof d.nome === 'object' || !String(d.nome).trim()))
+    throw new HttpError(422, 'Nome do modelo é obrigatório');
   if (d.nome != null && String(d.nome).length > 80) throw new HttpError(422, 'Nome muito longo (máx. 80)');
   for (const f of ['largura_mm', 'altura_mm']) {
     if (d[f] != null && !(Number.isFinite(Number(d[f])) && Number(d[f]) >= 10 && Number(d[f]) <= 500))
       throw new HttpError(422, `Medida inválida em ${f} (entre 10 e 500 mm)`);
   }
-  if (d.codigo != null && !CODIGOS.includes(String(d.codigo)))
+  if (d.codigo != null && (typeof d.codigo !== 'string' || !CODIGOS.includes(d.codigo)))
     throw new HttpError(422, `Código impresso inválido (use ${CODIGOS.join(', ')})`);
-  if (d.setores !== undefined && !Array.isArray(d.setores))
-    throw new HttpError(422, 'Campo setores deve ser uma lista de IDs');
+  if (d.setores !== undefined && (!Array.isArray(d.setores) || d.setores.some((x) => idDeSetor(x) == null)))
+    throw new HttpError(422, 'Campo setores deve ser uma lista de IDs de setor');
   if (d.campos !== undefined) {
     if (!Array.isArray(d.campos)) throw new HttpError(422, 'Campo campos deve ser uma lista');
     for (const c of d.campos) {
-      if (!c || typeof c !== 'object' || !c.chave || !String(c.chave).trim())
+      if (!c || typeof c !== 'object' || !c.chave || typeof c.chave === 'object' || !String(c.chave).trim())
         throw new HttpError(422, 'Cada campo do modelo precisa de uma chave');
+      // campo do formulário do Comercial: `attr:` + a chave dele (letras, números, espaço e _ . - ( ) / %)
+      if (String(c.chave).trim().startsWith('attr:') && !CHAVE_ATTR.test(String(c.chave).trim()))
+        throw new HttpError(422, `Campo do formulário inválido: "${String(c.chave).slice(0, 40)}"`);
       if (c.tam != null && !['P', 'M', 'G'].includes(String(c.tam)))
         throw new HttpError(422, 'Tamanho de campo inválido (P, M ou G)');
       if (c.pt != null && c.pt !== '' && numNaFaixa(c.pt, PT_MIN, PT_MAX) == null)
@@ -125,6 +151,17 @@ export function validarModelo(d, partial = false) {
     }
   }
 }
+
+/** a chave de um campo do formulário do Comercial (`attr:lado_do_comando`) */
+export const CHAVE_ATTR = /^attr:[\p{L}\p{N}_ .()/%-]{1,60}$/u;
+/** o id de um setor (inteiro positivo; "5" vale) — null quando não é */
+export function idDeSetor(v) {
+  if (v == null || typeof v === 'boolean' || typeof v === 'object' || String(v).trim() === '') return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+/** o id de um modelo na rota (`?id=`) — inteiro positivo, senão null */
+export function idDoModelo(v) { return idDeSetor(v); }
 
 // 07/12/2026 — o DESENHO da etiqueta: cada campo pode ter a letra em pt (além de P/M/G), começar numa linha nova,
 // ocupar a linha inteira, continuar em várias linhas e sair em destaque (fundo preto); o modelo tem o `layout` (onde
