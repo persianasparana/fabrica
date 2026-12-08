@@ -13,6 +13,7 @@ import { producaoDoPedido, filaDoPedido, carregarProducaoCfg, impressoesDoPedido
 import {
   retratoDoPlano, assinaturaDaFila, aplicarAndamento, diferencasDoPlano, linhasPlanejadas, compararConsumo,
   validarApontamento, resumoDoPlano, usoDoEstoqueNoPlano, ETAPAS,
+  tecidoDoPlanoMudou, corteDoTecidoComecou, pecaNoPlanoDeRolos, fraseDaTrava,
 } from './plano-emitido.js';
 import { gravarReservas, reservasDoPedido } from './tecido-estoque-db.js';
 
@@ -60,7 +61,10 @@ export async function producaoDoPedidoEmitida(pedido, { aoVivo = false } = {}) {
     if (!f.lista || faltaPlano) {
       return { ...agora, emissao: cabecalho(emitida, { ao_vivo: true, diferencas: null, nao_comparavel: `O Núcleo de Produtos não respondeu ${!f.lista ? 'a lista de materiais' : 'o plano de corte por peça'} agora — o plano calculado está incompleto e NÃO dá para comparar com o emitido. Tente de novo em instantes; o plano emitido (versão ${Number(emitida.versao)}) continua valendo.` }) };
     }
-    return { ...agora, emissao: cabecalho(emitida, { ao_vivo: true, diferencas: diferencasDoPlano(emitida.plano, agora) }) };
+    const diferencas = diferencasDoPlano(emitida.plano, agora);
+    // 07/12/2026 — a TRAVA DO CORTE COMEÇADO: a tela avisa ANTES do clique que a reemissão será recusada
+    const trava = diferencas.iguais ? null : await travaDoCorte(codigo, emitida.plano, agora).catch(() => null);
+    return { ...agora, emissao: cabecalho(emitida, { ao_vivo: true, diferencas, ...(trava ? { trava_corte: trava } : {}) }) };
   }
   const { itens, pecas, setores } = await filaDoPedido(codigo);
   if (!itens.length) throw new HttpError(404, 'Pedido não encontrado na fila do PCP');
@@ -93,7 +97,31 @@ export async function producaoDoPedidoEmitida(pedido, { aoVivo = false } = {}) {
  * do plano) — a emissão de implantação usa nos pedidos que já tinham documento impresso.
  * @returns { emitido: boolean, versao, igual?, diferencas? }
  */
-export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', userId = null, userNome = null, compativel = false, seIgual = 'pular' } = {}) {
+/**
+ * 07/12/2026 — A TRAVA DO CORTE COMEÇADO: `null` quando reemitir pode (o tecido do plano não muda, ou o corte do tecido
+ * ainda não começou); senão `{ comecou, pecas_bipadas, setores, rolos_sem_reserva, tecido: [texto], frase }`.
+ * `exec` = a conexão da transação da emissão (a decisão é tomada dentro da trava do pedido).
+ */
+export async function travaDoCorte(pedido, planoEmitido, planoAgora, exec = q) {
+  const mt = tecidoDoPlanoMudou(planoEmitido, planoAgora);
+  if (!mt.mudou) return null;
+  const pecaIds = ((planoEmitido && planoEmitido.pecas) || []).filter(pecaNoPlanoDeRolos).map((p) => Number(p.id));
+  const usos = usoDoEstoqueNoPlano(planoEmitido).usos;
+  if (!pecaIds.length && !usos.length) return null;
+  const [etapas, setores, cfg, reservas] = await Promise.all([
+    pecaIds.length
+      ? exec('SELECT peca_id, setor_id, inicio, fim FROM pcp_peca_etapas WHERE peca_id = ANY($1::bigint[]) AND (inicio IS NOT NULL OR fim IS NOT NULL)', [pecaIds]).then((x) => x.rows)
+      : [],
+    exec('SELECT id, nome, ordem, ordem_corte FROM pcp_setores ORDER BY ordem, id').then((x) => x.rows),
+    carregarProducaoCfg(),
+    reservasDoPedido(pedido, exec),
+  ]);
+  const sc = corteDoTecidoComecou({ pecaIds, etapas, setores, setoresCorteIds: cfg && cfg.setores_de_corte, usos, reservas });
+  if (!sc.comecou) return null;
+  return { ...sc, tecido: mt.itens, frase: fraseDaTrava(sc, mt) };
+}
+
+export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', userId = null, userNome = null, compativel = false, seIgual = 'pular', forcarCorteIniciado = false } = {}) {
   const codigo = String(pedido || '').trim();
   if (!codigo) throw new HttpError(422, 'Informe o pedido');
   if (!ORIGENS.includes(origem)) throw new HttpError(422, 'Origem da emissão inválida');
@@ -118,10 +146,20 @@ export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', u
       const dif = diferencasDoPlano(ult[0].plano, retrato);
       if (dif.iguais && seIgual === 'pular') { await client.query('ROLLBACK'); return { emitido: false, igual: true, versao: Number(ult[0].versao) }; }
       if (!dif.iguais && !String(motivo || '').trim() && origem === 'emissao') throw new HttpError(422, 'Diga o MOTIVO da reemissão (o plano mudou em relação à versão emitida)');
+      // 07/12/2026 — A TRAVA DO CORTE COMEÇADO: com o corte do tecido começado, a reemissão que mexe no plano dos rolos é
+      // recusada (409) — a não ser que o administrador force (a rota confere o papel), e aí fica escrito no motivo
+      let motivoFinal = motivo;
+      if (!dif.iguais) {
+        const trava = await travaDoCorte(codigo, ult[0].plano, retrato, (sql, p) => client.query(sql, p));
+        if (trava && !forcarCorteIniciado) {
+          throw new HttpError(409, trava.frase, { codigo: 'corte_iniciado', dados: { pecas_bipadas: trava.pecas_bipadas, setores: trava.setores, rolos_sem_reserva: trava.rolos_sem_reserva, tecido: trava.tecido } });
+        }
+        if (trava) motivoFinal = `${String(motivo || '').trim()} [reemitido pelo administrador com o corte do tecido já começado: ${trava.tecido.join('; ')}]`;
+      }
       const versao = Number(ult[0].versao) + 1;
       await client.query(
         `INSERT INTO pcp_producao_emissoes (pedido, versao, plano, resumo, origem, motivo, por, por_nome) VALUES ($1,$2,$3::jsonb,$4::jsonb,$5,$6,$7,$8)`,
-        [codigo, versao, JSON.stringify(retrato), JSON.stringify(resumo), origem, String(motivo || '').trim().slice(0, 500) || null, userId, userNome]);
+        [codigo, versao, JSON.stringify(retrato), JSON.stringify(resumo), origem, String(motivoFinal || '').trim().slice(0, 500) || null, userId, userNome]);
       // 07/12/2026 — ESTOQUE DE TECIDO: a emissão RESERVA os rolos que o plano usa (troca as reservas da versão
       // anterior). Rolo que outro pedido reservou nesse meio-tempo = 409 e nada é emitido (recalcule).
       const tinhaReserva = (await reservasDoPedido(codigo, (sql, p) => client.query(sql, p))).length > 0;

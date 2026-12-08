@@ -34,7 +34,7 @@ E o **esquadro da largura do rolo e as margens no Corte do tecido** (30/11/2026 
 exigiu o Núcleo v14.105 antes; cumulativo: cobre a montagem liberada pelo corte e o lote) — em produção desde 30/11/2026
 19:14.
 
-**Pendente de deploy:** a **conferência dos cortes sem o alarme falso do rolete** (07/12/2026, 2ª entrega —
+**Pendente de deploy:** a **conferência dos cortes sem o alarme falso do rolete** e a **trava do corte começado** (07/12/2026, 2ª entrega —
 `aplicar-conferencia-dos-cortes.sh`; versão `2026.12.07b`; cumulativo: cobre o estoque de tecido, que entrou em 07/12 14:10,
 e o que ele cobre; sem migration). Depois do `git pull` o `aplicar-estoque-de-tecido.sh` aborta nas guardas (procura a
 versão `2026.12.07a`) e aponta o script atual.

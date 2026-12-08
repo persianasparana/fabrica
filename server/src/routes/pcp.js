@@ -653,12 +653,15 @@ r.post(
   requirePerm('fila', 'editar'),
   ah(async (req, res) => {
     const pedido = String(req.body?.pedido || '').trim();
-    if (!pedido) throw new HttpError(400, 'Envie { pedido, motivo? }');
+    if (!pedido) throw new HttpError(400, 'Envie { pedido, motivo?, forcar_corte_iniciado? }');
+    // 07/12/2026 — reemitir com o corte do tecido já começado (o plano dos rolos mudaria): só o administrador
+    const forcar = req.body?.forcar_corte_iniciado === true;
+    if (forcar && req.session.user.role !== 'admin') throw new HttpError(403, 'Só o administrador pode reemitir o plano com o corte do tecido já começado.');
     const out = await emitirPlano(pedido, {
       motivo: req.body?.motivo || null, origem: 'emissao', seIgual: req.body?.mesmo_igual === true ? 'emitir' : 'pular',
-      userId: req.session.user.id, userNome: req.session.user.full_name,
+      userId: req.session.user.id, userNome: req.session.user.full_name, forcarCorteIniciado: forcar,
     });
-    if (out.emitido) await audit(req.session.user.id, 'pcp', `producao.emitir.v${out.versao}`, { entityType: 'pcp_pedido', entityId: pedido });
+    if (out.emitido) await audit(req.session.user.id, 'pcp', `producao.emitir.v${out.versao}${forcar ? '.forcado' : ''}`, { entityType: 'pcp_pedido', entityId: pedido });
     res.json({ ok: true, ...out, emissoes: await emissoesDoPedido(pedido) });
   })
 );

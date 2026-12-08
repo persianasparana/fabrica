@@ -151,7 +151,11 @@ app.use((err, req, res, next) => {
   const status = err.status || 500;
   if (status >= 500) console.error('[erro]', err);
   const expor = status < 500 || status === 502 || status === 503;
-  res.status(status).json({ error: expor ? err.message : 'Erro interno do servidor' });
+  res.status(status).json({
+    error: expor ? err.message : 'Erro interno do servidor',
+    ...(expor && err.codigo ? { codigo: err.codigo } : {}),
+    ...(expor && err.dados !== undefined ? { dados: err.dados } : {}),
+  });
 });
 
 async function start() {

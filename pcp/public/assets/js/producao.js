@@ -60,7 +60,12 @@
     const res = await fetch('../api/' + path, opts);
     if (res.status === 401) { window.location.href = 'login.html'; throw new Error('Não autenticado'); }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || 'Erro na requisição');
+    if (!res.ok) {
+      // o código (ex.: 'corte_iniciado') e os dados do erro vêm junto: a tela decide pelo código, não pelo texto
+      const err = new Error(data.error || 'Erro na requisição');
+      err.status = res.status; err.codigo = data.codigo || null; err.dados = data.dados;
+      throw err;
+    }
     return data;
   }
 
@@ -260,13 +265,20 @@
     }
     if (e.ao_vivo) {
       const dif = e.diferencas || { iguais: true, itens: [] };
+      // 07/12/2026 — A TRAVA DO CORTE COMEÇADO: o corte do tecido já começou e reemitir mexeria no plano dos rolos
+      const trava = !dif.iguais && e.trava_corte ? e.trava_corte : null;
+      const avisoTrava = trava
+        ? `<div class="nt atencao" style="margin-top:8px"><span class="sinal">ATENÇÃO</span><div>${esc(trava.frase)}${estado.admin ? ' <b>Você é administrador:</b> reemitir mesmo assim muda o papel do que ainda não foi cortado — recolha os documentos da bancada e imprima de novo.' : ''}</div></div>`
+        : '';
       const corpo = dif.iguais
         ? `<b>O plano de agora é IGUAL ao emitido</b> (versão ${e.versao}). Nada a reemitir.`
         : `<b>O plano de agora DIFERE do emitido</b> (versão ${e.versao}, de ${esc(quando(e.quando))}):<ul>${dif.itens.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>
            Reemitir cria a <b>versão ${e.versao + 1}</b>: os documentos já impressos ficam <b>desatualizados</b> — recolha-os da bancada e imprima de novo.${d.etiquetas && d.etiquetas.vezes ? ' As <b>etiquetas</b> deste pedido já foram impressas: se a ordem do corte mudar, a pilha deixa de seguir as linhas — a Visão geral avisa, e é só reimprimir.' : ''}`;
       return `<div class="painel no-print"><div class="pn-t">Plano de agora × plano emitido</div>
-        <div class="pn-c">${corpo}</div>
-        <div class="pn-a">${dif.iguais ? '' : `${motivo}${botao('reemitir', `Reemitir como versão ${e.versao + 1}`, 'btn-red')}`}${botao('ver-emitido', `Voltar ao plano emitido (versão ${e.versao})`)}</div></div>`;
+        <div class="pn-c">${corpo}${avisoTrava}</div>
+        <div class="pn-a">${dif.iguais ? '' : (trava
+          ? (estado.admin ? `${motivo}${botao('reemitir-forcado', `Reemitir mesmo assim como versão ${e.versao + 1} (administrador)`, 'btn-red')}` : '')
+          : `${motivo}${botao('reemitir', `Reemitir como versão ${e.versao + 1}`, 'btn-red')}`)}${botao('ver-emitido', `Voltar ao plano emitido (versão ${e.versao})`)}</div></div>`;
     }
     const origem = { impressao: 'emitido na 1ª impressão', apontamento: 'emitido no 1º apontamento do consumo', implantacao: 'emitido na implantação (igual ao papel que já estava na bancada)', emissao: 'emitido pelo PCP' }[e.origem] || '';
     return `<div class="painel"><div class="pn-t">Plano de produção</div>
@@ -1524,7 +1536,21 @@
     reemitir: () => umaVez(async () => {
       const motivo = ($('#in-motivo') || {}).value || '';
       if (!motivo.trim()) throw new Error('Escreva o motivo da reemissão (fica registrado na versão nova do plano).');
-      const r = await api('pcp/pedido/producao/emitir', { method: 'POST', body: { pedido: estado.pedido, motivo } });
+      let r;
+      try {
+        r = await api('pcp/pedido/producao/emitir', { method: 'POST', body: { pedido: estado.pedido, motivo } });
+      } catch (err) {
+        // o corte do tecido começou depois que a comparação foi aberta: mostra o quadro de agora (com a trava) e o recado
+        if (err.codigo === 'corte_iniciado') await carregar({ aoVivo: true }).catch(() => {});
+        throw err;
+      }
+      await carregar(); render(); window.scrollTo(0, 0); avisoDaReserva(r);
+    }),
+    'reemitir-forcado': () => umaVez(async () => {
+      const motivo = ($('#in-motivo') || {}).value || '';
+      if (!motivo.trim()) throw new Error('Escreva o motivo da reemissão (fica registrado na versão nova do plano).');
+      if (!window.confirm('O corte do tecido deste pedido JÁ COMEÇOU e esta reemissão muda o plano dos rolos: o papel da bancada deixa de valer para o que ainda não foi cortado. Reemitir mesmo assim?')) return;
+      const r = await api('pcp/pedido/producao/emitir', { method: 'POST', body: { pedido: estado.pedido, motivo, forcar_corte_iniciado: true } });
       await carregar(); render(); window.scrollTo(0, 0); avisoDaReserva(r);
     }),
     'ver-agora': () => comErro(async () => { await carregar({ aoVivo: true }); render(); }),
@@ -1672,6 +1698,7 @@
       const sess = await api('auth/session');
       csrfToken = sess.csrf_token;
       estado.usuario = (sess.user && (sess.user.full_name || sess.user.username)) || '';
+      estado.admin = !!(sess.user && sess.user.role === 'admin');
       await carregar();
       if (estado.doc === 'consumo') await carregarConsumo().catch((e) => { estado.msgConsumo = { erro: true, texto: e.message }; });
       render();

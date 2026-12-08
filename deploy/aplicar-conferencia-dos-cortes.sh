@@ -10,6 +10,14 @@
 #   do Núcleo — o mesmo dos rolos). Só o relatório da conferência muda: nenhum corte, plano, rolo, preço ou consumo.
 #   Fica a divergência REAL da altura do tecido dessa Estrutura — PCP "(A+20)*2" × Núcleo 2 × altura + 15 (folga do
 #   tubo 32) —, que é cadastro: decisão do cliente.
+# JUNTO — A TRAVA DO CORTE COMEÇADO (pedido do cliente, 07/12: "o que já foi cortado fica travado"; o PED-2026/0025 está
+#   sendo cortado): reemitir o plano depois que o corte do tecido começou replanejava o pedido INTEIRO — inclusive as
+#   mantas já cortadas — quando o estoque tinha mudado (sobra lançada, baixa). Agora, se alguma peça do plano dos rolos já
+#   foi bipada num setor que não é só de perfis (o corte do tecido, uma célula, a montagem) ou algum rolo do estoque do
+#   plano perdeu a reserva do pedido, a reemissão que mudaria o plano dos rolos é RECUSADA (409 corte_iniciado); a tela
+#   do lote avisa antes do clique ("Conferir com o plano de agora"). Só o ADMINISTRADOR pode reemitir mesmo assim (com
+#   motivo — fica escrito na versão). Reemitir o que NÃO mexe nos rolos (o aviso da conferência, um perfil, uma
+#   especificação) continua livre. Refazer uma manta errada e replanejar só o que falta vêm na próxima entrega.
 # Sem migration; sem par em outro módulo.
 #
 # CUMULATIVO: cobre o ESTOQUE DE TECIDO (deploy/aplicar-estoque-de-tecido.sh, em produção desde 07/12/2026 14:10) e o
@@ -262,12 +270,25 @@ grep -q "sonda-sem-trilho-plus" server/bin/conferir-lista-materiais.js \
 grep -q "export const VERSAO = '2026.12.07b';" server/src/server.js \
   || { echo "ERRO: server.js sem a versao 2026.12.07b no /healthz — rode git pull antes"; exit 1; }
 # ── conferencia dos cortes (07/12): o par de medida igual vence o nome parecido; o aviso diz de onde sai cada medida
-grep -q "igualLivreNosDoisLados" server/src/estrutura-peca.js \
-  || { echo "ERRO: estrutura-peca.js sem a correcao da conferencia dos cortes (o rolete seria comparado com a Base Duo)"; exit 1; }
+grep -q "const livreIgual = (k) =>" server/src/estrutura-peca.js && grep -q "naoAdiar.add(chaveDoPar(k))" server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem a correcao da conferencia dos cortes (o rolete seria comparado com a Base Duo; ou o adiamento sem a confirmacao)"; exit 1; }
+grep -q "txt(x.variante)" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js compara a conferencia sem a variante (duas variantes da mesma Estrutura viram uma regra)"; exit 1; }
 grep -q "Os perfis saem pelas medidas da Estrutura do PCP; o tecido, pelo plano do Núcleo" server/src/producao.js \
   || { echo "ERRO: producao.js sem o aviso novo da conferencia dos cortes"; exit 1; }
 grep -q "A conferência dos cortes mudou" server/src/plano-emitido.js \
   || { echo "ERRO: plano-emitido.js nao compara a conferencia dos cortes (o plano JA EMITIDO nao poderia ser reemitido)"; exit 1; }
+# ── trava do corte comecado (07/12): com o corte do tecido comecado, reemitir que mexe no plano dos rolos e' recusado (409)
+grep -q "export function tecidoDoPlanoMudou" server/src/plano-emitido.js && grep -q "export function corteDoTecidoComecou" server/src/plano-emitido.js \
+  || { echo "ERRO: plano-emitido.js sem a trava do corte comecado"; exit 1; }
+grep -q "codigo: 'corte_iniciado'" server/src/producao-emissao.js \
+  || { echo "ERRO: producao-emissao.js nao recusa a reemissao com o corte do tecido comecado"; exit 1; }
+grep -q "forcar_corte_iniciado" server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js sem o 'reemitir mesmo assim' do administrador"; exit 1; }
+grep -qF "err.codigo ? { codigo: err.codigo }" server/src/server.js \
+  || { echo "ERRO: server.js nao devolve o codigo do erro (a tela decide pela trava)"; exit 1; }
+grep -q "'reemitir-forcado'" pcp/public/assets/js/producao.js && grep -q 'producao.js?v=20261207b' pcp/public/producao.html \
+  || { echo "ERRO: a tela do lote sem o aviso da trava (ou producao.html sem ?v=20261207b)"; exit 1; }
 # ── 2a parte: margens de producao, corte do tecido redesenhado, previsto x usado por pedido
 grep -q "export function folgasDoLote(dados, conf)" server/src/producao.js \
   || { echo "ERRO: producao.js nao le as margens de producao do Nucleo"; exit 1; }
@@ -291,7 +312,7 @@ grep -q 'data-campo="delta"' pcp/public/assets/js/producao.js \
   || { echo "ERRO: o previsto x usado nao tem o campo da diferenca (a mais / a menos)"; exit 1; }
 grep -q 'id="pc-margens"' pcp/public/assets/js/producao-cadastros.js && grep -q 'id="pc-nivel"' pcp/public/assets/js/producao-cadastros.js \
   || { echo "ERRO: a tela de Parametros do PCP nao mostra as margens de producao / o nivel do quadro"; exit 1; }
-grep -q "producao.js?v=20261207a" pcp/public/producao.html && grep -q "producao-cadastros.js?v=20261130b" pcp/public/index.html \
+grep -q "producao.js?v=20261207b" pcp/public/producao.html && grep -q "producao-cadastros.js?v=20261130b" pcp/public/index.html \
   || { echo "ERRO: as paginas nao versionam producao.js em 20261207a / producao-cadastros.js em 20261130b (o navegador ficaria com o script antigo)"; exit 1; }
 # ── 3a parte: etiquetas na sequencia do plano
 [ -f server/src/sequencia-plano.js ] || { echo "ERRO: server/src/sequencia-plano.js ausente — rode git pull antes"; exit 1; }
@@ -511,7 +532,7 @@ grep -q "test/tecido-estoque.test.mjs" server/package.json && grep -q "test/rolo
   || { echo "ERRO: npm test nao cobre o estoque de tecido / os rolos fisicos"; exit 1; }
 grep -q "function quadroDosRolosFisicos(" pcp/public/assets/js/producao.js && grep -qF "window.PCPDivisao.painel()" pcp/public/assets/js/producao.js \
   || { echo "ERRO: producao.js (pagina) sem o quadro dos rolos fisicos / a divisao a mao"; exit 1; }
-grep -q "producao.js?v=20261207a" pcp/public/producao.html && grep -q "producao-divisao.js?v=20261207a" pcp/public/producao.html \
+grep -q "producao.js?v=20261207b" pcp/public/producao.html && grep -q "producao-divisao.js?v=20261207a" pcp/public/producao.html \
   || { echo "ERRO: producao.html nao versiona producao.js / producao-divisao.js em 20261207a"; exit 1; }
 grep -q "tecido-estoque.js?v=20261207a" pcp/public/index.html && grep -q 'id="sec-estoque"' pcp/public/index.html \
   || { echo "ERRO: index.html sem a aba Estoque de tecido (ou sem a versao 20261207a do script)"; exit 1; }
@@ -750,8 +771,11 @@ fi
 echo
 echo "DEPOIS DO DEPLOY (Ctrl+F5 no PCP):"
 echo " ★ CONFERENCIA DOS CORTES: o aviso fica GRAVADO no plano emitido. No Lote de producao do PED-2026/0025 ->"
-echo "    'Conferir com o plano de agora': deve aparecer 'A conferencia dos cortes mudou: 3 -> 1' -> 'Reemitir' (motivo:"
-echo "    conferencia dos cortes corrigida). Nenhum rolo, corte ou faixa muda. Sobra UMA regra diferente na 'Soft Sheer"
+echo "    'Conferir com o plano de agora': se a UNICA diferenca for 'A conferencia dos cortes mudou: 3 -> 1', pode"
+echo "    'Reemitir' (motivo: conferencia dos cortes corrigida) — nenhum rolo, corte ou faixa muda. Se aparecer peca que"
+echo "    muda de rolo ou de faixa, NAO reemita: com o corte do tecido ja' comecado o sistema recusa (TRAVA DO CORTE"
+echo "    COMECADO) e o papel da bancada continua valendo — o aviso antigo fica nele, e 2 das 3 regras eram alarme"
+echo "    falso. So' o administrador pode reemitir mesmo assim. Sobra UMA regra diferente na 'Soft Sheer"
 echo "    Mini — Bando Vision': a altura do tecido (PCP '(A+20)*2' x Nucleo 2 x altura + 15). O documento corta o tecido"
 echo "    pelo Nucleo (o mesmo numero dos rolos). Decida qual vale e acerte o cadastro do lado errado."
 echo " 0. LOGIN (entrou junto o fix(auth) de 20/08): entre com o seu usuario; se alguem ficar bloqueado,"
@@ -796,4 +820,4 @@ echo "    Se a conferencia acima disse ATENCAO (o caminho cita setor que nao exi
 echo "    caminho que sobrou: escreva os setores certos, na ordem (ex.: Cortina, Embalagem) e salve."
 echo " As orientacoes do lote de producao (documentos, plano emitido, etiquetas, margens) continuam em deploy/README.md."
 
-registrar_deploy "conferencia dos cortes" "CONFERENCIA DOS CORTES sem o alarme falso do rolete (relato do cliente, 07/12, PCP-CT-2026/0025: 3 regras diferentes na Soft Sheer Mini — Bando Vision): o Rolete da Base Duo (L - 3,2) era comparado com a Base Duo do Nucleo (L - 2,8, nome parecido) em vez do Tubo rolete (L - 3,2); a comparacao prefere o par de medida igual quando os dois lados o tem; o aviso diz que os perfis saem pela Estrutura do PCP e o tecido pelo plano do Nucleo; o plano emitido acusa a conferencia que mudou (reemitir). Fica a divergencia real da altura do tecido (PCP (A+20)*2 x Nucleo 2A + 15) — cadastro. Nenhum corte, plano, preco ou consumo muda. Cumulativo: cobre o estoque de tecido" "fabrica-server"
+registrar_deploy "conferencia dos cortes" "CONFERENCIA DOS CORTES sem o alarme falso do rolete (relato do cliente, 07/12, PCP-CT-2026/0025: 3 regras diferentes na Soft Sheer Mini — Bando Vision): o Rolete da Base Duo (L - 3,2) era comparado com a Base Duo do Nucleo (L - 2,8, nome parecido) em vez do Tubo rolete (L - 3,2); a comparacao prefere o par de medida igual quando os dois lados o tem; o aviso diz que os perfis saem pela Estrutura do PCP e o tecido pelo plano do Nucleo; o plano emitido acusa a conferencia que mudou (reemitir). TRAVA DO CORTE COMECADO: com peca do plano dos rolos bipada fora do corte de perfis, ou rolo do plano sem a reserva do pedido (baixa/sobra), a reemissao que mudaria o plano dos rolos e' recusada (409 corte_iniciado; so' o administrador forca, com motivo); a tela avisa antes. Fica a divergencia real da altura do tecido (PCP (A+20)*2 x Nucleo 2A + 15) — cadastro. Nenhum corte, plano, preco ou consumo muda. Cumulativo: cobre o estoque de tecido" "fabrica-server"
