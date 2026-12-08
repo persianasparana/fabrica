@@ -28,7 +28,11 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (08/12/2026)
-- **Pendente de deploy (08/12/2026, 3ª entrega): CORTE DO SHEER (altura + folga do tubo) × 2** — `deploy/aplicar-corte-sheer-folga.sh`
+- **Pendente de deploy (08/12/2026, 4ª entrega): CUSTO REAL DA MATÉRIA-PRIMA DO PEDIDO (com as perdas)** —
+  `deploy/aplicar-custo-real.sh` (versão `2026.12.08d`; **cumulativo: leva o corte do sheer abaixo**, que exige o **Núcleo
+  v14.107 ANTES**; tabela `pcp_custo_real` no boot; só administrador; não muda preço, plano nem consumo). Seção "Estado
+  (08/12/2026, 4ª entrega)" abaixo.
+- **Pendente de deploy (08/12/2026, 3ª entrega) — vai junto no `aplicar-custo-real.sh`: CORTE DO SHEER (altura + folga do tubo) × 2** — `deploy/aplicar-corte-sheer-folga.sh`
   (versão `2026.12.08c`; cumulativo sobre as etiquetas por seleção, em produção desde 08/12/2026 16:09 — o script delas aborta
   depois do `git pull` e aponta este). Exige o **Núcleo v14.107 ANTES**. Seção "Estado (08/12/2026, 3ª entrega)" abaixo.
 - **Em produção desde 08/12/2026 16:09 (commit a4f5262; 2ª entrega): ETIQUETAS — IMPRIMIR SÓ UMA PARTE (por parte, rolo, ambiente, item ou uma
@@ -207,6 +211,8 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
   do lote: `pcp_producao_emissoes`) e o **planejado × consumido** (`pcp_consumo_real`, `pcp_motivos_desvio`):
   linhas planejadas, validação do apontamento, tolerância, relatório. Tela do cadastro/relatório:
   `pcp/public/assets/js/producao-cadastros.js` (aba "Planejado × consumido" e "Materiais das estruturas").
+- `server/src/custo-real.js` (puro) + `custo-real-db.js` (banco + Núcleo) — o **CUSTO REAL DA MATÉRIA-PRIMA** do pedido (08/12/2026,
+  só administrador): usado × custo do Núcleo + perdas; tela `pcp/public/custo-real.html`.
 - `server/src/tecido-estoque.js` (puro) + `tecido-estoque-db.js` (banco) + `routes/tecido-estoque.js` — o **ESTOQUE DE
   TECIDO** (07/12/2026): os rolos (`pcp_tecido_rolos`), os iguais, a sobra, a baixa, as reservas do plano emitido
   (`pcp_tecido_reservas`), os rolos disponíveis para o plano de um pedido e a divisão à mão (`pcp_tecido_divisao`); telas
@@ -280,6 +286,42 @@ cd server && node bin/install.js         # schema + seed + admin (admin/Senha123
 COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node src/server.js  # :3021 via .env
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
+
+## Estado (08/12/2026, 4ª entrega) — PENDENTE DE DEPLOY (`aplicar-custo-real.sh`, cumulativo): **CUSTO REAL DA MATÉRIA-PRIMA DO PEDIDO**
+Pedido do cliente (08/12): *"no fim da produção eu faça um registro de custo real da matéria-prima após produção (...)
+preciso estimar o quanto isso custou de fato. Fora as perdas, pois quando sobra pouco demais devo calcular como custo."*
+**Só ADMINISTRADOR** (o PCP não recebe dinheiro): Lote de produção → Planejado × consumido → **"Custo real da matéria-prima"**
+(`pcp/public/custo-real.html` + `assets/js/custo-real.js`).
+- **A conta** (`server/src/custo-real.js`, puro — `test/custo-real.test.mjs`), linha a linha do Planejado × consumido; usado =
+  o apontado (sem apontamento, o planejado — a linha diz "pelo plano"):
+  · TECIDO = (metros usados + perda) × R$/m. Perda (`perdaDoTecido`) = as pontas de rolo do plano (`ponta_m`) menores que
+    `consumo.sobra_minima.tecido_m` + o começo de cada rolo NOVO (a "ponta do rolo" das margens de produção, `folgas.ponta_rolo_cm`;
+    rolo com `estoque` não conta). Peças fora do plano: perda 0 com aviso;
+  · PERFIS = (barras usadas × barra − sobra que voltou ao estoque) × R$/m; a sobra que volta = a informada no registro › a
+    apontada › a do plano (`sobra_guardar_m`: só as sobras ≥ `sobra_minima.perfil_cm`); perda = o cobrado − os cortes;
+  · COMPONENTES e INSTALAÇÃO = quantidade usada × custo unitário.
+- **Preços do Núcleo** (`custo-real-db.js`): o R$/m do TECIDO pelo `POST /relatorio-orcamento` do pedido (o MESMO corpo da lista
+  de materiais — `listaMateriaisDosPedidos(..., { rota: 'relatorio-orcamento' })`; o preço da COR na largura, do `aproveitamento[].larguras`
+  custo ÷ comprimento) e o custo de cada componente pelo `GET /catalogo/avulsos?com_ocultos=1` (`buscarMateriaisNucleo`, cache 5 min;
+  custo efetivo, alumínio pelo peso). Os preços de um pedido ficam 2 min na memória ("Buscar os preços de novo" renova).
+- **Código do Núcleo**: em produção NENHUM componente nem corte das Estruturas tem o código (04/12: 0 de 230 e 0 de 219) e os nomes
+  diferem ("Tubo 32mm Natural" × "Perfil rolô tubo 32mm PE-0,32") — a tela oferece a lista do Núcleo (os usados no pedido primeiro);
+  o código escolhido vale para os próximos pedidos (`pcp_config.custo_materiais`, `{ "perfil|<nome>" | "componente|<nome>": sku }`).
+  Ordem: o escolhido no registro › o `sku` do componente na Estrutura › o de-para gravado. Sem código e sem custo digitado = a
+  linha fica SEM CUSTO e fora do total (a tela diz quantas). Custo digitado à mão (ex.: o preço da nota) vence o do Núcleo.
+- **Registro**: `pcp_custo_real` (boot): retrato das etapas, totais, ajustes, obs, por; registrar de novo acrescenta (histórico);
+  só com o plano EMITIDO (409). Abrir de novo traz os ajustes do último registro. Rotas (`requireAdmin`; POST com CSRF):
+  `GET /api/pcp/pedido/producao/custo?pedido=[&renovar=1]`, `POST /api/pcp/pedido/producao/custo {pedido, ajustes:[{etapa, chave,
+  perda?, sobra_volta?, custo_unit?, sku?}], registrar?, obs?}` (422 número inválido), `GET /api/pcp/producao/custo/:id`.
+- Testes sem banco: `npm test` = **210**. `server.js VERSAO = '2026.12.08d'`; `producao.js` em `?v=20261208d`.
+- **Provado na réplica** (pedido 2026/1348, Núcleo v14.107): tecido 2,20 m R$ 37,95/m e 2,90 m R$ 74,25/m (a cor OFF WHITE), 14 pontas
+  pequenas (6,56 m de perda); Bandô Vision com o código escolhido: 71 barras × 6 m − 13,87 m que voltam = 412,13 m (perda 4,71 m);
+  registro gravado; 422/403; tela no navegador (link só para o administrador, recalcular, registrar, 0 erros).
+- ⚠ **Limites/pendências (decisão do cliente):** (1) o custo unitário é o do cadastro do Núcleo de HOJE (sincronizado do Compras para
+  os componentes com de-para) — o preço pago de verdade de cada rolo/barra (nota) entra digitado; (2) a perda do tecido por rolo é a
+  do PLANO (a sobra real de cada rolo não é apontada no nível "pedido"; corrige-se digitando a perda); (3) motor/emissor seguem como
+  componentes (quantidade × custo); (4) não há relatório do período (um registro por pedido); (5) o Compras/Financeiro não recebem
+  este custo.
 
 ## Estado (08/12/2026, 3ª entrega) — PENDENTE DE DEPLOY (`aplicar-corte-sheer-folga.sh`; Núcleo v14.107 antes): **O CORTE DO SHEER É (ALTURA + FOLGA DO TUBO) × 2**
 Relato do cliente (08/12) com a etiqueta do PP171-1 (PED-2026/0025, Soft Sheer Mini com bandô Vision, 128 × 303, tubo 32): a

@@ -201,7 +201,7 @@ async function apontamentosDoPedido(pedido, db = { query: q }) {
  * O quadro planejado × consumido do pedido. O "planejado" é o plano EMITIDO; pedido ainda não emitido
  * devolve o plano de agora só para mostrar (`emitido: false` — não se aponta sem emitir).
  */
-export async function consumoDoPedido(pedido) {
+export async function consumoDoPedido(pedido, { comPlano = false } = {}) {
   const codigo = String(pedido || '').trim();
   if (!codigo) throw new HttpError(422, 'Informe ?pedido=');
   const [emitida, cfg, motivos, apontamentos] = await Promise.all([
@@ -222,6 +222,7 @@ export async function consumoDoPedido(pedido) {
     parametros: cfg.consumo,
     motivos,
     ...quadro,
+    ...(comPlano ? { plano } : {}), // 08/12/2026 — o custo real precisa das sobras do plano (rolos e barras)
   };
 }
 

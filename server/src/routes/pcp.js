@@ -39,6 +39,7 @@ import {
   producaoDoPedidoEmitida, emitirPlano, emissaoAtual, emissoesDoPedido, consumoDoPedido, apontarConsumo, desfazerApontamento,
   motivosDeDesvio, relatorioDeConsumo, relatorioDeConsumoCsv, situacaoDoPlanoEmitido,
 } from '../producao-emissao.js';
+import { custoRealDoPedido, registroDeCusto } from '../custo-real-db.js';
 import {
   PRODUCAO_CFG_PADRAO, producaoCfg, materiaisDasEstruturas, validarMudancaEmMassa, aplicarMudancaEmMassa,
   ORDENS_DAS_ETIQUETAS, DOCUMENTOS_DO_SETOR,
@@ -697,6 +698,27 @@ r.delete(
     res.json({ ok: true, ...out });
   })
 );
+// 08/12/2026 — CUSTO REAL DA MATÉRIA-PRIMA do pedido no fim da produção (só ADMINISTRADOR — o PCP não recebe dinheiro):
+// o usado do Planejado × consumido + as perdas (sobras menores que a sobra mínima) × o custo do Núcleo (ou o informado).
+// GET calcula (com os ajustes do último registro); POST recalcula com os ajustes da tela e, com `registrar`, grava.
+r.get('/pedido/producao/custo', requireAdmin, ah(async (req, res) => {
+  const pedido = String(req.query.pedido || '').trim();
+  if (!pedido) throw new HttpError(400, 'Parâmetro "pedido" obrigatório');
+  res.json(await custoRealDoPedido(pedido, { renovarPrecos: String(req.query.renovar || '') === '1' }));
+}));
+r.post('/pedido/producao/custo', requireCsrf, requireAdmin, ah(async (req, res) => {
+  const pedido = String(req.body?.pedido || '').trim();
+  if (!pedido) throw new HttpError(400, 'Envie { pedido, ajustes: [{ etapa, chave, perda?, sobra_volta?, custo_unit?, sku? }], registrar?, obs? }');
+  const registrar = req.body?.registrar === true;
+  const out = await custoRealDoPedido(pedido, {
+    ajustes: Array.isArray(req.body?.ajustes) ? req.body.ajustes : [], registrar, obs: req.body?.obs || null,
+    userId: req.session.user.id, userNome: req.session.user.full_name,
+  });
+  if (registrar) await audit(req.session.user.id, 'pcp', `producao.custo_real.${out.registro}`, { entityType: 'pcp_pedido', entityId: pedido });
+  res.json({ ok: true, ...out });
+}));
+r.get('/producao/custo/:id', requireAdmin, ah(async (req, res) => { res.json(await registroDeCusto(req.params.id)); }));
+
 // o relatório do período (todos os pedidos apontados), em JSON ou CSV
 r.get('/producao/consumo/relatorio', requireUmaDe(['fila', 'ver'], ['consumo', 'ver']), ah(async (req, res) => {
   const rel = await relatorioDeConsumo({ de: req.query.de, ate: req.query.ate });

@@ -1290,6 +1290,7 @@
     const msg = estado.msgConsumo ? `<div class="nt ${estado.msgConsumo.erro ? 'atencao' : 'instr'} no-print"><span class="sinal">${estado.msgConsumo.erro ? 'NÃO GRAVOU' : 'GRAVADO'}</span><div>${esc(estado.msgConsumo.texto)}</div></div>` : '';
     return `${bloco()}
       ${faixaDoPlano()}
+      ${estado.admin ? `<div class="no-print" style="margin:6px 0 10px"><a class="btn" href="custo-real.html?pedido=${encodeURIComponent(estado.pedido)}" style="padding:5px 12px;font-size:11.5px;text-decoration:none">Custo real da matéria-prima (só administrador) →</a></div>` : ''}
       ${T.de_outra_versao ? `<div class="nt atencao"><span class="sinal">CONFIRA</span><div><b>${T.de_outra_versao} lançamento(s) foram feitos numa versão anterior do plano</b> e a linha deles mudou na reemissão (o rolo ou o perfil não é mais o mesmo). Estão marcados abaixo, como pendentes: confira e lance de novo — ou apague o antigo.</div></div>` : ''}
       ${c.emitido ? '' : '<div class="nt atencao no-print"><span class="sinal">ATENÇÃO</span><div>O plano deste pedido <b>ainda não foi emitido</b>. O primeiro lançamento emite a <b>versão 1</b>: é contra ela, parada, que o consumido é comparado.</div></div>'}
       <div class="kpis">
@@ -1677,6 +1678,7 @@
       const sess = await api('auth/session');
       csrfToken = sess.csrf_token;
       estado.usuario = (sess.user && (sess.user.full_name || sess.user.username)) || '';
+      estado.admin = !!(sess.user && sess.user.role === 'admin'); // 08/12/2026 — o custo real só o administrador vê
       await carregar();
       if (estado.doc === 'consumo') await carregarConsumo().catch((e) => { estado.msgConsumo = { erro: true, texto: e.message }; });
       render();

@@ -195,7 +195,7 @@ export async function listaMateriaisDosPedidos(pedidos, opts = {}) {
   // os rolos que o plano deste pedido pode usar (cada um com o que tem livre — o rolo menos o que os OUTROS
   // pedidos reservaram) e planeja por ROLO FÍSICO: o cômodo inteiro num rolo, o estoque antes da compra. Só com
   // UM pedido num bloco só (dois blocos usariam o mesmo rolo duas vezes); estoque vazio = nada é enviado.
-  let extras = null;
+  let extras = opts.rota ? { rota: opts.rota } : null; // 08/12/2026 — `rota`: o relatório de custo (mesmo corpo)
   if (opts.rolos && m.pedidos.length === 1) {
     // falha ao ler o estoque NÃO vira "estoque vazio": o plano sai sem os rolos, marcado INCOMPLETO (a emissão
     // recusa com 503 — gravar as reservas de um plano sem estoque apagaria as do pedido)
@@ -206,7 +206,7 @@ export async function listaMateriaisDosPedidos(pedidos, opts = {}) {
     };
     const rolos = Array.isArray(opts.rolos) ? opts.rolos : await rolosDisponiveisParaPedido(m.pedidos[0]).catch(falhaEstoque);
     if (rolos && rolos.length && blocos.length === 1) {
-      extras = { rolos };
+      extras = { ...(extras || {}), rolos };
       out.estoque_tecido = { rolos_enviados: rolos.length };
       // DIVISÃO À MÃO: o rolo que o PCP escolheu para a peça (cômodo maior que um rolo) vai na própria peça
       // (`rolo_fixo`, Núcleo v14.106) — nos dois corpos (como a venda e a reserva)

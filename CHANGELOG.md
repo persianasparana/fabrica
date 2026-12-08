@@ -7,6 +7,13 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 08/12/2026 — custo real da matéria-prima do pedido, com as perdas (pendente de deploy, `aplicar-custo-real.sh`, cumulativo com o sheer)
+- Pedido do cliente: registrar no fim da produção o custo REAL da matéria-prima, contando como custo as sobras pequenas demais.
+  Só administrador: Lote de produção → Planejado × consumido → "Custo real da matéria-prima". Usado (apontado ou planejado) × custo
+  do Núcleo (R$/m do tecido na cor e largura; componente pelo código) + perdas (pontas de rolo < sobra mínima e começo do rolo novo;
+  barras × barra − sobra que voltou). Código do Núcleo escolhido uma vez por material (vale para os próximos pedidos); custo digitado
+  vence. Registro em `pcp_custo_real` (boot). Não muda preço, plano nem consumo. Testes 210.
+
 ## 08/12/2026 — corte do sheer (altura + folga do tubo) × 2 (pendente de deploy, cumulativo com as etiquetas abaixo)
 - Relato do cliente: etiqueta do PED-2026/0025 com "A 621,0" e o documento com "PCP: 646,0". Correção dele: *"(3,03 + 0,15) × 2 +
   a regra da faixa"*. O corte vem do Núcleo v14.107; aqui as 8 Estruturas sheer passam UMA vez a `(A + 15) * 2` / `(A + 20) * 2`

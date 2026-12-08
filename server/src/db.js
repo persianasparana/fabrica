@@ -810,6 +810,22 @@ export async function migrate() {
       UNIQUE (pedido, etapa, chave)
     )`);
   await q(`CREATE INDEX IF NOT EXISTS idx_consumo_real_pedido ON pcp_consumo_real (pedido)`);
+  // 08/12/2026 — CUSTO REAL DA MATÉRIA-PRIMA do pedido (só administrador): cada registro é um retrato (as linhas com o
+  // usado, a perda e o custo unitário daquele momento) — registrar de novo acrescenta outro; o último é o que vale
+  await q(`
+    CREATE TABLE IF NOT EXISTS pcp_custo_real (
+      id           BIGSERIAL PRIMARY KEY,
+      pedido       VARCHAR(64) NOT NULL,
+      versao_plano INTEGER,
+      etapas       JSONB NOT NULL,
+      totais       JSONB NOT NULL,
+      ajustes      JSONB NOT NULL DEFAULT '[]'::jsonb,
+      obs          TEXT,
+      por          BIGINT,
+      por_nome     VARCHAR(160),
+      created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`);
+  await q(`CREATE INDEX IF NOT EXISTS idx_custo_real_pedido ON pcp_custo_real (pedido, id DESC)`);
 
   // ── ESTOQUE DE TECIDO (04/12/2026) ─────────────────────────────────────────────────────────────
   // Os ROLOS de tecido que a fábrica tem, cada um com o seu comprimento, para o plano de corte do tecido
