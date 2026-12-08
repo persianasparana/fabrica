@@ -27,7 +27,11 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 - **Corte dos perfis**: revisado com o PED-2026/0025 (350 peças, 1.400 cortes) — as medidas e o código de cada corte batem
   com a etiqueta; o campo "Cortes de perfil da peça" lista os mesmos cortes das barras. O documento não muda.
 - O modelo em uso **não muda de desenho** (sai igual, com o lado do comando e a vírgula). Não muda preço, plano nem consumo.
-- Migration: no boot (`pcp_etiqueta_modelos.layout`). Testes: 180 (`etiqueta-modelo`, `etiqueta-desenho` e 2 em
+- Revisão adversarial antes do deploy (corrigida na mesma entrega): o tubo VENDIDO vence o do plano de corte (a
+  divergência vira aviso; peça que não é de rolô não sai com tubo); com as etiquetas na ordem dos itens a impressão não
+  emite o plano nem reserva rolos por causa do modelo; cortes de perfil com as quantidades do documento; o número do código
+  não passa por cima do QR; validação mais forte do modelo e o nome de um modelo excluído fica livre.
+- Migration: no boot (`pcp_etiqueta_modelos.layout`). Testes: 185 (`etiqueta-modelo`, `etiqueta-desenho` e 2 em
   `sequencia-plano`). Deploy: `deploy/aplicar-etiquetas-desenho.sh` (cumulativo; versão `2026.12.07c`).
 
 ## 07/12/2026 (2ª entrega) — conferência dos cortes sem o alarme falso do rolete (pendente de deploy)
@@ -44,7 +48,7 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 - Nenhum corte, plano, rolo, preço ou consumo muda. Sem migration. Testes: 163. Deploy:
   `deploy/aplicar-conferencia-dos-cortes.sh` (cumulativo; versão `2026.12.07b`).
 
-## 07/12/2026 — estoque de tecido do PCP + plano de corte por rolo físico (pendente de deploy; depende do Núcleo v14.106)
+## 07/12/2026 — estoque de tecido do PCP + plano de corte por rolo físico (em produção desde 07/12/2026 14:10, commit 4c3aadc; Núcleo v14.106 antes)
 - Pedido do cliente (04/12), com o pedido 2026/1453: *"preciso que as peças desses ambientes estejam dentro do mesmo rolo
   (…) em rolos diferentes pode dar diferença de tonalidade e até mesmo da faixa"*; *"um controle de rolos que vou usar na
   produção, pois os rolos que vieram para essa produção são de quantidades diferentes"*.
@@ -63,7 +67,7 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 - Migration: no boot (`pcp_tecido_rolos`, `pcp_tecido_reservas`, `pcp_tecido_divisao`). Testes: 161. Deploy:
   `deploy/aplicar-estoque-de-tecido.sh` (cumulativo; **Núcleo v14.106 antes** — o script sonda e aborta).
 
-## 30/11/2026 (4ª entrega) — a data de entrega vem do Comercial; o PCP altera com justificativa (pendente de deploy; depende do Comercial v2.146.0)
+## 30/11/2026 (4ª entrega) — a data de entrega vem do Comercial; o PCP altera com justificativa (em produção desde 01/12/2026 16:42, commit 02a570c)
 - Pedido do cliente: *"percebi que eu não consegui selecionar uma data de entrega na hora de virar pedido, só a quantidade
   de dias, eu preciso ter como fazer isso, além do mais o PCP precisa dessa informação, além de poder alterar (com
   justificativa) o prazo de entrega"*. O dono da data é o Comercial (v2.146.0).

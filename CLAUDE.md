@@ -33,7 +33,8 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   que não chegou a ser aplicada, e o estoque de tecido; coluna `pcp_etiqueta_modelos.layout` no boot; não muda preço,
   plano nem consumo). O tubo no tipo da peça ("Cortina Rolô · tubo 32"), o item e a peça no pedido, o comando, o corte do
   tecido e os cortes de perfil do plano; o código embaixo dos campos; o editor com prévia de peça real; o lado do comando
-  passa a sair. O modelo em uso não muda de desenho. Seção "Estado (07/12/2026, 3ª entrega)" abaixo.
+  passa a sair. O modelo em uso não muda de desenho. Revisão adversarial corrigida na mesma entrega (tubo vendido vence o
+  do plano; a impressão na ordem dos itens não emite plano). Exige o Núcleo v14.106 (já no ar desde 07/12). Seção "Estado (07/12/2026, 3ª entrega)" abaixo.
 - **Pendente de deploy (07/12/2026, 2ª entrega): CONFERÊNCIA DOS CORTES sem o alarme falso do rolete** —
   `deploy/aplicar-conferencia-dos-cortes.sh` (versão `2026.12.07b`; cumulativo sobre o estoque de tecido; sem migration;
   nenhum corte, plano, preço ou consumo muda). Relato do cliente com o PCP-CT-2026/0025 v5: o Corte do tecido acusava 3
@@ -47,9 +48,9 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `(A+20)*2` em produção (editada em 01/12 19:53; a irmã "Soft Sheer Mini — Trilho Plus" segue `2*A + 15`) e o Núcleo
   corta 2 × altura + 15 (folga do tubo 32, decisão de 27/11) — 25 cm a mais por peça no PCP; o documento corta o tecido
   pelo Núcleo (o mesmo número do plano de rolos). Testes 163.
-- **Pendente de deploy (07/12/2026): ESTOQUE DE TECIDO + PLANO DE CORTE POR ROLO FÍSICO** — `deploy/aplicar-estoque-de-tecido.sh`
-  (versão `2026.12.07a`; cumulativo sobre a data de entrega; tabelas no boot; não muda preço). Exige o **Núcleo v14.106
-  ANTES** (`aplicar-v14-106-rolo-fisico.sh`). Aba nova "Estoque de tecido" (os rolos, cada um com os seus metros; iguais;
+- **Em produção desde 07/12/2026 14:10: ESTOQUE DE TECIDO + PLANO DE CORTE POR ROLO FÍSICO** — `deploy/aplicar-estoque-de-tecido.sh`,
+  commit `4c3aadc`, health OK (linha em `deploy/REGISTRO-DEPLOYS.md`; versão `2026.12.07a`; tabelas no boot; não muda preço).
+  O provedor entrou antes — **Núcleo v14.106** (`aplicar-v14-106-rolo-fisico.sh`). Aba nova "Estoque de tecido" (os rolos, cada um com os seus metros; iguais;
   sobra; baixa), o plano do pedido por rolo físico (o cômodo inteiro num rolo; rolos a comprar), a reserva dos rolos na
   emissão do plano e a divisão à mão do cômodo maior que um rolo. Seção "Estado (07/12/2026)" abaixo.
 - **Novo (04/12/2026): DADOS DE PRODUÇÃO NA RÉPLICA** — `deploy/coletar-dados-producao.sh` (roda no servidor, só lê os
@@ -303,7 +304,7 @@ acionamento" **nunca saía** (o Comercial manda `lado_do_comando` e a etiqueta l
 - Rotas: `GET /etiquetas/campos` com `grupo`/`fonte`; `POST|PUT /etiquetas/modelos` com `layout` e as opções dos campos (PUT
   sem `layout` não mexe; `layout: null` volta ao de sempre; 422 fora da faixa); `GET /etiquetas/dados` com `item_seq`,
   `peca_seq`, `pecas_pedido`, `tubo`, `tubo_origem`, `modelo`, `estrutura`, `tecido_corte`, `cortes[]` (`docs/API.md`).
-- Testes sem banco: `npm test` = **180** (`etiqueta-modelo.test.mjs`, `etiqueta-desenho.test.mjs` — o módulo da página
+- Testes sem banco: `npm test` = **185** (`etiqueta-modelo.test.mjs`, `etiqueta-desenho.test.mjs` — o módulo da página
   carregado como CommonJS — e 2 em `sequencia-plano.test.mjs`). `server.js VERSAO = '2026.12.07c'`; `index.html` com
   `etiqueta-desenho.js`, `etiquetas.js`, `manual.js` e `style.css` em `?v=20261207c`.
 - **Provado na réplica** com o PED-2026/0025 liberado do Comercial real (Núcleo v14.106): API (campos; dados com o tubo do
@@ -312,6 +313,16 @@ acionamento" **nunca saía** (o Comercial manda `lado_do_comando` e a etiqueta l
   (o modelo de produção com o desenho de sempre e o lado do comando; a janela de impressão com 350 etiquetas, `@page` 100 ×
   24 e o CSS escopado; o editor gravando, editando e excluindo; o setor na ordem dos itens com modelo que usa o plano; os
   avisos dos setores, o "tirar dos outros" e a proteção do coringa). Roteiros no scratchpad da sessão (não versionados).
+- **Revisão adversarial (07–08/12, antes do deploy; corrigido na mesma entrega):** (1) o tubo VENDIDO vence o do plano
+  de corte (o do plano é o da variante de corte — na linha 53 da tabela ele diz 47); o plano só completa e a divergência
+  vira aviso; peça que não é de rolô não sai com tubo; o "(tubo NN)" do nome cotado vem antes do tubo natural do Motor;
+  (2) etiquetas na ordem dos ITENS com campo do plano no modelo: só o plano JÁ emitido — a impressão não calcula, não emite
+  e não reserva rolos por causa do modelo; (3) cortes de perfil com as quantidades do documento (quantidade 0 não sai);
+  (4) código "embaixo": o número não passa por cima do QR (barra fina ≥ 0,19 mm; o número corta com "…"; o editor avisa);
+  (5) "Demais atributos" só esconde lado/altura/enrolamento quando o modelo mostra o campo próprio; (6) validação do
+  modelo (setores, código impresso, nome em branco, chave `attr:`, id) e o nome de um modelo excluído fica livre. Editor e
+  script de deploy conferidos depois (HTML escapado em todo texto vindo do cadastro/Comercial; CSS só com números e a
+  classe saneada; guardas 220/0).
 - ⚠ **Para quem for mexer:** (a) campo novo = `CAMPOS_ETIQUETA` (servidor) + `valor()` em `etiqueta-desenho.js` + o teste;
   campo que vem do plano leva `fonte: 'plano'` e entra em `dadosDoPlanoPorPeca` — **sem mexer no retrato do plano**
   (`detalhesDaPeca` e as chaves do lote entram na comparação "emitido × agora"); (b) o desenho do modelo sem `layout` é
@@ -325,7 +336,7 @@ acionamento" **nunca saía** (o Comercial manda `lado_do_comando` e a etiqueta l
   350); (3) um índice "peça → barras" no fim do Corte dos perfis, para achar um corte que faltou; (4) a prévia é a tela —
   a 1ª impressão de um modelo novo precisa ser conferida na Argox (largura da barra fina, contraste do destaque).
 
-## Estado (07/12/2026) — PENDENTE DE DEPLOY (`aplicar-estoque-de-tecido.sh`; Núcleo v14.106 antes): **ESTOQUE DE TECIDO + PLANO DE CORTE POR ROLO FÍSICO**
+## Estado (07/12/2026) — EM PRODUÇÃO desde 07/12/2026 14:10 (commit 4c3aadc, `aplicar-estoque-de-tecido.sh`; Núcleo v14.106 antes): **ESTOQUE DE TECIDO + PLANO DE CORTE POR ROLO FÍSICO**
 Pedido do cliente (04/12), com o pedido 2026/1453 (PED-2026/0025 — Neodent, 350 peças em 8 partes; SHEAR ELEGANCE
 TRADICIONAL · OFF WHITE): *"preciso que as peças desses ambientes estejam dentro do mesmo rolo (…) em rolos diferentes
 pode dar diferença de tonalidade e até mesmo da faixa"*; *"um controle de rolos que vou usar na produção, pois os rolos
