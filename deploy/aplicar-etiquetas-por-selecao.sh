@@ -650,7 +650,7 @@ grep -q "function colunaDoCodigo(modelo, L)" pcp/public/assets/js/etiqueta-desen
   || { echo "ERRO: etiqueta-desenho.js sem as correcoes da verificacao (QR so quando cabe / separacao fora do encaixe)"; exit 1; }
 grep -q "export function layoutParaGravar(enviado, gravado)" server/src/etiquetas-modelo.js \
   && grep -qF "layoutParaGravar(d.layout, atual" server/src/routes/etiquetas.js \
-  && grep -qF "WHERE id = $1 AND ativo = TRUE FOR UPDATE" server/src/routes/etiquetas.js \
+  && grep -qF 'WHERE id = $1 AND ativo = TRUE FOR UPDATE' server/src/routes/etiquetas.js \
   || { echo "ERRO: o servidor sem a regra que preserva o QR em cima / a separacao ao salvar por uma tela antiga"; exit 1; }
 grep -q "function etqEdCortado(c)" pcp/public/assets/js/etiquetas.js && grep -q "function etqEdCodigoFora(et)" pcp/public/assets/js/etiquetas.js \
   && grep -qF "et.style.transform = \`scale(\${f})\`" pcp/public/assets/js/etiquetas.js \
