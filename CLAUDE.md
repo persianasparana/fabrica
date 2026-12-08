@@ -297,9 +297,11 @@ com ":" pelo cliente; o desenho põe outro).
   `.et-cp` (caixas com a altura do próprio texto: `align-items:center`), ou um traço fechando cada uma (sem no campo de
   linha inteira e no destaque). **A linha NÃO é borda:** borda fina é arredondada pelo navegador conforme o zoom (na
   impressão 0,25 mm vira 1 px = 0,265 mm; na prévia ampliada, 0,18 mm) e, somada linha a linha, a impressão cortava a
-  última linha que a prévia dizia caber (achado da verificação, provado no PDF a 203 dpi). O contorno é `outline` com o
-  espaço dele reservado em `margin` (0,25 mm); a divisória é `::after` posicionado na folga da direita
-  (`position:relative` no campo). O encaixe é o mesmo na tela e no papel. Nos dois, o espaço entre as
+  última linha que a prévia dizia caber (achado da verificação, provado no PDF a 203 dpi). O contorno é `outline`
+  desenhado por DENTRO da caixa do campo (`outline-offset:-0.25mm`), com o espaço dele reservado no `padding`: a caixa
+  do campo é a moldura inteira, e o que o editor confere (a caixa cabe?) vale para a moldura (desenhado por fora, a linha
+  de baixo da última linha podia sair cortada com o editor dizendo que cabia — revisão final); a divisória é `::after`
+  posicionado na folga da direita (`position:relative` no campo). O encaixe é o mesmo na tela e no papel. Nos dois, o espaço entre as
   linhas passa a ser a margem de baixo do campo (`row-gap:0`): o `row-gap` dobrava na linha forçada por "linha nova" e,
   com as caixas, a diferença aparecia. **Fundo cinza testado e descartado** (simulado a 203 dpi, 1 bit): a Argox é
   térmica, o cinza sai pontilhado e as letras de 5–6 pt se perdem nos pontos — o servidor recusa `caixas: 'fundo'` (422).
@@ -335,8 +337,18 @@ com ":" pelo cliente; o desenho põe outro).
   exemplo; a aba antiga apagando as opções; o aviso do "Só QR" falando de barras; caixas esticadas com o texto no alto; e
   três pré-existentes nos avisos (campo cortado por 1–2 px, linha separadora fora, código fora da margem). Não mexidos
   (pré-existentes, documentados): no desenho de sempre o QR automático e as barras não se limitam pela área com margem
-  grande, nem as barras altas no "embaixo" — agora o editor AVISA (`etqEdCodigoFora`); a borda tracejada da prévia faz a
-  coluna empilhada encostar 0,23 mm na margem só na tela.
+  grande, nem as barras altas no "embaixo" — agora o editor AVISA (`etqEdCodigoFora`).
+- **Revisão final (08/12, antes do deploy):** geometria × HTML × CSS em 300 mil combinações, editor de verdade (14/14) e
+  API (19/19) certos; corrigido — a moldura de baixo da última linha cortada no papel com o aviso verde (contorno por
+  dentro da caixa; varredura de 2.970 etiquetas: nenhuma moldura cortada sem aviso); a PRÉVIA não era o papel (a borda
+  tracejada de 1 px ocupava 0,53 mm e a ampliada com `zoom` remontava o texto na escala — uma linha a mais e um campo
+  fora): o tracejado virou `outline` por dentro (não ocupa lugar) e a ampliada é desenhada com `transform: scale` (0 de
+  3.510 casos com a ampliada diferente do papel; o CSS da prévia é a ÚNICA diferença para o código de produção — 5.400
+  comparações); o aviso do "Só QR" falava em código de barras; a altura mínima dita pelo editor arredondada para CIMA
+  (margem com 2 casas); o PUT lê o desenho gravado com a linha TRAVADA (`FOR UPDATE`) — a aba antiga e a nova gravando
+  juntas desfaziam a opção nova (18 de 150 rodadas → 0). Pré-existente, NÃO mexido (07/07/2026): a CSP (helmet,
+  `script-src 'self'`) bloqueia o `window.print()` automático da janela de impressão das etiquetas — o operador dá
+  Ctrl+P; correção simples (chamar `print()` pelo opener depois do `load`), se o cliente quiser.
 - ⚠ **Para quem for mexer:** (a) opção nova de desenho = `layoutDe` (página) + `normLayout`/`validarModelo` (servidor) +
   `etqLayoutParaGravar` (editor) + `CHAVES_NOVAS_DO_LAYOUT` (se a tela anterior não a conhece) — o teste confere que página
   e servidor aceitam os MESMOS valores; (b) nada de cinza no papel — a Argox só imprime preto (o teste das caixas confere as
@@ -383,7 +395,8 @@ acionamento" **nunca saía** (o Comercial manda `lado_do_comando` e a etiqueta l
   etiqueta lista em "Cortes de perfil da peça" (350 peças, 1.400 cortes; teste em `sequencia-plano.test.mjs`). O documento
   não mudou — o vínculo está na etiqueta (o nome do PERFIL, como o título do grupo no documento).
 - Rotas: `GET /etiquetas/campos` com `grupo`/`fonte`; `POST|PUT /etiquetas/modelos` com `layout` e as opções dos campos (PUT
-  sem `layout` não mexe; `layout: null` volta ao de sempre; 422 fora da faixa); `GET /etiquetas/dados` com `item_seq`,
+  sem `layout` não mexe; `layout: null` volta ao de sempre — desde 08/12, menos a posição do QR e a separação, que só
+  voltam ao padrão quando vêm escritas; 422 fora da faixa); `GET /etiquetas/dados` com `item_seq`,
   `peca_seq`, `pecas_pedido`, `tubo`, `tubo_origem`, `modelo`, `estrutura`, `tecido_corte`, `cortes[]` (`docs/API.md`).
 - Testes sem banco: `npm test` = **185** (`etiqueta-modelo.test.mjs`, `etiqueta-desenho.test.mjs` — o módulo da página
   carregado como CommonJS — e 2 em `sequencia-plano.test.mjs`). `server.js VERSAO = '2026.12.07c'`; `index.html` com

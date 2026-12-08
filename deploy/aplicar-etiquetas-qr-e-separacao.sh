@@ -619,13 +619,17 @@ grep -q "QR EM CIMA do código de barras" server/test/etiqueta-desenho.test.mjs 
 # ── a verificacao de 08/12 (antes do deploy): o QR so empilha quando cabe, a linha da separacao fora do encaixe, a tela
 #    antiga nao apaga as opcoes, os avisos novos do editor
 grep -q "function colunaDoCodigo(modelo, L)" pcp/public/assets/js/etiqueta-desenho.js \
-  && grep -qF "outline:0.25mm solid #000; outline-offset:0;" pcp/public/assets/js/etiqueta-desenho.js \
+  && grep -qF "outline:0.25mm solid #000; outline-offset:-0.25mm;" pcp/public/assets/js/etiqueta-desenho.js \
+  && grep -qF "'outline:1px dashed #bbb; outline-offset:-1px; margin:0 8px 8px 0;'" pcp/public/assets/js/etiqueta-desenho.js \
+  && grep -qF "altura_min: Math.ceil((minimo + fixo) * 10 - 1e-6) / 10" pcp/public/assets/js/etiqueta-desenho.js \
   && grep -qF ".et-cp::after { content:''; position:absolute;" pcp/public/assets/js/etiqueta-desenho.js \
   || { echo "ERRO: etiqueta-desenho.js sem as correcoes da verificacao (QR so quando cabe / separacao fora do encaixe)"; exit 1; }
 grep -q "export function layoutParaGravar(enviado, gravado)" server/src/etiquetas-modelo.js \
   && grep -qF "layoutParaGravar(d.layout, atual" server/src/routes/etiquetas.js \
+  && grep -qF "WHERE id = $1 AND ativo = TRUE FOR UPDATE" server/src/routes/etiquetas.js \
   || { echo "ERRO: o servidor sem a regra que preserva o QR em cima / a separacao ao salvar por uma tela antiga"; exit 1; }
 grep -q "function etqEdCortado(c)" pcp/public/assets/js/etiquetas.js && grep -q "function etqEdCodigoFora(et)" pcp/public/assets/js/etiquetas.js \
+  && grep -qF "et.style.transform = \`scale(\${f})\`" pcp/public/assets/js/etiquetas.js \
   || { echo "ERRO: o editor de modelos sem os avisos novos (campo cortado, codigo fora da etiqueta)"; exit 1; }
 grep -q "QR em cima só quando CABE" server/test/etiqueta-desenho.test.mjs \
   && grep -q "a aba aberta ANTES do deploy" server/test/etiqueta-modelo.test.mjs \

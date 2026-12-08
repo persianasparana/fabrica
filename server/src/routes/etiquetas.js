@@ -21,7 +21,7 @@
  */
 import { Router } from 'express';
 import { requireAuth, requireAdmin, requireCsrf, requirePerm, audit } from '../auth.js';
-import { q } from '../db.js';
+import { q, pool } from '../db.js';
 import { ah, HttpError } from '../util.js';
 import {
   CAMPOS_ETIQUETA, dadosEtiquetas, gerarCodigosFaltantes, modelosAtivos, registrarImpressao,
@@ -86,15 +86,18 @@ r.put('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
   const d = req.body || {};
   validarModelo(d, true);
   if (d.nome != null) await liberarNomeDeExcluido(String(d.nome).trim());
-  // o desenho: a opção de 08/12 que não vem no corpo (tela anterior ao deploy) fica como está gravada
-  let layout = null;
-  if (d.layout !== undefined) {
-    const { rows: atual } = await q('SELECT layout FROM pcp_etiqueta_modelos WHERE id = $1 AND ativo = TRUE', [id]);
-    layout = layoutParaGravar(d.layout, atual[0] ? atual[0].layout : null);
-  }
   let result;
+  const client = await pool.connect();
   try {
-    result = await q(
+    await client.query('BEGIN');
+    // o desenho: a opção de 08/12 que não vem no corpo (tela anterior ao deploy) fica como está gravada — lida com a
+    // linha TRAVADA até gravar: duas gravações juntas (aba antiga e aba nova) não desfazem uma à outra
+    let layout = null;
+    if (d.layout !== undefined) {
+      const { rows: atual } = await client.query('SELECT layout FROM pcp_etiqueta_modelos WHERE id = $1 AND ativo = TRUE FOR UPDATE', [id]);
+      layout = layoutParaGravar(d.layout, atual[0] ? atual[0].layout : null);
+    }
+    result = await client.query(
       `UPDATE pcp_etiqueta_modelos SET
          nome       = COALESCE($2, nome),
          largura_mm = COALESCE($3, largura_mm),
@@ -103,7 +106,8 @@ r.put('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
          campos     = COALESCE($6::jsonb, campos),
          codigo     = COALESCE($7, codigo),
          padrao     = COALESCE($8, padrao),
-         -- o desenho só muda quando vem no corpo (layout: null = volta ao desenho de sempre)
+         -- o desenho só muda quando vem no corpo (layout: null = o desenho de sempre, menos a posição do QR e a
+         -- separação das informações, que só voltam ao padrão quando vêm escritas — lado / nenhuma)
          layout     = CASE WHEN $9 THEN $10::jsonb ELSE layout END,
          updated_at = now()
        WHERE id = $1 AND ativo = TRUE`,
@@ -120,9 +124,13 @@ r.put('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
         layout ? JSON.stringify(layout) : null,
       ]
     );
+    await client.query('COMMIT');
   } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
     if (e.code === '23505') throw new HttpError(409, 'Já existe um modelo com esse nome');
     throw e;
+  } finally {
+    client.release();
   }
   if (result.rowCount === 0) throw new HttpError(404, 'Modelo não encontrado');
   await audit(req.session.user.id, 'pcp', 'etiqueta.modelo.update', { entityType: 'pcp_etiqueta_modelo', entityId: id });

@@ -327,7 +327,7 @@
     const fixo = 2 * mv + numLinha + GAP_PILHA_MM * (itens - 1);
     const resto = Math.max(0, H - fixo);
     const minimo = QR_PILHA_MIN_MM + (temBarras ? BARRAS_MIN_PILHA_MM : 0);
-    return { resto, numLinha, minimo, cabe: resto >= minimo - 1e-9, altura_min: round(minimo + fixo, 1) };
+    return { resto, numLinha, minimo, cabe: resto >= minimo - 1e-9, altura_min: Math.ceil((minimo + fixo) * 10 - 1e-6) / 10 };
   }
 
   /**
@@ -508,7 +508,7 @@
   ${s} { width:${W}mm; height:${H}mm; box-sizing:border-box; overflow:hidden;
         display:flex; align-items:stretch; gap:1.5mm; padding:${g.margem.v}mm ${g.margem.h}mm;
         font-family:Arial,Helvetica,sans-serif; color:#000; background:#fff;
-        ${paraImpressao ? 'page-break-after:always;' : 'border:1px dashed #bbb; margin:0 8px 8px 0;'} }
+        ${paraImpressao ? 'page-break-after:always;' : 'outline:1px dashed #bbb; outline-offset:-1px; margin:0 8px 8px 0;'} }
   ${s} .et-campos { flex:1; min-width:0; display:flex; flex-wrap:wrap; align-content:flex-start;
                column-gap:2.2mm; row-gap:0.4mm; overflow:hidden; }
   ${s} .et-cp { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; line-height:1.15; }
@@ -551,14 +551,17 @@
    * "linha nova" — com as caixas, a diferença aparece). 'nenhuma' = nada muda no CSS.
    * A linha NÃO é borda: borda fina é arredondada pelo navegador conforme o zoom (na impressão 0,25 mm vira 1 px =
    * 0,265 mm; na prévia ampliada, 0,18 mm) e, somada linha a linha, a impressão cortava a última linha que a prévia
-   * dizia caber. O contorno é um `outline` (desenhado por fora, sem ocupar lugar) com o espaço dele reservado em
-   * margem; a divisória é um traço posicionado dentro da folga da direita. O encaixe é o mesmo na tela e no papel.
+   * dizia caber. O contorno é um `outline` desenhado por DENTRO da caixa do campo (`outline-offset` negativo, sem
+   * ocupar lugar), com o espaço dele reservado no padding: a caixa do campo é a moldura inteira — o que a conferência
+   * do editor mede (a caixa cabe?) vale para a moldura (desenhado por fora, a linha de baixo da última linha podia
+   * sair cortada com o editor dizendo que cabia). A divisória é um traço posicionado dentro da folga da direita. O
+   * encaixe é o mesmo na tela e no papel.
    */
   function cssDasCaixas(s, L) {
     // contorno: as caixas com a altura do próprio texto (esticadas, o texto pequeno ficava colado no alto da caixa)
     if (L.caixas === 'contorno') return `
   ${s} .et-campos { column-gap:1mm; row-gap:0; align-items:center; }
-  ${s} .et-cp { box-sizing:border-box; outline:0.25mm solid #000; outline-offset:0; border-radius:0.6mm; padding:0.1mm 0.6mm 0; line-height:1.1; margin:0.25mm 0.25mm 0.65mm; }`;
+  ${s} .et-cp { box-sizing:border-box; outline:0.25mm solid #000; outline-offset:-0.25mm; border-radius:0.6mm; padding:0.35mm 0.85mm 0.25mm; line-height:1.1; margin:0 0 0.4mm; }`;
     // a divisória não entra no campo que ocupa a linha inteira (o fim dele é o fim da linha) nem no destaque (fundo preto)
     if (L.caixas === 'divisoria') return `
   ${s} .et-campos { column-gap:1mm; row-gap:0; }

@@ -125,7 +125,11 @@ test('o modelo de antes (sem desenho) sai com o MESMO desenho: as mesmas medidas
     '.et-qr { width:20mm; height:20mm', '.et-num { font-size:5.5pt; text-align:center', 'page-break-after:always']) {
     assert.ok(c.includes(medida), `CSS sem "${medida}"`);
   }
-  assert.ok(E.css(DE_ANTES, false).includes('border:1px dashed #bbb'), 'a prévia com a borda tracejada');
+  // a prévia com o tracejado por dentro, sem ocupar lugar (08/12: a borda de 1 px tirava espaço e a prévia não era o papel)
+  assert.ok(E.css(DE_ANTES, false).includes('outline:1px dashed #bbb; outline-offset:-1px;'), 'a prévia com o tracejado');
+  assert.ok(!/border:[^;]*dashed/.test(E.css(DE_ANTES, false)), 'nenhuma borda na prévia');
+  assert.equal(E.css(DE_ANTES, false).replace('outline:1px dashed #bbb; outline-offset:-1px; margin:0 8px 8px 0;', ''),
+    E.css(DE_ANTES, true).replace('page-break-after:always;', ''), 'prévia = papel, fora o tracejado e a quebra de página');
   const g = E.geometria(DE_ANTES, 'PP171-1');
   assert.deepEqual([g.posicao, g.campos.w, g.campos.h, g.qr, g.barras.w], ['direita', 41.8, 21.6, 20, 32]);
   // só QR, só barras e nenhum código: os blocos de sempre
@@ -319,8 +323,9 @@ test('SEPARAR as informações: contorno ou linha vertical, em preto puro (a Arg
     const ct = E.css(comLayout(base, { caixas: 'contorno' }), true);
     const dv = E.css(comLayout(base, { caixas: 'divisoria' }), true);
     assert.ok(ct.startsWith(nada) && dv.startsWith(nada), 'as caixas só ACRESCENTAM regras');
-    // o contorno é um outline (por fora, sem ocupar lugar) com o espaço dele em margem; caixas com a altura do texto
-    assert.match(ct, /\.et-cp \{ box-sizing:border-box; outline:0\.25mm solid #000; outline-offset:0; border-radius:0\.6mm; padding:0\.1mm 0\.6mm 0; line-height:1\.1; margin:0\.25mm 0\.25mm 0\.65mm; \}/);
+    // o contorno é um outline desenhado por DENTRO da caixa (sem ocupar lugar), com o espaço dele no padding: a caixa do
+    // campo é a moldura inteira (o editor confere a caixa); caixas com a altura do texto
+    assert.match(ct, /\.et-cp \{ box-sizing:border-box; outline:0\.25mm solid #000; outline-offset:-0\.25mm; border-radius:0\.6mm; padding:0\.35mm 0\.85mm 0\.25mm; line-height:1\.1; margin:0 0 0\.4mm; \}/);
     assert.match(ct, /\.et-campos \{ column-gap:1mm; row-gap:0; align-items:center; \}/);
     // a divisória é um traço posicionado na folga da direita do campo (fora do encaixe)
     assert.match(dv, /\.et-cp \{ box-sizing:border-box; position:relative; padding-right:1\.25mm; margin-bottom:0\.4mm; \}/);
@@ -390,6 +395,13 @@ test('QR em cima só quando CABE: etiqueta baixa demais = o QR ao lado; empilhad
   const min = E.geometria({ ...base, altura_mm: 10 }).pilha_recusada.altura_min;
   assert.equal(min, 16.8, 'QR 8 + barras 3 + número 2,2 + folgas 1,2 + margens 2,4');
   assert.ok(E.geometria({ ...base, altura_mm: min }).empilhado && !E.geometria({ ...base, altura_mm: min - 0.1 }).empilhado);
+  // margem com 2 casas (a prévia aceita antes de gravar): a altura dita é arredondada para CIMA — com ela empilha
+  for (const margem_mm of [1.21, 1.24, 1.26, 1.19]) {
+    const m2 = { ...base, layout: { ...base.layout, margem_mm } };
+    const a = E.geometria({ ...m2, altura_mm: 10 }).pilha_recusada.altura_min;
+    assert.ok(E.geometria({ ...m2, altura_mm: a }).empilhado, `margem ${margem_mm}: ${a} mm não empilha`);
+    assert.ok(!E.geometria({ ...m2, altura_mm: a - 0.1 }).empilhado, `margem ${margem_mm}: ${a - 0.1} mm empilha`);
+  }
   // a etiqueta de produção (100 × 24) empilha com folga
   assert.ok(E.geometria({ ...base, altura_mm: 24 }).empilhado);
 });

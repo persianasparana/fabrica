@@ -27,9 +27,16 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
   número) passando da margem, a linha separadora fora da etiqueta e o campo cortado por 1 ou 2 pixels (antes passava).
   Só o QR na coluna: a largura da coluna é a do código de cada peça (o espaço dos campos que o editor mostra é o desenhado).
 - **Aba aberta antes do deploy**: salvar o modelo por ela não apaga mais o QR em cima nem a separação (o servidor
-  preserva a opção que a tela antiga não manda).
-- O modelo em uso **não muda de desenho** sozinho (sem as opções, o mesmo HTML e o mesmo CSS — conferido em 5.400
-  combinações contra o código anterior). Não muda preço, plano nem consumo.
+  preserva a opção que a tela antiga não manda — e lê o que está gravado com o modelo travado: duas abas gravando juntas
+  não desfazem uma à outra).
+- **A prévia do editor é o papel**: o tracejado em volta da etiqueta não ocupa mais espaço e a ampliada é a mesma
+  etiqueta desenhada maior (antes ela podia mostrar uma linha a mais e uma informação fora que o papel não tem). O
+  **contorno** é desenhado por dentro da caixa de cada informação: se a moldura da última linha não cabe inteira, o
+  editor avisa (antes ela podia sair cortada embaixo com o aviso "cabem inteiros").
+- O modelo em uso **não muda de desenho** sozinho (sem as opções, o mesmo HTML e o mesmo CSS de impressão — conferido
+  em 5.400 combinações contra o código anterior; só o tracejado da prévia mudou). Não muda preço, plano nem consumo.
+- Pendente (de 07/07, não mexido): a janela de impressão das etiquetas não abre o diálogo de impressão sozinha (a
+  política de segurança da página bloqueia) — Ctrl+P, como hoje.
 - Migration: nenhuma (as opções vivem no `layout` JSONB do modelo). Testes: 194. Deploy:
   `deploy/aplicar-etiquetas-qr-e-separacao.sh` (cumulativo; versão `2026.12.08a`).
 

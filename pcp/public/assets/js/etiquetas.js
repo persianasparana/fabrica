@@ -578,7 +578,7 @@ function etqEdPrevia() {
     : 'peça de exemplo (carregue um pedido para ver uma peça de verdade)';
   el.innerHTML = `<style>${etqCSS(modelo, false)}</style>
     <div class="etq-ed-real"><div class="etq-ed-legenda">tamanho real</div>${etqHTML(e, modelo)}</div>
-    <div class="etq-ed-zoom"><div class="etq-ed-legenda" id="etq-ed-zoom-legenda">ampliada</div><div id="etq-ed-zoom-alvo" style="zoom:3">${etqHTML(e, modelo)}</div></div>`;
+    <div class="etq-ed-zoom"><div class="etq-ed-legenda" id="etq-ed-zoom-legenda">ampliada</div><div id="etq-ed-zoom-alvo">${etqHTML(e, modelo)}</div></div>`;
   etqEdAjustarZoom();
   etqEdEstadoDoQR(modelo);
   etqEdAvisos(modelo, e);
@@ -599,7 +599,12 @@ function etqEdEstadoDoQR(modelo) {
   if (nota) nota.textContent = motivo ? ` (${motivo})` : (baixa ? ` (${baixa})` : '');
 }
 
-/** a etiqueta ampliada cabe na largura da prévia: até 3 ×, nunca menor que o tamanho real (sem rolar para o lado) */
+/**
+ * a etiqueta ampliada cabe na largura da prévia: até 3 ×, nunca menor que o tamanho real (sem rolar para o lado).
+ * Ampliada com `transform` (a etiqueta é montada no tamanho real e só então desenhada maior): com `zoom` o navegador
+ * remontava o texto na escala ampliada e a quebra das linhas podia mudar — a ampliada mostrava uma linha a mais (e um
+ * campo fora) que o papel não tem.
+ */
 function etqEdAjustarZoom() {
   const real = document.querySelector('#etq-ed-previa .etq-ed-real .et');
   const caixa = document.querySelector('#etq-ed-previa .etq-ed-zoom');
@@ -609,7 +614,10 @@ function etqEdAjustarZoom() {
   const w = real.getBoundingClientRect().width;
   const livre = caixa.clientWidth - 4;
   const f = w > 0 && livre > 0 ? Math.max(1, Math.min(3, Math.floor((livre / w) * 10) / 10)) : 3;
-  alvo.style.zoom = String(f);
+  const et = alvo.querySelector('.et');
+  if (et) { et.style.transformOrigin = '0 0'; et.style.transform = `scale(${f})`; }
+  alvo.style.width = `${w * f}px`;
+  alvo.style.height = `${real.getBoundingClientRect().height * f}px`;
   if (leg) leg.textContent = `ampliada ${f.toLocaleString('pt-BR')} ×`;
 }
 let etqEdZoomTimer = null;
@@ -742,7 +750,7 @@ function etqEdAvisos(modelo, e) {
   }
   if (g.pilha_recusada) {
     const onde = g.pilha_recusada.qr_posicao === 'abaixo' ? 'embaixo do' : 'em cima do';
-    linhas.push(['atencao', `<b>O QR ficou ao lado do código</b>: para o QR ${onde} código de barras a etiqueta precisa de pelo menos ${ETQ.numBR(g.pilha_recusada.altura_min)} mm de altura — o QR com 8 mm${g.barras ? ' e as barras com 3 mm' : ''}, menos que isso o leitor não garante a leitura. Use uma etiqueta mais alta ou uma margem menor${g.barras && Ld.numero ? ', ou tire o número em texto' : ''}.`]);
+    linhas.push(['atencao', `<b>O QR ficou ao lado do código</b>: para o QR ${onde} ${g.barras ? 'código de barras' : 'número do código'} a etiqueta precisa de pelo menos ${ETQ.numBR(g.pilha_recusada.altura_min)} mm de altura — o QR com 8 mm${g.barras ? ' e as barras com 3 mm' : ''}, menos que isso o leitor não garante a leitura. Use uma etiqueta mais alta ou uma margem menor${g.barras && Ld.numero ? ', ou tire o número em texto' : ''}.`]);
   }
   if (codigoFora === 'borda') {
     linhas.push(['erro', `<b>O código não cabe na etiqueta</b>: o QR, as barras ou o número em texto passam da borda e saem cortados. ${embaixo ? 'Diminua o QR, as barras ou a margem' : 'Diminua o QR, as barras ou a margem, ou use o código embaixo'}.`]);
