@@ -240,10 +240,12 @@ export function compraEmRolos({ metros, bobinas, metros_bobina: metrosBobina, fa
 }
 
 /** A regra de uma linha do plano do Núcleo em palavras: base L/H/2H + desconto → "largura − 0,6 cm". */
-function regraDaLinhaDoNucleo(l) {
+export function regraDaLinhaDoNucleo(l) {
   if (!l || l.medida == null || l.delta == null || !l.base) return null;
   const base = String(l.base).toUpperCase();
   if (!['L', 'H', '2H'].includes(base)) return null;
+  // Núcleo v14.107 — sheer com a folga do tubo nas duas camadas: escrito como o cliente fala
+  if (l.regra === 'sheer_folga_dobrada' && Number(l.folga) > 0) return `(altura + ${String(Number(l.folga)).replace('.', ',')} cm) × 2`;
   return textoDaRegra({ base: base === 'L' ? 'L' : 'A', vezes: base === '2H' ? 2 : 1, delta: Number(l.delta) });
 }
 

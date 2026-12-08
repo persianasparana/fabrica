@@ -274,6 +274,24 @@ async function sondarRolosFisicos() {
 }
 
 /**
+ * SHEER com a folga do tubo nas DUAS camadas — Núcleo v14.107 (08/12/2026): o corte do tecido sheer é
+ * (altura + folga do tubo) × 2 no plano de corte e no plano de consumo. Saída: 0 = pronto · 3 = Núcleo
+ * anterior à v14.107 · 5 = não deu.
+ */
+async function sondarFolgaSheer() {
+  if (!listaMateriaisHabilitado()) return { rc: 5, msg: 'Núcleo: PRODUTOS_SERVICE_KEY ausente em server/.env — nada a sondar' };
+  const v = await versaoDoNucleo();
+  if (v.erro) return { rc: 5, msg: v.erro };
+  const tem = v.maior > 14 || (v.maior === 14 && v.menor >= 107); // comparação NUMÉRICA (14.107 vem depois de 14.99)
+  if (!tem) return { rc: 3, msg: `Núcleo ANTERIOR à v14.107: está na ${v.versao} — o corte do sheer ainda é 2 × altura + folga. No Núcleo: cd /var/www/produtos && git pull --ff-only origin main && bash deploy/aplicar-v14-107-corte-sheer-folga.sh` };
+  const d = await buscarListaMateriais([{ ref: 'sonda-folga-sheer' }]);
+  const p = d && d.parametros;
+  if (!p) return { rc: 5, msg: `Núcleo na ${v.versao}, mas POST /lista-materiais não respondeu (${erroListaMateriais() || 'sem resposta'})` };
+  if (!('corte_sheer_folga_dobrada' in p)) return { rc: 3, msg: `Núcleo na ${v.versao}, mas a lista de materiais não traz a regra do sheer — o processo no ar é o antigo (no Núcleo: pm2 restart produtos-api)` };
+  return { rc: 0, msg: `Núcleo v${v.versao} — corte do sheer: ${p.corte_sheer_folga_dobrada ? '(altura + folga do tubo) × 2 (regra LIGADA)' : 'ATENÇÃO: a regra "(altura + folga) × 2" está DESLIGADA no painel do Núcleo (Regras gerais → Parâmetros) — o corte segue 2 × altura + folga'}` };
+}
+
+/**
  * ESQUADRO DA LARGURA do rolo — Núcleo v14.105 (30/11/2026): a margem que se corta nas duas laterais do rolo para
  * esquadrejar (lisos e sheer têm o seu valor). O documento "Corte do tecido" desenha as tiras laterais e diz a
  * largura útil de cada rolo. Saída: 0 = pronto · 3 = Núcleo anterior à v14.105 · 5 = não deu.
@@ -416,7 +434,11 @@ async function resumoDoLote(pedidoPedido) {
 
 let rc = 0;
 try {
-  if (args.includes('--sonda-rolos')) {
+  if (args.includes('--sonda-folga-sheer')) {
+    const n = await sondarFolgaSheer();
+    console.log(`  ${n.rc === 0 ? '✓' : n.rc === 5 ? '?' : '✗'} ${n.msg}`);
+    rc = n.rc;
+  } else if (args.includes('--sonda-rolos')) {
     const n = await sondarRolosFisicos();
     console.log(`  ${n.rc === 0 ? '✓' : n.rc === 5 ? '?' : '✗'} ${n.msg}`);
     rc = n.rc;

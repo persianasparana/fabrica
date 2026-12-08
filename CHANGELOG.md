@@ -7,6 +7,12 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 08/12/2026 — corte do sheer (altura + folga do tubo) × 2 (pendente de deploy, cumulativo com as etiquetas abaixo)
+- Relato do cliente: etiqueta do PED-2026/0025 com "A 621,0" e o documento com "PCP: 646,0". Correção dele: *"(3,03 + 0,15) × 2 +
+  a regra da faixa"*. O corte vem do Núcleo v14.107; aqui as 8 Estruturas sheer passam UMA vez a `(A + 15) * 2` / `(A + 20) * 2`
+  (no boot) e a regra sai no papel como "(altura + 15 cm) × 2". Muda preço? Não. Migration: no boot. Deploy:
+  `deploy/aplicar-corte-sheer-folga.sh` (DEPOIS do Núcleo `aplicar-v14-107-corte-sheer-folga.sh`). Plano já emitido: reemitir.
+
 ## 08/12/2026 — etiquetas: imprimir só uma parte (pendente de deploy, cumulativo com o QR abaixo)
 - Pedido do cliente: "só consigo imprimir tudo, gostaria de poder imprimir por parte, por rolo, por ambiente e etc. ou até
   mesmo uma só peça". Na aba Etiquetas, o quadro **"Imprimir só uma parte"**: Parte, Ambiente, Rolo do tecido, Item, busca da

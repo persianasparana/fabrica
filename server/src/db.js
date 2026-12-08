@@ -722,6 +722,28 @@ export async function migrate() {
       if (mudou) await q('UPDATE pcp_produtos SET cortes = $2::jsonb, updated_at = now() WHERE id = $1', [rows[0].id, JSON.stringify(cortes)]);
     }
   }
+  // (c2) 08/12/2026 — correção do cliente: *"a fórmula é (3,03 + 0,15) × 2 + a regra da faixa"* — a folga do
+  //      tubo vale nas DUAS camadas do sheer (o Núcleo corta assim desde a v14.107). Corrige UMA vez (marca em
+  //      pcp_config) e só a fórmula que é uma das conhecidas (a de 29/11 e, na Bandô Vision, o "(A+20)*2" que o
+  //      PCP pôs em 01/12 para compensar a regra errada) — qualquer outra edição do PCP fica como está.
+  const { rows: marcaFolga } = await q(
+    `INSERT INTO pcp_config (chave, valor) VALUES ('migracao_sheer_folga_dobrada', $1) ON CONFLICT (chave) DO NOTHING RETURNING chave`,
+    [new Date().toISOString()],
+  );
+  if (marcaFolga.length) {
+    const semEspaco = (f) => String(f || '').replace(/\s+/g, '').toLowerCase();
+    for (const [chave, antigas, nova] of SHEER_FOLGA_DOBRADA) {
+      const { rows } = await q('SELECT id, cortes FROM pcp_produtos WHERE chave = $1', [chave]);
+      if (!rows[0] || !Array.isArray(rows[0].cortes)) continue;
+      let mudou = false;
+      const cortes = rows[0].cortes.map((c) => {
+        const ehAlturaDoTecido = /tecido/i.test(String(c.nome || '')) && String(c.dim || 'L').toUpperCase() === 'A';
+        if (ehAlturaDoTecido && antigas.some((a) => semEspaco(c.formula) === semEspaco(a))) { mudou = true; return { ...c, formula: nova }; }
+        return c;
+      });
+      if (mudou) await q('UPDATE pcp_produtos SET cortes = $2::jsonb, updated_at = now() WHERE id = $1', [rows[0].id, JSON.stringify(cortes)]);
+    }
+  }
   // a ORDEM DE PRIORIDADE das partes do pedido (a ordem de entrega): o corte segue por rodadas nessa ordem.
   // NULL = a ordem natural dos nomes ("PARTE 1", "PARTE 2"…); a liberação não mexe nela.
   await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS ordem_partes JSONB`);
@@ -880,6 +902,13 @@ export const DE_PARA_VARIANTE = [
 ];
 // Estrutura sheer → [fórmula do seed, fórmula certa] da altura do tecido: 2 × altura + a folga do tubo
 // (32 mm = 15 cm · 40 e 47 mm = 20 cm — a tabela `enrolTubo` do Núcleo, a mesma do consumo).
+// 08/12/2026 — (altura + folga do tubo) × 2: [chave, fórmulas antigas aceitas, fórmula nova] (tubo 32 = 15; 40 e 47 = 20)
+export const SHEER_FOLGA_DOBRADA = [
+  ['soft-sheer-trilho-plus', ['2*A + 15'], '(A + 15) * 2'], ['soft-sheer-bando-vision', ['2*A + 15', '(A+20)*2'], '(A + 15) * 2'],
+  ['intermed-plus-32-sheer', ['2*A + 15'], '(A + 15) * 2'], ['intermed-bv-32-sheer', ['2*A + 15'], '(A + 15) * 2'],
+  ['premium-sheer-bando-vision', ['2*A + 20'], '(A + 20) * 2'], ['premium-sheer-trilho-plus', ['2*A + 20'], '(A + 20) * 2'],
+  ['motor-sheer-trilho-plus-47', ['2*A + 20'], '(A + 20) * 2'], ['motor-sheer-bando-vision-47', ['2*A + 20'], '(A + 20) * 2'],
+];
 export const SHEER_ALTURA_DOBRO = [
   ['soft-sheer-trilho-plus', 'A + 15', '2*A + 15'], ['soft-sheer-bando-vision', 'A + 15', '2*A + 15'],
   ['intermed-plus-32-sheer', 'A + 15', '2*A + 15'], ['intermed-bv-32-sheer', 'A + 15', '2*A + 15'],

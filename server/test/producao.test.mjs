@@ -630,3 +630,20 @@ test('margens: o plano de barras usa a ponta e a serra; sobra menor que o mínim
     assert.ok(x.sobra_guardar_m <= x.sobra_m + 0.001);
   }
 });
+
+// 08/12/2026 — Núcleo v14.107: o sheer com a folga do tubo nas DUAS camadas, escrito como o cliente fala
+test('regra do tecido sheer com a folga nas duas camadas: "(altura + 15 cm) × 2"; a migração única das Estruturas', async () => {
+  const { regraDaLinhaDoNucleo } = await import('../src/producao.js');
+  assert.equal(regraDaLinhaDoNucleo({ medida: 636, base: '2H', delta: 30, regra: 'sheer_folga_dobrada', folga: 15 }), '(altura + 15 cm) × 2');
+  assert.equal(regraDaLinhaDoNucleo({ medida: 646, base: '2H', delta: 40, regra: 'sheer_folga_dobrada', folga: 20 }), '(altura + 20 cm) × 2');
+  assert.equal(regraDaLinhaDoNucleo({ medida: 621, base: '2H', delta: 15, regra: 'sheer_dobro' }), '2 × altura + 15 cm');
+  const { SHEER_FOLGA_DOBRADA, SHEER_ALTURA_DOBRO } = await import('../src/db.js');
+  assert.equal(SHEER_FOLGA_DOBRADA.length, 8);
+  // as 8 Estruturas da correção de 29/11 são as mesmas desta; a fórmula de 29/11 de cada uma é aceita como antiga
+  for (const [chave, , nova29] of SHEER_ALTURA_DOBRO) {
+    const linha = SHEER_FOLGA_DOBRADA.find(([c]) => c === chave);
+    assert.ok(linha && linha[1].includes(nova29), chave);
+    const folga = /\+\s*(\d+)/.exec(nova29)[1];
+    assert.equal(linha[2], `(A + ${folga}) * 2`, chave);
+  }
+});

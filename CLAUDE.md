@@ -28,6 +28,9 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (08/12/2026)
+- **Pendente de deploy (08/12/2026, 3ª entrega): CORTE DO SHEER (altura + folga do tubo) × 2** — `deploy/aplicar-corte-sheer-folga.sh`
+  (versão `2026.12.08c`; **cumulativo: leva as etiquetas por seleção e o QR/separação, ainda não aplicados** — os scripts deles
+  abortam depois do `git pull` e apontam este). Exige o **Núcleo v14.107 ANTES**. Seção "Estado (08/12/2026, 3ª entrega)" abaixo.
 - **Pendente de deploy (08/12/2026, 2ª entrega): ETIQUETAS — IMPRIMIR SÓ UMA PARTE (por parte, rolo, ambiente, item ou uma
   peça)** — `deploy/aplicar-etiquetas-por-selecao.sh` (versão `2026.12.08b`; **cumulativo: leva junto o QR e a separação
   abaixo, que ainda não foram aplicados** — o script deles aborta depois do `git pull` e aponta este; sem migration; não
@@ -277,6 +280,24 @@ cd server && node bin/install.js         # schema + seed + admin (admin/Senha123
 COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node src/server.js  # :3021 via .env
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
+
+## Estado (08/12/2026, 3ª entrega) — PENDENTE DE DEPLOY (`aplicar-corte-sheer-folga.sh`; Núcleo v14.107 antes): **O CORTE DO SHEER É (ALTURA + FOLGA DO TUBO) × 2**
+Relato do cliente (08/12) com a etiqueta do PP171-1 (PED-2026/0025, Soft Sheer Mini com bandô Vision, 128 × 303, tubo 32): a
+etiqueta dizia "A 621,0" e o Corte do tecido "PCP: 646,0". Os dois documentos imprimiam o plano do Núcleo (621 = 2 × 303 + 15);
+o 646 era a Estrutura `(A+20)*2`, posta pelo PCP em 01/12 para compensar. Correção dele: *"a fórmula é (3,03 + 0,15) × 2 + a
+regra da faixa. isso no tubo 32. já no tubo 40 é outro"*. O corte vem do **Núcleo v14.107** (`produtos/CLAUDE.md` § v14.107);
+aqui:
+- **`db.js`** (boot, UMA vez — marca `pcp_config.migracao_sheer_folga_dobrada`; mapa `SHEER_FOLGA_DOBRADA`): as 8 Estruturas sheer
+  passam a `(A + 15) * 2` (tubo 32) e `(A + 20) * 2` (40/47) — só quando a fórmula é a de 29/11 (`2*A + 15/20`) ou, na Bandô
+  Vision, o `(A+20)*2` de 01/12; qualquer outra edição fica. O semente (`data/estrutura-produtos.json`) segue com a de 29/11: a
+  instalação nova é corrigida pela mesma migração no 1º boot.
+- **`producao.js regraDaLinhaDoNucleo`** (exportada): a regra `sheer_folga_dobrada` sai "(altura + 15 cm) × 2".
+- `bin/conferir-lista-materiais.js --sonda-folga-sheer` (0 pronto · 3 Núcleo anterior · 5 não deu); `/healthz` `2026.12.08c`.
+- Provado na réplica (pedido Neodent, peça PP1089-1 = 128 × 303): lote, documento e etiqueta com **125 × 636**, nenhuma peça
+  divergindo da Estrutura; `npm test` 205.
+- ⚠ **Plano JÁ EMITIDO não muda sozinho**: no PED-2026/0025, Lote de produção → "Conferir com o plano de agora" → "Reemitir"
+  (as reservas de rolos são refeitas) e reimprimir as etiquetas. Com o cadastro de produção o pedido vai de 845,28 m para
+  868,16 m (sem estoque); a peça 128 × 303 corta 6,36 m e puxa 6,56 m.
 
 ## Estado (08/12/2026, 2ª entrega) — PENDENTE DE DEPLOY (`aplicar-etiquetas-por-selecao.sh`, cumulativo): **ETIQUETAS — IMPRIMIR SÓ UMA PARTE**
 Pedido do cliente (08/12), antes de aplicar o QR: *"a impressão das etiquetas, só consigo imprimir tudo, gostaria de poder
