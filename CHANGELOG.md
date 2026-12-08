@@ -7,7 +7,18 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 08/12/2026 — etiquetas: o QR em cima do código de barras e a separação das informações (pendente de deploy)
+## 08/12/2026 — etiquetas: imprimir só uma parte (pendente de deploy, cumulativo com o QR abaixo)
+- Pedido do cliente: "só consigo imprimir tudo, gostaria de poder imprimir por parte, por rolo, por ambiente e etc. ou até
+  mesmo uma só peça". Na aba Etiquetas, o quadro **"Imprimir só uma parte"**: Parte, Ambiente, Rolo do tecido, Item, busca da
+  peça e "só as que ainda não têm etiqueta" (por setor); uma peça pelo 🖨 da etiqueta ou da lista de cada setor. As
+  etiquetas saem na sequência do plano com a MESMA numeração da impressão completa; imprimir uma seleção não emite o plano.
+- A prévia diz "já impressa N×"; o histórico, o que saiu; o Lote de produção, quantas peças de cada setor já têm etiqueta e o
+  atalho de cada parte.
+- Correção: o diálogo de impressão não abria sozinho (a proteção da página bloqueava o script da janela) — agora abre.
+- Sem migration; não muda preço, plano nem consumo. `npm test` 204. Deploy `deploy/aplicar-etiquetas-por-selecao.sh`
+  (cumulativo: leva o QR e a separação abaixo).
+
+## 08/12/2026 — etiquetas: o QR em cima do código de barras e a separação das informações (pendente de deploy — vai no script acima)
 - Pedido do cliente, vendo a prévia do editor com o modelo de produção: poder mudar a posição do QR ("se ele ficar em cima
   do código de barras talvez fique melhor") e "algum tipo de fundo que seja visível o início e o fim de uma informação".
 - **QR** (opção do modelo, no desenho "código à direita"): ao lado do código de barras (como sempre), **em cima** ou

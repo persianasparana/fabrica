@@ -28,7 +28,14 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (08/12/2026)
-- **Pendente de deploy (08/12/2026): ETIQUETAS — o QR EM CIMA do código de barras e a SEPARAÇÃO DAS INFORMAÇÕES** —
+- **Pendente de deploy (08/12/2026, 2ª entrega): ETIQUETAS — IMPRIMIR SÓ UMA PARTE (por parte, rolo, ambiente, item ou uma
+  peça)** — `deploy/aplicar-etiquetas-por-selecao.sh` (versão `2026.12.08b`; **cumulativo: leva junto o QR e a separação
+  abaixo, que ainda não foram aplicados** — o script deles aborta depois do `git pull` e aponta este; sem migration; não
+  muda preço, plano nem consumo). Na aba Etiquetas, o quadro "Imprimir só uma parte"; a numeração é a da impressão
+  completa e imprimir uma seleção não emite o plano; o diálogo de impressão passa a abrir sozinho. Seção "Estado
+  (08/12/2026, 2ª entrega)" abaixo.
+- **Pendente de deploy (08/12/2026): ETIQUETAS — o QR EM CIMA do código de barras e a SEPARAÇÃO DAS INFORMAÇÕES** — vai junto
+  no script da 2ª entrega (acima) —
   `deploy/aplicar-etiquetas-qr-e-separacao.sh` (versão `2026.12.08a`; cumulativo sobre as etiquetas de 07/12, já
   aplicadas; sem migration — as opções vivem no `layout` JSONB do modelo; não muda preço, plano nem consumo). Opções do
   MODELO no editor: o QR ao lado, em cima ou embaixo do código de barras (os campos ganham a largura do QR) e cada
@@ -271,7 +278,51 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (08/12/2026) — PENDENTE DE DEPLOY (`aplicar-etiquetas-qr-e-separacao.sh`): **ETIQUETAS — O QR EM CIMA DO CÓDIGO DE BARRAS E A SEPARAÇÃO DAS INFORMAÇÕES**
+## Estado (08/12/2026, 2ª entrega) — PENDENTE DE DEPLOY (`aplicar-etiquetas-por-selecao.sh`, cumulativo): **ETIQUETAS — IMPRIMIR SÓ UMA PARTE**
+Pedido do cliente (08/12), antes de aplicar o QR: *"a impressão das etiquetas, só consigo imprimir tudo, gostaria de poder
+imprimir por parte, por rolo, por ambiente e etc. ou até mesmo uma só peça."* **Apurado:** a aba imprimia o pedido inteiro
+(ou um setor inteiro); a reimpressão de uma peça só existia nas 6 etiquetas que a prévia desenha de cada setor.
+- **A regra** (`server/src/etiquetas-selecao.js`, puro — `test/etiquetas-selecao.test.mjs`): a TELA escolhe as peças e manda
+  os ids (`selecao.pecas` — imprime-se o que se viu); o SERVIDOR monta as etiquetas do pedido INTEIRO na sequência do plano
+  (a posição "037/350", rolo · faixa, é a mesma da impressão completa) e só então separa as escolhidas (`aplicarSelecao`).
+  **Imprimir uma seleção NÃO emite o plano** (uma etiqueta de teste não reserva rolos do estoque): vale o emitido ou o
+  calculado agora. `nao_impressas` = só as peças que ainda não tiveram etiqueta impressa NAQUELE setor.
+  `contarImpressoes`/`vezesImpressa` leem o histórico (`pcp_etiqueta_log`: linha antiga sem setor nem `detalhe` = todos os
+  setores; seleção com "só as que faltam" grava as peças de cada setor em `detalhe.grupos[].pecas` — `gruposDoHistorico`).
+  `coberturaDasEtiquetas` (Visão geral do lote): por setor, quantas peças do pedido já têm etiqueta (`pecas_impressas`,
+  `pecas_total`, `completas`) e se a ordem em que CADA UMA foi impressa ainda é a do plano (`em_dia`); `parciais`.
+- **Etiqueta da prévia** (`GET /etiquetas/dados`): `parte` (pedido por partes — `partesDosPedidos`), `comodo`, `rolo`
+  (`sequencia-plano.js roloDaPeca`: `{chave, nome, tecido, largura_m, n, codigo, a_comprar, faixa, fora}` — o rolo do Corte
+  do tecido) e `impressa` (quantas vezes neste setor). **`POST /etiquetas/imprimir`** aceita `selecao {pecas, nao_impressas?,
+  descricao?}` (422 vazia/inválida/acima de 5.000 peças/nada a imprimir) e devolve `selecao {pecas, etiquetas, descricao,
+  fora, ja_impressas}`; o log grava `completo: false` + `selecao`; só os pedidos com etiqueta impressa entram no histórico.
+  `GET /etiquetas/log` → `parcial`, `selecao`. O caminho antigo `peca_ids` (avulsa) segue aceito.
+- **Tela** (`pcp/public/assets/js/etiquetas-selecao.js`, UMD puro — `window.PCPEtqSelecao`; `etiquetas.js`): quadro
+  **"Imprimir só uma parte"** — Parte, Ambiente, Rolo do tecido, Item do pedido (cada lista com quantas peças; as de
+  ambiente/rolo/item se restringem pelos outros filtros; a de Parte traz sempre todas), busca (código `PP961-1` = aquela
+  peça; o resto = "contém", sem acento) e "só as que ainda não têm etiqueta"; o botão vira "Imprimir a seleção — N
+  etiqueta(s)"; cada setor com "N de M" e "Ver a lista das peças" (ordem, código, item, parte, ambiente, no plano, medida,
+  já impressa) com o 🖨 de cada linha; o 🖨 em cima de cada etiqueta da prévia; histórico com "O que saiu". Atalho
+  `index.html?etiquetas=PED&parte=PARTE 3` (o Lote de produção tem um por parte, na linha Etiquetas da Visão geral, que
+  passa a dizer "N de M peça(s)" por setor e quantas impressões foram parciais).
+- **Correção (defeito antigo):** a janela de impressão herda a CSP da página (`script-src 'self'`) e o `<script>` escrito nela
+  não rodava — o diálogo de impressão não abria sozinho (o operador dava Ctrl+P). Agora a página pede a impressão da janela
+  depois do `load` (o ouvinte entra DEPOIS do `document.open`, que apaga os ouvintes da janela), uma vez só.
+- Testes sem banco: `npm test` = **204**. `server.js VERSAO = '2026.12.08b'`; `app.js`, `etiquetas.js`, `etiquetas-selecao.js`,
+  `manual.js` em `?v=20261208b` (index.html) e `producao.js` em `?v=20261208b` (producao.html).
+- **Provado na réplica** com o PED-2026/1348 (350 peças, 8 partes, 104 ambientes, 33 rolos; Núcleo v14.106): API **27**
+  (parte, "só as que faltam", rolo num setor, uma peça, recusas, histórico, Visão geral, a impressão completa como antes) e
+  navegador **20** (atalho com a parte, listas restritas, impressão com o diálogo chamado uma vez, filtro mantido, rolo, busca,
+  🖨 da lista, histórico, Lote de produção). Roteiros no scratchpad da sessão (não versionados).
+- ⚠ **Para quem for mexer:** (a) a seleção é por PEÇA (todos os setores escolhidos imprimem a mesma lista) — campo novo de
+  filtro entra em `etiquetas-selecao.js` da página (`opcoes`/`selecionadas`/`descricao`) e o servidor não muda; (b) a
+  impressão de seleção nunca emite plano nem reserva rolo — não ligar sem decisão; (c) a numeração "037/350" é do pedido
+  inteiro: não renumerar a seleção.
+- ⚠ **Limites/opções (não feitos):** filtro por FAIXA ou por BARRA do corte dos perfis (hoje: rolo do tecido); um "rolo" é o
+  do documento Corte do tecido — com rodadas por parte, o mesmo nº de rolo pode aparecer em rodadas diferentes (a chave é o
+  tecido + largura + nº, como no documento).
+
+## Estado (08/12/2026) — PENDENTE DE DEPLOY (vai no `aplicar-etiquetas-por-selecao.sh`, cumulativo): **ETIQUETAS — O QR EM CIMA DO CÓDIGO DE BARRAS E A SEPARAÇÃO DAS INFORMAÇÕES**
 Pedido do cliente (08/12), vendo a prévia do editor com o modelo de produção (PED-2026/0025): *"achei ótimo, só queria ver
 uma coisa, a possibilidade de mudar a posição do qrcode, pois se ele ficar em cima do codigo de barras talvez fique
 melhor, outra coisa, seria bom ter algum tipo de fundo que seja visível o inicio e o fim de uma informação, como uma
