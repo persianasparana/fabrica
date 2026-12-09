@@ -27,16 +27,21 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
 - Coordenação entre conversas: docs no repo `compras` (`PLANO-INTEGRACAO-ERP.md`,
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
-## Estado atual (08/12/2026)
-- **Pendente de deploy (08/12/2026, 5ª entrega): ETIQUETA DOS ROLOS DE TECIDO** — `deploy/aplicar-etiqueta-rolo.sh` (versão
+## Estado atual (09/12/2026)
+- **Pendente de deploy (09/12/2026): MATERIAIS DAS ESTRUTURAS — renomear em massa, nomes parecidos, prévia com aviso, histórico
+  e desfazer; "sai de" no Corte dos perfis; correções da etiqueta dos rolos** — `deploy/aplicar-materiais-estruturas.sh`
+  (versão `2026.12.08g`; cumulativo sobre a etiqueta dos rolos, já em produção; tabela `pcp_estrutura_mudancas` no boot; sem
+  par em outro módulo; não muda preço, plano nem consumo — o corte só muda quando o PCP mexe no cadastro). Seção "Estado
+  (09/12/2026)" abaixo.
+- **Em produção desde 08/12/2026 21:17 (commit 2df4eb2; 5ª entrega): ETIQUETA DOS ROLOS DE TECIDO** — `deploy/aplicar-etiqueta-rolo.sh` (versão
   `2026.12.08f`; **cumulativo: leva o custo real e o corte do sheer abaixo**, que exige o **Núcleo v14.107 ANTES**; colunas
   `pcp_tecido_rolos.etiqueta_vezes`/`etiqueta_em` no boot; não muda preço, plano nem consumo). Seção "Estado (08/12/2026,
   5ª entrega)" abaixo.
-- **Pendente de deploy (08/12/2026, 4ª entrega) — vai junto no `aplicar-etiqueta-rolo.sh`: CUSTO REAL DA MATÉRIA-PRIMA DO PEDIDO (com as perdas)** —
+- **Em produção desde 08/12/2026 21:17, dentro do deploy da etiqueta dos rolos (4ª entrega): CUSTO REAL DA MATÉRIA-PRIMA DO PEDIDO (com as perdas)** —
   `deploy/aplicar-custo-real.sh` (versão `2026.12.08d`; **cumulativo: leva o corte do sheer abaixo**, que exige o **Núcleo
   v14.107 ANTES**; tabela `pcp_custo_real` no boot; só administrador; não muda preço, plano nem consumo). Seção "Estado
   (08/12/2026, 4ª entrega)" abaixo.
-- **Pendente de deploy (08/12/2026, 3ª entrega) — vai junto no `aplicar-custo-real.sh`: CORTE DO SHEER (altura + folga do tubo) × 2** — `deploy/aplicar-corte-sheer-folga.sh`
+- **Em produção desde 08/12/2026 21:17, dentro do deploy da etiqueta dos rolos (3ª entrega): CORTE DO SHEER (altura + folga do tubo) × 2** — `deploy/aplicar-corte-sheer-folga.sh`
   (versão `2026.12.08c`; cumulativo sobre as etiquetas por seleção, em produção desde 08/12/2026 16:09 — o script delas aborta
   depois do `git pull` e aponta este). Exige o **Núcleo v14.107 ANTES**. Seção "Estado (08/12/2026, 3ª entrega)" abaixo.
 - **Em produção desde 08/12/2026 16:09 (commit a4f5262; 2ª entrega): ETIQUETAS — IMPRIMIR SÓ UMA PARTE (por parte, rolo, ambiente, item ou uma
@@ -45,8 +50,7 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   muda preço, plano nem consumo). Na aba Etiquetas, o quadro "Imprimir só uma parte"; a numeração é a da impressão
   completa e imprimir uma seleção não emite o plano; o diálogo de impressão passa a abrir sozinho. Seção "Estado
   (08/12/2026, 2ª entrega)" abaixo.
-- **Pendente de deploy (08/12/2026): ETIQUETAS — o QR EM CIMA do código de barras e a SEPARAÇÃO DAS INFORMAÇÕES** — vai junto
-  no script da 2ª entrega (acima) —
+- **Em produção desde 08/12/2026 16:09, dentro do deploy da 2ª entrega: ETIQUETAS — o QR EM CIMA do código de barras e a SEPARAÇÃO DAS INFORMAÇÕES** —
   `deploy/aplicar-etiquetas-qr-e-separacao.sh` (versão `2026.12.08a`; cumulativo sobre as etiquetas de 07/12, já
   aplicadas; sem migration — as opções vivem no `layout` JSONB do modelo; não muda preço, plano nem consumo). Opções do
   MODELO no editor: o QR ao lado, em cima ou embaixo do código de barras (os campos ganham a largura do QR) e cada
@@ -291,7 +295,66 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (08/12/2026, 5ª entrega) — PENDENTE DE DEPLOY (`aplicar-etiqueta-rolo.sh`, cumulativo): **ETIQUETA DOS ROLOS DE TECIDO**
+## Estado (09/12/2026) — PENDENTE DE DEPLOY (`aplicar-materiais-estruturas.sh`, cumulativo): **MATERIAIS DAS ESTRUTURAS — RENOMEAR EM MASSA, NOMES PARECIDOS, PRÉVIA E HISTÓRICO; "SAI DE" NO CORTE DOS PERFIS**
+Pedido do cliente (08/12), com o PED-2026/0025 (todo sheer): *"a estrutura do produto pelo que verifiquei está certa mas apareceu no
+plano de corte dos perfis base quadrada baixa, sendo que todas as peças são sheer e a base usada é a base duo e o rolete da base duo.
+de onde saiu essa base? outra coisa preciso corrigir os cadastros de produtos com nome semelhante (...) na separação de materiais o
+nome ficou bem semelhante mas separados como se fossem coisas diferentes mas é a mesma coisa."* **Apurado:** a barra do lote é
+agrupada pelo **material da barra** do corte (`txt(c.perfil) || nome`), e o material escolhido em Materiais das estruturas vale
+para TODAS as Estruturas com aquele nome de corte — "Base Quadrada Baixa" como material de "Base Duo" leva as bases das 7
+Estruturas sheer para as barras da base lisa (reproduzido na réplica). E a mesma peça com nomes diferentes (produção, 04/12:
+"Base Duo" (7) × "Base Sheer (Duo)" (1); "Rolete Base Duo" / "Rolete da Base Duo" / "Rolete Duo" / "Tubo Rolete Duo"; as
+tampas) sai em linhas e filas de barras separadas.
+- **Regras puras** (`estrutura-peca.js`, teste `test/materiais-estruturas.test.mjs`): `validarMudancaEmMassa` aceita `novo_nome`
+  (corte e componente; 1–120); `aplicarMudancaEmMassa` RENOMEIA guardando a **key antiga** no corte (`keyDe` de `corte.js` —
+  a fórmula que cita o corte segue valendo) e devolve `{ conflito }` quando o nome novo já é de outro corte/componente da
+  mesma Estrutura (nada é gravado); `fichasDoNome` / `nomesParecidos` / `gruposDeNomesParecidos` (a mesma peça principal, as
+  outras peças contidas, número/tamanho/tipo/cor que não se contradizem e ≥ 2 palavras em comum — "Base Duo" × "Base Quadrada
+  Baixa" NÃO); `chaveDoParDistinto` (`pcp_config.materiais_distintos`); `previaDaMudancaEmMassa` (mudanças, conflitos, avisos
+  — **ATENÇÃO** quando a barra passa a ser a de outro corte de nome não parecido —, informações); `planoDoDesfazer` (volta o
+  "antes" só onde a Estrutura ainda está como a mudança deixou — `mesmoJson`, ordem das chaves não conta; editada depois =
+  conflito, `forcar`); `deParaDepoisDaMudanca` (o código do Núcleo escolhido no custo real para o nome antigo vale para o novo;
+  nada é apagado).
+- **Rotas** (`routes/pcp.js`; escrita = CSRF + `estrutura:editar`): `GET /estrutura/materiais` (+ `sugestoes`), `POST
+  /estrutura/materiais/previa`, `PUT /estrutura/materiais` (`FOR UPDATE`; 409 `conflito_de_nome` com `dados.conflitos`; grava o
+  histórico e o de-para; devolve `mudanca_id`, `de_para_novo`), `PUT /estrutura/materiais/distintos`, `GET
+  /estrutura/materiais/historico`, `POST /estrutura/materiais/historico/:id/desfazer` (409 `ja_desfeita` / `editado_depois` com
+  `dados.conflitos`; `{ forcar: true }`). O erro da API leva `codigo` e `dados` (`server.js`; `app.js api()` → `erro.codigo`,
+  `erro.dados`). Banco (boot): **`pcp_estrutura_mudancas`** (tipo, nome, mudança, resumo, estruturas [{id, nome, campo, antes,
+  depois}], custo_novas, por, desfeita_em/por).
+- **Tela** (`producao-cadastros.js`, Estrutura do Produto → Materiais das estruturas): quadro "Nomes parecidos" (Juntar… /
+  Não são a mesma peça), "Renomear…" em cada linha (com os parecidos como atalho), **PRÉVIA** de toda mudança (Confirmar só
+  depois de "Conferi" quando há ATENÇÃO; com conflito, nada é gravado), selo "sai de outra barra" no corte cujo material é
+  outro, **Histórico** com Desfazer. O material da barra deixou de ter lista de sugestões (o clique errado numa sugestão foi o
+  provável caminho do "Base Quadrada Baixa").
+- **Lote** (`producao.js`): `perfis[].de` = [{ corte, estruturas, pecas }] quando a barra junta mais de um nome ou o nome não é
+  o do material; aviso `MATERIAL DA BARRA` (documentos partes/perfis/compra) quando a barra é a de outro corte de nome não
+  parecido. Página: "sai de: …" no resumo e no cabeçalho de cada perfil do Corte dos perfis e na Separação.
+- **Etiqueta dos rolos** (achados da revisão de 08/12): Editar com **"Corrigir o cadastro"** (rolo não usado: "Metros hoje" e
+  "Metros na entrada" andam juntos; zero/vazio/inválido devolve ao outro campo o valor do rolo), aviso na tela e do servidor
+  (`atualizarRolo`) quando fica mais metros hoje que na entrada, 422 da entrada marca o campo; carga da lista com sequência
+  (`renderEstoque` → `estqCarregarLista(seq)`: a resposta superada é descartada; `estqEsperarCarga`); busca do campo Rolo com
+  número de sequência (a leitura superada não conclui nada; o texto fica selecionado já no Enter; sem a dica do Enter depois de
+  procurar em todas; avisa o filtro de coleção/cor/largura que esconde o achado); a medida do que não coube só reserva o QR
+  com a biblioteca carregada.
+- `bin/conferir-lista-materiais.js --materiais` (só lê: os grupos de nomes parecidos e os cortes que saem da barra de OUTRO
+  corte, com ATENÇÃO quando o nome não é parecido); `server.js VERSAO = '2026.12.08g'`; `app.js`, `producao-cadastros.js`,
+  `tecido-estoque.js`, `manual.js` e `producao.js` em `?v=20261208g`; `npm test` = 235.
+- **Provado na réplica** (cadastro de produção de 04/12): API materiais 23 + aviso dos rolos 7; navegador materiais e
+  documentos 24 + rolos 18 (roteiros no scratchpad da sessão). Deploy ensaiado no `/var/www` simulado a partir de d191963
+  (produção): o `aplicar-etiqueta-rolo.sh` por engano aborta e aponta este; este rc=0 (306 guardas, 235 testes, a tabela
+  criada no boot, versão 2026.12.08g no ar); reexecução = REAPLICADO. A conferência das Estruturas sheer passou a comparar a
+  fórmula inteira com a do TUBO de cada uma (`(A+20)*2` no tubo 32 é acusado).
+- ⚠ **Para quem for mexer:** (a) renomear um corte nunca pode perder a `key` (as fórmulas citam a key); quem editar cortes por
+  outro caminho preserva a `key`; (b) mudança em massa de Estruturas passa pela prévia e pelo histórico — não grave Estruturas
+  em massa por fora; (c) "nomes parecidos" é sugestão: quem decide é o PCP; (d) `perfis[].de` é exibição — não entra na
+  comparação do plano emitido.
+- ⚠ **Depois do deploy (cadastro, uma vez):** Juntar os nomes parecidos do sheer, conferir os cortes com "sai de outra barra"
+  e reemitir o PED-2026/0025 (Conferir com o plano de agora → Reemitir).
+- **Em aberto (decisão do cliente):** na etiqueta do rolo 100 × 50, um grupo de iguais longo em 2 linhas tira a linha da cor
+  e da largura (o aviso diz o que saiu).
+
+## Estado (08/12/2026, 5ª entrega) — EM PRODUÇÃO desde 08/12/2026 21:17 (commit 2df4eb2, `aplicar-etiqueta-rolo.sh`): **ETIQUETA DOS ROLOS DE TECIDO**
 Pedido do cliente (08/12): *"preciso de uma etiqueta para os rolos quando chegar identificar quem é quem para a produção."*
 O rolo já tinha código (`R-0001`…, `pcp_tecido_rolos.codigo`) e é por ele que o Corte do tecido diz de qual rolo sai cada
 faixa; faltava a etiqueta física. Aba **Estoque de tecido**:
@@ -354,7 +417,7 @@ faixa; faltava a etiqueta física. Aba **Estoque de tecido**:
   a impressão registra mesmo se o operador cancelar o diálogo (o contador diz "impressa"); o leitor no campo "Rolo" depende do
   foco no campo (não há captura global do leitor na página).
 
-## Estado (08/12/2026, 4ª entrega) — PENDENTE DE DEPLOY (`aplicar-custo-real.sh`, cumulativo): **CUSTO REAL DA MATÉRIA-PRIMA DO PEDIDO**
+## Estado (08/12/2026, 4ª entrega) — EM PRODUÇÃO desde 08/12/2026 21:17 (dentro do `aplicar-etiqueta-rolo.sh`): **CUSTO REAL DA MATÉRIA-PRIMA DO PEDIDO**
 Pedido do cliente (08/12): *"no fim da produção eu faça um registro de custo real da matéria-prima após produção (...)
 preciso estimar o quanto isso custou de fato. Fora as perdas, pois quando sobra pouco demais devo calcular como custo."*
 **Só ADMINISTRADOR** (o PCP não recebe dinheiro): Lote de produção → Planejado × consumido → **"Custo real da matéria-prima"**
@@ -390,7 +453,7 @@ preciso estimar o quanto isso custou de fato. Fora as perdas, pois quando sobra 
   componentes (quantidade × custo); (4) não há relatório do período (um registro por pedido); (5) o Compras/Financeiro não recebem
   este custo.
 
-## Estado (08/12/2026, 3ª entrega) — PENDENTE DE DEPLOY (`aplicar-corte-sheer-folga.sh`; Núcleo v14.107 antes): **O CORTE DO SHEER É (ALTURA + FOLGA DO TUBO) × 2**
+## Estado (08/12/2026, 3ª entrega) — EM PRODUÇÃO desde 08/12/2026 21:17 (dentro do `aplicar-etiqueta-rolo.sh`; Núcleo v14.107 antes): **O CORTE DO SHEER É (ALTURA + FOLGA DO TUBO) × 2**
 Relato do cliente (08/12) com a etiqueta do PP171-1 (PED-2026/0025, Soft Sheer Mini com bandô Vision, 128 × 303, tubo 32): a
 etiqueta dizia "A 621,0" e o Corte do tecido "PCP: 646,0". Os dois documentos imprimiam o plano do Núcleo (621 = 2 × 303 + 15);
 o 646 era a Estrutura `(A+20)*2`, posta pelo PCP em 01/12 para compensar. Correção dele: *"a fórmula é (3,03 + 0,15) × 2 + a
@@ -408,7 +471,7 @@ aqui:
   (as reservas de rolos são refeitas) e reimprimir as etiquetas. Com o cadastro de produção o pedido vai de 845,28 m para
   868,16 m (sem estoque); a peça 128 × 303 corta 6,36 m e puxa 6,56 m.
 
-## Estado (08/12/2026, 2ª entrega) — PENDENTE DE DEPLOY (`aplicar-etiquetas-por-selecao.sh`, cumulativo): **ETIQUETAS — IMPRIMIR SÓ UMA PARTE**
+## Estado (08/12/2026, 2ª entrega) — EM PRODUÇÃO desde 08/12/2026 16:09 (commit a4f5262, `aplicar-etiquetas-por-selecao.sh`): **ETIQUETAS — IMPRIMIR SÓ UMA PARTE**
 Pedido do cliente (08/12), antes de aplicar o QR: *"a impressão das etiquetas, só consigo imprimir tudo, gostaria de poder
 imprimir por parte, por rolo, por ambiente e etc. ou até mesmo uma só peça."* **Apurado:** a aba imprimia o pedido inteiro
 (ou um setor inteiro); a reimpressão de uma peça só existia nas 6 etiquetas que a prévia desenha de cada setor.
@@ -456,7 +519,7 @@ imprimir por parte, por rolo, por ambiente e etc. ou até mesmo uma só peça."*
   do documento Corte do tecido — com rodadas por parte, o mesmo nº de rolo pode aparecer em rodadas diferentes (a chave é o
   tecido + largura + nº, como no documento).
 
-## Estado (08/12/2026) — PENDENTE DE DEPLOY (vai no `aplicar-etiquetas-por-selecao.sh`, cumulativo): **ETIQUETAS — O QR EM CIMA DO CÓDIGO DE BARRAS E A SEPARAÇÃO DAS INFORMAÇÕES**
+## Estado (08/12/2026) — EM PRODUÇÃO desde 08/12/2026 16:09 (dentro do `aplicar-etiquetas-por-selecao.sh`): **ETIQUETAS — O QR EM CIMA DO CÓDIGO DE BARRAS E A SEPARAÇÃO DAS INFORMAÇÕES**
 Pedido do cliente (08/12), vendo a prévia do editor com o modelo de produção (PED-2026/0025): *"achei ótimo, só queria ver
 uma coisa, a possibilidade de mudar a posição do qrcode, pois se ele ficar em cima do codigo de barras talvez fique
 melhor, outra coisa, seria bom ter algum tipo de fundo que seja visível o inicio e o fim de uma informação, como uma

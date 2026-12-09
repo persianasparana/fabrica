@@ -7,7 +7,21 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 08/12/2026 — etiqueta dos rolos de tecido (pendente de deploy, `aplicar-etiqueta-rolo.sh`, cumulativo com o custo real e o sheer)
+## 09/12/2026 — materiais das estruturas: renomear em massa, nomes parecidos, prévia e histórico; "sai de" no corte dos perfis (pendente de deploy, `aplicar-materiais-estruturas.sh`)
+- Pedido do cliente, com o PED-2026/0025 (todo sheer): de onde saiu a "Base Quadrada Baixa" no Corte dos perfis, e a mesma peça
+  com nomes parecidos saindo separada na Separação. Apurado: o "Material da barra" escolhido em Materiais das estruturas vale para
+  todas as Estruturas com aquele nome de corte. Em Estrutura do Produto → Materiais das estruturas: renomear corte/componente em
+  todas as Estruturas (a fórmula que cita o corte segue valendo), sugestões de nomes parecidos (Juntar / Não são a mesma peça),
+  prévia de toda mudança com ATENÇÃO quando a barra passa a ser a de outro corte (Confirmar só depois de "Conferi"), histórico com
+  Desfazer (tabela `pcp_estrutura_mudancas`, boot); o código do custo real acompanha o nome novo. No lote, o Corte dos perfis e a
+  Separação dizem de que corte e de que Estruturas sai cada barra, com o aviso MATERIAL DA BARRA. Conferência
+  `conferir-lista-materiais.js --materiais`. Muda preço? Não. Testes 235 (versão 2026.12.08g).
+- Etiqueta dos rolos (achados da revisão de 08/12): "Corrigir o cadastro" no Editar (rolo não usado: os metros de hoje e os da
+  entrada andam juntos; esgotar não mexe na entrada), aviso de mais metros hoje do que na entrada, o campo da entrada marcado no
+  erro, campo Rolo sem avisos errados com a lista carregando, medida do que não coube sem o QR que não carregou. O deploy confere a
+  fórmula do sheer pelo tubo de cada Estrutura.
+
+## 08/12/2026 — etiqueta dos rolos de tecido (em produção desde 08/12/2026 21:17, `aplicar-etiqueta-rolo.sh`, commit `2df4eb2`; levou o custo real e o sheer)
 - Pedido do cliente: "preciso de uma etiqueta para os rolos quando chegar, identificar quem é quem para a produção". Na aba Estoque de
   tecido: a etiqueta do rolo — código (o mesmo do plano de corte) em letra grande, em código de barras e em QR (abre o rolo no PCP),
   iguais, metros de entrada, coleção/cor/largura, lote, faixa e data de entrada. 100 × 24 mm (a etiqueta das peças, já na Argox) ou
@@ -21,20 +35,20 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
   leitor no campo Rolo (a próxima leitura substitui; "não encontrado"; apagar volta a situação); métricas pelos rolos achados;
   "Metros na entrada" editável; o script de deploy sem o ATENÇÃO falso do sheer e com reemitir/reimprimir o PED-2026/0025.
 
-## 08/12/2026 — custo real da matéria-prima do pedido, com as perdas (pendente de deploy, `aplicar-custo-real.sh`, cumulativo com o sheer)
+## 08/12/2026 — custo real da matéria-prima do pedido, com as perdas (em produção desde 08/12/2026 21:17, dentro do `aplicar-etiqueta-rolo.sh`)
 - Pedido do cliente: registrar no fim da produção o custo REAL da matéria-prima, contando como custo as sobras pequenas demais.
   Só administrador: Lote de produção → Planejado × consumido → "Custo real da matéria-prima". Usado (apontado ou planejado) × custo
   do Núcleo (R$/m do tecido na cor e largura; componente pelo código) + perdas (pontas de rolo < sobra mínima e começo do rolo novo;
   barras × barra − sobra que voltou). Código do Núcleo escolhido uma vez por material (vale para os próximos pedidos); custo digitado
   vence. Registro em `pcp_custo_real` (boot). Não muda preço, plano nem consumo. Testes 210.
 
-## 08/12/2026 — corte do sheer (altura + folga do tubo) × 2 (pendente de deploy, cumulativo com as etiquetas abaixo)
+## 08/12/2026 — corte do sheer (altura + folga do tubo) × 2 (em produção desde 08/12/2026 21:17, dentro do `aplicar-etiqueta-rolo.sh`)
 - Relato do cliente: etiqueta do PED-2026/0025 com "A 621,0" e o documento com "PCP: 646,0". Correção dele: *"(3,03 + 0,15) × 2 +
   a regra da faixa"*. O corte vem do Núcleo v14.107; aqui as 8 Estruturas sheer passam UMA vez a `(A + 15) * 2` / `(A + 20) * 2`
   (no boot) e a regra sai no papel como "(altura + 15 cm) × 2". Muda preço? Não. Migration: no boot. Deploy:
   `deploy/aplicar-corte-sheer-folga.sh` (DEPOIS do Núcleo `aplicar-v14-107-corte-sheer-folga.sh`). Plano já emitido: reemitir.
 
-## 08/12/2026 — etiquetas: imprimir só uma parte (pendente de deploy, cumulativo com o QR abaixo)
+## 08/12/2026 — etiquetas: imprimir só uma parte (em produção desde 08/12/2026 16:09, `aplicar-etiquetas-por-selecao.sh`, commit `a4f5262`)
 - Pedido do cliente: "só consigo imprimir tudo, gostaria de poder imprimir por parte, por rolo, por ambiente e etc. ou até
   mesmo uma só peça". Na aba Etiquetas, o quadro **"Imprimir só uma parte"**: Parte, Ambiente, Rolo do tecido, Item, busca da
   peça e "só as que ainda não têm etiqueta" (por setor); uma peça pelo 🖨 da etiqueta ou da lista de cada setor. As
@@ -45,7 +59,7 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 - Sem migration; não muda preço, plano nem consumo. `npm test` 204. Deploy `deploy/aplicar-etiquetas-por-selecao.sh`
   (cumulativo: leva o QR e a separação abaixo).
 
-## 08/12/2026 — etiquetas: o QR em cima do código de barras e a separação das informações (pendente de deploy — vai no script acima)
+## 08/12/2026 — etiquetas: o QR em cima do código de barras e a separação das informações (em produção desde 08/12/2026 16:09, dentro do `aplicar-etiquetas-por-selecao.sh`)
 - Pedido do cliente, vendo a prévia do editor com o modelo de produção: poder mudar a posição do QR ("se ele ficar em cima
   do código de barras talvez fique melhor") e "algum tipo de fundo que seja visível o início e o fim de uma informação".
 - **QR** (opção do modelo, no desenho "código à direita"): ao lado do código de barras (como sempre), **em cima** ou
