@@ -28,7 +28,11 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (09/12/2026)
-- **Pendente de deploy (09/12/2026, 3ª entrega): ETIQUETAS — FILTRO POR RODADA DO CORTE DOS PERFIS** — `deploy/aplicar-etiquetas-rodada.sh`
+- **Pendente de deploy (09/12/2026, 4ª entrega): CORTE DOS PERFIS — OS CORTES DA MESMA PEÇA NA MESMA SEQUÊNCIA EM TODOS OS PERFIS** —
+  `deploy/aplicar-perfis-mesma-sequencia.sh` (versão `2026.12.09d`; **cumulativo: leva as etiquetas por rodada abaixo, que não foram
+  aplicadas** — o script delas aborta depois do `git pull` e aponta este; sem migration; não muda preço nem o tecido). Seção "Estado
+  (09/12/2026, 4ª entrega)" abaixo.
+- **Pendente de deploy (09/12/2026, 3ª entrega — entra junto com a 4ª): ETIQUETAS — FILTRO POR RODADA DO CORTE DOS PERFIS** — `deploy/aplicar-etiquetas-rodada.sh`
   (versão `2026.12.09c`; cumulativo sobre a 2ª entrega abaixo, já em produção; sem migration; não muda preço, plano nem numeração). Pedido do
   cliente: o "Imprimir só uma parte" das Etiquetas não filtrava pelas rodadas do Corte dos perfis, como já filtrava pelo rolo do
   tecido. Agora: filtro **"Rodada do corte dos perfis"** (`etiquetas-selecao.js` da página, chave `rodada`); o servidor leva a
@@ -315,6 +319,42 @@ cd server && node bin/install.js         # schema + seed + admin (admin/Senha123
 COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node src/server.js  # :3021 via .env
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
+
+## Estado (09/12/2026, 4ª entrega) — PENDENTE DE DEPLOY (`aplicar-perfis-mesma-sequencia.sh`, versão 2026.12.09d): **OS CORTES DA MESMA PEÇA NA MESMA SEQUÊNCIA EM TODOS OS PERFIS**
+Pedido do cliente (09/12), com o PED-2026/0025: *"nas rodadas não está casando os perfis — o corte precisa estar na sequência; base
+duo e rolete da base duo da mesma peça devem estar na sequência quando forem cortadas, senão não casa no corte de perfil (...)
+quando cortar o bandô da peça PP89-1, quando for cortar o tubo, a base duo e o rolete devem estar na mesma sequência do bandô, pois
+compõe a mesma peça (...) em resumo, se são cortes do mesmo produto devem sair juntos na mesma sequência"*. **Apurado:** cada perfil
+tinha o seu melhor encaixe (`encaixarBarras`: o maior corte primeiro, na primeira barra em que coubesse) — a ordem das peças no bandô
+não era a do tubo, da base nem do rolete. (Antes, a pergunta "por que as etiquetas saíram em outra ordem que a rodada" era a pilha da
+impressora: a 1ª etiqueta fica embaixo — o cliente achou sozinho; decidiu deixar como está.)
+- **A regra** (`producao.js`, puro — `test/producao-estrutura.test.mjs`): o **perfil-guia** (`escolherPerfilGuia`: o escolhido nos
+  Parâmetros — `perfil_guia`, pelo nome do material, sem acento/caixa — quando o pedido o tem; senão o de MAIS barras no melhor
+  encaixe; desempate: mais cortes, nome; com as barras separadas por cor, as filas de todas as cores do material) fica com o encaixe
+  de sempre; os outros seguem a **ordem das peças** dele (`encaixarNaSequencia`: blocos por rodada — as peças na ordem das barras da
+  guia e, no fim de cada rodada, as que não têm corte da guia, na ordem dos itens, na rodada da parte delas; a próxima peça vai na
+  barra aberta se couber, senão abre outra — para a ordem fixa é o MENOR nº de barras possível, o teste confere por programação
+  dinâmica; a rodada fecha a barra; a peça com 2+ cortes sai com eles juntos; emenda = barras inteiras e o resto abre a seguinte).
+  As barras de quem segue ficam na rodada em que a peça sai na guia (nunca depois da parte dela). `perfis_mesma_sequencia: false` =
+  o melhor encaixe de cada perfil, como até 09/12.
+- **Lote** (chaves aditivas): `perfis[]` com `guia_da_sequencia: true` (sai PRIMEIRO na lista — e por isso primeiro em cada rodada
+  e nas etiquetas do corte dos perfis) ou `segue_sequencia` (o nome da guia) + `barras_no_melhor_encaixe`; `sequencia_dos_perfis
+  {ligada, guia, origem: automatico|parametro, perfis_que_seguem, barras_a_mais}`. A conferência com a lista do Núcleo
+  (`barras_na_lista`) compara o melhor encaixe do perfil que segue.
+- **Custa barras** (a ordem fixa não escolhe as peças que fecham a barra) — réplica, PED-2026/1348: sem margens 297 × 288 (+9); com
+  5 cm de ponta e 4 mm de serra (exemplo) 321 × 299 (+22). O Corte dos perfis diz quantas (quadro **A SEQUÊNCIA**) e elas entram na
+  Lista de compra e no custo real. A Necessidade de materiais (pelo Núcleo) segue contando pelo melhor encaixe.
+- **Parâmetros** (Planejado × consumido → Parâmetros → Cortes): "Os cortes da mesma peça na MESMA SEQUÊNCIA em todos os perfis"
+  (`perfis_mesma_sequencia`, padrão ligado; o PUT recusa não-boolean com 422) e "Perfil que dá a sequência" (`perfil_guia`; o `GET
+  /producao/cfg` devolve `materiais_de_barra[] {material, estruturas}`). **Corte dos perfis**: a guia "dá a sequência das peças", os
+  outros "na sequência de «Bandô Vision»", COMO FAZER começa pela guia. `bin/conferir-lista-materiais.js --lote` diz a guia e o custo.
+- Testes sem banco: `npm test` = **246**. `server.js VERSAO = '2026.12.09d'`; `producao.js`, `producao-cadastros.js` e `manual.js` em
+  `?v=20261209d`. Provado na réplica (PED-2026/1348): os 7 perfis que seguem o Bandô Vision com 0 corte fora de ordem; a peça do corte
+  2 de 5 da barra 1 do bandô é o corte 2 de 5 da barra 1 do rolete, do tubo e da base; navegador 14 (documento reemitido, Parâmetros
+  gravando e voltando ao padrão, 422).
+- ⚠ **Para quem for mexer:** (a) a ordem das barras de um perfil que segue é CONTRATO com a bancada (a montagem casa os cortes pela
+  ordem) — não reordenar as barras dele por tamanho/sobra; (b) perfil novo no lote = entra na sequência sozinho; (c) quem mexer no
+  encaixe da guia (`encaixarBarras`) muda a ordem de todos os perfis; (d) plano emitido não muda sozinho — reemitir.
 
 ## Estado (09/12/2026) — EM PRODUÇÃO desde 09/12/2026 12:51 (commit 16c4e6d, `aplicar-materiais-estruturas.sh`): **MATERIAIS DAS ESTRUTURAS — RENOMEAR EM MASSA, NOMES PARECIDOS, PRÉVIA E HISTÓRICO; "SAI DE" NO CORTE DOS PERFIS**
 Pedido do cliente (08/12), com o PED-2026/0025 (todo sheer): *"a estrutura do produto pelo que verifiquei está certa mas apareceu no
