@@ -37,9 +37,9 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
   guia lateral do box, cortada pela altura; ou trocar de guia com poucas peças); o resto da emenda abria barra nova mesmo cabendo na
   aberta; a tela dos Parâmetros comparava o perfil-guia com acento; o modo compatível seguia a guia.
 - ⚠ Plano já emitido não muda sozinho: Conferir com o plano de agora → Reemitir. Cumulativo sobre as etiquetas por rodada
-  (2026.12.09c, ainda não aplicado — entra junto).
+  (2026.12.09c, em produção desde 09/12/2026 13:56).
 
-## 09/12/2026 (3ª entrega) — etiquetas: filtro por RODADA do corte dos perfis (pendente de deploy, `aplicar-etiquetas-rodada.sh` — superado pelo `aplicar-perfis-mesma-sequencia.sh`, que o leva)
+## 09/12/2026 (3ª entrega) — etiquetas: filtro por RODADA do corte dos perfis (em produção desde 09/12/2026 13:56, commit b2e2db3, `aplicar-etiquetas-rodada.sh`)
 - Pedido do cliente: *"as etiquetas do corte de perfil não têm o filtro de impressão das rodadas do plano de corte dos perfis, que
   nem tem do plano do rolo"*. Aba Etiquetas → "Imprimir só uma parte": o filtro **Rodada do corte dos perfis** ("Rodada 3 de 8 ·
   libera PARTE 3", com quantas peças), ao lado do "Rolo do tecido"; só aparece em pedido cortado por partes. A etiqueta da peça

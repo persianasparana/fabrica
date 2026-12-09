@@ -28,8 +28,8 @@
 #   Não muda preço nem o consumo de tecido; muda a ORDEM dos cortes de perfil e o número de barras dos perfis que seguem.
 #   Plano JÁ EMITIDO não muda sozinho: Conferir com o plano de agora → Reemitir. Migração no boot (uma vez, marca
 #   pcp_config.migracao_perfil_guia_bando): perfil_guia = «Bandô Vision» em pcp_config.producao_cfg quando a chave não existe
-#   (a escolha feita na tela fica). Cumulativo sobre as ETIQUETAS POR RODADA (2026.12.09c, ainda NÃO
-#   aplicado — entra junto): depois do git pull o aplicar-etiquetas-rodada.sh aborta na guarda da versão e aponta este.
+#   (a escolha feita na tela fica). Cumulativo sobre as ETIQUETAS POR RODADA (2026.12.09c, em produção desde 09/12/2026
+#   13:56): depois do git pull o aplicar-etiquetas-rodada.sh aborta na guarda da versão e aponta este.
 #
 # ── a entrega anterior (2026.12.09c), que este script também leva ─────────────────────────────────────────────────────
 # Deploy — ETIQUETAS: FILTRO POR RODADA DO CORTE DOS PERFIS (09/12/2026, versão 2026.12.09c).
@@ -1300,4 +1300,4 @@ echo "    marcado, a entrada acompanha; a tela pede para confirmar) e imprima a 
 echo "    'Registrar sobra' — a entrada fica como esta'. 'Metros hoje' e' o que o plano de corte usa."
 echo " As orientacoes das entregas anteriores (etiqueta dos rolos, corte do sheer, custo real, etiquetas por selecao, QR e"
 echo " separacao, desenho do modelo, estoque de tecido, data de entrega, margens, lote de producao) continuam em deploy/README.md."
-registrar_deploy "perfis na mesma sequencia" "CORTE DOS PERFIS: OS CORTES DA MESMA PECA NA MESMA SEQUENCIA EM TODOS OS PERFIS (pedido do cliente 09/12): o perfil-guia (Bandô Vision, gravado uma vez pelo deploy; Automatico = o que custa menos barras a mais) fica com o melhor encaixe e os outros perfis seguem a ordem das pecas dele, rodada por rodada; custa algumas barras a mais (o documento diz quantas); Parametros: ligar/desligar e o perfil-guia. Leva junto as etiquetas por rodada (2026.12.09c, nao aplicado antes). npm test 246" "fabrica-server"
+registrar_deploy "perfis na mesma sequencia" "CORTE DOS PERFIS: OS CORTES DA MESMA PECA NA MESMA SEQUENCIA EM TODOS OS PERFIS (pedido do cliente 09/12): o perfil-guia (Bandô Vision, gravado uma vez pelo deploy; Automatico = o que custa menos barras a mais) fica com o melhor encaixe e os outros perfis seguem a ordem das pecas dele, rodada por rodada; custa algumas barras a mais (o documento diz quantas); Parametros: ligar/desligar e o perfil-guia. Cumulativo sobre as etiquetas por rodada (2026.12.09c, em producao desde 09/12 13:56). npm test 246" "fabrica-server"

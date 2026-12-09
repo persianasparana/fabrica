@@ -29,10 +29,10 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
 
 ## Estado atual (09/12/2026)
 - **Pendente de deploy (09/12/2026, 4ª entrega): CORTE DOS PERFIS — OS CORTES DA MESMA PEÇA NA MESMA SEQUÊNCIA EM TODOS OS PERFIS** —
-  `deploy/aplicar-perfis-mesma-sequencia.sh` (versão `2026.12.09d`; **cumulativo: leva as etiquetas por rodada abaixo, que não foram
-  aplicadas** — o script delas aborta depois do `git pull` e aponta este; migração única no boot: `perfil_guia` = «Bandô Vision»
+  `deploy/aplicar-perfis-mesma-sequencia.sh` (versão `2026.12.09d`; cumulativo sobre as etiquetas por rodada abaixo, em produção desde
+  09/12/2026 13:56 — o script delas aborta depois do `git pull` e aponta este; migração única no boot: `perfil_guia` = «Bandô Vision»
   onde a chave não existe; não muda preço nem o tecido). Seção "Estado (09/12/2026, 4ª entrega)" abaixo.
-- **Pendente de deploy (09/12/2026, 3ª entrega — entra junto com a 4ª): ETIQUETAS — FILTRO POR RODADA DO CORTE DOS PERFIS** — `deploy/aplicar-etiquetas-rodada.sh`
+- **Em produção desde 09/12/2026 13:56 (commit b2e2db3; 3ª entrega): ETIQUETAS — FILTRO POR RODADA DO CORTE DOS PERFIS** — `deploy/aplicar-etiquetas-rodada.sh`
   (versão `2026.12.09c`; cumulativo sobre a 2ª entrega abaixo, já em produção; sem migration; não muda preço, plano nem numeração). Pedido do
   cliente: o "Imprimir só uma parte" das Etiquetas não filtrava pelas rodadas do Corte dos perfis, como já filtrava pelo rolo do
   tecido. Agora: filtro **"Rodada do corte dos perfis"** (`etiquetas-selecao.js` da página, chave `rodada`); o servidor leva a
