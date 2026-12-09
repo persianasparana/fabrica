@@ -993,6 +993,11 @@
   const deDoPerfil = (x) => (Array.isArray(x.de) && x.de.length
     ? `sai de: ${x.de.map((y) => `<b>${esc(y.corte)}</b> (${esc((y.estruturas || []).slice(0, 3).join(', '))}${(y.estruturas || []).length > 3 ? '…' : ''}${y.pecas ? ` · ${y.pecas} peça(s)` : ''})`).join(' · ')}`
     : '');
+  // 09/12/2026 — a MESMA SEQUÊNCIA de peças em todos os perfis: o perfil-guia dá a ordem e os outros a seguem
+  const seqDosPerfis = () => { const s = estado.d && estado.d.sequencia_dos_perfis; return s && s.guia ? s : null; };
+  const porRodadasNaSeq = () => rodadasDoCorte().length > 0;
+  const papelNaSequencia = (x) => (x.guia_da_sequencia ? '<b>dá a sequência das peças</b>'
+    : (x.segue_sequencia ? `na sequência de <b>${esc(x.segue_sequencia)}</b>` : ''));
   function docPerfis() {
     const d = estado.d;
     if (!d.perfis.length) {
@@ -1007,7 +1012,7 @@
     const fg = d.folgas || {};
     const pontaBarra = Number(fg.barra_ponta_cm) || 0; const serra = Number(fg.serra_mm) || 0; const sobraMin = Number(fg.sobra_minima_perfil_cm) || 0;
     const temRetalho = d.perfis.some((x) => x.barras.some((b) => b.retalho));
-    const resumo = d.perfis.map((x) => `<tr><td><b>${esc(x.perfil)}</b><div class="sec2">${regraDoPerfil(x)}</div>${deDoPerfil(x) ? `<div class="sec2">${deDoPerfil(x)}</div>` : ''}</td><td class="n">${x.cortes}</td><td class="n">${num(x.metros)} m</td><td class="n forte">${x.n_barras} × ${num(x.barra_m)} m</td><td class="n">${num(x.sobra_m)} m</td><td><span class="uso"><span style="width:${uso(x)}%"></span></span>${uso(x)}%</td><td class="so-print"></td>${detalhado ? '<td class="so-print"></td>' : ''}</tr>`).join('');
+    const resumo = d.perfis.map((x) => `<tr><td><b>${esc(x.perfil)}</b><div class="sec2">${regraDoPerfil(x)}</div>${deDoPerfil(x) ? `<div class="sec2">${deDoPerfil(x)}</div>` : ''}${papelNaSequencia(x) ? `<div class="sec2">${papelNaSequencia(x)}</div>` : ''}</td><td class="n">${x.cortes}</td><td class="n">${num(x.metros)} m</td><td class="n forte">${x.n_barras} × ${num(x.barra_m)} m</td><td class="n">${num(x.sobra_m)} m</td><td><span class="uso"><span style="width:${uso(x)}%"></span></span>${uso(x)}%</td><td class="so-print"></td>${detalhado ? '<td class="so-print"></td>' : ''}</tr>`).join('');
     const notaDaBarra = (pontaBarra > 0 || serra > 0)
       ? `<div class="nt instr"><span class="sinal">A BARRA</span><div>${pontaBarra > 0 ? `<b>${cmM(pontaBarra)} cm de ponta não se aproveitam</b> em cada barra (barra de 6,00 m = ${num(6 - pontaBarra / 100)} m úteis) — é a parte escura no fim do desenho.` : ''}${serra > 0 ? ` A serra tira <b>${num(serra, 1)} mm</b> a cada corte — já está na conta.` : ''}${sobraMin > 0 ? ` Sobra de <b>${cm(sobraMin)} cm ou mais</b> volta ao estoque; menor que isso é <b>retalho</b>.` : ''}</div></div>`
       : `<div class="nota no-print">Este plano conta a barra inteira: não há margem de <b>ponta da barra</b> nem de <b>serra</b> cadastrada. Se a fábrica descarta a ponta, cadastre no Motor de cálculo (Regras gerais → Margens de produção) e emita o plano de novo.</div>`;
@@ -1022,7 +1027,7 @@
           const x = perfilDe(y.perfil);
           if (!x) return '';
           const barras = x.barras.filter((b) => b.rodada === r.n);
-          return `<div class="sub"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m${regraDoPerfil(x) ? ` · ${regraDoPerfil(x)}` : ''}</span>
+          return `<div class="sub"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m${regraDoPerfil(x) ? ` · ${regraDoPerfil(x)}` : ''}${papelNaSequencia(x) ? ` · ${papelNaSequencia(x)}` : ''}</span>
               <span class="dir">barra(s) ${faixasDeNumeros(barras.map((b) => b.n))} de ${x.n_barras}</span></div>
             ${deDoPerfil('de' in y ? y : x) ? `<div class="sec2" style="margin:-2px 0 4px">${deDoPerfil('de' in y ? y : x)}</div>` : ''}<div class="barras">${cabDasBarras}${barras.map((b) => linhaDaBarra(x, b)).join('')}</div>`;
         }).join('');
@@ -1031,7 +1036,7 @@
     } else {
       // cada perfil começa numa folha nova só em pedido grande
       const folhaPorPerfil = totBarras > 30;
-      blocos = d.perfis.map((x, i) => `<div class="sec${i && folhaPorPerfil ? ' quebra' : ''}"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m${regraDoPerfil(x) ? ` · ${regraDoPerfil(x)}` : ''}</span>
+      blocos = d.perfis.map((x, i) => `<div class="sec${i && folhaPorPerfil ? ' quebra' : ''}"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m${regraDoPerfil(x) ? ` · ${regraDoPerfil(x)}` : ''}${papelNaSequencia(x) ? ` · ${papelNaSequencia(x)}` : ''}</span>
           <span class="dir">${x.n_barras} barra(s) · ${x.cortes} corte(s) · ${num(x.metros)} m · sobra ${num(x.sobra_m)} m</span></div>
         ${deDoPerfil(x) ? `<div class="sec2" style="margin:-2px 0 4px">${deDoPerfil(x)}</div>` : ''}<div class="barras">${cabDasBarras}${x.barras.map((b) => linhaDaBarra(x, b)).join('')}</div>`).join('');
     }
@@ -1051,13 +1056,15 @@
         ${kpi('Aproveitamento', `${pct(totMetros, totBarraM)}<small> %</small>`, 'metros cortados ÷ metros de barra')}
       </div>
       ${comoFazer([
-    rodadas.length ? '<b>Siga as rodadas na ordem</b>, junto com o corte do tecido: cada rodada tem as barras que liberam uma parte. Dentro dela, <b>um perfil por vez</b>.' : '<b>Um perfil por vez.</b> Cada linha é uma barra: corte da esquerda para a direita, do maior para o menor.',
+    rodadas.length ? `<b>Siga as rodadas na ordem</b>, junto com o corte do tecido: cada rodada tem as barras que liberam uma parte. Dentro dela, <b>um perfil por vez</b>${seqDosPerfis() ? `, começando por <b>${esc(seqDosPerfis().guia)}</b>` : ''}.` : (seqDosPerfis() ? `<b>Um perfil por vez</b>, começando por <b>${esc(seqDosPerfis().guia)}</b>.` : '<b>Um perfil por vez.</b> Cada linha é uma barra: corte da esquerda para a direita, do maior para o menor.'),
+    ...(seqDosPerfis() ? [`<b>A mesma sequência de peças em todos os perfis:</b> os outros perfis saem na ordem das peças de <b>${esc(seqDosPerfis().guia)}</b> — a peça das primeiras barras dele está nas primeiras barras de cada perfil. Junte os cortes da mesma etiqueta para a montagem.`] : []),
     `Cada linha é uma <b>barra</b>: corte da esquerda para a direita. <b>Marque a etiqueta</b> da peça no corte${temPartes() ? ' e separe pela <b>parte</b> (o número no quadro), junto com o tecido' : ''}.`,
     `Marque “feito” na barra. ${sobraMin > 0 ? `Sobra de <b>${cm(sobraMin)} cm ou mais</b> volta ao estoque; menor é retalho.` : 'A <b>sobra</b> hachurada volta ao estoque.'}`,
     detalhado ? 'No fim, anote o <b>REAL</b> de cada perfil no resumo: as barras que saíram do estoque e as sobras guardadas.'
       : 'Usou barra <b>a mais (ou a menos)</b> que o plano? Anote o <b>REAL</b> na linha do perfil, no resumo, e avise o PCP. Igual ao plano: não precisa anotar.',
   ])}
       ${notaDaBarra}
+      ${seqDosPerfis() ? `<div class="nt instr"><span class="sinal">A SEQUÊNCIA</span><div><b>${esc(seqDosPerfis().guia)}</b> dá a ordem das peças (${seqDosPerfis().origem === 'parametro' ? 'escolhido nos Parâmetros' : 'o perfil com mais barras'}); ${seqDosPerfis().perfis_que_seguem} perfil(is) seguem a mesma ordem${porRodadasNaSeq() ? ', rodada por rodada' : ''}. ${seqDosPerfis().barras_a_mais > 0 ? `Seguir a ordem custa <b>${seqDosPerfis().barras_a_mais} barra(s) a mais</b> que o melhor encaixe de cada perfil — já estão nesta conta e na lista de compra.` : 'Neste pedido, seguir a ordem não custou barra a mais.'}</div></div>` : ''}
       <div class="nt instr"><span class="sinal">A MEDIDA</span><div>${fonte} A medida de cada corte já é a <b>final</b>, em cm — não é preciso descontar nada; a regra de cada perfil está no resumo abaixo.</div></div>
       <h2>Resumo por perfil</h2>
       <table><thead><tr><th>Perfil · como a medida é calculada</th><th class="n">Cortes</th><th class="n">Metros</th><th class="n">Barras</th><th class="n">Sobra</th><th style="width:132px">Aproveitamento</th><th class="so-print" style="width:${detalhado ? 74 : 110}px">${detalhado ? 'REAL barras usadas' : 'REAL: barras usadas (só se diferente)'}</th>${detalhado ? '<th class="so-print" style="width:74px">REAL sobras guardadas</th>' : ''}</tr></thead><tbody>${resumo}</tbody>

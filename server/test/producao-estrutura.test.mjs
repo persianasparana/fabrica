@@ -7,7 +7,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { montarProducao, planoComoAVenda, separacaoDasPecas, andamentoDasPecas, setoresDeCorte, oQueOSetorCorta, oQueAPecaCorta, setoresDasPecas, prioridadeDasPartes, encaixarBarras, detalhesDaPeca } from '../src/producao.js';
+import { montarProducao, planoComoAVenda, separacaoDasPecas, andamentoDasPecas, setoresDeCorte, oQueOSetorCorta, oQueAPecaCorta, setoresDasPecas, prioridadeDasPartes, encaixarBarras, encaixarNaSequencia, escolherPerfilGuia, detalhesDaPeca } from '../src/producao.js';
+import { sequenciasDoPlano } from '../src/sequencia-plano.js';
 import { producaoCfg, PRODUCAO_CFG_PADRAO, calcularPecaPelaEstrutura, conferirCortes, QTD_MAX_DO_CORTE } from '../src/estrutura-peca.js';
 import { DE_PARA_VARIANTE, SHEER_ALTURA_DOBRO } from '../src/db.js';
 import { conferirRoteirosDasLinhas } from '../src/roteiro.js';
@@ -556,4 +557,134 @@ test('kit da separação: o mesmo material em duas linhas da peça soma ANTES do
   const r = separacaoDasPecas([peca, { ...peca }]);
   assert.equal(r.separacao.instalacao[0].qtd, 12);
   assert.deepEqual(r.kits[0].itens, [{ nome: 'Parafuso 4x40', un: 'un', destino: 'instalacao', qtd: 6 }]);
+});
+
+// ── 09/12/2026 — A MESMA SEQUÊNCIA EM TODOS OS PERFIS (pedido do cliente: "se são cortes do mesmo produto devem sair
+// juntos na mesma sequência" — o tubo, a base e o rolete da peça na mesma ordem do bandô dela)
+test('MESMA SEQUÊNCIA: encaixarNaSequencia corta na ORDEM das peças — próxima que couber; a rodada fecha a barra', () => {
+  const c = (id, cm) => ({ id, cm });
+  const cortes = [c(1, 300), c(2, 300), c(3, 200), c(4, 400)];
+  assert.deepEqual(encaixarNaSequencia(cortes, 600, { blocos: [{ rodada: 1, ids: [1, 2, 3, 4] }] }).barras.map((b) => b.cortes.map((x) => x.id)), [[1, 2], [3, 4]]);
+  // a ordem manda: 4, 1, 3, 2 → 400 (o 300 não cabe) | 300 + 200 | 300
+  assert.deepEqual(encaixarNaSequencia(cortes, 600, { blocos: [{ rodada: 1, ids: [4, 1, 3, 2] }] }).barras.map((b) => b.cortes.map((x) => x.id)), [[4], [1, 3], [2]]);
+  // a rodada fecha a barra: as peças 1 e 2 caberiam juntas, mas são de rodadas diferentes
+  assert.deepEqual(encaixarNaSequencia([c(1, 100), c(2, 100)], 600, { blocos: [{ rodada: 1, ids: [1] }, { rodada: 2, ids: [2] }] }).barras.map((b) => [b.n, b.rodada, b.cortes.map((x) => x.id)]), [[1, 1, [1]], [2, 2, [2]]]);
+  // a peça com dois cortes sai com os dois juntos; a que não está na sequência vai no fim (rodada null)
+  assert.deepEqual(encaixarNaSequencia([c(1, 250), c(2, 100), c(1, 250), c(3, 50)], 600, { blocos: [{ rodada: 1, ids: [2, 1, 99] }] }).barras.map((b) => [b.rodada, b.cortes.map((x) => x.id)]), [[1, [2, 1, 1]], [null, [3]]]);
+  // margens: ponta 10 cm e serra 0,5 cm — 295 + 295 não cabem nos 590 úteis (295 + 0,5 + 295 = 590,5)
+  const m = encaixarNaSequencia([c(1, 295), c(2, 295)], 600, { pontaCm: 10, serraCm: 0.5, blocos: [{ rodada: 1, ids: [1, 2] }] });
+  assert.deepEqual([m.n_barras, m.util_cm, m.ponta_cm], [2, 590, 10]);
+  // emenda: 700 numa barra de 600 = uma barra inteira + 100 na seguinte, que fica aberta para a próxima peça
+  assert.deepEqual(encaixarNaSequencia([c(1, 700), c(2, 450)], 600, { blocos: [{ rodada: 1, ids: [1, 2] }] }).barras.map((b) => b.cortes.map((x) => [x.id, x.cm_na_barra || x.cm, x.emenda || 0])), [[[1, 600, 1]], [[1, 100, 2], [2, 450, 0]]]);
+  // propriedades em 400 sorteios: cada corte uma vez, a ordem da sequência, nenhuma barra acima do útil e o MENOR nº de
+  // barras possível para aquela ordem (a partição em trechos seguidos — conferida por programação dinâmica)
+  let semente = 9; const sorteio = () => { semente = (semente * 1103515245 + 12345) % 2147483648; return semente / 2147483648; };
+  for (let t = 0; t < 400; t += 1) {
+    const n = 2 + Math.floor(sorteio() * 10);
+    const lista = []; for (let id = 1; id <= n; id += 1) { const q = sorteio() < 0.2 ? 2 : 1; for (let i = 0; i < q; i += 1) lista.push(c(id, Math.round((20 + sorteio() * 560) * 10) / 10)); }
+    const ids = [...new Set(lista.map((x) => x.id))].sort(() => sorteio() - 0.5);
+    const corte = 1 + Math.floor(sorteio() * (ids.length - 1));
+    const blocos = sorteio() < 0.5 ? [{ rodada: 1, ids }] : [{ rodada: 1, ids: ids.slice(0, corte) }, { rodada: 2, ids: ids.slice(corte) }];
+    const serra = sorteio() < 0.5 ? 0 : 0.4; const ponta = sorteio() < 0.5 ? 0 : 5;
+    const e = encaixarNaSequencia(lista, 600, { serraCm: serra, pontaCm: ponta, blocos });
+    assert.equal(e.barras.reduce((k, b) => k + b.cortes.length, 0), lista.length);
+    assert.deepEqual([...new Set(e.barras.flatMap((b) => b.cortes.map((x) => x.id)))], ids);
+    for (const b of e.barras) assert.ok(b.cortes.reduce((k, x) => k + Number(x.cm), 0) + serra * (b.cortes.length - 1) <= e.util_cm + 1e-6);
+    // o mínimo: trechos seguidos de cada bloco, o corte da peça na ordem dela
+    let minimo = 0;
+    for (const bl of blocos) {
+      const seq = bl.ids.flatMap((id) => lista.filter((x) => x.id === id).map((x) => Number(x.cm)));
+      const best = new Array(seq.length + 1).fill(Infinity); best[0] = 0;
+      for (let j = 1; j <= seq.length; j += 1) {
+        let soma = 0;
+        for (let i = j; i >= 1; i -= 1) { soma += seq[i - 1] + (i < j ? serra : 0); if (soma > e.util_cm + 1e-6) break; best[j] = Math.min(best[j], best[i - 1] + 1); }
+      }
+      minimo += best[seq.length];
+    }
+    assert.equal(e.n_barras, minimo, `sorteio ${t}`);
+  }
+});
+
+test('MESMA SEQUÊNCIA: o perfil-guia é o de mais barras (ou o escolhido nos Parâmetros); as cores do mesmo perfil somam', () => {
+  const g = [{ material: 'Tubo 32mm', barras: 5, cortes: 20 }, { material: 'Bandô Vision', barras: 7, cortes: 20 }];
+  assert.deepEqual(escolherPerfilGuia(g), { chave: 'bando vision', material: 'Bandô Vision', origem: 'automatico' });
+  assert.equal(escolherPerfilGuia([{ material: 'B', barras: 5, cortes: 9 }, { material: 'A', barras: 5, cortes: 10 }]).material, 'A');
+  assert.equal(escolherPerfilGuia([{ material: 'B', barras: 5, cortes: 10 }, { material: 'A', barras: 5, cortes: 10 }]).material, 'A');
+  assert.deepEqual(escolherPerfilGuia(g, ' tubo 32MM '), { chave: 'tubo 32mm', material: 'Tubo 32mm', origem: 'parametro' });
+  assert.equal(escolherPerfilGuia(g, 'Trilho Plus').origem, 'automatico', 'o pedido não tem o escolhido: automático');
+  assert.equal(escolherPerfilGuia([{ material: 'Base', barras: 4 }, { material: 'Bandô', barras: 3 }, { material: 'bando', barras: 3 }]).material, 'Bandô');
+  assert.equal(escolherPerfilGuia([]), null);
+});
+
+test('MESMA SEQUÊNCIA no lote: os outros perfis seguem a ordem das peças do perfil-guia, rodada por rodada; desligado = cada um no melhor encaixe', () => {
+  const def = [];
+  for (let i = 1; i <= 18; i += 1) def.push({ id: i, item: 100 + i, parte: `PARTE ${1 + (i % 3)}`, comodo: `Sala ${i}`, L: 60 + ((i * 37) % 190), A: 120 + ((i * 13) % 90), variante: i % 5 === 0 ? 'soft_sheer_plus' : 'soft_sheer_bando' });
+  const confere = (d) => {
+    const s = d.sequencia_dos_perfis;
+    assert.equal(s.ligada, true);
+    const guia = d.perfis[0];
+    assert.equal(guia.guia_da_sequencia, true, 'a guia sai primeiro no documento');
+    assert.equal(s.guia, guia.perfil);
+    // a guia fica com o MELHOR encaixe (o de sempre)
+    const desligado = montarProducao({ ...d.__ped, cfg: producaoCfg({ ...d.__cfg, perfis_mesma_sequencia: false }) });
+    assert.deepEqual(guia.barras.map((b) => b.cortes.map((x) => x.id)), desligado.perfis.find((x) => x.perfil === guia.perfil).barras.map((b) => b.cortes.map((x) => x.id)));
+    // a sequência: rodada por rodada, as peças na ordem das barras da guia e, no fim de cada rodada, as que não têm corte da guia
+    const rodadaDaParte = new Map(d.partes.map((p) => [p.parte, p.rodada]));
+    const rodadas = d.rodadas.length ? d.rodadas.map((r) => r.n) : [null];
+    const naGuia = new Set(guia.barras.flatMap((b) => b.cortes.map((x) => x.id)));
+    const comPerfil = new Set(d.perfis.flatMap((x) => x.barras.flatMap((b) => b.cortes.map((y) => y.id))));
+    const seq = [];
+    for (const k of rodadas) {
+      for (const b of guia.barras.filter((y) => k == null || y.rodada === k)) for (const x of b.cortes) if (!seq.includes(x.id)) seq.push(x.id);
+      for (const p of d.pecas) if (comPerfil.has(p.id) && !naGuia.has(p.id) && !seq.includes(p.id) && (k == null || rodadaDaParte.get(p.parte) === k)) seq.push(p.id);
+    }
+    const pos = new Map(seq.map((id, i) => [id, i]));
+    for (const x of d.perfis.slice(1)) {
+      assert.equal(x.segue_sequencia, guia.perfil);
+      const ordem = x.barras.flatMap((b) => b.cortes.map((y) => pos.get(y.id)));
+      assert.deepEqual(ordem, [...ordem].sort((a, b) => a - b), `${x.perfil}: as peças na ordem da guia`);
+      assert.deepEqual(x.barras.map((b) => b.n), x.barras.map((_, i) => i + 1));
+      if (d.rodadas.length) {
+        // a barra do perfil que segue fica na rodada em que a peça sai na guia (nunca depois da parte dela)
+        const rodadaNaSeq = new Map();
+        for (const k of rodadas) for (const b of guia.barras.filter((y) => y.rodada === k)) for (const y of b.cortes) if (!rodadaNaSeq.has(y.id)) rodadaNaSeq.set(y.id, k);
+        for (const b of x.barras) for (const y of b.cortes) {
+          const p = d.pecas.find((z) => z.id === y.id);
+          assert.equal(b.rodada, rodadaNaSeq.has(y.id) ? rodadaNaSeq.get(y.id) : rodadaDaParte.get(p.parte));
+          assert.ok(b.rodada <= rodadaDaParte.get(p.parte));
+        }
+      }
+    }
+    assert.equal(s.perfis_que_seguem, d.perfis.length - 1);
+    assert.equal(s.barras_a_mais, d.perfis.slice(1).reduce((k, x) => k + x.n_barras - x.barras_no_melhor_encaixe, 0));
+    for (const x of d.perfis.slice(1)) assert.equal(x.barras_no_melhor_encaixe, desligado.perfis.find((y) => y.perfil === x.perfil).n_barras);
+    // as etiquetas do corte dos perfis saem na MESMA sequência
+    assert.deepEqual(sequenciasDoPlano(d).perfis.filter((x) => !x.sem_posicao).map((x) => x.id), seq);
+    // toda peça fica cortada numa rodada ≤ a da parte dela
+    for (const p of d.pecas) if (d.rodadas.length) assert.ok(p.rodada_do_corte <= rodadaDaParte.get(p.parte));
+  };
+  const ped = pedido(def);
+  const porRodada = montarProducao(ped);
+  assert.equal(porRodada.sequencia, 'partes');
+  assert.ok(porRodada.perfis.length >= 3);
+  confere(Object.assign(porRodada, { __ped: ped, __cfg: {} }));
+  const inteiro = montarProducao({ ...ped, cfg: producaoCfg({ sequencia_de_corte: 'pedido' }) });
+  assert.equal(inteiro.sequencia, 'pedido');
+  confere(Object.assign(inteiro, { __ped: ped, __cfg: { sequencia_de_corte: 'pedido' } }));
+  // escolhido nos Parâmetros: o Tubo dá a sequência
+  const tubo = porRodada.perfis.find((x) => /tubo 32/i.test(x.perfil)).perfil;
+  const peloTubo = montarProducao({ ...ped, cfg: producaoCfg({ perfil_guia: tubo }) });
+  assert.deepEqual([peloTubo.perfis[0].perfil, peloTubo.sequencia_dos_perfis.origem], [tubo, 'parametro']);
+  confere(Object.assign(peloTubo, { __ped: ped, __cfg: { perfil_guia: tubo } }));
+  // desligado: nenhum perfil segue, cada um no melhor encaixe (o de até 09/12/2026)
+  const desligado = montarProducao({ ...ped, cfg: producaoCfg({ perfis_mesma_sequencia: false }) });
+  assert.deepEqual(desligado.sequencia_dos_perfis, { ligada: false, guia: null, origem: null, perfis_que_seguem: 0, barras_a_mais: 0 });
+  assert.ok(desligado.perfis.every((x) => !x.guia_da_sequencia && !x.segue_sequencia));
+  // um perfil só: não há o que seguir
+  const umSo = montarProducao({ ...ped, cfg: producaoCfg({}) , estruturas: [] , plano: { ambientes: [{ ambiente: 'x', pecas: def.slice(0, 3).map((p) => ({ peca_id: p.id, produto_nome: 'Rolô', variante: 'x', tubo_efetivo: 32, modo: 'manual', plano: { nome: 'x', linhas: [{ comp: 'Bandô Vision', medida: p.L - 0.6, base: 'L', delta: -0.6 }] }, aviso: null })) }] } });
+  assert.equal(umSo.sequencia_dos_perfis.guia, null);
+  // a configuração: padrão ligado, sem guia; o PUT grava o booleano e o nome
+  assert.deepEqual([producaoCfg({}).perfis_mesma_sequencia, producaoCfg({}).perfil_guia], [true, '']);
+  assert.deepEqual([producaoCfg({ perfis_mesma_sequencia: false, perfil_guia: '  Bandô Vision ' }).perfis_mesma_sequencia, producaoCfg({ perfil_guia: '  Bandô Vision ' }).perfil_guia], [false, 'Bandô Vision']);
+  assert.equal(producaoCfg({ perfis_mesma_sequencia: 'sim' }).perfis_mesma_sequencia, false, 'só true liga quando a chave vem');
 });

@@ -538,6 +538,10 @@ try {
       for (const t of d.tecido) for (const l of t.larguras) console.log(`    ✂ ${t.colecao}${t.cor ? ' · ' + t.cor : ''} — rolo de ${m2(l.largura_rolo)} m: ${m2(l.metros)} m${l.n_rolos != null ? ` em ${l.n_rolos} rolo(s) de ${m2(l.metros_rolo)} m` : ''} · ${l.faixas} faixa(s) · ${l.pecas} peça(s)`);
       if (!d.tecido.length) console.log('    ✂ sem plano de corte do tecido');
       console.log(`    ▭ perfis: ${d.perfis.length ? `${d.perfis.map((x) => `${x.perfil} ${x.n_barras}`).join(' · ')} barra(s)` : 'nenhum corte de perfil'}`);
+      // 09/12/2026 — a mesma sequência de peças em todos os perfis
+      const sq = d.sequencia_dos_perfis;
+      if (sq && sq.guia) console.log(`    ⇉ a mesma sequência nos perfis: «${sq.guia}» dá a ordem (${sq.origem === 'parametro' ? 'escolhido nos Parâmetros' : 'o de mais barras'}); ${sq.perfis_que_seguem} perfil(is) seguem — ${sq.barras_a_mais} barra(s) a mais que o melhor encaixe de cada um`);
+      else if (sq && sq.ligada === false) console.log('    ⇉ a mesma sequência nos perfis: DESLIGADA nos Parâmetros (cada perfil no seu melhor encaixe)');
       if (d.por_partes.ativo) console.log(`    ▣ partes: ${d.partes.map((p) => `${p.parte} ${p.andamento.embaladas}/${p.pecas}${p.andamento.pronta ? ' PRONTA' : ''}`).join(' · ')}`);
       for (const a of d.avisos.slice(0, 6)) console.log(`    · ${a.texto}`);
     }

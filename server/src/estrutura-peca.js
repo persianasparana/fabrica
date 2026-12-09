@@ -47,6 +47,13 @@ export const PRODUCAO_CFG_PADRAO = Object.freeze({
   serra_mm: 0,
   // pedido com peças de cores de perfil diferentes: cada cor tem as suas barras
   barras_por_cor: true,
+  // 09/12/2026 — os cortes da MESMA PEÇA na MESMA SEQUÊNCIA em todos os perfis: o perfil-guia fica com o melhor encaixe
+  // e os demais seguem a ordem das peças dele, rodada por rodada (a peça da 1ª barra do bandô sai nas primeiras barras
+  // do tubo, da base e do rolete). Custa algumas barras a mais. false = cada perfil no seu melhor encaixe (até 09/12/2026)
+  perfis_mesma_sequencia: true,
+  // o perfil que dá a sequência (o nome do material da barra, ex. "Bandô Vision"); vazio = automático: o de mais barras
+  // no pedido. Pedido que não tem o perfil escolhido usa o automático
+  perfil_guia: '',
   // …menos os perfis SEM COR (o tubo de alumínio natural serve a qualquer cor): o perfil cujo nome traz uma
   // destas palavras não é separado por cor — senão o plano pede barras a mais e o consumido nunca fecha
   barras_sem_cor_palavras: ['natural'],
@@ -113,6 +120,8 @@ export function producaoCfg(bruto) {
     sequencia_de_corte: ['partes', 'pedido'].includes(o.sequencia_de_corte) ? o.sequencia_de_corte : p.sequencia_de_corte,
     serra_mm: num(o.serra_mm, p.serra_mm, { min: 0, max: 20 }),
     barras_por_cor: o.barras_por_cor === undefined ? p.barras_por_cor : o.barras_por_cor === true,
+    perfis_mesma_sequencia: o.perfis_mesma_sequencia === undefined ? p.perfis_mesma_sequencia : o.perfis_mesma_sequencia === true,
+    perfil_guia: typeof o.perfil_guia === 'string' ? o.perfil_guia.trim().slice(0, 120) : p.perfil_guia,
     barras_sem_cor_palavras: semCor,
     setores_de_corte: Array.isArray(o.setores_de_corte)
       ? [...new Set(o.setores_de_corte.map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 30)

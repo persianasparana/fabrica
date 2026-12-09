@@ -173,6 +173,11 @@ async function pcdParametros() {
         <div class="form-group"><label>Perfis SEM COR (não são separados por cor)</label>
           <input type="text" id="pc-sem-cor" value="${esc((c.barras_sem_cor_palavras || []).join(', '))}" placeholder="natural">
           <div style="font-size:10px;color:var(--text3);margin-top:2px">Palavras do nome do perfil, separadas por vírgula. Ex.: “natural” — o “Tubo 32mm Natural” serve à peça branca e à preta, numa fila de barras só.</div></div>
+        <div class="form-group"><label style="display:flex;gap:8px;align-items:center;text-transform:none"><input type="checkbox" id="pc-mesma-seq" ${c.perfis_mesma_sequencia !== false ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--red)"> Os cortes da mesma peça na MESMA SEQUÊNCIA em todos os perfis</label>
+          <div style="font-size:10px;color:var(--text3);margin-top:2px">O perfil que dá a sequência fica com o melhor encaixe; os outros seguem a ordem das peças dele, rodada por rodada — a peça da 1ª barra do bandô sai também nas primeiras barras do tubo, da base e do rolete, e a montagem casa os cortes. Custa algumas barras a mais (o Corte dos perfis diz quantas). Desmarcado: cada perfil no seu melhor encaixe, cada um na sua ordem.</div></div>
+        <div class="form-group"><label>Perfil que dá a sequência</label>
+          <select id="pc-guia"><option value="" ${!c.perfil_guia ? 'selected' : ''}>Automático — o perfil com mais barras no pedido</option>${(r.materiais_de_barra || []).map((m) => `<option value="${esc(m.material)}" ${c.perfil_guia && c.perfil_guia.toLowerCase() === String(m.material).toLowerCase() ? 'selected' : ''}>${esc(m.material)} (${m.estruturas} Estrutura${m.estruturas === 1 ? '' : 's'})</option>`).join('')}${c.perfil_guia && !(r.materiais_de_barra || []).some((m) => String(m.material).toLowerCase() === c.perfil_guia.toLowerCase()) ? `<option value="${esc(c.perfil_guia)}" selected>${esc(c.perfil_guia)} (não está em nenhuma Estrutura ativa)</option>` : ''}</select>
+          <div style="font-size:10px;color:var(--text3);margin-top:2px">O pedido que não tem o perfil escolhido usa o automático. Ex.: “Bandô Vision” — os demais perfis seguem a ordem das peças do bandô.</div></div>
       </div></div>
     <div class="card" id="pc-corte"><h3 style="font-size:13px;margin-bottom:4px">Setores que contam como CORTE</h3>
       <div style="font-size:11px;color:var(--text3);margin-bottom:8px">A montagem de uma parte só fica <b>liberada</b> quando o <b>tecido</b> e os <b>perfis</b> de todas as peças dela foram cortados — etapa concluída na bipagem nestes setores. Sem nenhum marcado vale o automático: ${automatico.length ? `<b>${esc(automatico.join(', '))}</b>` : '<b style="color:var(--amber)">nenhum setor identificado — marque abaixo</b>'}.</div>
@@ -226,6 +231,8 @@ async function pcdSalvarParametros() {
       tolerancia_cm: n('pc-tol-cm'),
       barras_por_cor: document.getElementById('pc-cor').checked,
       barras_sem_cor_palavras: document.getElementById('pc-sem-cor').value.split(',').map((x) => x.trim()).filter(Boolean),
+      perfis_mesma_sequencia: document.getElementById('pc-mesma-seq').checked,
+      perfil_guia: document.getElementById('pc-guia').value,
       setores_de_corte: [...document.querySelectorAll('.pc-setor:checked')].map((x) => Number(x.value)),
       instalacao_palavras: document.getElementById('pc-palavras').value.split(',').map((x) => x.trim()).filter(Boolean),
       // etiquetas: a ordem geral e o documento de cada setor (vazio = automático)

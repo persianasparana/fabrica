@@ -42,7 +42,7 @@ import {
 import { custoRealDoPedido, registroDeCusto } from '../custo-real-db.js';
 import {
   PRODUCAO_CFG_PADRAO, producaoCfg, materiaisDasEstruturas,
-  ORDENS_DAS_ETIQUETAS, DOCUMENTOS_DO_SETOR, chaveMaterial,
+  ORDENS_DAS_ETIQUETAS, DOCUMENTOS_DO_SETOR, chaveMaterial, papelDoCorte,
   gruposDeNomesParecidos, chaveDoParDistinto, textoDaMudanca, planoDoDesfazer, validarMudancasEmMassa, previaDoConjunto,
   mudancasPosteriores, deParaDosRenomes, deParaDoDesfazer, marcadosParaJuntar,
 } from '../estrutura-peca.js';
@@ -785,16 +785,30 @@ r.get('/producao/cfg', ah(async (req, res) => {
   // os setores de corte EM VIGOR (parâmetro › cadastro › nome) e o que cada um corta; quantas Estruturas têm o
   // roteiro cadastrado; e o caminho das linhas sem Estrutura (pelo Núcleo) — a tela explica a regra "peça cortada"
   const emVigor = setoresDeCorte(setores, cfg.setores_de_corte);
-  const [estruturas, linhas] = await Promise.all([
+  const [estruturas, linhas, cortesDasEstruturas] = await Promise.all([
     q(`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE jsonb_typeof(roteiro) = 'array' AND jsonb_array_length(roteiro) > 0)::int AS com_roteiro
          FROM pcp_produtos WHERE ativo = TRUE`).then((x) => x.rows[0]),
     roteirosDasLinhas(q, LINHAS_SEM_ESTRUTURA_LOCAL),
+    q('SELECT cortes FROM pcp_produtos WHERE ativo = TRUE').then((x) => x.rows),
   ]);
+  // 09/12/2026 — os MATERIAIS DE BARRA das Estruturas ativas (o "perfil que dá a sequência" é escolhido entre eles)
+  const materiaisDeBarra = new Map();
+  for (const e of cortesDasEstruturas) {
+    for (const c of (Array.isArray(e.cortes) ? e.cortes : [])) {
+      if (papelDoCorte(c) !== 'barra') continue;
+      const m = String((c.perfil != null && String(c.perfil).trim()) || c.nome || '').trim();
+      if (!m) continue;
+      const k = chaveMaterial(m);
+      if (!materiaisDeBarra.has(k)) materiaisDeBarra.set(k, { material: m, estruturas: 0 });
+      materiaisDeBarra.get(k).estruturas += 1;
+    }
+  }
   res.json({
     cfg, padrao: PRODUCAO_CFG_PADRAO, folgas_nucleo: folgasNucleo,
     corte: { pelo: emVigor.pelo, setores: emVigor.ids.map((id, i) => ({ id, nome: emVigor.nomes[i], corta: oQueOSetorCorta(emVigor.nomes[i]) })) },
     setores_o_que: setores.map((s) => ({ id: Number(s.id), nome: s.nome, corta: oQueOSetorCorta(s.nome) })),
     roteiros: { estruturas: Number(estruturas.total) || 0, com_roteiro: Number(estruturas.com_roteiro) || 0, linhas },
+    materiais_de_barra: [...materiaisDeBarra.values()].sort((a, b) => b.estruturas - a.estruturas || a.material.localeCompare(b.material, 'pt-BR')),
     sequencias: OPCOES_DE_SEQUENCIA,
     etiquetas_setores: setores.map((s) => ({
       id: Number(s.id), nome: s.nome,
@@ -847,6 +861,8 @@ r.put('/producao/cfg', requireAdmin, requireCsrf, ah(async (req, res) => {
   }
   if (d.fonte_cortes !== undefined && !['estrutura', 'nucleo'].includes(d.fonte_cortes)) throw new HttpError(422, 'fonte_cortes deve ser "estrutura" ou "nucleo"');
   if (d.sequencia_de_corte !== undefined && !['partes', 'pedido'].includes(d.sequencia_de_corte)) throw new HttpError(422, 'sequencia_de_corte deve ser "partes" ou "pedido"');
+  if (d.perfis_mesma_sequencia !== undefined && typeof d.perfis_mesma_sequencia !== 'boolean') throw new HttpError(422, 'perfis_mesma_sequencia: envie true (a mesma sequência das peças em todos os perfis) ou false (cada perfil no seu melhor encaixe)');
+  if (d.perfil_guia !== undefined && (typeof d.perfil_guia !== 'string' || d.perfil_guia.trim().length > 120)) throw new HttpError(422, 'Perfil que dá a sequência: informe o nome do material da barra (até 120 caracteres) ou deixe vazio (automático: o de mais barras)');
   if (d.consumo && d.consumo.nivel !== undefined && !['pedido', 'detalhado'].includes(d.consumo.nivel)) throw new HttpError(422, 'O nível do planejado × consumido deve ser "pedido" (resumido) ou "detalhado" (rolo a rolo e parte a parte)');
   // número fora da faixa NÃO vira o padrão em silêncio: recusa dizendo o campo
   const faixa = (valor, nome, min, max) => {

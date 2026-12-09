@@ -171,6 +171,89 @@ export function encaixarBarras(cortes, barraCm, { serraCm = 0, pontaCm = 0 } = {
 }
 
 /**
+ * 09/12/2026 — os cortes de UM perfil nas barras NA ORDEM DE UMA SEQUÊNCIA de peças. Pedido do cliente: "se são cortes do
+ * mesmo produto devem sair juntos na mesma sequência" — quando o bandô da peça PP89-1 é cortado, o tubo, a base e o rolete
+ * dela saem na mesma ordem, senão a montagem não casa as peças. A peça seguinte vai na barra aberta se couber; senão abre
+ * outra (próxima que couber) — para uma ordem fixa é o MENOR número de barras possível. `blocos` = [{ rodada, ids }] na
+ * ordem do corte: a barra nunca junta dois blocos (cada rodada fecha as suas barras). A peça com mais de um corte (×2) sai
+ * com os cortes juntos; o corte maior que a barra (emenda) ocupa barras inteiras e o resto abre a barra seguinte. Peça que
+ * não está em bloco nenhum vai no fim, num bloco `rodada: null`. As margens (ponta e serra) são as de `encaixarBarras`.
+ * @param cortes [{ cm, id, ... }] — o `id` é o da peça
+ * @returns o mesmo de `encaixarBarras`, com a `rodada` do bloco em cada barra
+ */
+export function encaixarNaSequencia(cortes, barraCm, { serraCm = 0, pontaCm = 0, blocos = [] } = {}) {
+  const FOLGA = 1e-6; const r4 = (v) => Math.round(v * 1e4) / 1e4;
+  const bruta = Number(barraCm) > 0 ? Number(barraCm) : 600;
+  const ponta = Number(pontaCm) > 0 && Number(pontaCm) < bruta ? Number(pontaCm) : 0;
+  const a = ponta > 0 ? r4(bruta - ponta) : bruta;
+  const k = Number(serraCm) > 0 ? Number(serraCm) : 0;
+  const lista = (cortes || []).filter((c) => Number(c && c.cm) > 0);
+  const daPeca = new Map(); // id da peça → os cortes dela, na ordem em que vieram
+  for (const c of lista) { const id = Number(c.id); if (!daPeca.has(id)) daPeca.set(id, []); daPeca.get(id).push(c); }
+  const ordem = [];
+  const vistos = new Set();
+  for (const bl of blocos || []) {
+    const ids = [];
+    for (const id of (bl && bl.ids) || []) { const n = Number(id); if (daPeca.has(n) && !vistos.has(n)) { vistos.add(n); ids.push(n); } }
+    if (ids.length) ordem.push({ rodada: bl.rodada == null ? null : bl.rodada, ids });
+  }
+  const resto = [...daPeca.keys()].filter((id) => !vistos.has(id));
+  if (resto.length) ordem.push({ rodada: null, ids: resto });
+  const barras = []; // { sobra, cortes, rodada }
+  let atual = null;
+  const nova = (rodada) => { atual = { sobra: a, cortes: [], rodada }; barras.push(atual); return atual; };
+  for (const bl of ordem) {
+    atual = null; // cada bloco (rodada) começa numa barra nova
+    for (const id of bl.ids) {
+      for (const c of daPeca.get(id)) {
+        const l = Number(c.cm);
+        if (l > a) {
+          let falta = l; let parte = 1;
+          while (falta > a) { const b = nova(bl.rodada); b.sobra = 0; b.cortes.push({ ...c, cm_na_barra: a, emenda: parte }); falta = r4(falta - a); parte += 1; }
+          const b = nova(bl.rodada); b.sobra = r4(Math.max(0, b.sobra - falta - k)); b.cortes.push({ ...c, cm_na_barra: r1(falta), emenda: parte });
+          continue;
+        }
+        // o último corte da barra não precisa da folga do disco depois dele: cabe se a peça couber
+        const b = atual && atual.sobra >= l - FOLGA ? atual : nova(bl.rodada);
+        b.sobra = r4(Math.max(0, b.sobra - l - k)); b.cortes.push(c);
+      }
+    }
+  }
+  const saida = barras.map((b, i) => ({ n: i + 1, cortes: b.cortes, usado_cm: r1(a - b.sobra), sobra_cm: r1(b.sobra), rodada: b.rodada }));
+  return {
+    barras: saida,
+    n_barras: saida.length,
+    sobra_cm: r1(barras.reduce((s, b) => s + b.sobra, 0)),
+    metros_cm: r1(lista.reduce((s, c) => s + Number(c.cm), 0)),
+    util_cm: r1(a),
+    ponta_cm: r1(ponta),
+  };
+}
+
+/**
+ * O perfil que DÁ A SEQUÊNCIA das peças (09/12/2026): o escolhido nos Parâmetros (`perfil_guia`) quando o pedido o tem;
+ * senão o de MAIS barras (com o melhor encaixe — é o que mais pesa; desempate: mais cortes, depois o nome). Por MATERIAL:
+ * com as barras separadas por cor, as filas de todas as cores do material são a guia.
+ * @param grupos [{ material, barras, cortes }]  @param preferido o nome do material escolhido ('' = automático)
+ * @returns { chave, material, origem: 'parametro' | 'automatico' } | null
+ */
+export function escolherPerfilGuia(grupos, preferido = '') {
+  const porMaterial = new Map();
+  for (const g of grupos || []) {
+    const k = chaveMaterial(g && g.material);
+    if (!k) continue;
+    if (!porMaterial.has(k)) porMaterial.set(k, { chave: k, material: txt(g.material), barras: 0, cortes: 0 });
+    const m = porMaterial.get(k);
+    m.barras += Number(g.barras) || 0; m.cortes += Number(g.cortes) || 0;
+  }
+  if (!porMaterial.size) return null;
+  const kp = chaveMaterial(preferido);
+  if (kp && porMaterial.has(kp)) { const m = porMaterial.get(kp); return { chave: m.chave, material: m.material, origem: 'parametro' }; }
+  const m = [...porMaterial.values()].sort((x, y) => y.barras - x.barras || y.cortes - x.cortes || x.material.localeCompare(y.material, 'pt-BR'))[0];
+  return { chave: m.chave, material: m.material, origem: 'automatico' };
+}
+
+/**
  * As MARGENS DE PRODUÇÃO do lote: o eco do Núcleo (`parametros.folgas_producao` da lista de materiais, v14.104)
  * ou, com o Núcleo anterior, só a serra dos parâmetros do PCP.
  * `faixa_esquadro_cm` é o CORTE ENTRE MANTAS (o nome da chave é o da v14.104 — o Núcleo v14.105 deu à margem o
@@ -977,16 +1060,59 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     }
   }
   const sobraMinimaCm = Number(conf.consumo && conf.consumo.sobra_minima && conf.consumo.sobra_minima.perfil_cm) || 0;
-  const perfis = [...porPerfil.values()].filter((g) => g.cortes.length).map((g) => {
-    const doNucleo = barraDoNucleo.get(chaveComp(g.material)) || null;
-    // o comprimento da barra: o do corte na Estrutura do PCP; senão o do cadastro do Núcleo; senão 6 m
-    const barraM = g.barra_m || (doNucleo && Number(doNucleo.barra_m) > 0 ? Number(doNucleo.barra_m) : 6);
-    const e = encaixarBarras(g.cortes, barraM * 100, { serraCm: folgas.serra_mm / 10, pontaCm: folgas.barra_ponta_cm });
+  const grupos = [...porPerfil.values()].filter((g) => g.cortes.length);
+  const doNucleoDe = (g) => barraDoNucleo.get(chaveComp(g.material)) || null;
+  // o comprimento da barra: o do corte na Estrutura do PCP; senão o do cadastro do Núcleo; senão 6 m
+  const barraMDe = (g) => { const dn = doNucleoDe(g); return g.barra_m || (dn && Number(dn.barra_m) > 0 ? Number(dn.barra_m) : 6); };
+  const margensDaBarra = { serraCm: folgas.serra_mm / 10, pontaCm: folgas.barra_ponta_cm };
+  const rodadaDaPeca = (id) => rodadaDe((registro.get(Number(id)) || {}).parte);
+  // a RODADA da barra = a menor parte que ela tem; num pedido por partes as barras saem nessa ordem
+  const daRodada = (e) => {
+    for (const b of e.barras) if (b.rodada == null) b.rodada = Math.min(...b.cortes.map((c) => rodadaDaPeca(c.id)), prioridade.length || 1);
+    if (porRodadas) { e.barras.sort((a, b) => a.rodada - b.rodada || a.n - b.n); e.barras.forEach((b, i) => { b.n = i + 1; }); }
+    return e;
+  };
+  // o melhor encaixe de cada perfil (o de sempre: o maior corte primeiro, na primeira barra em que couber)
+  const melhor = new Map(grupos.map((g) => [g, encaixarBarras(g.cortes, barraMDe(g) * 100, margensDaBarra)]));
+  // 09/12/2026 — A MESMA SEQUÊNCIA EM TODOS OS PERFIS (pedido do cliente: "se são cortes do mesmo produto devem sair juntos
+  // na mesma sequência"): o perfil-guia (o de mais barras, ou o escolhido nos Parâmetros) fica com o melhor encaixe e os
+  // demais seguem a ORDEM das peças dele, rodada por rodada — a peça da 1ª barra do bandô sai também nas primeiras barras
+  // do tubo, da base e do rolete. Custa algumas barras a mais (o encaixe na ordem não escolhe as peças que fecham a barra);
+  // `perfis_mesma_sequencia: false` volta ao melhor encaixe de cada perfil, cada um na sua ordem.
+  const materiais = new Set(grupos.map((g) => chaveMaterial(g.material)));
+  const guia = conf.perfis_mesma_sequencia !== false && materiais.size > 1
+    ? escolherPerfilGuia(grupos.map((g) => ({ material: g.material, barras: melhor.get(g).n_barras, cortes: g.cortes.length })), conf.perfil_guia)
+    : null;
+  const ehGuia = (g) => !!guia && chaveMaterial(g.material) === guia.chave;
+  const encaixes = new Map();
+  for (const g of grupos.filter((x) => !guia || ehGuia(x))) encaixes.set(g, daRodada(melhor.get(g)));
+  let barrasAMais = 0;
+  if (guia) {
+    // a sequência: as peças na ordem das barras da guia (com as cores separadas, uma fila de cada vez), rodada por rodada;
+    // a peça sem corte da guia (trilho plus num pedido de bandô…) entra no fim da rodada da parte dela, na ordem dos itens
+    const blocos = (porRodadas ? prioridade.map((_, i) => i + 1) : [null]).map((r) => ({ rodada: r, ids: [] }));
+    const blocoDe = (r) => blocos[porRodadas ? Math.min(Math.max(Number(r) || 1, 1), blocos.length) - 1 : 0];
+    const naSequencia = new Set();
+    const filasDaGuia = grupos.filter(ehGuia).sort((x, y) => encaixes.get(y).n_barras - encaixes.get(x).n_barras || x.nome.localeCompare(y.nome, 'pt-BR'));
+    for (const g of filasDaGuia) {
+      for (const b of encaixes.get(g).barras) {
+        for (const c of b.cortes) { const id = Number(c.id); if (!naSequencia.has(id)) { naSequencia.add(id); blocoDe(b.rodada).ids.push(id); } }
+      }
+    }
+    const comPerfil = new Set(grupos.flatMap((g) => g.cortes.map((c) => Number(c.id))));
+    for (const p of todas) if (comPerfil.has(Number(p.id)) && !naSequencia.has(Number(p.id))) { naSequencia.add(Number(p.id)); blocoDe(rodadaDaPeca(p.id)).ids.push(Number(p.id)); }
+    for (const g of grupos.filter((x) => !ehGuia(x))) {
+      const e = daRodada(encaixarNaSequencia(g.cortes, barraMDe(g) * 100, { ...margensDaBarra, blocos }));
+      barrasAMais += e.n_barras - melhor.get(g).n_barras;
+      encaixes.set(g, e);
+    }
+  }
+  const perfis = grupos.map((g) => {
+    const doNucleo = doNucleoDe(g);
+    const barraM = barraMDe(g);
+    const e = encaixes.get(g);
     // sobra pequena demais para voltar ao estoque = RETALHO (o mínimo aproveitável é parâmetro do PCP)
     for (const b of e.barras) b.retalho = b.sobra_cm > 0 && b.sobra_cm < sobraMinimaCm;
-    // a RODADA da barra = a menor parte que ela tem; num pedido por partes as barras saem nessa ordem
-    for (const b of e.barras) b.rodada = Math.min(...b.cortes.map((c) => rodadaDe((registro.get(Number(c.id)) || {}).parte)), prioridade.length || 1);
-    if (porRodadas) { e.barras.sort((a, b) => a.rodada - b.rodada || a.n - b.n); e.barras.forEach((b, i) => { b.n = i + 1; }); }
     return {
       perfil: g.nome,
       // a cor do perfil das peças deste grupo (uma só = o pedido tem uma cor, ou as barras estão separadas por cor)
@@ -1007,8 +1133,11 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       barras: e.barras,
       ...(g.barras_m.size > 1 ? { barras_diferentes: [...g.barras_m].sort((a, b) => a - b) } : {}),
       ...(deDoGrupo(g) ? { de: deDoGrupo(g) } : {}),
+      // 09/12/2026 — a mesma sequência: o perfil que dá a ordem das peças, ou o que a segue (e quantas barras ele
+      // levaria no melhor encaixe, cada um na sua ordem)
+      ...(guia ? (ehGuia(g) ? { guia_da_sequencia: true } : { segue_sequencia: guia.material, barras_no_melhor_encaixe: melhor.get(g).n_barras }) : {}),
     };
-  }).sort((a, b) => b.n_barras - a.n_barras || a.perfil.localeCompare(b.perfil, 'pt-BR'));
+  }).sort((a, b) => (b.guia_da_sequencia ? 1 : 0) - (a.guia_da_sequencia ? 1 : 0) || b.n_barras - a.n_barras || a.perfil.localeCompare(b.perfil, 'pt-BR'));
   // 08/12/2026 — a barra de um corte é a de OUTRO corte, de nome que não é parecido: foi assim que "Base Duo" (sheer)
   // saiu das barras de "Base Quadrada Baixa" (lisa) — um "Material da barra" escolhido errado em Materiais das estruturas
   const cortesDeOutros = new Map(); // nome (chave) de um corte de barra de qualquer Estrutura ativa → as Estruturas
@@ -1049,8 +1178,10 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   // (com a Estrutura do PCP os nomes e as quantidades são os do PCP — quem compara é a conferência, abaixo)
   // (e as duas contas usam a mesma ponta e a mesma serra — só não quando a serra é a do PCP, com o Núcleo anterior)
   const soNucleo = todas.every((p) => p.fonte_cortes !== 'estrutura') && !porCor && !(folgas.fonte === 'pcp' && folgas.serra_mm > 0);
-  const diverge = soNucleo ? perfis.filter((x) => x.barras_na_lista != null && x.barras_na_lista !== x.n_barras) : [];
-  if (diverge.length) avisar(`O plano de barras deste documento difere da lista de materiais em ${diverge.map((x) => `${x.perfil} (${x.n_barras} × ${x.barras_na_lista})`).join(', ')} — as peças do plano de corte e as da lista não resolveram a mesma estrutura.`, ['perfis', 'compra']);
+  // (o perfil que SEGUE a sequência da guia não entra: ele tem barras a mais de propósito — a conta do melhor encaixe é a
+  // `barras_no_melhor_encaixe`, que é a que se compara com a lista)
+  const diverge = soNucleo ? perfis.filter((x) => x.barras_na_lista != null && x.barras_na_lista !== (x.segue_sequencia ? x.barras_no_melhor_encaixe : x.n_barras)) : [];
+  if (diverge.length) avisar(`O plano de barras deste documento difere da lista de materiais em ${diverge.map((x) => `${x.perfil} (${x.segue_sequencia ? x.barras_no_melhor_encaixe : x.n_barras} × ${x.barras_na_lista})`).join(', ')} — as peças do plano de corte e as da lista não resolveram a mesma estrutura.`, ['perfis', 'compra']);
 
   // ── CONFERÊNCIA — Estrutura do PCP × plano de corte do Núcleo, por regra (não por peça)
   const linhasConf = { comparadas: 0, iguais: 0, diferentes: 0, so_estrutura: 0, so_nucleo: 0 };
@@ -1295,6 +1426,10 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     tecido,
     tecido_fora_do_plano: foraDoPlano.map((p) => p.id),
     perfis,
+    // 09/12/2026 — a MESMA SEQUÊNCIA das peças em todos os perfis: o perfil que dá a ordem (guia) e o custo em barras
+    sequencia_dos_perfis: guia
+      ? { ligada: true, guia: guia.material, origem: guia.origem, perfis_que_seguem: perfis.filter((x) => x.segue_sequencia).length, barras_a_mais: barrasAMais }
+      : { ligada: conf.perfis_mesma_sequencia !== false, guia: null, origem: null, perfis_que_seguem: 0, barras_a_mais: 0 },
     itens_por_formula: [...porFormula.values()],
     // as margens de produção que entraram neste plano (de onde vieram e quanto)
     folgas,

@@ -7,7 +7,29 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 09/12/2026 (3ª entrega) — etiquetas: filtro por RODADA do corte dos perfis (pendente de deploy, `aplicar-etiquetas-rodada.sh`)
+## 09/12/2026 (4ª entrega) — corte dos perfis: os cortes da MESMA PEÇA na MESMA SEQUÊNCIA em todos os perfis (pendente de deploy, `aplicar-perfis-mesma-sequencia.sh`)
+- Pedido do cliente, com o PED-2026/0025: *"nas rodadas não está casando os perfis (...) base duo e rolete da base duo da mesma peça
+  devem estar na sequência quando forem cortadas, senão não casa no corte de perfil (...) quando cortar o bandô da peça PP89-1, o
+  tubo, a base duo e o rolete devem estar na mesma sequência do bandô, pois compõe a mesma peça (...) em resumo, se são cortes do
+  mesmo produto devem sair juntos na mesma sequência"*. Até aqui cada perfil tinha o seu melhor encaixe (o maior corte primeiro):
+  a ordem das peças no bandô não era a do tubo, da base nem do rolete.
+- `producao.js`: o **perfil-guia** (o de mais barras — `escolherPerfilGuia` — ou o escolhido nos Parâmetros) fica com o melhor
+  encaixe de sempre; os outros seguem a **ordem das peças** dele, rodada por rodada (`encaixarNaSequencia`: a próxima peça vai na
+  barra aberta se couber — para a ordem fixa é o menor número de barras; a rodada fecha a barra; a peça sem corte da guia entra no
+  fim da rodada da parte dela). A guia sai primeiro no Corte dos perfis e nas etiquetas do corte dos perfis. Lote: `perfis[]`
+  `guia_da_sequencia` / `segue_sequencia` / `barras_no_melhor_encaixe` e `sequencia_dos_perfis {ligada, guia, origem,
+  perfis_que_seguem, barras_a_mais}` (aditivas); a conferência com a lista do Núcleo compara o melhor encaixe.
+- **Custa barras:** a ordem fixa não escolhe as peças que fecham a barra — na réplica, PED-2026/1348 sem margens 297 × 288 (+9); com
+  5 cm de ponta da barra e 4 mm de serra (valores de exemplo), 321 × 299 (+22). O documento diz quantas (quadro "A SEQUÊNCIA") e elas entram na lista de
+  compra. Parâmetros → Cortes: "Os cortes da mesma peça na MESMA SEQUÊNCIA em todos os perfis" (ligado por padrão) e "Perfil que
+  dá a sequência" (`perfis_mesma_sequencia`, `perfil_guia`; `GET /producao/cfg` → `materiais_de_barra[]`). Desligado = como até
+  hoje. Não muda preço nem o tecido. Sem migration. Versão `2026.12.09d`; `npm test` 246.
+- Provado na réplica (PED-2026/1348): os 7 perfis que seguem o Bandô Vision com 0 corte fora de ordem; a peça do corte 2 da barra
+  1 do bandô é o corte 2 da barra 1 do rolete, do tubo e da base; documento e Parâmetros no navegador (14).
+- ⚠ Plano já emitido não muda sozinho: Conferir com o plano de agora → Reemitir. Cumulativo sobre as etiquetas por rodada
+  (2026.12.09c, ainda não aplicado — entra junto).
+
+## 09/12/2026 (3ª entrega) — etiquetas: filtro por RODADA do corte dos perfis (pendente de deploy, `aplicar-etiquetas-rodada.sh` — superado pelo `aplicar-perfis-mesma-sequencia.sh`, que o leva)
 - Pedido do cliente: *"as etiquetas do corte de perfil não têm o filtro de impressão das rodadas do plano de corte dos perfis, que
   nem tem do plano do rolo"*. Aba Etiquetas → "Imprimir só uma parte": o filtro **Rodada do corte dos perfis** ("Rodada 3 de 8 ·
   libera PARTE 3", com quantas peças), ao lado do "Rolo do tecido"; só aparece em pedido cortado por partes. A etiqueta da peça
