@@ -13,6 +13,12 @@
  *     anterior à v2.140.1 · 5 = não deu para sondar (sem chave / fora do ar /
  *     sem pedido na fila) — o texto diz qual.
  *
+ *   node bin/conferir-lista-materiais.js --materiais
+ *     MATERIAIS DAS ESTRUTURAS (08/12/2026, só lê): as sugestões de nomes parecidos (a mesma peça escrita de jeitos
+ *     diferentes — Juntar na tela) e os cortes de barra que saem da barra de OUTRO corte (ATENÇÃO quando o nome do
+ *     material é o de outro corte, de nome que não é parecido — foi o "Base Duo" saindo das barras de "Base Quadrada
+ *     Baixa"). Quem corrige é o PCP, em Estrutura do Produto → Materiais das estruturas.
+ *
  *   node bin/conferir-lista-materiais.js --sonda-plano
  *     Sonda o Núcleo de Produtos v14.98 (26/11/2026 — consumo de tecido pelo
  *     melhor aproveitamento do PEDIDO, uma largura de rolo por ambiente): pede
@@ -432,6 +438,42 @@ async function resumoDoLote(pedidoPedido) {
   for (const a of (d.avisos || []).slice(0, 6)) console.log(`    · ${a.texto}`);
 }
 
+/** 08/12/2026 — MATERIAIS DAS ESTRUTURAS (só lê): as sugestões de nomes parecidos (a mesma peça escrita de jeitos
+ *  diferentes) e os cortes que saem da barra de OUTRO corte — o "Base Duo" do sheer saindo das barras de "Base
+ *  Quadrada Baixa" foi isso. Quem corrige é o PCP, na tela (Estrutura do Produto → Materiais das estruturas). */
+async function resumoDosMateriais() {
+  const { materiaisDasEstruturas, gruposDeNomesParecidos, chaveMaterial, nomesParecidos } = await import('../src/estrutura-peca.js');
+  const { rows } = await q('SELECT id, nome, ativo, cortes, componentes FROM pcp_produtos ORDER BY id');
+  const ests = rows.map((r) => ({ id: r.id, nome: r.nome, ativo: r.ativo !== false, cortes: Array.isArray(r.cortes) ? r.cortes : [], componentes: Array.isArray(r.componentes) ? r.componentes : [] }));
+  const m = materiaisDasEstruturas(ests);
+  let distintos = new Set();
+  try {
+    const c = await q("SELECT valor FROM pcp_config WHERE chave = 'materiais_distintos'");
+    const v = c.rows[0] ? JSON.parse(c.rows[0].valor) : [];
+    if (Array.isArray(v)) distintos = new Set(v.map(String));
+  } catch (e) { /* sem a configuração: nenhum par ignorado */ }
+  const lista = (xs) => xs.map((x) => `«${x.nome}» (${x.estruturas})`).join(' ~ ');
+  const gp = gruposDeNomesParecidos(m.perfis.map((x) => ({ nome: x.corte, estruturas: x.estruturas })), 'perfil', distintos);
+  const gc = gruposDeNomesParecidos(m.componentes.map((x) => ({ nome: x.nome, estruturas: x.estruturas })), 'componente', distintos);
+  console.log(`  ${ests.filter((e) => e.ativo).length} Estrutura(s) ativa(s) · ${m.perfis.length} corte(s) de barra · ${m.componentes.length} componente(s)`);
+  console.log(`  nomes parecidos — a mesma peça? (Juntar ou "Não são a mesma peça" na tela): ${gp.length + gc.length} grupo(s)`);
+  for (const g of gp) console.log(`    corte de barra: ${lista(g.nomes)}`);
+  for (const g of gc) console.log(`    componente:     ${lista(g.nomes)}`);
+  const nomesDeCorte = new Map(m.perfis.map((x) => [chaveMaterial(x.corte), x]));
+  const deOutra = m.perfis.filter((x) => x.perfil && chaveMaterial(x.perfil) !== chaveMaterial(x.corte));
+  console.log(`  cortes que saem da barra de OUTRO material: ${deOutra.length}${m.perfis.some((x) => x.misto) ? ` · com material diferente entre as Estruturas: ${m.perfis.filter((x) => x.misto).length}` : ''}`);
+  for (const x of deOutra) {
+    const dono = nomesDeCorte.get(chaveMaterial(x.perfil));
+    const atencao = dono && !nomesParecidos(x.corte, x.perfil);
+    console.log(`    ${atencao ? 'ATENÇÃO ' : ''}«${x.corte}» (${x.estruturas} Estrutura(s)) sai das barras de «${x.perfil}»${atencao ? ` — que é o nome de OUTRO corte (${dono.estruturas} Estrutura(s)), de nome que não é parecido: confira` : ''}`);
+  }
+  for (const x of m.perfis.filter((y) => y.misto)) console.log(`    «${x.corte}»: o material está diferente entre as Estruturas (${(x.perfil_varios || []).join(' / ')})`);
+  try {
+    const h = await q('SELECT count(*)::int AS n, count(*) FILTER (WHERE desfeita_em IS NULL)::int AS ativas FROM pcp_estrutura_mudancas');
+    console.log(`  histórico de mudanças em massa: ${h.rows[0].n} (${h.rows[0].ativas} de pé)`);
+  } catch (e) { console.log('  histórico de mudanças em massa: (tabela ainda não criada — o boot desta versão cria)'); }
+}
+
 let rc = 0;
 try {
   if (args.includes('--sonda-folga-sheer')) {
@@ -456,6 +498,8 @@ try {
     rc = n.rc;
   } else if (args.includes('--lote')) {
     await resumoDoLote(arg('--pedido'));
+  } else if (args.includes('--materiais')) {
+    await resumoDosMateriais();
   } else if (args.includes('--sonda-corte-sheer')) {
     const n = await sondarCorteSheer();
     console.log(`  ${n.rc === 0 ? '✓' : n.rc === 5 ? '?' : '✗'} ${n.msg}`);
