@@ -504,7 +504,7 @@
       <td>${rolos && rolos.length ? `rolo(s) <b>${faixasDeNumeros(rolos)}</b>${l && l.n_rolos != null ? ` <span class="sec2">de ${l.n_rolos}</span>` : ''}` : '<span class="sec2">sem numeração de rolo</span>'}</td>
       <td class="n forte">${rolos && rolos.length && l && l.metros_rolo ? `${rolos.length} rolo(s) de ${num(l.metros_rolo, 0)} m` : `${num(metros)} m`}</td><td class="n">${num(metros)} m</td>${cx}</tr>`;
     const tabTecido = (linhas) => (linhas.length ? `<table><thead><tr><th>Tecido — coleção · cor</th><th class="n" style="width:100px">Largura do rolo</th><th style="width:170px">Rolos do plano de corte</th><th class="n" style="width:130px">Levar</th><th class="n" style="width:96px">O plano usa</th><th class="c" style="width:62px">Separado</th></tr></thead><tbody>${linhas.join('')}</tbody></table>` : '');
-    const linhaPerfil = (x, barras) => `<tr><td><b>${esc(x.perfil)}</b>${x.cor && !/—/.test(x.perfil) ? ` <span class="sec2">${esc(x.cor)}</span>` : ''}</td><td class="n">${num(x.barra_m)} m</td><td>barra(s) <b>${faixasDeNumeros(barras)}</b> <span class="sec2">de ${x.n_barras}</span></td><td class="n forte">${barras.length} barra(s)</td>${cx}</tr>`;
+    const linhaPerfil = (x, barras) => `<tr><td><b>${esc(x.perfil)}</b>${x.cor && !/—/.test(x.perfil) ? ` <span class="sec2">${esc(x.cor)}</span>` : ''}${deDoPerfil(x) ? `<div class="sec2">${deDoPerfil(x)}</div>` : ''}</td><td class="n">${num(x.barra_m)} m</td><td>barra(s) <b>${faixasDeNumeros(barras)}</b> <span class="sec2">de ${x.n_barras}</span></td><td class="n forte">${barras.length} barra(s)</td>${cx}</tr>`;
     const tabPerfis = (linhas) => (linhas.length ? `<table><thead><tr><th>Perfil / tubo</th><th class="n" style="width:90px">Barra</th><th style="width:230px">Barras do plano de corte</th><th class="n" style="width:110px">Levar</th><th class="c" style="width:62px">Separado</th></tr></thead><tbody>${linhas.join('')}</tbody></table>` : '');
     const tabComponentes = (parte, lista) => (lista.length ? `<h2>${parte ? `Componentes da ${esc(parte)} — para a caixa da parte` : 'Componentes da montagem'}${parte && temPartes() ? ` &nbsp;${pb(parte)}` : ''}</h2>
       <table><thead><tr><th>Componente</th><th class="n" style="width:90px">Quantidade</th><th style="width:44px">Un.</th><th style="width:200px">Observação</th><th class="c" style="width:62px">Separado</th></tr></thead>
@@ -972,6 +972,11 @@
   }
   /** a regra do corte do perfil, em palavras: "largura − 0,6 cm" (duas quando o perfil serve a estruturas diferentes) */
   const regraDoPerfil = (x) => { const r = (x.regras || []).map((y) => y.como).filter(Boolean); return r.length ? `medida = ${r.slice(0, 2).map((t) => esc(t)).join(' ou ')}${r.length > 2 ? '…' : ''}` : ''; };
+  // 08/12/2026 — DE ONDE SAI a barra: os cortes (e as Estruturas) que o perfil junta, quando o nome não é o do perfil
+  // (o material da barra) ou quando são mais de um — o próprio papel responde "de onde saiu essa barra?"
+  const deDoPerfil = (x) => (Array.isArray(x.de) && x.de.length
+    ? `sai de: ${x.de.map((y) => `<b>${esc(y.corte)}</b> (${esc((y.estruturas || []).slice(0, 3).join(', '))}${(y.estruturas || []).length > 3 ? '…' : ''}${y.pecas ? ` · ${y.pecas} peça(s)` : ''})`).join(' · ')}`
+    : '');
   function docPerfis() {
     const d = estado.d;
     if (!d.perfis.length) {
@@ -986,7 +991,7 @@
     const fg = d.folgas || {};
     const pontaBarra = Number(fg.barra_ponta_cm) || 0; const serra = Number(fg.serra_mm) || 0; const sobraMin = Number(fg.sobra_minima_perfil_cm) || 0;
     const temRetalho = d.perfis.some((x) => x.barras.some((b) => b.retalho));
-    const resumo = d.perfis.map((x) => `<tr><td><b>${esc(x.perfil)}</b><div class="sec2">${regraDoPerfil(x)}</div></td><td class="n">${x.cortes}</td><td class="n">${num(x.metros)} m</td><td class="n forte">${x.n_barras} × ${num(x.barra_m)} m</td><td class="n">${num(x.sobra_m)} m</td><td><span class="uso"><span style="width:${uso(x)}%"></span></span>${uso(x)}%</td><td class="so-print"></td>${detalhado ? '<td class="so-print"></td>' : ''}</tr>`).join('');
+    const resumo = d.perfis.map((x) => `<tr><td><b>${esc(x.perfil)}</b><div class="sec2">${regraDoPerfil(x)}</div>${deDoPerfil(x) ? `<div class="sec2">${deDoPerfil(x)}</div>` : ''}</td><td class="n">${x.cortes}</td><td class="n">${num(x.metros)} m</td><td class="n forte">${x.n_barras} × ${num(x.barra_m)} m</td><td class="n">${num(x.sobra_m)} m</td><td><span class="uso"><span style="width:${uso(x)}%"></span></span>${uso(x)}%</td><td class="so-print"></td>${detalhado ? '<td class="so-print"></td>' : ''}</tr>`).join('');
     const notaDaBarra = (pontaBarra > 0 || serra > 0)
       ? `<div class="nt instr"><span class="sinal">A BARRA</span><div>${pontaBarra > 0 ? `<b>${cmM(pontaBarra)} cm de ponta não se aproveitam</b> em cada barra (barra de 6,00 m = ${num(6 - pontaBarra / 100)} m úteis) — é a parte escura no fim do desenho.` : ''}${serra > 0 ? ` A serra tira <b>${num(serra, 1)} mm</b> a cada corte — já está na conta.` : ''}${sobraMin > 0 ? ` Sobra de <b>${cm(sobraMin)} cm ou mais</b> volta ao estoque; menor que isso é <b>retalho</b>.` : ''}</div></div>`
       : `<div class="nota no-print">Este plano conta a barra inteira: não há margem de <b>ponta da barra</b> nem de <b>serra</b> cadastrada. Se a fábrica descarta a ponta, cadastre no Motor de cálculo (Regras gerais → Margens de produção) e emita o plano de novo.</div>`;
@@ -1003,7 +1008,7 @@
           const barras = x.barras.filter((b) => b.rodada === r.n);
           return `<div class="sub"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m${regraDoPerfil(x) ? ` · ${regraDoPerfil(x)}` : ''}</span>
               <span class="dir">barra(s) ${faixasDeNumeros(barras.map((b) => b.n))} de ${x.n_barras}</span></div>
-            <div class="barras">${cabDasBarras}${barras.map((b) => linhaDaBarra(x, b)).join('')}</div>`;
+            ${deDoPerfil(x) ? `<div class="sec2" style="margin:-2px 0 4px">${deDoPerfil(x)}</div>` : ''}<div class="barras">${cabDasBarras}${barras.map((b) => linhaDaBarra(x, b)).join('')}</div>`;
         }).join('');
         return `${cabDaRodada(r, rodadas.indexOf(r), rodadas.length, `${nBarras} barra(s)`, i > 0 && totBarras > 30)}${porPerfil}${fimDaRodada(r, 'perfis')}`;
       }).join('') + notaDasRodadasSem(rodadas, comCorte, 'perfis');
@@ -1012,7 +1017,7 @@
       const folhaPorPerfil = totBarras > 30;
       blocos = d.perfis.map((x, i) => `<div class="sec${i && folhaPorPerfil ? ' quebra' : ''}"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m${regraDoPerfil(x) ? ` · ${regraDoPerfil(x)}` : ''}</span>
           <span class="dir">${x.n_barras} barra(s) · ${x.cortes} corte(s) · ${num(x.metros)} m · sobra ${num(x.sobra_m)} m</span></div>
-        <div class="barras">${cabDasBarras}${x.barras.map((b) => linhaDaBarra(x, b)).join('')}</div>`).join('');
+        ${deDoPerfil(x) ? `<div class="sec2" style="margin:-2px 0 4px">${deDoPerfil(x)}</div>` : ''}<div class="barras">${cabDasBarras}${x.barras.map((b) => linhaDaBarra(x, b)).join('')}</div>`).join('');
     }
     const formulas = (d.itens_por_formula || []).length ? `<h2>Itens por fórmula (sem medida de barra)</h2>
       <table><thead><tr><th>Item</th><th>Fórmula</th><th class="n">Peças</th></tr></thead><tbody>${d.itens_por_formula.map((f) => `<tr><td>${esc(f.perfil)}</td><td>${esc(f.formula || '')}</td><td class="n">${f.pecas}</td></tr>`).join('')}</tbody></table>` : '';

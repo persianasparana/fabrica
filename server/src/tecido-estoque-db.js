@@ -340,6 +340,13 @@ export async function atualizarRolo(id, dados, { userId = null, ip = null } = {}
     }
     if ('metros' in v && !('situacao' in v) && v.metros !== arred2(Number(atual.metros))) v.situacao = situacaoPelosMetros(atual.situacao, v.metros);
     const metrosFinal = 'metros' in v ? v.metros : Number(atual.metros);
+    // 08/12/2026 (revisão da etiqueta do rolo): corrigir só a ENTRADA de um rolo cadastrado com os metros errados deixava
+    // os metros de hoje — o que o plano de corte usa — com o número errado. Não é recusado (o rolo pode ter sido medido
+    // de novo), mas é avisado: mais metros hoje do que na entrada quase sempre é cadastro a corrigir
+    const entradaFinal = 'metros_entrada' in v ? v.metros_entrada : (atual.metros_entrada == null ? null : Number(atual.metros_entrada));
+    if (('metros' in v || 'metros_entrada' in v) && entradaFinal != null && metrosFinal > entradaFinal + 0.01) {
+      avisos.push(`O rolo ${atual.codigo} ficou com MAIS metros hoje (${fmtNum(metrosFinal, 2)} m) do que na entrada (${fmtNum(entradaFinal, 2)} m). "Metros hoje" é o que o plano de corte usa; "Metros na entrada", o número grande da etiqueta — no rolo que ainda não foi usado os dois são iguais. Confira e, se a entrada mudou, imprima a etiqueta de novo.`);
+    }
     const reservado = somaReservas(reservas);
     if (reservas.length && reservado > metrosFinal + 0.01) {
       avisos.push(`O rolo ${atual.codigo} tem ${fmtNum(reservado, 2)} m reservados (${pedidosDe(reservas)}) e fica com ${fmtNum(metrosFinal, 2)} m — o plano conta com mais tecido do que o rolo tem: reemita o plano do pedido.`);

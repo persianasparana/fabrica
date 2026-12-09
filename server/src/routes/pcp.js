@@ -41,9 +41,11 @@ import {
 } from '../producao-emissao.js';
 import { custoRealDoPedido, registroDeCusto } from '../custo-real-db.js';
 import {
-  PRODUCAO_CFG_PADRAO, producaoCfg, materiaisDasEstruturas, validarMudancaEmMassa, aplicarMudancaEmMassa,
-  ORDENS_DAS_ETIQUETAS, DOCUMENTOS_DO_SETOR,
+  PRODUCAO_CFG_PADRAO, producaoCfg, materiaisDasEstruturas, validarMudancaEmMassa,
+  ORDENS_DAS_ETIQUETAS, DOCUMENTOS_DO_SETOR, chaveMaterial,
+  gruposDeNomesParecidos, chaveDoParDistinto, previaDaMudancaEmMassa, textoDaMudanca, planoDoDesfazer, deParaDepoisDaMudanca,
 } from '../estrutura-peca.js';
+import { chaveDoMapa } from '../custo-real.js';
 // 29/11/2026 — as etiquetas saem na sequência do plano de produção (o documento que cada setor segue)
 import { sequenciaDoSetor } from '../sequencia-plano.js';
 import { setoresDeCorte, oQueOSetorCorta } from '../producao.js';
@@ -1406,10 +1408,60 @@ r.get('/estrutura/variantes-nucleo', ah(async (req, res) => {
 }));
 
 // OS MATERIAIS DE TODAS AS ESTRUTURAS, por nome: o que é de PRODUÇÃO e o que é de INSTALAÇÃO (componentes) e de
-// que perfil sai cada corte de barra — para rever o cadastro de uma vez, sem abrir estrutura por estrutura
+// que perfil sai cada corte de barra — para rever o cadastro de uma vez, sem abrir estrutura por estrutura.
+// 08/12/2026 — + as SUGESTÕES de nomes parecidos (a mesma peça escrita de jeitos diferentes), RENOMEAR em massa com
+// PRÉVIA (Estruturas que mudam, conflitos e o aviso quando a barra passa a ser a de outro corte de nome diferente) e
+// o HISTÓRICO com DESFAZER (pcp_estrutura_mudancas).
+const CHAVE_DISTINTOS = 'materiais_distintos';
+async function paresDistintos(exec = q) {
+  const { rows } = await exec('SELECT valor FROM pcp_config WHERE chave = $1', [CHAVE_DISTINTOS]);
+  try { const v = rows[0] ? JSON.parse(rows[0].valor) : []; return new Set(Array.isArray(v) ? v.map(String) : []); } catch { return new Set(); }
+}
+function sugestoesDeMateriais(mat, distintos) {
+  return {
+    perfis: gruposDeNomesParecidos(mat.perfis.map((x) => ({ nome: x.corte, estruturas: x.estruturas, onde: x.onde, perfil: x.perfil || x.corte })), 'perfil', distintos),
+    componentes: gruposDeNomesParecidos(mat.componentes.map((x) => ({ nome: x.nome, estruturas: x.estruturas, onde: x.onde })), 'componente', distintos),
+  };
+}
+async function materiaisParaATela(exec = q) {
+  const [estruturas, cfg, distintos] = await Promise.all([estruturasDoPcp(), carregarProducaoCfg(), paresDistintos(exec)]);
+  const mat = materiaisDasEstruturas(estruturas, cfg.instalacao_palavras);
+  return { ...mat, palavras: cfg.instalacao_palavras, sugestoes: sugestoesDeMateriais(mat, distintos) };
+}
+/** os pedidos ainda na fila cujo plano EMITIDO usa o nome (ou material) antigo — eles só mudam se forem reemitidos */
+async function planosQueUsamONome(m) {
+  const k = chaveMaterial(m.nome);
+  const { rows } = await q(`SELECT DISTINCT ON (e.pedido) e.pedido, e.versao, e.plano->'perfis' AS perfis, e.plano->'separacao' AS separacao
+    FROM pcp_producao_emissoes e
+    WHERE e.pedido IN (SELECT DISTINCT pedido FROM pcp_itens WHERE conclusao IS NULL AND btrim(COALESCE(pedido, '')) <> '')
+    ORDER BY e.pedido, e.versao DESC`);
+  const usa = (r) => (m.tipo === 'perfil'
+    ? (Array.isArray(r.perfis) ? r.perfis : []).some((x) => chaveMaterial(String(x && x.perfil || '').split(' — ')[0]) === k
+      || (Array.isArray(x && x.de) && x.de.some((y) => chaveMaterial(y && y.corte) === k)))
+    : ['producao', 'instalacao'].some((d) => ((r.separacao && r.separacao[d]) || []).some((x) => chaveMaterial(x && x.nome) === k)));
+  return rows.filter(usa).map((r) => ({ pedido: r.pedido, versao: Number(r.versao) }));
+}
+async function previaDaMudanca(m) {
+  const estruturas = await estruturasDoPcp();
+  const p = previaDaMudancaEmMassa(estruturas, m);
+  const planos = p.mudancas.length ? await planosQueUsamONome(m) : [];
+  if (planos.length) p.info.push(`O plano já EMITIDO de ${planos.map((x) => `${x.pedido} (versão ${x.versao})`).join(', ')} usa «${m.nome}»: ele não muda sozinho — depois de confirmar, reemita o plano (Visão geral do lote) para valer.`);
+  return {
+    texto: textoDaMudanca(m),
+    estruturas: p.mudancas.map((x) => ({ id: x.id, nome: x.nome, campo: x.campo })),
+    conflitos: p.conflitos, avisos: p.avisos, info: p.info, planos, _mudancas: p.mudancas,
+  };
+}
+
 r.get('/estrutura/materiais', requirePerm('estrutura', 'ver'), ah(async (req, res) => {
-  const [estruturas, cfg] = await Promise.all([estruturasDoPcp(), carregarProducaoCfg()]);
-  res.json({ ...materiaisDasEstruturas(estruturas, cfg.instalacao_palavras), palavras: cfg.instalacao_palavras });
+  res.json(await materiaisParaATela());
+}));
+// a PRÉVIA de uma mudança em massa: nada é gravado
+r.post('/estrutura/materiais/previa', requireCsrf, requirePerm('estrutura', 'editar'), ah(async (req, res) => {
+  let m;
+  try { m = validarMudancaEmMassa(req.body); } catch (e) { throw new HttpError(422, e.message); }
+  const { _mudancas, ...previa } = await previaDaMudanca(m);
+  res.json({ ok: true, mudanca: m, ...previa });
 }));
 r.put(
   '/estrutura/materiais',
@@ -1419,24 +1471,109 @@ r.put(
     let m;
     try { m = validarMudancaEmMassa(req.body); } catch (e) { throw new HttpError(422, e.message); }
     const client = await pool.connect();
-    let mudadas = 0;
+    let mudadas = 0; let mudancaId = null; let novasDePara = [];
     try {
       await client.query('BEGIN');
-      const { rows } = await client.query('SELECT id, nome, cortes, componentes FROM pcp_produtos WHERE ativo = TRUE ORDER BY id FOR UPDATE');
-      for (const e of rows) {
-        const novo = aplicarMudancaEmMassa(e, m);
-        if (!novo) continue;
-        mudadas += 1;
-        if (novo.componentes) await client.query('UPDATE pcp_produtos SET componentes = $2::jsonb, updated_at = now() WHERE id = $1', [e.id, JSON.stringify(novo.componentes)]);
-        if (novo.cortes) await client.query('UPDATE pcp_produtos SET cortes = $2::jsonb, updated_at = now() WHERE id = $1', [e.id, JSON.stringify(novo.cortes)]);
+      const { rows } = await client.query('SELECT id, nome, ativo, cortes, componentes FROM pcp_produtos WHERE ativo = TRUE ORDER BY id FOR UPDATE');
+      const previa = previaDaMudancaEmMassa(rows, m);
+      if (previa.conflitos.length) {
+        await client.query('ROLLBACK');
+        const e = new HttpError(409, `Não dá para ${textoDaMudanca(m).replace(/^(Corte|Componente): /, '')}: ${previa.conflitos.map((x) => `«${x.nome}» ${x.motivo}`).join('; ')}. Nada foi mudado.`);
+        e.codigo = 'conflito_de_nome'; e.dados = { conflitos: previa.conflitos };
+        throw e;
+      }
+      for (const x of previa.mudancas) {
+        await client.query(`UPDATE pcp_produtos SET ${x.campo} = $2::jsonb, updated_at = now() WHERE id = $1`, [x.id, JSON.stringify(x.depois)]);
+      }
+      mudadas = previa.mudancas.length;
+      if (mudadas) {
+        // o de-para do custo real acompanha o nome/material novo (só acrescenta; o antigo fica)
+        if (m.novo_nome !== undefined || (m.tipo === 'perfil' && m.perfil !== undefined)) {
+          const { rows: cm } = await client.query("SELECT valor FROM pcp_config WHERE chave = 'custo_materiais' FOR UPDATE");
+          let mapa = {}; try { mapa = cm[0] ? JSON.parse(cm[0].valor) || {} : {}; } catch { mapa = {}; }
+          const dp = deParaDepoisDaMudanca(mapa, previa.mudancas, m.tipo === 'perfil' ? 'perfil' : 'componente', chaveDoMapa);
+          if (dp.novas.length) {
+            novasDePara = dp.novas;
+            await client.query(`INSERT INTO pcp_config (chave, valor) VALUES ('custo_materiais', $1) ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor`, [JSON.stringify(dp.mapa)]);
+          }
+        }
+        const { rows: ins } = await client.query(
+          `INSERT INTO pcp_estrutura_mudancas (tipo, nome, mudanca, resumo, estruturas, custo_novas, por, por_nome)
+           VALUES ($1, $2, $3::jsonb, $4, $5::jsonb, $6::jsonb, $7, $8) RETURNING id`,
+          [m.tipo, String(m.nome).slice(0, 160), JSON.stringify(m), textoDaMudanca(m),
+            JSON.stringify(previa.mudancas.map((x) => ({ id: x.id, nome: x.nome, campo: x.campo, antes: x.antes, depois: x.depois }))),
+            novasDePara.length ? JSON.stringify(novasDePara) : null, req.session.user.id, req.session.user.full_name || null]);
+        mudancaId = Number(ins[0].id);
       }
       await client.query('COMMIT');
     } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
-    await audit(req.session.user.id, 'pcp', `estrutura.materiais.${m.tipo}`, { entityType: 'pcp_produto', entityId: 0 });
-    const [estruturas, cfg] = await Promise.all([estruturasDoPcp(), carregarProducaoCfg()]);
-    res.json({ ok: true, estruturas_alteradas: mudadas, ...materiaisDasEstruturas(estruturas, cfg.instalacao_palavras), palavras: cfg.instalacao_palavras });
+    await audit(req.session.user.id, 'pcp', `estrutura.materiais.${m.tipo}`, { entityType: 'pcp_estrutura_mudanca', entityId: mudancaId != null ? mudancaId : 0 });
+    res.json({ ok: true, estruturas_alteradas: mudadas, mudanca_id: mudancaId, de_para_novo: novasDePara, ...(await materiaisParaATela()) });
   })
 );
+// "Não são o mesmo": a sugestão de nomes parecidos some (pares guardados em pcp_config.materiais_distintos)
+r.put('/estrutura/materiais/distintos', requireCsrf, requirePerm('estrutura', 'editar'), ah(async (req, res) => {
+  const tipo = req.body && req.body.tipo;
+  const nomes = Array.isArray(req.body && req.body.nomes) ? [...new Set(req.body.nomes.map((x) => String(x || '').trim()).filter(Boolean))] : [];
+  if (!['perfil', 'componente'].includes(tipo)) throw new HttpError(422, 'Tipo inválido — use "perfil" ou "componente"');
+  if (nomes.length < 2 || nomes.length > 30) throw new HttpError(422, 'Envie de 2 a 30 nomes');
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query('SELECT valor FROM pcp_config WHERE chave = $1 FOR UPDATE', [CHAVE_DISTINTOS]);
+    let lista = []; try { lista = rows[0] ? JSON.parse(rows[0].valor) : []; } catch { lista = []; }
+    const set = new Set(Array.isArray(lista) ? lista.map(String) : []);
+    for (let i = 0; i < nomes.length; i += 1) for (let j = i + 1; j < nomes.length; j += 1) set.add(chaveDoParDistinto(tipo, nomes[i], nomes[j]));
+    await client.query(`INSERT INTO pcp_config (chave, valor) VALUES ($1, $2) ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor`, [CHAVE_DISTINTOS, JSON.stringify([...set].slice(-5000))]);
+    await client.query('COMMIT');
+  } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
+  await audit(req.session.user.id, 'pcp', 'estrutura.materiais.distintos', { entityType: 'pcp_config', entityId: CHAVE_DISTINTOS });
+  res.json({ ok: true, ...(await materiaisParaATela()) });
+}));
+// o HISTÓRICO das mudanças em massa (as mais novas primeiro)
+r.get('/estrutura/materiais/historico', requirePerm('estrutura', 'ver'), ah(async (req, res) => {
+  const { rows } = await q(`SELECT id, tipo, nome, resumo, por_nome, jsonb_array_length(estruturas) AS n, estruturas,
+      to_char(created_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') AS quando,
+      to_char(desfeita_em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') AS desfeita_quando, desfeita_por_nome
+    FROM pcp_estrutura_mudancas ORDER BY id DESC LIMIT 40`);
+  res.json({ data: rows.map((x) => ({
+    id: Number(x.id), tipo: x.tipo, nome: x.nome, resumo: x.resumo, por: x.por_nome || null, quando: x.quando,
+    estruturas: Number(x.n) || 0, onde: (Array.isArray(x.estruturas) ? x.estruturas : []).map((e) => e.nome),
+    desfeita: x.desfeita_quando ? { quando: x.desfeita_quando, por: x.desfeita_por_nome || null } : null,
+  })) });
+}));
+// DESFAZER: as Estruturas voltam como estavam — só as que ainda estão como a mudança deixou (senão 409, a não ser com `forcar`)
+r.post('/estrutura/materiais/historico/:id/desfazer', requireCsrf, requirePerm('estrutura', 'editar'), ah(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, 'Mudança inválida');
+  const forcar = req.body && req.body.forcar === true;
+  const client = await pool.connect();
+  let restauradas = 0;
+  try {
+    await client.query('BEGIN');
+    const { rows: [reg] } = await client.query('SELECT * FROM pcp_estrutura_mudancas WHERE id = $1 FOR UPDATE', [id]);
+    if (!reg) throw new HttpError(404, 'Mudança não encontrada');
+    if (reg.desfeita_em) { const e = new HttpError(409, 'Esta mudança já foi desfeita'); e.codigo = 'ja_desfeita'; throw e; }
+    const ids = (Array.isArray(reg.estruturas) ? reg.estruturas : []).map((e) => Number(e.id)).filter(Number.isInteger);
+    const { rows: atuais } = ids.length
+      ? await client.query('SELECT id, cortes, componentes FROM pcp_produtos WHERE id = ANY($1::bigint[]) AND ativo = TRUE FOR UPDATE', [ids])
+      : { rows: [] };
+    const plano = planoDoDesfazer(reg, new Map(atuais.map((x) => [Number(x.id), x])), { forcar });
+    if (plano.conflitos.length && !forcar) {
+      const e = new HttpError(409, `${plano.conflitos.map((x) => `«${x.nome}» ${x.motivo}`).join('; ')} — desfazer apagaria o que foi feito depois. Nada foi desfeito.`);
+      e.codigo = 'editado_depois'; e.dados = { conflitos: plano.conflitos };
+      throw e;
+    }
+    for (const x of plano.restaurar) {
+      await client.query(`UPDATE pcp_produtos SET ${x.campo === 'componentes' ? 'componentes' : 'cortes'} = $2::jsonb, updated_at = now() WHERE id = $1`, [x.id, JSON.stringify(x.valor)]);
+    }
+    restauradas = plano.restaurar.length;
+    await client.query('UPDATE pcp_estrutura_mudancas SET desfeita_em = now(), desfeita_por = $2, desfeita_por_nome = $3 WHERE id = $1', [id, req.session.user.id, req.session.user.full_name || null]);
+    await client.query('COMMIT');
+  } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
+  await audit(req.session.user.id, 'pcp', 'estrutura.materiais.desfazer', { entityType: 'pcp_estrutura_mudanca', entityId: id });
+  res.json({ ok: true, estruturas_restauradas: restauradas, ...(await materiaisParaATela()) });
+}));
 
 function validarProduto(d, partial = false) {
   if (!partial) {

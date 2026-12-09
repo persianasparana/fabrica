@@ -37,6 +37,8 @@ async function api(path, opts) {
     const erro = new Error(data.error || 'Erro na requisição');
     erro.status = res.status; // quem chama pode decidir pelo status (ex.: 409 = o pedido mudou, recarregar)
     if (data.campo) erro.campo = data.campo; // validação com o campo (Estoque de tecido): a tela marca o campo
+    if (data.codigo) erro.codigo = data.codigo; // 08/12/2026 — o código do erro (ex.: editado_depois) e os dados
+    if (data.dados) erro.dados = data.dados;
     throw erro;
   }
   return data;

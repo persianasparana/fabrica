@@ -810,6 +810,25 @@ export async function migrate() {
       UNIQUE (pedido, etapa, chave)
     )`);
   await q(`CREATE INDEX IF NOT EXISTS idx_consumo_real_pedido ON pcp_consumo_real (pedido)`);
+  // (f2) 08/12/2026 — o HISTÓRICO das mudanças em massa da tela "Materiais das estruturas" (renomear, material da
+  //      barra, destino…): cada mudança guarda as Estruturas como estavam ANTES e como ficaram — é o que permite
+  //      ver quem mudou o quê e DESFAZER (a "Base Quadrada Baixa" no Corte dos perfis do sheer veio de uma mudança dessas)
+  await q(`
+    CREATE TABLE IF NOT EXISTS pcp_estrutura_mudancas (
+      id                BIGSERIAL PRIMARY KEY,
+      tipo              VARCHAR(20) NOT NULL,
+      nome              VARCHAR(160) NOT NULL,
+      mudanca           JSONB NOT NULL,
+      resumo            TEXT,
+      estruturas        JSONB NOT NULL DEFAULT '[]'::jsonb,
+      custo_novas       JSONB,
+      por               BIGINT,
+      por_nome          VARCHAR(160),
+      created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+      desfeita_em       TIMESTAMPTZ,
+      desfeita_por      BIGINT,
+      desfeita_por_nome VARCHAR(160)
+    )`);
   // 08/12/2026 — CUSTO REAL DA MATÉRIA-PRIMA do pedido (só administrador): cada registro é um retrato (as linhas com o
   // usado, a perda e o custo unitário daquele momento) — registrar de novo acrescenta outro; o último é o que vale
   await q(`

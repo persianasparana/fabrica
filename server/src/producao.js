@@ -25,7 +25,7 @@
  */
 import {
   PRODUCAO_CFG_PADRAO, resolverEstrutura, calcularPecaPelaEstrutura, regrasDaEstrutura, conferirCortes,
-  destinoPadrao, chaveMaterial, textoDaRegra, QTD_MAX_DO_CORTE,
+  destinoPadrao, chaveMaterial, textoDaRegra, QTD_MAX_DO_CORTE, papelDoCorte, nomesParecidos,
 } from './estrutura-peca.js';
 
 const r1 = (v) => Math.round(Number(v) * 10) / 10;
@@ -549,6 +549,16 @@ export function planoComoAVenda({ itens = [], pecas = [], lista = null, estrutur
  *   setores — [{ id, nome, ordem }] ativos, na ordem do roteiro (para o quadro das partes)
  *   porPartes — true/false = o PCP forçou; null = automático (`pedidoPorPartes`)
  */
+/** de que cortes (e Estruturas) sai um perfil do Corte dos perfis — só quando informa algo: mais de um nome de corte,
+ *  ou o nome do corte não é o do material da barra */
+function deDoGrupo(g) {
+  const de = [...g.de.entries()].map(([corte, v]) => ({ corte, estruturas: [...v.estruturas].sort((a, b) => a.localeCompare(b, 'pt-BR')), pecas: v.pecas.size }))
+    .sort((a, b) => b.pecas - a.pecas || a.corte.localeCompare(b.corte, 'pt-BR'));
+  if (!de.length) return null;
+  if (de.length === 1 && chaveMaterial(de[0].corte) === chaveMaterial(g.material)) return null;
+  return de;
+}
+
 export function montarProducao({ pedido, itens = [], pecas = [], plano = null, lista = null, setores = [], porPartes = null, estruturas = [], cfg = null, ordemPartes = null } = {}) {
   const conf = cfg || PRODUCAO_CFG_PADRAO;
   const palavras = conf.instalacao_palavras;
@@ -930,7 +940,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
         continue;
       }
       const k = chaveMaterial(nome);
-      if (!porPerfil.has(k)) porPerfil.set(k, { nome, material, cores: new Set(), cortes: [], barra_m: null, barras_m: new Set(), regras: new Map(), origens: new Set() });
+      if (!porPerfil.has(k)) porPerfil.set(k, { nome, material, cores: new Set(), cortes: [], barra_m: null, barras_m: new Set(), regras: new Map(), origens: new Set(), de: new Map() });
       const g = porPerfil.get(k);
       if (txt(p.cor_perfil)) g.cores.add(txt(p.cor_perfil));
       const qn = Number(c.qtd);
@@ -940,6 +950,11 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       const como = c.regra || c.formula || null;
       if (como) g.regras.set(como, (g.regras.get(como) || 0) + 1);
       g.origens.add(c.origem || 'nucleo');
+      // 08/12/2026 — DE ONDE SAI a barra: o nome do corte e a Estrutura de cada peça (o "sai de" do Corte dos perfis)
+      const nomeDoCorte = txt(c.comp) || material;
+      if (!g.de.has(nomeDoCorte)) g.de.set(nomeDoCorte, { estruturas: new Set(), pecas: new Set() });
+      g.de.get(nomeDoCorte).pecas.add(Number(p.id));
+      g.de.get(nomeDoCorte).estruturas.add(p.estrutura && p.estrutura.nome ? p.estrutura.nome : (c.origem === 'nucleo' ? 'plano do Núcleo' : '—'));
     }
   }
   const sobraMinimaCm = Number(conf.consumo && conf.consumo.sobra_minima && conf.consumo.sobra_minima.perfil_cm) || 0;
@@ -972,8 +987,32 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       barras_na_lista: doNucleo && doNucleo.barras != null ? Number(doNucleo.barras) : null,
       barras: e.barras,
       ...(g.barras_m.size > 1 ? { barras_diferentes: [...g.barras_m].sort((a, b) => a - b) } : {}),
+      ...(deDoGrupo(g) ? { de: deDoGrupo(g) } : {}),
     };
   }).sort((a, b) => b.n_barras - a.n_barras || a.perfil.localeCompare(b.perfil, 'pt-BR'));
+  // 08/12/2026 — a barra de um corte é a de OUTRO corte, de nome que não é parecido: foi assim que "Base Duo" (sheer)
+  // saiu das barras de "Base Quadrada Baixa" (lisa) — um "Material da barra" escolhido errado em Materiais das estruturas
+  const cortesDeOutros = new Map(); // nome (chave) de um corte de barra de qualquer Estrutura ativa → as Estruturas
+  for (const e of estruturas || []) {
+    if (!e || e.ativo === false) continue;
+    for (const c of (Array.isArray(e.cortes) ? e.cortes : [])) {
+      if (papelDoCorte(c) !== 'barra' || !txt(c.nome)) continue;
+      const kc = chaveMaterial(c.nome);
+      if (!cortesDeOutros.has(kc)) cortesDeOutros.set(kc, new Set());
+      cortesDeOutros.get(kc).add(e.nome);
+    }
+  }
+  for (const g of porPerfil.values()) {
+    if (!g.cortes.length) continue;
+    const kMat = chaveMaterial(g.material);
+    const donos = cortesDeOutros.get(kMat);
+    if (!donos) continue;
+    const estranhos = [...g.de.keys()].filter((n) => chaveMaterial(n) !== kMat && !nomesParecidos(n, g.material));
+    if (!estranhos.length) continue;
+    const deles = [...new Set(estranhos.flatMap((n) => [...g.de.get(n).estruturas]))];
+    const outras = [...donos].filter((n) => !deles.includes(n));
+    avisar(`MATERIAL DA BARRA: ${estranhos.map((n) => `«${n}»`).join(', ')} (${deles.slice(0, 3).join(', ')}${deles.length > 3 ? '…' : ''}) está saindo das barras de «${g.material}», que é o nome de outro corte${outras.length ? ` (${outras.slice(0, 3).join(', ')}${outras.length > 3 ? '…' : ''})` : ''}. Se não é o mesmo perfil, corrija o "Material da barra" em Estrutura do Produto → Materiais das estruturas e emita o plano de novo.`, ['partes', 'perfis', 'compra']);
+  }
   for (const x of perfis.filter((y) => y.barras_diferentes)) avisar(`O perfil "${x.perfil}" está com comprimentos de barra diferentes nas Estruturas do PCP (${x.barras_diferentes.map((m) => `${String(m).replace('.', ',')} m`).join(' e ')}): o plano de barras usou ${String(x.barra_m).replace('.', ',')} m. Acerte o campo "Barra (m)" na Estrutura do Produto.`, ['perfis', 'compra']);
   // a comparação com as barras da lista de materiais do Núcleo só faz sentido quando TODO o corte veio do Núcleo
   // (com a Estrutura do PCP os nomes e as quantidades são os do PCP — quem compara é a conferência, abaixo)
