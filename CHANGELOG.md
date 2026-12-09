@@ -13,19 +13,29 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
   tubo, a base duo e o rolete devem estar na mesma sequência do bandô, pois compõe a mesma peça (...) em resumo, se são cortes do
   mesmo produto devem sair juntos na mesma sequência"*. Até aqui cada perfil tinha o seu melhor encaixe (o maior corte primeiro):
   a ordem das peças no bandô não era a do tubo, da base nem do rolete.
-- `producao.js`: o **perfil-guia** (o de mais barras — `escolherPerfilGuia` — ou o escolhido nos Parâmetros) fica com o melhor
-  encaixe de sempre; os outros seguem a **ordem das peças** dele, rodada por rodada (`encaixarNaSequencia`: a próxima peça vai na
-  barra aberta se couber — para a ordem fixa é o menor número de barras; a rodada fecha a barra; a peça sem corte da guia entra no
-  fim da rodada da parte dela). A guia sai primeiro no Corte dos perfis e nas etiquetas do corte dos perfis. Lote: `perfis[]`
+- `producao.js`: o **perfil-guia** fica com o melhor encaixe de sempre; os outros seguem a **ordem das peças** dele, rodada por
+  rodada (`encaixarNaSequencia`: a próxima peça vai na barra aberta se couber — e o resto de uma emenda também —; para a ordem fixa
+  é o menor número de barras, conferido por programação dinâmica; a rodada fecha a barra; a peça sem corte da guia entra no fim da
+  rodada da parte dela). A guia é a escolhida nos Parâmetros (`perfil_guia`) — o **boot grava UMA vez «Bandô Vision»** onde os
+  parâmetros ainda não têm a chave (pedido do cliente: "na mesma sequência do bandô"; marca `migracao_perfil_guia_bando`) —; sem
+  escolha, ou no pedido sem o perfil escolhido, a **automática = a que custa menos barras a mais** (cada perfil é simulado como
+  guia; empate: mais barras, mais cortes, nome — `ordemDosCandidatos`). A guia sai primeiro no Corte dos perfis e nas etiquetas do corte dos perfis. Lote: `perfis[]`
   `guia_da_sequencia` / `segue_sequencia` / `barras_no_melhor_encaixe` e `sequencia_dos_perfis {ligada, guia, origem,
   perfis_que_seguem, barras_a_mais}` (aditivas); a conferência com a lista do Núcleo compara o melhor encaixe.
-- **Custa barras:** a ordem fixa não escolhe as peças que fecham a barra — na réplica, PED-2026/1348 sem margens 297 × 288 (+9); com
-  5 cm de ponta da barra e 4 mm de serra (valores de exemplo), 321 × 299 (+22). O documento diz quantas (quadro "A SEQUÊNCIA") e elas entram na lista de
+- **Custa barras:** a ordem fixa não escolhe as peças que fecham a barra — na réplica, PED-2026/1348 sem margens 297 × 288 (+9, a
+  guia Bandô Vision é também a automática); com as margens de PRODUÇÃO (5 cm de ponta da barra, 4 mm de serra) 321 × 299 (+22) pelo
+  Bandô Vision — a automática seria a «Base Sheer (Duo)», 310 × 299 (+11). O documento diz quantas (quadro "A SEQUÊNCIA") e elas entram na lista de
   compra. Parâmetros → Cortes: "Os cortes da mesma peça na MESMA SEQUÊNCIA em todos os perfis" (ligado por padrão) e "Perfil que
   dá a sequência" (`perfis_mesma_sequencia`, `perfil_guia`; `GET /producao/cfg` → `materiais_de_barra[]`). Desligado = como até
-  hoje. Não muda preço nem o tecido. Sem migration. Versão `2026.12.09d`; `npm test` 246.
+  hoje; o plano emitido no modo compatível (implantação) segue sem a regra. Não muda preço nem o tecido. Versão `2026.12.09d`;
+  `npm test` 246.
 - Provado na réplica (PED-2026/1348): os 7 perfis que seguem o Bandô Vision com 0 corte fora de ordem; a peça do corte 2 da barra
-  1 do bandô é o corte 2 da barra 1 do rolete, do tubo e da base; documento e Parâmetros no navegador (14).
+  1 do bandô é o corte 2 da barra 1 do rolete, do tubo e da base; a guia automática ≤ cada escolha possível (sem margens e com as de
+  produção); a migração do boot roda uma vez (a escolha "Automático" feita depois sobrevive ao reboot); documento e Parâmetros no
+  navegador (14).
+- Revisão adversarial (09/12, antes do deploy — corrigido na mesma entrega): a guia "de mais barras" podia ser a pior escolha (a
+  guia lateral do box, cortada pela altura; ou trocar de guia com poucas peças); o resto da emenda abria barra nova mesmo cabendo na
+  aberta; a tela dos Parâmetros comparava o perfil-guia com acento; o modo compatível seguia a guia.
 - ⚠ Plano já emitido não muda sozinho: Conferir com o plano de agora → Reemitir. Cumulativo sobre as etiquetas por rodada
   (2026.12.09c, ainda não aplicado — entra junto).
 

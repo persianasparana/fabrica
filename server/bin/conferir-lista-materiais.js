@@ -380,6 +380,8 @@ async function resumoDoLote(pedidoPedido) {
   const nomeSeq = (s) => (s === 'pedido' ? 'o pedido inteiro (uma largura de rolo / um perfil por vez)' : 'por rodadas de parte (na ordem de entrega)');
   console.log('  CADASTRO E PARÂMETROS DA PRODUÇÃO');
   console.log(`    · cortes pelos: ${cfg.fonte_cortes === 'nucleo' ? 'plano de corte do NÚCLEO (peça a peça)' : 'ESTRUTURA DO PRODUTO do PCP, conferidos com o Núcleo'} · sequência do corte (padrão da fábrica): ${nomeSeq(cfg.sequencia_de_corte)}`);
+  // 09/12/2026 — a mesma sequência de peças em todos os perfis (e quem dá a ordem)
+  console.log(`    · corte dos perfis: ${cfg.perfis_mesma_sequencia === false ? 'cada perfil no seu melhor encaixe (a mesma sequência DESLIGADA)' : `a MESMA sequência de peças em todos os perfis — dá a ordem: ${cfg.perfil_guia ? `«${cfg.perfil_guia}» (Parâmetros; o pedido sem ele usa o automático)` : 'o perfil que custa menos barras a mais (automático)'}`}`);
   console.log(`    · Estruturas ativas: ${est.total} — ${est.com_variante} ligadas a uma variante do plano de corte do Núcleo`);
   console.log(`    · setores de CORTE: ${sc.nomes.length ? sc.nomes.join(', ') + (sc.pelo === 'parametro' ? ' (definidos nos Parâmetros)' : sc.pelo === 'cadastro' ? ' (marcados no cadastro de Setores)' : ' (reconhecidos pelo NOME — confirme nos Parâmetros)') : 'NENHUM — sem eles a Montagem não sabe quando o corte de uma parte terminou (Planejado × consumido → Parâmetros)'}`);
   // 30/11/2026 — o que cada setor de corte corta (pelo nome) e a regra da "peça cortada" que libera a montagem
@@ -540,7 +542,7 @@ try {
       console.log(`    ▭ perfis: ${d.perfis.length ? `${d.perfis.map((x) => `${x.perfil} ${x.n_barras}`).join(' · ')} barra(s)` : 'nenhum corte de perfil'}`);
       // 09/12/2026 — a mesma sequência de peças em todos os perfis
       const sq = d.sequencia_dos_perfis;
-      if (sq && sq.guia) console.log(`    ⇉ a mesma sequência nos perfis: «${sq.guia}» dá a ordem (${sq.origem === 'parametro' ? 'escolhido nos Parâmetros' : 'o de mais barras'}); ${sq.perfis_que_seguem} perfil(is) seguem — ${sq.barras_a_mais} barra(s) a mais que o melhor encaixe de cada um`);
+      if (sq && sq.guia) console.log(`    ⇉ a mesma sequência nos perfis: «${sq.guia}» dá a ordem (${sq.origem === 'parametro' ? 'escolhido nos Parâmetros' : 'o que custa menos barras a mais'}); ${sq.perfis_que_seguem} perfil(is) seguem — ${sq.barras_a_mais} barra(s) a mais que o melhor encaixe de cada um`);
       else if (sq && sq.ligada === false) console.log('    ⇉ a mesma sequência nos perfis: DESLIGADA nos Parâmetros (cada perfil no seu melhor encaixe)');
       if (d.por_partes.ativo) console.log(`    ▣ partes: ${d.partes.map((p) => `${p.parte} ${p.andamento.embaladas}/${p.pecas}${p.andamento.pronta ? ' PRONTA' : ''}`).join(' · ')}`);
       for (const a of d.avisos.slice(0, 6)) console.log(`    · ${a.texto}`);

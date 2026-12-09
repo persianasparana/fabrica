@@ -576,6 +576,10 @@ test('MESMA SEQUÊNCIA: encaixarNaSequencia corta na ORDEM das peças — próxi
   assert.deepEqual([m.n_barras, m.util_cm, m.ponta_cm], [2, 590, 10]);
   // emenda: 700 numa barra de 600 = uma barra inteira + 100 na seguinte, que fica aberta para a próxima peça
   assert.deepEqual(encaixarNaSequencia([c(1, 700), c(2, 450)], 600, { blocos: [{ rodada: 1, ids: [1, 2] }] }).barras.map((b) => b.cortes.map((x) => [x.id, x.cm_na_barra || x.cm, x.emenda || 0])), [[[1, 600, 1]], [[1, 100, 2], [2, 450, 0]]]);
+  // emenda com uma barra ABERTA: o resto (100) vai nela, antes da barra inteira — 2 barras, não 3 (revisão de 09/12)
+  assert.deepEqual(encaixarNaSequencia([c(1, 100), c(2, 700)], 600, { blocos: [{ rodada: 1, ids: [1, 2] }] }).barras.map((b) => b.cortes.map((x) => [x.id, x.cm_na_barra || x.cm, x.emenda || 0])), [[[1, 100, 0], [2, 100, 2]], [[2, 600, 1]]]);
+  // o resto que não cabe na aberta vai depois das inteiras (e a aberta não recebe a peça seguinte: a ordem manda)
+  assert.deepEqual(encaixarNaSequencia([c(1, 550), c(2, 700), c(3, 40)], 600, { blocos: [{ rodada: 1, ids: [1, 2, 3] }] }).barras.map((b) => b.cortes.map((x) => [x.id, x.cm_na_barra || x.cm, x.emenda || 0])), [[[1, 550, 0]], [[2, 600, 1]], [[2, 100, 2], [3, 40, 0]]]);
   // propriedades em 400 sorteios: cada corte uma vez, a ordem da sequência, nenhuma barra acima do útil e o MENOR nº de
   // barras possível para aquela ordem (a partição em trechos seguidos — conferida por programação dinâmica)
   let semente = 9; const sorteio = () => { semente = (semente * 1103515245 + 12345) % 2147483648; return semente / 2147483648; };
@@ -603,9 +607,50 @@ test('MESMA SEQUÊNCIA: encaixarNaSequencia corta na ORDEM das peças — próxi
     }
     assert.equal(e.n_barras, minimo, `sorteio ${t}`);
   }
+  // com EMENDAS (cortes maiores que a barra): o MENOR nº de barras para a ordem fixa, conferido por programação dinâmica
+  // sobre a sobra da barra aberta (em décimos de cm, inteiros); cada peça cortada na ordem; nenhuma barra acima do útil
+  for (let t = 0; t < 300; t += 1) {
+    const n = 2 + Math.floor(sorteio() * 9);
+    const lista = []; for (let id = 1; id <= n; id += 1) { const q = sorteio() < 0.2 ? 2 : 1; for (let i = 0; i < q; i += 1) lista.push(c(id, Math.round((20 + sorteio() * (sorteio() < 0.3 ? 1500 : 560)) * 10) / 10)); }
+    const ids = [...new Set(lista.map((x) => x.id))];
+    const corte = 1 + Math.floor(sorteio() * (ids.length - 1));
+    const blocos = sorteio() < 0.5 ? [{ rodada: 1, ids }] : [{ rodada: 1, ids: ids.slice(0, corte) }, { rodada: 2, ids: ids.slice(corte) }];
+    const serra = sorteio() < 0.5 ? 0 : 0.4; const ponta = sorteio() < 0.5 ? 0 : 5;
+    const e = encaixarNaSequencia(lista, 600, { serraCm: serra, pontaCm: ponta, blocos });
+    const A = Math.round(e.util_cm * 10); const K = Math.round(serra * 10);
+    // estados: sobra da barra aberta (−1 = nenhuma aberta) → menor nº de barras
+    let estados = new Map([[-1, 0]]);
+    const por = (m, k, v) => { if (!m.has(k) || m.get(k) > v) m.set(k, v); };
+    for (const bl of blocos) {
+      const fechados = new Map(); for (const [, v] of estados) por(fechados, -1, v); estados = fechados;
+      for (const id of bl.ids) for (const x of lista.filter((y) => y.id === id)) {
+        const L = Math.round(Number(x.cm) * 10); const prox = new Map();
+        for (const [r, v] of estados) {
+          if (L <= A) {
+            if (r >= L) por(prox, Math.max(0, r - L - K), v);
+            por(prox, Math.max(0, A - L - K), v + 1);
+          } else {
+            let falta = L; let inteiras = 0; while (falta > A) { inteiras += 1; falta -= A; }
+            if (r >= falta) por(prox, 0, v + inteiras);
+            por(prox, Math.max(0, A - falta - K), v + inteiras + 1);
+          }
+        }
+        estados = prox;
+      }
+    }
+    assert.equal(e.n_barras, Math.min(...estados.values()), `emenda ${t}`);
+    const ordem = e.barras.flatMap((b) => b.cortes.map((x) => blocos.flatMap((bl) => bl.ids).indexOf(x.id)));
+    assert.deepEqual(ordem, [...ordem].sort((a, b) => a - b), `emenda ${t}: na ordem`);
+    for (const b of e.barras) assert.ok(b.cortes.reduce((k, x) => k + Number(x.cm_na_barra || x.cm), 0) + serra * (b.cortes.length - 1) <= e.util_cm + 1e-6);
+    for (const id of ids) {
+      const total = lista.filter((x) => x.id === id).reduce((k, x) => k + Number(x.cm), 0);
+      const naBarra = e.barras.flatMap((b) => b.cortes.filter((x) => x.id === id)).reduce((k, x) => k + Number(x.cm_na_barra || x.cm), 0);
+      assert.ok(Math.abs(total - naBarra) < 0.05 + 1e-9, `emenda ${t}: a peça ${id} inteira nas barras`);
+    }
+  }
 });
 
-test('MESMA SEQUÊNCIA: o perfil-guia é o de mais barras (ou o escolhido nos Parâmetros); as cores do mesmo perfil somam', () => {
+test('MESMA SEQUÊNCIA: escolherPerfilGuia — o escolhido nos Parâmetros; senão o 1º no desempate (mais barras, mais cortes, nome); as cores somam', () => {
   const g = [{ material: 'Tubo 32mm', barras: 5, cortes: 20 }, { material: 'Bandô Vision', barras: 7, cortes: 20 }];
   assert.deepEqual(escolherPerfilGuia(g), { chave: 'bando vision', material: 'Bandô Vision', origem: 'automatico' });
   assert.equal(escolherPerfilGuia([{ material: 'B', barras: 5, cortes: 9 }, { material: 'A', barras: 5, cortes: 10 }]).material, 'A');
@@ -669,8 +714,18 @@ test('MESMA SEQUÊNCIA no lote: os outros perfis seguem a ordem das peças do pe
   assert.ok(porRodada.perfis.length >= 3);
   confere(Object.assign(porRodada, { __ped: ped, __cfg: {} }));
   const inteiro = montarProducao({ ...ped, cfg: producaoCfg({ sequencia_de_corte: 'pedido' }) });
+  const inteiro_barras_a_mais = () => inteiro.sequencia_dos_perfis.barras_a_mais;
   assert.equal(inteiro.sequencia, 'pedido');
   confere(Object.assign(inteiro, { __ped: ped, __cfg: { sequencia_de_corte: 'pedido' } }));
+  // a guia AUTOMÁTICA é a que custa menos barras a mais: nenhuma escolha nos Parâmetros custa menos (revisão de 09/12)
+  assert.equal(porRodada.sequencia_dos_perfis.origem, 'automatico');
+  for (const x of porRodada.perfis) {
+    const escolhido = montarProducao({ ...ped, cfg: producaoCfg({ perfil_guia: x.perfil }) });
+    assert.equal(escolhido.sequencia_dos_perfis.origem, 'parametro');
+    assert.ok(porRodada.sequencia_dos_perfis.barras_a_mais <= escolhido.sequencia_dos_perfis.barras_a_mais, `guia automática × «${x.perfil}»`);
+    const inteiroEsc = montarProducao({ ...ped, cfg: producaoCfg({ perfil_guia: x.perfil, sequencia_de_corte: 'pedido' }) });
+    assert.ok(inteiro_barras_a_mais() <= inteiroEsc.sequencia_dos_perfis.barras_a_mais, `pedido inteiro: guia automática × «${x.perfil}»`);
+  }
   // escolhido nos Parâmetros: o Tubo dá a sequência
   const tubo = porRodada.perfis.find((x) => /tubo 32/i.test(x.perfil)).perfil;
   const peloTubo = montarProducao({ ...ped, cfg: producaoCfg({ perfil_guia: tubo }) });

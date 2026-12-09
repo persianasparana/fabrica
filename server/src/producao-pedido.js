@@ -164,7 +164,7 @@ export async function producaoDoPedido(pedido, { compativel = false } = {}) {
   // a sequência do corte: a escolhida para ESTE pedido vence o padrão da fábrica
   const doPedido = info[0] && SEQUENCIAS.includes(info[0].sequencia_corte) ? info[0].sequencia_corte : null;
   const cfg = compativel
-    ? { ...cfgGravada, fonte_cortes: 'nucleo', sequencia_de_corte: 'pedido' }
+    ? { ...cfgGravada, fonte_cortes: 'nucleo', sequencia_de_corte: 'pedido', perfis_mesma_sequencia: false }
     : (doPedido ? { ...cfgGravada, sequencia_de_corte: doPedido } : cfgGravada);
   // 1º a lista de materiais (a peça como a venda cotou — é ela que diz a variante de corte); 2º o plano de
   // corte por peça, pedido com essa variante. Cada um falha sozinho.

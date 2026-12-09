@@ -30,8 +30,8 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
 ## Estado atual (09/12/2026)
 - **Pendente de deploy (09/12/2026, 4ª entrega): CORTE DOS PERFIS — OS CORTES DA MESMA PEÇA NA MESMA SEQUÊNCIA EM TODOS OS PERFIS** —
   `deploy/aplicar-perfis-mesma-sequencia.sh` (versão `2026.12.09d`; **cumulativo: leva as etiquetas por rodada abaixo, que não foram
-  aplicadas** — o script delas aborta depois do `git pull` e aponta este; sem migration; não muda preço nem o tecido). Seção "Estado
-  (09/12/2026, 4ª entrega)" abaixo.
+  aplicadas** — o script delas aborta depois do `git pull` e aponta este; migração única no boot: `perfil_guia` = «Bandô Vision»
+  onde a chave não existe; não muda preço nem o tecido). Seção "Estado (09/12/2026, 4ª entrega)" abaixo.
 - **Pendente de deploy (09/12/2026, 3ª entrega — entra junto com a 4ª): ETIQUETAS — FILTRO POR RODADA DO CORTE DOS PERFIS** — `deploy/aplicar-etiquetas-rodada.sh`
   (versão `2026.12.09c`; cumulativo sobre a 2ª entrega abaixo, já em produção; sem migration; não muda preço, plano nem numeração). Pedido do
   cliente: o "Imprimir só uma parte" das Etiquetas não filtrava pelas rodadas do Corte dos perfis, como já filtrava pelo rolo do
@@ -328,21 +328,27 @@ compõe a mesma peça (...) em resumo, se são cortes do mesmo produto devem sai
 tinha o seu melhor encaixe (`encaixarBarras`: o maior corte primeiro, na primeira barra em que coubesse) — a ordem das peças no bandô
 não era a do tubo, da base nem do rolete. (Antes, a pergunta "por que as etiquetas saíram em outra ordem que a rodada" era a pilha da
 impressora: a 1ª etiqueta fica embaixo — o cliente achou sozinho; decidiu deixar como está.)
-- **A regra** (`producao.js`, puro — `test/producao-estrutura.test.mjs`): o **perfil-guia** (`escolherPerfilGuia`: o escolhido nos
-  Parâmetros — `perfil_guia`, pelo nome do material, sem acento/caixa — quando o pedido o tem; senão o de MAIS barras no melhor
-  encaixe; desempate: mais cortes, nome; com as barras separadas por cor, as filas de todas as cores do material) fica com o encaixe
-  de sempre; os outros seguem a **ordem das peças** dele (`encaixarNaSequencia`: blocos por rodada — as peças na ordem das barras da
+- **A regra** (`producao.js`, puro — `test/producao-estrutura.test.mjs`): o **perfil-guia** (o escolhido nos Parâmetros —
+  `perfil_guia`, pelo nome do material, sem acento/caixa — quando o pedido o tem; senão o AUTOMÁTICO: cada material é simulado
+  como guia e fica o que custa MENOS barras a mais — empate pela ordem de `ordemDosCandidatos`: mais barras, mais cortes, nome; com
+  as barras separadas por cor, as filas de todas as cores do material) fica com o encaixe de sempre; os outros seguem a **ordem das peças** dele (`encaixarNaSequencia`: blocos por rodada — as peças na ordem das barras da
   guia e, no fim de cada rodada, as que não têm corte da guia, na ordem dos itens, na rodada da parte delas; a próxima peça vai na
   barra aberta se couber, senão abre outra — para a ordem fixa é o MENOR nº de barras possível, o teste confere por programação
-  dinâmica; a rodada fecha a barra; a peça com 2+ cortes sai com eles juntos; emenda = barras inteiras e o resto abre a seguinte).
+  dinâmica, também com emendas; a rodada fecha a barra; a peça com 2+ cortes sai com eles juntos; emenda = barras inteiras e o
+  resto na barra aberta quando cabe, senão depois das inteiras).
   As barras de quem segue ficam na rodada em que a peça sai na guia (nunca depois da parte dela). `perfis_mesma_sequencia: false` =
   o melhor encaixe de cada perfil, como até 09/12.
 - **Lote** (chaves aditivas): `perfis[]` com `guia_da_sequencia: true` (sai PRIMEIRO na lista — e por isso primeiro em cada rodada
   e nas etiquetas do corte dos perfis) ou `segue_sequencia` (o nome da guia) + `barras_no_melhor_encaixe`; `sequencia_dos_perfis
   {ligada, guia, origem: automatico|parametro, perfis_que_seguem, barras_a_mais}`. A conferência com a lista do Núcleo
   (`barras_na_lista`) compara o melhor encaixe do perfil que segue.
-- **Custa barras** (a ordem fixa não escolhe as peças que fecham a barra) — réplica, PED-2026/1348: sem margens 297 × 288 (+9); com
-  5 cm de ponta e 4 mm de serra (exemplo) 321 × 299 (+22). O Corte dos perfis diz quantas (quadro **A SEQUÊNCIA**) e elas entram na
+- **Migração única no boot** (`db.js`, marca `pcp_config.migracao_perfil_guia_bando`): grava `perfil_guia` = «Bandô Vision» (como
+  está escrito numa Estrutura ativa) só quando o `producao_cfg` gravado não tem a chave — o cliente pediu "na mesma sequência do
+  bandô"; a escolha feita depois na tela (inclusive "Automático") sobrevive aos reboots. O modo compatível (plano de implantação)
+  segue sem a regra (`perfis_mesma_sequencia: false`).
+- **Custa barras** (a ordem fixa não escolhe as peças que fecham a barra) — réplica, PED-2026/1348: sem margens 297 × 288 (+9; o
+  Bandô Vision é também a automática); com as margens de PRODUÇÃO (5 cm de ponta, 4 mm de serra) 321 × 299 (+22) pelo Bandô Vision —
+  a automática seria a «Base Sheer (Duo)», 310 × 299 (+11). O Corte dos perfis diz quantas (quadro **A SEQUÊNCIA**) e elas entram na
   Lista de compra e no custo real. A Necessidade de materiais (pelo Núcleo) segue contando pelo melhor encaixe.
 - **Parâmetros** (Planejado × consumido → Parâmetros → Cortes): "Os cortes da mesma peça na MESMA SEQUÊNCIA em todos os perfis"
   (`perfis_mesma_sequencia`, padrão ligado; o PUT recusa não-boolean com 422) e "Perfil que dá a sequência" (`perfil_guia`; o `GET
@@ -351,7 +357,11 @@ impressora: a 1ª etiqueta fica embaixo — o cliente achou sozinho; decidiu dei
 - Testes sem banco: `npm test` = **246**. `server.js VERSAO = '2026.12.09d'`; `producao.js`, `producao-cadastros.js` e `manual.js` em
   `?v=20261209d`. Provado na réplica (PED-2026/1348): os 7 perfis que seguem o Bandô Vision com 0 corte fora de ordem; a peça do corte
   2 de 5 da barra 1 do bandô é o corte 2 de 5 da barra 1 do rolete, do tubo e da base; navegador 14 (documento reemitido, Parâmetros
-  gravando e voltando ao padrão, 422).
+  gravando e voltando ao padrão, 422); a guia automática ≤ cada escolha possível (sem margens e com as de produção); a migração do
+  boot roda uma vez (o "Automático" escolhido depois sobrevive ao reboot).
+- **Revisão adversarial (09/12, antes do deploy — corrigido na mesma entrega):** a guia "de mais barras" podia ser a pior escolha
+  (a guia lateral do box, cortada pela altura; ou trocar de guia com poucas peças); o resto da emenda abria barra nova mesmo cabendo
+  na aberta; a tela comparava o perfil-guia com acento; o modo compatível seguia a guia.
 - ⚠ **Para quem for mexer:** (a) a ordem das barras de um perfil que segue é CONTRATO com a bancada (a montagem casa os cortes pela
   ordem) — não reordenar as barras dele por tamanho/sobra; (b) perfil novo no lote = entra na sequência sozinho; (c) quem mexer no
   encaixe da guia (`encaixarBarras`) muda a ordem de todos os perfis; (d) plano emitido não muda sozinho — reemitir.

@@ -6,25 +6,29 @@
 #   mesma sequência do bandô, pois compõe a mesma peça (...) em resumo, se são cortes do mesmo produto devem sair juntos na
 #   mesma sequência". Até aqui cada perfil tinha o seu melhor encaixe (o maior corte primeiro, na primeira barra em que
 #   coubesse): a ordem das peças no bandô não era a do tubo, nem a da base, nem a do rolete. O que entra:
-#   · o PERFIL-GUIA (o de mais barras no pedido — o Bandô Vision no sheer — ou o escolhido nos Parâmetros) fica com o melhor
-#     encaixe de sempre; os OUTROS perfis seguem a ORDEM DAS PEÇAS dele, rodada por rodada (a peça da 1ª barra do bandô sai nas
-#     primeiras barras do tubo, da base e do rolete; a peça sem corte da guia entra no fim da rodada da parte dela);
-#   · na ordem fixa, cada perfil usa o MENOR número de barras possível (a próxima peça vai na barra aberta se couber); custa
-#     algumas barras a mais que o melhor encaixe de cada um (na réplica, no PED-2026/1348 sem margens: 297 × 288 barras; com
-#     5 cm de ponta da barra e 4 mm de serra, valores de exemplo: 321 × 299) — o documento diz quantas e elas já estão na
-#     lista de compra;
+#   · o PERFIL-GUIA fica com o melhor encaixe de sempre; os OUTROS perfis seguem a ORDEM DAS PEÇAS dele, rodada por rodada (a
+#     peça da 1ª barra do bandô sai nas primeiras barras do tubo, da base e do rolete; a peça sem corte da guia entra no fim
+#     da rodada da parte dela). A guia: a escolhida nos Parâmetros — este deploy grava UMA vez «Bandô Vision» (o pedido do
+#     cliente: "na mesma sequência do bandô"), só onde os parâmetros ainda não têm a chave —; o pedido que não tem o perfil
+#     escolhido usa o AUTOMÁTICO = o perfil que custa menos barras a mais (cada um é simulado como guia);
+#   · na ordem fixa, cada perfil usa o MENOR número de barras possível (a próxima peça vai na barra aberta se couber; o resto
+#     de uma emenda também); custa algumas barras a mais que o melhor encaixe de cada um — réplica, PED-2026/1348: sem margens
+#     297 × 288 (guia Bandô Vision, que é também a automática); com as margens de PRODUÇÃO (5 cm de ponta, 4 mm de serra)
+#     321 × 299 pelo Bandô Vision — o automático escolheria a «Base Sheer (Duo)», 310 × 299. O documento diz quantas e elas
+#     já estão na lista de compra;
 #   · Corte dos perfis: a guia sai primeiro em cada rodada, cada perfil diz "dá a sequência das peças" ou "na sequência de
 #     «Bandô Vision»", o COMO FAZER começa pela guia e o quadro A SEQUÊNCIA diz o custo; as ETIQUETAS do corte dos perfis
 #     seguem a mesma ordem;
 #   · Parâmetros (Planejado × consumido → Parâmetros → Cortes): "Os cortes da mesma peça na MESMA SEQUÊNCIA em todos os
-#     perfis" (ligado por padrão) e "Perfil que dá a sequência" (Automático = o de mais barras); desligado = cada perfil no
-#     seu melhor encaixe, como até hoje;
+#     perfis" (ligado por padrão) e "Perfil que dá a sequência" (Automático = o que custa menos barras a mais); desligado =
+#     cada perfil no seu melhor encaixe, como até hoje. O plano emitido no modo compatível (implantação) segue sem a regra;
 #   · lote: perfis[].guia_da_sequencia / segue_sequencia / barras_no_melhor_encaixe e sequencia_dos_perfis {ligada, guia,
 #     origem, perfis_que_seguem, barras_a_mais} (chaves aditivas); a conferência com a lista do Núcleo compara o melhor
 #     encaixe; node bin/conferir-lista-materiais.js --lote diz a guia e o custo.
 #   Não muda preço nem o consumo de tecido; muda a ORDEM dos cortes de perfil e o número de barras dos perfis que seguem.
-#   Plano JÁ EMITIDO não muda sozinho: Conferir com o plano de agora → Reemitir. Sem migration (parâmetro em
-#   pcp_config.producao_cfg; chave ausente = ligado). Cumulativo sobre as ETIQUETAS POR RODADA (2026.12.09c, ainda NÃO
+#   Plano JÁ EMITIDO não muda sozinho: Conferir com o plano de agora → Reemitir. Migração no boot (uma vez, marca
+#   pcp_config.migracao_perfil_guia_bando): perfil_guia = «Bandô Vision» em pcp_config.producao_cfg quando a chave não existe
+#   (a escolha feita na tela fica). Cumulativo sobre as ETIQUETAS POR RODADA (2026.12.09c, ainda NÃO
 #   aplicado — entra junto): depois do git pull o aplicar-etiquetas-rodada.sh aborta na guarda da versão e aponta este.
 #
 # ── a entrega anterior (2026.12.09c), que este script também leva ─────────────────────────────────────────────────────
@@ -536,6 +540,18 @@ grep -qF "MESMA SEQUÊNCIA no lote: os outros perfis seguem a ordem das peças d
   || { echo "ERRO: npm test nao cobre a mesma sequencia nos perfis"; exit 1; }
 grep -qF "a mesma sequência nos perfis:" server/bin/conferir-lista-materiais.js \
   || { echo "ERRO: conferir-lista-materiais.js nao diz a guia da sequencia"; exit 1; }
+grep -qF "export function ordemDosCandidatos(grupos)" server/src/producao.js && grep -qF "for (const m of ordemDosCandidatos(candidatos))" server/src/producao.js \
+  || { echo "ERRO: producao.js sem a guia automatica pelo menor numero de barras a mais — rode git pull antes"; exit 1; }
+grep -qF "const naAberta = !!atual && atual.sobra >= falta - FOLGA;" server/src/producao.js \
+  || { echo "ERRO: producao.js sem o resto da emenda na barra aberta — rode git pull antes"; exit 1; }
+grep -qF "'migracao_perfil_guia_bando'" server/src/db.js && grep -qF "chaveMaterial(m) === 'bando vision'" server/src/db.js \
+  || { echo "ERRO: db.js sem a migracao do perfil-guia (Bando Vision) — rode git pull antes"; exit 1; }
+grep -qF "sequencia_de_corte: 'pedido', perfis_mesma_sequencia: false }" server/src/producao-pedido.js \
+  || { echo "ERRO: producao-pedido.js: o modo compativel ainda segue a guia — rode git pull antes"; exit 1; }
+grep -qF "pcdChave(c.perfil_guia) === pcdChave(m.material)" pcp/public/assets/js/producao-cadastros.js \
+  || { echo "ERRO: tela dos Parametros compara o perfil-guia com acento — rode git pull antes"; exit 1; }
+grep -qF "com EMENDAS (cortes maiores que a barra): o MENOR nº de barras para a ordem fixa" server/test/producao-estrutura.test.mjs \
+  || { echo "ERRO: npm test nao cobre a emenda na sequencia"; exit 1; }
 # ── o filtro por RODADA do corte dos perfis nas etiquetas (09/12/2026, 2026.12.09c)
 grep -qF "export function rodadaDosPerfisDaPeca(x)" server/src/sequencia-plano.js && grep -qF "rodada_n: rodadas.indexOf(r) + 1" server/src/sequencia-plano.js \
   || { echo "ERRO: sequencia-plano.js sem a rodada do corte dos perfis — rode git pull antes"; exit 1; }
@@ -1260,8 +1276,10 @@ echo "DEPOIS DO DEPLOY (Ctrl+F5 no PCP):"
 echo " ★★★★★ OS PERFIS NA MESMA SEQUENCIA (PED-2026/0025): Lote de producao do pedido -> Visao geral -> 'Conferir com o plano"
 echo "    de agora' -> 'Reemitir' (motivo: os perfis na mesma sequencia). O Corte dos perfis passa a sair com o Bandô Vision"
 echo "    primeiro em cada rodada e o tubo, a base e o rolete na MESMA ordem das pecas do bandô; o quadro 'A SEQUENCIA' diz"
-echo "    quantas barras a mais isso custa. Reimprima o Corte dos perfis e as etiquetas do corte dos perfis. Para escolher outro"
-echo "    perfil que de a sequencia, ou desligar: Planejado x consumido -> Parametros -> Cortes."
+echo "    quantas barras a mais isso custa. Reimprima o Corte dos perfis e as etiquetas do corte dos perfis. O deploy deixou o"
+echo "    'Perfil que da a sequencia' = Bandô Vision (conferencia acima: 'corte dos perfis: ... da a ordem'). 'Automatico' escolhe"
+echo "    o perfil que custa MENOS barras a mais (na replica, PED-2026/1348 com as margens de producao: 310 em vez de 321 barras)"
+echo "    — a ordem das pecas segue igual em todos os perfis. Trocar ou desligar: Planejado x consumido -> Parametros -> Cortes."
 echo " ★★★★ ESTRUTURA ERRADA NUM ITEM (PP89-1/PP89-2 do PED-2026/0025): Lote de producao do pedido -> Visao geral ->"
 echo "    'Conferir com o plano de agora' -> quadro 'Estrutura escolhida no item diferente da que a venda pede': cada grupo"
 echo "    diz a Estrutura escolhida, a que a venda pede, os itens e as pecas. 'Usar a da venda' troca os itens do grupo (ou"
@@ -1282,4 +1300,4 @@ echo "    marcado, a entrada acompanha; a tela pede para confirmar) e imprima a 
 echo "    'Registrar sobra' — a entrada fica como esta'. 'Metros hoje' e' o que o plano de corte usa."
 echo " As orientacoes das entregas anteriores (etiqueta dos rolos, corte do sheer, custo real, etiquetas por selecao, QR e"
 echo " separacao, desenho do modelo, estoque de tecido, data de entrega, margens, lote de producao) continuam em deploy/README.md."
-registrar_deploy "perfis na mesma sequencia" "CORTE DOS PERFIS: OS CORTES DA MESMA PECA NA MESMA SEQUENCIA EM TODOS OS PERFIS (pedido do cliente 09/12): o perfil-guia (o de mais barras ou o escolhido nos Parametros) fica com o melhor encaixe e os outros perfis seguem a ordem das pecas dele, rodada por rodada; custa algumas barras a mais (o documento diz quantas); Parametros: ligar/desligar e o perfil-guia. Leva junto as etiquetas por rodada (2026.12.09c, nao aplicado antes). npm test 246" "fabrica-server"
+registrar_deploy "perfis na mesma sequencia" "CORTE DOS PERFIS: OS CORTES DA MESMA PECA NA MESMA SEQUENCIA EM TODOS OS PERFIS (pedido do cliente 09/12): o perfil-guia (Bandô Vision, gravado uma vez pelo deploy; Automatico = o que custa menos barras a mais) fica com o melhor encaixe e os outros perfis seguem a ordem das pecas dele, rodada por rodada; custa algumas barras a mais (o documento diz quantas); Parametros: ligar/desligar e o perfil-guia. Leva junto as etiquetas por rodada (2026.12.09c, nao aplicado antes). npm test 246" "fabrica-server"

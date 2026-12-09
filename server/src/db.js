@@ -5,7 +5,7 @@
  * Conexão configurada por ambiente (DATABASE_URL ou PG*).
  */
 import pg from 'pg';
-import { PRODUCAO_CFG_PADRAO } from './estrutura-peca.js';
+import { PRODUCAO_CFG_PADRAO, papelDoCorte, chaveMaterial } from './estrutura-peca.js';
 
 const { Pool } = pg;
 
@@ -742,6 +742,36 @@ export async function migrate() {
         return c;
       });
       if (mudou) await q('UPDATE pcp_produtos SET cortes = $2::jsonb, updated_at = now() WHERE id = $1', [rows[0].id, JSON.stringify(cortes)]);
+    }
+  }
+  // (c3) 09/12/2026 — o PERFIL QUE DÁ A SEQUÊNCIA no Corte dos perfis. Pedido do cliente: *"quando cortar o bandô da
+  //      peça PP89-1, quando for cortar o tubo, a base duo e o rolete devem estar na mesma sequência do bandô"*. A guia
+  //      automática é a que custa menos barras a mais (pode não ser o bandô); por isso grava UMA vez (marca em
+  //      pcp_config) «Bandô Vision» — como está escrito numa Estrutura ativa — e só quando os parâmetros gravados ainda
+  //      não têm a chave `perfil_guia` (quem já escolheu na tela fica como está; trocar depois é em Parâmetros).
+  const { rows: marcaGuia } = await q(
+    `INSERT INTO pcp_config (chave, valor) VALUES ('migracao_perfil_guia_bando', $1) ON CONFLICT (chave) DO NOTHING RETURNING chave`,
+    [new Date().toISOString()],
+  );
+  if (marcaGuia.length) {
+    const { rows: cfgGravada } = await q(`SELECT valor FROM pcp_config WHERE chave = 'producao_cfg'`);
+    let cfg = null;
+    try { cfg = cfgGravada[0] ? JSON.parse(cfgGravada[0].valor) : null; } catch { cfg = null; }
+    if (cfg && typeof cfg === 'object' && !Array.isArray(cfg) && !Object.prototype.hasOwnProperty.call(cfg, 'perfil_guia')) {
+      const { rows: estruturas } = await q('SELECT cortes FROM pcp_produtos WHERE ativo = TRUE ORDER BY id');
+      let bando = null;
+      for (const e of estruturas) {
+        for (const c of (Array.isArray(e.cortes) ? e.cortes : [])) {
+          if (papelDoCorte(c) !== 'barra') continue;
+          const m = String((c.perfil != null && String(c.perfil).trim()) || c.nome || '').trim();
+          if (m && chaveMaterial(m) === 'bando vision') { bando = m; break; }
+        }
+        if (bando) break;
+      }
+      if (bando) {
+        await q(`UPDATE pcp_config SET valor = $1 WHERE chave = 'producao_cfg'`, [JSON.stringify({ ...cfg, perfil_guia: bando })]);
+        await q(`UPDATE pcp_config SET valor = $1 WHERE chave = 'migracao_perfil_guia_bando'`, [`${new Date().toISOString()} perfil_guia=${bando}`]);
+      }
     }
   }
   // a ORDEM DE PRIORIDADE das partes do pedido (a ordem de entrega): o corte segue por rodadas nessa ordem.

@@ -51,8 +51,9 @@ export const PRODUCAO_CFG_PADRAO = Object.freeze({
   // e os demais seguem a ordem das peças dele, rodada por rodada (a peça da 1ª barra do bandô sai nas primeiras barras
   // do tubo, da base e do rolete). Custa algumas barras a mais. false = cada perfil no seu melhor encaixe (até 09/12/2026)
   perfis_mesma_sequencia: true,
-  // o perfil que dá a sequência (o nome do material da barra, ex. "Bandô Vision"); vazio = automático: o de mais barras
-  // no pedido. Pedido que não tem o perfil escolhido usa o automático
+  // o perfil que dá a sequência (o nome do material da barra, ex. "Bandô Vision"); vazio = automático: o que custa menos
+  // barras a mais no pedido (cada perfil é simulado como guia). Pedido que não tem o perfil escolhido usa o automático.
+  // O boot grava UMA vez «Bandô Vision» onde os parâmetros ainda não têm a chave (db.js, migracao_perfil_guia_bando)
   perfil_guia: '',
   // …menos os perfis SEM COR (o tubo de alumínio natural serve a qualquer cor): o perfil cujo nome traz uma
   // destas palavras não é separado por cor — senão o plano pede barras a mais e o consumido nunca fecha

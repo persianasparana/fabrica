@@ -789,7 +789,7 @@ r.get('/producao/cfg', ah(async (req, res) => {
     q(`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE jsonb_typeof(roteiro) = 'array' AND jsonb_array_length(roteiro) > 0)::int AS com_roteiro
          FROM pcp_produtos WHERE ativo = TRUE`).then((x) => x.rows[0]),
     roteirosDasLinhas(q, LINHAS_SEM_ESTRUTURA_LOCAL),
-    q('SELECT cortes FROM pcp_produtos WHERE ativo = TRUE').then((x) => x.rows),
+    q('SELECT cortes FROM pcp_produtos WHERE ativo = TRUE ORDER BY id').then((x) => x.rows),
   ]);
   // 09/12/2026 — os MATERIAIS DE BARRA das Estruturas ativas (o "perfil que dá a sequência" é escolhido entre eles)
   const materiaisDeBarra = new Map();
