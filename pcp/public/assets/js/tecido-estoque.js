@@ -95,10 +95,12 @@ async function estqCarregarLista(seq) {
     ESTQ.resumo = r.resumo || [];
   } catch (e) {
     if (seq !== ESTQ.cargaSeq) return;
+    ESTQ.ultimaCarga = { seq, situacao, ok: false, erro: e.message };   // a busca do campo Rolo não conclui sobre ela
     info.textContent = '';
     document.getElementById('estq-tabela').innerHTML = `<div style="color:var(--red);font-size:12px">Erro: ${esc(e.message)}</div>`;
     return;
   }
+  ESTQ.ultimaCarga = { seq, situacao, ok: true };
   const ids = new Set(ESTQ.rolos.map((r) => r.id));
   ESTQ.sel = new Set([...ESTQ.sel].filter((id) => ids.has(id)));
   estqPopularFiltros();
@@ -230,7 +232,9 @@ function estqDesenhar() {
         <td class="td-produto">${esc(r.colecao)}</td>
         <td>${r.cor ? esc(r.cor) : '<span style="color:var(--text3)">—</span>'}</td>
         <td style="text-align:right">${estqLarg(r.largura_m)}</td>
-        <td style="text-align:right;font-weight:700">${estqM(r.metros)}${r.metros_entrada != null && Math.abs(r.metros_entrada - r.metros) > 0.004 ? `<br><small style="color:var(--text3);font-weight:400">entrou com ${estqM(r.metros_entrada)}</small>` : ''}</td>
+        <td style="text-align:right;font-weight:700">${estqM(r.metros)}${r.metros_entrada != null && r.metros > r.metros_entrada + 0.004
+          ? `<br><small style="color:var(--amber);font-weight:600" title="“Metros hoje” é o que o plano de corte usa: confira (Editar) — o rolo não pode ter mais do que tinha ao chegar">⚠ mais que a entrada (${estqM(r.metros_entrada)})</small>`
+          : (r.metros_entrada != null && Math.abs(r.metros_entrada - r.metros) > 0.004 ? `<br><small style="color:var(--text3);font-weight:400">entrou com ${estqM(r.metros_entrada)}</small>` : '')}</td>
         <td style="font-size:11px">${r.reservas.length ? r.reservas.map((x) => `${esc(x.pedido)}: <b>${estqM(x.metros)}</b>`).join('<br>') : '<span style="color:var(--text3)">—</span>'}${acimaDoRolo ? '<br><span class="st st-vencido">acima do que o rolo tem</span>' : ''}</td>
         <td style="text-align:right;font-weight:700;color:${r.disponivel_m > 0 ? 'var(--green)' : 'var(--text3)'}">${estqM(r.disponivel_m)}</td>
         <td>${r.grupo ? `<span class="estq-chip" title="rolos iguais: mesmo grupo, mesmo tecido, cor e largura">${esc(r.grupo)}</span>` : '<span style="color:var(--text3)">—</span>'}</td>
@@ -444,9 +448,9 @@ function estqEditar(id) {
     ${estqCampo('Coleção *', estqControleColecao(r.colecao), { larga: true })}
     ${estqCampo('Cor', `<span id="estq-f-cor-wrap">${estqControleCor(col, r.cor)}</span>`)}
     ${estqCampo('Largura do rolo (m) *', `<span id="estq-f-larg-wrap">${estqControleLargura(col, r.largura_m)}</span>`)}
-    ${estqCampo('Metros hoje', `<input type="text" id="estq-f-metros" inputmode="decimal" value="${esc(estqTextoMetros(r.metros))}" oninput="estqMetrosMudou('hoje')">`, { dica: naoUsado ? 'O que o plano de corte usa.' : 'O que o plano de corte usa. Depois do corte, prefira “Registrar sobra”.' })}
+    ${estqCampo('Metros hoje', `<input type="text" id="estq-f-metros" inputmode="decimal" value="${esc(estqTextoMetros(r.metros))}" oninput="estqMetrosMudou('hoje')">`, { dica: 'O que o plano de corte usa. Depois do corte, use “Registrar sobra” (a entrada fica como está).' })}
     ${estqCampo('Metros na entrada', `<input type="text" id="estq-f-entrada" inputmode="decimal" value="${r.metros_entrada != null ? esc(estqTextoMetros(r.metros_entrada)) : ''}" oninput="estqMetrosMudou('entrada')">`, { dica: 'O que o rolo tinha ao chegar — o número grande da etiqueta.' })}
-    ${naoUsado ? `<label class="estq-dica estq-larga" style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;font-size:12px"><input type="checkbox" id="estq-f-juntos" checked onchange="estqMetrosMudou('hoje')" style="margin-top:2px"><span><b>Corrigir o cadastro</b> — o rolo ainda não foi usado: “Metros hoje” e “Metros na entrada” mudam juntos. Desmarque para mudar só os metros de hoje (a entrada fica como está).</span></label>` : ''}
+    ${naoUsado ? `<label class="estq-dica estq-larga" style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;font-size:12px"><input type="checkbox" id="estq-f-juntos" checked onchange="estqJuntosMudou(this.checked)" style="margin-top:2px"><span><b>Corrigir o cadastro</b> — o rolo ainda não foi usado: “Metros hoje” e “Metros na entrada” mudam juntos. Desmarque para mudar só os metros de hoje (a entrada fica como está).</span></label>` : ''}
     <div class="estq-dica estq-larga" id="estq-f-metros-aviso" style="color:var(--amber);font-weight:600"></div>
     ${estqCampo('Situação', `<select id="estq-f-sit">${Object.entries(ESTQ_SITUACAO).map(([k, v]) => `<option value="${k}" ${r.situacao === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`)}
     ${estqCampo('Grupo de iguais', `<input type="text" id="estq-f-grupo" maxlength="40" value="${esc(r.grupo || '')}" placeholder="vazio = não é igual a outros">`, { dica: 'O mesmo rótulo num rolo do mesmo tecido, cor e largura = iguais.' })}
@@ -457,6 +461,8 @@ function estqEditar(id) {
     ${estqCampo('Observação', `<textarea id="estq-f-obs" rows="2" maxlength="2000">${esc(r.obs || '')}</textarea>`, { larga: true })}
     ${r.reservas.length ? `<div class="estq-dica estq-larga" style="font-size:11px;color:var(--amber)">Reservado para ${esc(r.reservas.map((x) => `${x.pedido} (${estqM(x.metros)})`).join(', '))}: o tecido, a cor e a largura deste rolo não mudam enquanto houver reserva.</div>` : ''}`,
   `<button class="btn btn-outline" onclick="closeModal()">Cancelar</button><button class="btn btn-red" id="estq-f-salvar" onclick="estqSalvarEdicao(${r.id})">Salvar</button>`);
+  ESTQ.metrosMexido = null;
+  estqAvisoDosMetros();   // o rolo que JÁ está com mais metros hoje do que na entrada é avisado ao abrir (rev. 09/12/2026)
 }
 const estqTextoMetros = (v) => String(v).replace('.', ',');
 /** o rolo que ainda não foi usado: os metros de hoje = os da entrada e nenhuma reserva */
@@ -471,12 +477,33 @@ function estqMetrosMudou(qual) {
   const ent = document.getElementById('estq-f-entrada');
   if (!r || !hoje || !ent) return;
   const juntos = document.getElementById('estq-f-juntos');
+  ESTQ.metrosMexido = qual;
   if (juntos && juntos.checked) {
     const [de, para, original] = qual === 'entrada' ? [ent, hoje, r.metros] : [hoje, ent, r.metros_entrada];
     const n = estqNumero(de.value);
     para.value = n != null && !Number.isNaN(n) && n > 0 ? String(de.value).trim() : estqTextoMetros(original);
   }
+  estqAvisoDosMetros();
+}
+/** desmarcar "Corrigir o cadastro" devolve ao campo que tinha sido COPIADO o valor do rolo (a caixa promete: "a entrada
+ *  fica como está") — rev. 09/12/2026; marcar de novo copia o campo mexido por último */
+function estqJuntosMudou(marcado) {
+  const r = ESTQ.editando;
+  const hoje = document.getElementById('estq-f-metros');
+  const ent = document.getElementById('estq-f-entrada');
+  if (!r || !hoje || !ent) return;
+  if (!marcado) {
+    if (ESTQ.metrosMexido === 'entrada') hoje.value = estqTextoMetros(r.metros);
+    else ent.value = r.metros_entrada != null ? estqTextoMetros(r.metros_entrada) : '';
+    estqAvisoDosMetros();
+  } else if (ESTQ.metrosMexido) estqMetrosMudou(ESTQ.metrosMexido);
+}
+/** o aviso "mais metros hoje do que na entrada" (sem copiar campo nenhum) */
+function estqAvisoDosMetros() {
+  const hoje = document.getElementById('estq-f-metros');
+  const ent = document.getElementById('estq-f-entrada');
   const aviso = document.getElementById('estq-f-metros-aviso');
+  if (!hoje || !ent) return;
   if (aviso) {
     const mh = estqNumero(hoje.value);
     const me = estqNumero(ent.value);
@@ -510,6 +537,11 @@ async function estqSalvarEdicao(id) {
   const mudouFaixa = (v, atual) => { const n = estqNumero(v); return atual == null ? n != null : (n == null || Number.isNaN(n) || Math.abs(n - atual) > 0.004); };
   if (mudouFaixa(ft, r.faixa_tecido_cm) || mudouFaixa(fl, r.faixa_tela_cm)) { body.faixa_tecido_cm = ft; body.faixa_tela_cm = fl; }
   if (!Object.keys(body).length) { closeModal(); toast('Nada mudou.'); return; }
+  // os dois campos de metros mudando JUNTOS = corrigir o cadastro do rolo; um corte (consumo) é "Registrar sobra"
+  // (rev. 09/12/2026: o consumo lançado pelo Editar apagava o "entrou com" e a etiqueta reimpressa dizia o número novo)
+  const juntos = document.getElementById('estq-f-juntos');
+  if (juntos && juntos.checked && body.metros !== undefined && body.metros_entrada !== undefined
+    && !confirm(`Isto CORRIGE o cadastro do rolo ${r.codigo}: ele passa a ter entrado com ${body.metros_entrada} m (o número grande da etiqueta).\n\nSe foi um CORTE (o rolo foi usado), cancele e use “Registrar sobra” — a entrada fica como está.`)) return;
   btn.disabled = true;
   try {
     const out = await api(`pcp/tecido/rolos/${id}`, { method: 'PUT', body });
@@ -570,6 +602,8 @@ async function estqSalvarSobra(id) {
   const metros = estqVal('estq-f-metros');
   const n = estqNumero(metros);
   if (n == null || Number.isNaN(n) || n < 0) { estqMarcarCampo('metros'); toast('Informe os metros que sobraram (ex.: 12,5).'); return; }
+  if (r.metros_entrada != null && n > Number(r.metros_entrada) + 0.004
+    && !confirm(`A sobra (${estqM(n)}) é MAIOR do que o rolo ${r.codigo} tinha na entrada (${estqM(r.metros_entrada)}).\n\nConfira a medida (a vírgula: 12,5 e não 125). Gravar assim mesmo?`)) { estqMarcarCampo('metros'); return; }
   btn.disabled = true;
   try {
     const out = await api(`pcp/tecido/rolos/${id}/sobra`, { method: 'POST', body: { metros, pedido: estqVal('estq-f-pedido') || null } });
@@ -789,7 +823,7 @@ function estqEtqAtualizar() {
   prev.innerHTML = `<style>${R.css(T)}</style><div class="estq-etq-escala" style="width:${Math.ceil(T.largura_mm * px * k)}px;height:${Math.ceil(T.altura_mm * px * k)}px">`
     + `<div style="transform:scale(${k});transform-origin:0 0;width:${T.largura_mm}mm">${R.html(r0, { tamanho: T, qr: e.qr ? estqQRSVG : null })}</div></div>`;
   const avisos = [];
-  if (e.rolos.some((r) => R.geometria(T, r.codigo, { comQR: e.qr }).barras_finas)) avisos.push('O código de barras fica fino demais para o leitor neste tamanho — use uma etiqueta maior (ou sem QR).');
+  if (e.rolos.some((r) => R.geometria(T, r.codigo, { comQR: e.qr && typeof qrcode === 'function' }).barras_finas)) avisos.push('O código de barras fica fino demais para o leitor neste tamanho — use uma etiqueta maior (ou sem QR).');
   if (e.qr && typeof qrcode !== 'function') avisos.push('O QR não carregou nesta página — a etiqueta sai sem QR (recarregue com Ctrl+F5).');
   // o que não coube — medido em CADA rolo da impressão (um de cada texto diferente), não só no da prévia
   const cortes = estqEtqMedirCortes(e.rolos, T, e.qr);
@@ -932,6 +966,7 @@ function estqEtiquetaDoRolo(id) {
 
 // ── O CAMPO "ROLO": o leitor de código de barras digita o código do rolo e tecla Enter ───────────
 function estqBuscaMudou() {
+  ++ESTQ.buscaSeq;   // uma leitura nova começou: a busca que ainda está a caminho não mexe mais no campo nem avisa
   ESTQ.busca = estqNorm(estqVal('estq-busca'));
   if (ESTQ.procuradoEmTodas !== ESTQ.busca) ESTQ.procuradoEmTodas = null;
   // campo vazio: a situação que a busca trocou para "Todas" (rolo esgotado, QR) volta à de antes
@@ -960,11 +995,14 @@ function estqTextoSemResultado() {
   if (ESTQ.procuradoEmTodas === ESTQ.busca) return `Nenhum rolo com ${t} em situação nenhuma (procurado em todas).`;
   return `Nenhum rolo com ${t}${document.getElementById('estq-situacao').value !== 'todas' ? ' nesta situação — tecle Enter no campo Rolo para procurar em todas' : ''}.`;
 }
-/** Enter no campo Rolo (o leitor de código de barras tecla Enter no fim): o rolo que não está na situação da tela
- *  (esgotado, inativo) é procurado em todas; o que não existe em nenhuma é avisado e a situação volta à de antes.
- *  08/12/2026 (revisão): o texto fica selecionado JÁ no Enter (a leitura seguinte substitui, mesmo durante a carga);
- *  cada busca tem um número — a superada por outra leitura não conclui nada; e nada é concluído sobre uma lista que
- *  ainda está chegando. */
+/** Enter no campo Rolo (o leitor de código de barras tecla Enter no fim): o rolo que não está na lista da tela
+ *  (esgotado, inativo, ou cadastrado depois que a lista chegou) é procurado em TODAS as situações, numa carga nova;
+ *  o que não existe em nenhuma é avisado e a situação volta à de antes.
+ *  Revisões de 08 e 09/12/2026: o texto fica selecionado JÁ no Enter (a leitura seguinte substitui) e de novo no fim só
+ *  se o campo ainda tem o código procurado; cada busca tem um número — a superada (outra leitura, outro Enter) não
+ *  conclui nada; "não existe" só sai de uma carga de Todas DESTA busca que deu certo (carga com erro = "não deu para
+ *  procurar"; a situação trocada pelo usuário no meio não é forçada de volta); a situação de antes é guardada no
+ *  momento em que a busca troca para Todas. */
 async function estqBuscaEnter() {
   const texto = estqVal('estq-busca');
   const b = estqNorm(texto);
@@ -973,41 +1011,47 @@ async function estqBuscaEnter() {
   ESTQ.busca = b;
   estqBuscaPronta();
   if (!b) { estqDesenhar(); return; }
+  const fim = () => { if (estqNorm(estqVal('estq-busca')) === b) estqBuscaPronta(); };
   await estqEsperarCarga();
   if (!vale()) return;
   const achado = ESTQ.rolos.find((r) => estqNorm(r.codigo) === b);
-  if (achado) { estqDesenhar(); estqDestacarRolo(achado); estqBuscaPronta(); return; }
+  if (achado) { estqDesenhar(); estqDestacarRolo(achado); fim(); return; }
   const naoAchou = () => toast(`Rolo “${texto}” não encontrado no estoque.`);
   const escondido = () => toast(`“${texto}” existe, mas o filtro de coleção, cor ou largura o esconde — escolha “Todas” nos filtros.`);
   const sit = document.getElementById('estq-situacao');
-  if (sit && sit.value !== 'todas') {
-    const antes = sit.value;
-    sit.value = 'todas';
-    renderEstoque();
-    await estqEsperarCarga();
-    if (!vale()) return;
-    const r = ESTQ.rolos.find((x) => estqNorm(x.codigo) === b);
-    if (r) { ESTQ.situacaoAntes = ESTQ.situacaoAntes || antes; estqDestacarRolo(r); estqBuscaPronta(); return; }
-    if (ESTQ.rolos.some((x) => estqPassaBusca(x, b))) {
-      ESTQ.situacaoAntes = ESTQ.situacaoAntes || antes;
-      if (ESTQ.rolos.some(estqPassa)) toast('Procurado em todas as situações (esgotados e inativos também).'); else escondido();
-      estqBuscaPronta();
-      return;
-    }
-    // não existe em situação nenhuma: a tela volta à situação de antes, sem a dica do Enter (já foi procurado)
-    ESTQ.procuradoEmTodas = b;
-    sit.value = antes;
-    renderEstoque();
-    await estqEsperarCarga();
-    if (!vale()) return;
-    naoAchou();
-    estqBuscaPronta();
+  if (!sit) return;
+  const antes = sit.value;
+  if (antes !== 'todas') ESTQ.situacaoAntes = ESTQ.situacaoAntes || antes;   // apagar o campo volta a ela
+  // para onde a tela volta quando o código não existe: a situação de antes da busca — também quando ela já estava em
+  // "Todas" por uma busca anterior (o 2º Enter do leitor chega com "Todas"; a escolha do usuário limpa situacaoAntes)
+  const volta = antes !== 'todas' ? antes : (ESTQ.situacaoAntes || 'todas');
+  sit.value = 'todas';
+  renderEstoque();
+  const minha = ESTQ.cargaSeq;
+  await estqEsperarCarga();
+  if (!vale()) return;
+  const c = ESTQ.ultimaCarga;
+  // outra carga passou na frente (a situação foi trocada no meio): esta busca não conclui nada nem força a situação
+  if (!c || c.seq !== minha || c.situacao !== 'todas' || sit.value !== 'todas') return;
+  if (!c.ok) { toast(`Não deu para procurar “${texto}” em todas as situações (${c.erro}). Tecle Enter de novo.`); return; }
+  const r = ESTQ.rolos.find((x) => estqNorm(x.codigo) === b);
+  if (r) { estqDestacarRolo(r); fim(); return; }
+  if (ESTQ.rolos.some((x) => estqPassaBusca(x, b))) {
+    if (ESTQ.rolos.some(estqPassa)) toast('Procurado em todas as situações (esgotados e inativos também).'); else escondido();
+    fim();
     return;
   }
+  // não existe em situação nenhuma: a tela volta à situação de antes, sem a dica do Enter (já foi procurado)
   ESTQ.procuradoEmTodas = b;
-  estqDesenhar();
-  if (!ESTQ.rolos.some((x) => estqPassaBusca(x, b))) naoAchou(); else if (!ESTQ.rolos.some(estqPassa)) escondido();
-  estqBuscaPronta();
+  if (volta !== 'todas') {
+    sit.value = volta;
+    if (ESTQ.situacaoAntes === volta) ESTQ.situacaoAntes = null;
+    renderEstoque();
+    await estqEsperarCarga();
+    if (!vale()) return;
+  } else estqDesenhar();
+  naoAchou();
+  fim();
 }
 function estqDestacarRolo(r) {
   const tr = document.querySelector(`#estq-tabela tr[data-estq-id="${r.id}"]`);

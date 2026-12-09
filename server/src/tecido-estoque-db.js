@@ -471,6 +471,11 @@ export async function registrarSobra(id, { metros, pedido = null } = {}, { userI
       'UPDATE pcp_tecido_rolos SET metros = $2, situacao = $3, atualizado_em = now() WHERE id = $1 RETURNING *',
       [rid, m, situacaoPelosMetros(atual.situacao, m)],
     );
+    // a sobra MAIOR que a entrada (rev. 09/12/2026): um "125" digitado no lugar de "12,5" — o plano passaria a contar com
+    // tecido que o rolo não tem (o mesmo aviso do Editar)
+    if (atual.metros_entrada != null && m > Number(atual.metros_entrada) + 0.01) {
+      avisos.push(`O rolo ${atual.codigo} ficou com MAIS metros (${fmtNum(m, 2)} m) do que na entrada (${fmtNum(Number(atual.metros_entrada), 2)} m). "Metros hoje" é o que o plano de corte usa — confira a medida (a vírgula) e, se errou, registre a sobra de novo.`);
+    }
     const { rows: ficaram } = await c.query('SELECT pedido, metros, versao FROM pcp_tecido_reservas WHERE rolo_id = $1 ORDER BY pedido', [rid]);
     if (ficaram.length && somaReservas(ficaram) > m + 0.01) {
       avisos.push(`O rolo ${atual.codigo} ainda tem ${fmtNum(somaReservas(ficaram), 2)} m reservados (${pedidosDe(ficaram)}) e ficou com ${fmtNum(m, 2)} m — reemita o plano desse pedido.`);

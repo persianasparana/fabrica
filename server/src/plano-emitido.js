@@ -232,12 +232,44 @@ export function diferencasDoPlano(emitido, agora) {
   if (CA && CB && (CA.size !== CB.size || [...CA].some((k) => !CB.has(k)))) {
     itens.push(`A conferência dos cortes mudou: ${CA.size} → ${CB.size} regra(s) de corte diferente(s) entre a Estrutura do PCP e o Núcleo (o aviso dos documentos muda; reemita para o papel acompanhar).`);
   }
+  // o aviso do MATERIAL DA BARRA (um corte saindo das barras de outro de nome não parecido — 08/12/2026) sai no papel: se
+  // ele aparece ou some (o cadastro foi acertado, ou o plano foi emitido antes do aviso existir), reemitir acompanha
+  const avisosDaBarra = (d) => new Set(((d && d.avisos) || []).map((a) => txt(a && typeof a === 'object' ? a.texto : a)).filter((t) => /^MATERIAL DA BARRA/.test(t)));
+  const BA = avisosDaBarra(emitido); const BB = avisosDaBarra(agora);
+  if (BA.size !== BB.size || [...BA].some((t) => !BB.has(t))) {
+    itens.push(`O aviso do MATERIAL DA BARRA mudou (${BA.size} → ${BB.size}): ${BB.size ? 'o plano de agora avisa que um corte sai das barras de outro de nome diferente' : 'o papel emitido traz um aviso que não vale mais'} — reemita para o papel acompanhar.`);
+  }
   const resumo = {
     pecas_novas: novas.length, pecas_tiradas: tiradas.length, com_medida: comMedida.length, com_corte: comCorte.length,
     com_tecido: comTecido.length, de_rolo_ou_faixa: deLugar.length, materiais,
     de_parte: deParte.length, de_comodo: deComodo.length, com_especificacao: comEspec.length, materiais_por_parte: linhasDeParte,
   };
   return { iguais: itens.length === 0, resumo, itens };
+}
+
+/**
+ * A chave de um APONTAMENTO depois dos RENOMES de Materiais das estruturas (09/12/2026): o consumo apontado na linha do
+ * nome antigo ("perfil|base sheer (duo)", "producao|pedido|tampa duo|un") passa para a do nome novo na reemissão — senão
+ * ele ficaria "fora das linhas" e o custo real voltaria a usar o planejado. Só o RENOMEAR conta (trocar o material da barra
+ * junta barras de peças diferentes: não há como dividir o que foi apontado). Os renomes valem em sequência.
+ * @param etapa 'perfis' | 'producao' | 'instalacao' | 'tecido'  @param mudancas [{ tipo, nome, novo_nome }]
+ */
+export function chaveRenomeada(etapa, chave, mudancas) {
+  let c = String(chave || '');
+  for (const m of mudancas || []) {
+    if (!m || m.novo_nome === undefined) continue;
+    const de = chaveMaterial(m.nome); const para = chaveMaterial(m.novo_nome);
+    if (de === para) continue;
+    if (etapa === 'perfis' && m.tipo === 'perfil' && c.startsWith('perfil|')) {
+      const resto = c.slice(7); const corte = resto.indexOf(' — ');
+      const base = corte >= 0 ? resto.slice(0, corte) : resto;
+      if (base === de) c = `perfil|${para}${corte >= 0 ? resto.slice(corte) : ''}`;
+    } else if ((etapa === 'producao' || etapa === 'instalacao') && m.tipo === 'componente') {
+      const partes = c.split('|');
+      if (partes.length >= 4 && partes[2] === de) { partes[2] = para; c = partes.join('|'); }
+    }
+  }
+  return c;
 }
 
 // ── AS LINHAS PLANEJADAS ───────────────────────────────────────────────────────────────────────

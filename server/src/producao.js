@@ -25,7 +25,7 @@
  */
 import {
   PRODUCAO_CFG_PADRAO, resolverEstrutura, calcularPecaPelaEstrutura, regrasDaEstrutura, conferirCortes,
-  destinoPadrao, chaveMaterial, textoDaRegra, QTD_MAX_DO_CORTE, papelDoCorte, nomesParecidos,
+  destinoPadrao, chaveMaterial, textoDaRegra, QTD_MAX_DO_CORTE, papelDoCorte, nomesParecidos, chaveDaConfirmacao,
 } from './estrutura-peca.js';
 
 const r1 = (v) => Math.round(Number(v) * 10) / 10;
@@ -559,7 +559,21 @@ function deDoGrupo(g) {
   return de;
 }
 
-export function montarProducao({ pedido, itens = [], pecas = [], plano = null, lista = null, setores = [], porPartes = null, estruturas = [], cfg = null, ordemPartes = null } = {}) {
+/** o "sai de" de um grupo de barras (as de uma rodada): os cortes e as Estruturas das peças que estão nelas */
+function deDaRodada(g, barras) {
+  const de = new Map();
+  for (const b of barras) {
+    for (const c of b.cortes || []) {
+      for (const [corte, estr] of (g.dePorPeca.get(Number(c.id)) || new Map())) {
+        if (!de.has(corte)) de.set(corte, { estruturas: new Set(), pecas: new Set() });
+        de.get(corte).estruturas.add(estr); de.get(corte).pecas.add(Number(c.id));
+      }
+    }
+  }
+  return deDoGrupo({ de, material: g.material });
+}
+
+export function montarProducao({ pedido, itens = [], pecas = [], plano = null, lista = null, setores = [], porPartes = null, estruturas = [], cfg = null, ordemPartes = null, barrasConfirmadas = null } = {}) {
   const conf = cfg || PRODUCAO_CFG_PADRAO;
   const palavras = conf.instalacao_palavras;
   const regrasPorEstrutura = new Map(); // as regras em palavras, uma vez por estrutura
@@ -940,7 +954,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
         continue;
       }
       const k = chaveMaterial(nome);
-      if (!porPerfil.has(k)) porPerfil.set(k, { nome, material, cores: new Set(), cortes: [], barra_m: null, barras_m: new Set(), regras: new Map(), origens: new Set(), de: new Map() });
+      if (!porPerfil.has(k)) porPerfil.set(k, { nome, material, cores: new Set(), cortes: [], barra_m: null, barras_m: new Set(), regras: new Map(), origens: new Set(), de: new Map(), dePorPeca: new Map() });
       const g = porPerfil.get(k);
       if (txt(p.cor_perfil)) g.cores.add(txt(p.cor_perfil));
       const qn = Number(c.qtd);
@@ -951,10 +965,15 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       if (como) g.regras.set(como, (g.regras.get(como) || 0) + 1);
       g.origens.add(c.origem || 'nucleo');
       // 08/12/2026 — DE ONDE SAI a barra: o nome do corte e a Estrutura de cada peça (o "sai de" do Corte dos perfis)
-      const nomeDoCorte = txt(c.comp) || material;
+      // (o nome sem o "(×2)" do Núcleo — é o mesmo nome que vira o material)
+      const nomeDoCorte = nomeEVezes(c.comp).nome || material;
+      const estrDoCorte = p.estrutura && p.estrutura.nome ? p.estrutura.nome : (c.origem === 'nucleo' ? 'plano do Núcleo' : '—');
       if (!g.de.has(nomeDoCorte)) g.de.set(nomeDoCorte, { estruturas: new Set(), pecas: new Set() });
       g.de.get(nomeDoCorte).pecas.add(Number(p.id));
-      g.de.get(nomeDoCorte).estruturas.add(p.estrutura && p.estrutura.nome ? p.estrutura.nome : (c.origem === 'nucleo' ? 'plano do Núcleo' : '—'));
+      g.de.get(nomeDoCorte).estruturas.add(estrDoCorte);
+      // (por peça, para o "sai de" de cada RODADA: as barras de uma rodada só têm parte das peças)
+      if (!g.dePorPeca.has(Number(p.id))) g.dePorPeca.set(Number(p.id), new Map());
+      g.dePorPeca.get(Number(p.id)).set(nomeDoCorte, estrDoCorte);
     }
   }
   const sobraMinimaCm = Number(conf.consumo && conf.consumo.sobra_minima && conf.consumo.sobra_minima.perfil_cm) || 0;
@@ -1002,16 +1021,28 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       cortesDeOutros.get(kc).add(e.nome);
     }
   }
+  // 09/12/2026 — o par corte × material que o PCP CONFIRMOU na prévia ("Conferi — é o mesmo perfil") não é avisado
+  // (senão o aviso sairia em todo pedido e a bancada aprenderia a ignorá-lo); e o material que NÃO é nome de corte
+  // nenhum (um código do perfil, "Perfil Base 6063") também avisa quando a barra junta nomes que não são parecidos
+  const confirmadas = barrasConfirmadas instanceof Set ? barrasConfirmadas : new Set();
+  const listaEstr = (xs) => `${xs.slice(0, 3).join(', ')}${xs.length > 3 ? '…' : ''}`;
   for (const g of porPerfil.values()) {
     if (!g.cortes.length) continue;
     const kMat = chaveMaterial(g.material);
+    const confirmado = (n) => confirmadas.has(chaveDaConfirmacao(n, g.material));
+    const nomes = [...g.de.keys()];
     const donos = cortesDeOutros.get(kMat);
-    if (!donos) continue;
-    const estranhos = [...g.de.keys()].filter((n) => chaveMaterial(n) !== kMat && !nomesParecidos(n, g.material));
+    const estranhos = donos
+      ? nomes.filter((n) => chaveMaterial(n) !== kMat && !nomesParecidos(n, g.material) && !confirmado(n))
+      : nomes.filter((n) => !confirmado(n) && nomes.some((o) => chaveMaterial(o) !== chaveMaterial(n) && !confirmado(o) && !nomesParecidos(n, o)));
     if (!estranhos.length) continue;
     const deles = [...new Set(estranhos.flatMap((n) => [...g.de.get(n).estruturas]))];
-    const outras = [...donos].filter((n) => !deles.includes(n));
-    avisar(`MATERIAL DA BARRA: ${estranhos.map((n) => `«${n}»`).join(', ')} (${deles.slice(0, 3).join(', ')}${deles.length > 3 ? '…' : ''}) está saindo das barras de «${g.material}», que é o nome de outro corte${outras.length ? ` (${outras.slice(0, 3).join(', ')}${outras.length > 3 ? '…' : ''})` : ''}. Se não é o mesmo perfil, corrija o "Material da barra" em Estrutura do Produto → Materiais das estruturas e emita o plano de novo.`, ['partes', 'perfis', 'compra']);
+    if (donos) {
+      const outras = [...donos].filter((n) => !deles.includes(n));
+      avisar(`MATERIAL DA BARRA: ${estranhos.map((n) => `«${n}»`).join(', ')} (${listaEstr(deles)}) está saindo das barras de «${g.material}», que é o nome de outro corte${outras.length ? ` (${listaEstr(outras)})` : ''}. Se não é o mesmo perfil, corrija o "Material da barra" em Estrutura do Produto → Materiais das estruturas e emita o plano de novo.`, ['partes', 'perfis', 'compra']);
+    } else {
+      avisar(`MATERIAL DA BARRA: ${estranhos.map((n) => `«${n}»`).join(' e ')} (${listaEstr(deles)}) saem das MESMAS barras «${g.material}», mas os nomes não são parecidos. Se não é o mesmo perfil, corrija o "Material da barra" em Estrutura do Produto → Materiais das estruturas e emita o plano de novo.`, ['partes', 'perfis', 'compra']);
+    }
   }
   for (const x of perfis.filter((y) => y.barras_diferentes)) avisar(`O perfil "${x.perfil}" está com comprimentos de barra diferentes nas Estruturas do PCP (${x.barras_diferentes.map((m) => `${String(m).replace('.', ',')} m`).join(' e ')}): o plano de barras usou ${String(x.barra_m).replace('.', ',')} m. Acerte o campo "Barra (m)" na Estrutura do Produto.`, ['perfis', 'compra']);
   // a comparação com as barras da lista de materiais do Núcleo só faz sentido quando TODO o corte veio do Núcleo
@@ -1177,7 +1208,12 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
           metros: r2(l.rolo_a_rolo ? daRodada.reduce((n, r) => n + r.usado_m, 0) : l.rolos.reduce((n, r) => n + r.faixas.filter((f) => f.rodada === k).reduce((m, f) => m + f.comprimento_m, 0), 0)),
         };
       })).filter((x) => x.faixas > 0),
-      perfis: perfis.map((x) => ({ perfil: x.perfil, barras: x.barras.filter((b) => b.rodada === k).map((b) => b.n) })).filter((x) => x.barras.length),
+      // o "sai de" da RODADA: só os cortes das barras desta rodada (o do pedido inteiro diria peças de outras partes)
+      perfis: perfis.map((x) => {
+        const barrasDaRodada = x.barras.filter((b) => b.rodada === k);
+        const g = porPerfil.get(chaveMaterial(x.perfil));
+        return { perfil: x.perfil, barras: barrasDaRodada.map((b) => b.n), ...(x.de && g ? { de: deDaRodada(g, barrasDaRodada) } : {}) };
+      }).filter((x) => x.barras.length),
       fora_do_plano: foraDoPlano.filter((p) => rodadaDe(p.parte) === k).length,
       // as partes que ficam TODAS cortadas ao fim desta rodada — é a hora de liberar a montagem delas
       libera: partes.filter((p) => p.cortada_na_rodada === k).map((p) => p.parte),

@@ -8,7 +8,7 @@ import { calcularPlanoNucleo } from './ordem-corte-nucleo.js';
 import { listaMateriaisDosPedidos } from './lista-materiais.js';
 import { planoCorteHabilitado } from './produtos-client.js';
 import { montarProducao, planoComoAVenda, resumoDasPartes, parteDoItem, comodoDoItem } from './producao.js';
-import { producaoCfg } from './estrutura-peca.js';
+import { producaoCfg, chaveDaConfirmacao } from './estrutura-peca.js';
 import { roteiroDaLinha } from './roteiro.js';
 import { linhaDoSku, semEstruturaLocal } from './nucleo-spec.js';
 
@@ -61,6 +61,17 @@ export async function estruturasDoPcp() {
     `SELECT id, chave, nome, familia, tubo, unidade, cortes, componentes, variantes_nucleo, produto_sku, ativo
      FROM pcp_produtos ORDER BY id`);
   return rows.map((r) => ({ ...r, id: Number(r.id) }));
+}
+
+/**
+ * Os pares corte × material da barra CONFIRMADOS na prévia de Materiais das estruturas ("Conferi — é o mesmo perfil"),
+ * das mudanças em vigor: o lote não avisa "MATERIAL DA BARRA" para eles (09/12/2026). Set de `chaveDaConfirmacao`.
+ */
+export async function barrasConfirmadas(exec = q) {
+  const { rows } = await exec('SELECT confirmadas FROM pcp_estrutura_mudancas WHERE desfeita_em IS NULL AND confirmadas IS NOT NULL');
+  const out = new Set();
+  for (const r of rows) for (const c of (Array.isArray(r.confirmadas) ? r.confirmadas : [])) if (c && c.corte && c.material) out.add(chaveDaConfirmacao(c.corte, c.material));
+  return out;
 }
 
 /** Os parâmetros da produção (`pcp_config.producao_cfg`), saneados; sem a chave, o padrão do código. */
@@ -147,8 +158,8 @@ export async function producaoDoPedido(pedido, { compativel = false } = {}) {
   const { rows: info } = await q(
     `SELECT cliente, vendedor, modalidade, observacoes, prazo_dias, to_char(aprovado_fin, 'YYYY-MM-DD') AS aprovado_fin, por_partes, ordem_partes, sequencia_corte
      FROM pcp_pedido_info WHERE pedido = $1`, [codigo]);
-  const [estruturas, cfgGravada, impressoes] = await Promise.all([
-    estruturasDoPcp(), carregarProducaoCfg(), impressoesDoPedido(codigo).catch(() => ({})),
+  const [estruturas, cfgGravada, impressoes, confirmadas] = await Promise.all([
+    estruturasDoPcp(), carregarProducaoCfg(), impressoesDoPedido(codigo).catch(() => ({})), barrasConfirmadas().catch(() => new Set()),
   ]);
   // a sequência do corte: a escolhida para ESTE pedido vence o padrão da fábrica
   const doPedido = info[0] && SEQUENCIAS.includes(info[0].sequencia_corte) ? info[0].sequencia_corte : null;
@@ -162,7 +173,7 @@ export async function producaoDoPedido(pedido, { compativel = false } = {}) {
     ? await calcularPlanoNucleo(codigo, planoComoAVenda({ itens, pecas, lista, estruturas })).catch(() => null)
     : null;
   const doc = montarProducao({
-    pedido: codigo, itens, pecas, plano, setores, estruturas, cfg,
+    pedido: codigo, itens, pecas, plano, setores, estruturas, cfg, barrasConfirmadas: confirmadas,
     lista: lista && lista.data ? lista : (lista ? { ...lista, data: null } : null),
     porPartes: info[0] ? info[0].por_partes : null,
     ordemPartes: info[0] ? info[0].ordem_partes : null,

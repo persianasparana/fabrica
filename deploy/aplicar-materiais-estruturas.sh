@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deploy — MATERIAIS DAS ESTRUTURAS: renomear em massa, nomes parecidos, prévia com aviso, histórico e desfazer; "sai de"
-#   no Corte dos perfis; correções da etiqueta dos rolos (09/12/2026, versão 2026.12.08g).
+#   no Corte dos perfis; correções da etiqueta dos rolos (09/12/2026, versão 2026.12.09a).
 #   Pedido do cliente (08/12), com o PED-2026/0025 (todo sheer): "apareceu no plano de corte dos perfis base quadrada
 #   baixa, sendo que todas as peças são sheer (...) de onde saiu essa base? outra coisa preciso corrigir os cadastros de
 #   produtos com nome semelhante (...) na separação de materiais o nome ficou bem semelhante mas separados como se fossem
@@ -23,6 +23,30 @@
 #   metros hoje do que na entrada, o campo da entrada marcado no erro; no campo Rolo (leitor), a leitura seguinte
 #   substitui a anterior mesmo com a lista carregando e nenhuma leitura superada avisa "não encontrado"; a medida do que
 #   não coube não reserva o lugar do QR quando o QR não carregou.
+#   REVISÃO ADVERSARIAL (09/12, antes do deploy — 34 apontamentos confirmados; corrigidos nesta mesma entrega):
+#   · juntar vários nomes = UMA mudança: prévia em sequência (o conflito do 2º nome aparece na prévia), gravada tudo ou
+#     nada, um registro no histórico, desfeita junta; o servidor refaz a prévia sobre o cadastro travado — ATENÇÃO sem o
+#     "Conferi" = recusado (a tela anterior gravava direto), prévia que mudou no meio = "veja a prévia de novo";
+#   · os nomes parecidos não juntam o que está JUNTO numa mesma Estrutura (a tampa da base e a do rolete nas Motorizadas
+#     Sheer), nem opostos (c/ × s/, esquerdo × direito, inferior × superior, alumínio × PVC, marcas diferentes); "Juntar…"
+#     marca só os parecidos com o nome escolhido E entre si; os pares "não são a mesma peça" ficam listados, com desfazer;
+#   · renomear leva junto o material da barra de quem saía das barras do nome antigo (a barra dividida não se separa); a
+#     prévia diz de que barra cada corte sai de verdade; o destino automático (produção × instalação) fica gravado quando
+#     o nome novo o mudaria; nome novo com "tecido" é recusado; corte novo com a chave de um renomeado é recusado;
+#   · desfazer: da mais nova para a mais antiga nas mesmas Estruturas (a mais antiga por cima apagava a mais nova); a
+#     Estrutura desativada também volta; o de-para do custo real copiado sai; trava na mesma ordem da gravação;
+#   · o editor da Estrutura não grava por cima de uma mudança feita depois que ele abriu ("a Estrutura mudou"); entrar na
+#     aba relê as Estruturas;
+#   · no lote: o aviso MATERIAL DA BARRA também quando o material é um código de perfil, e some depois do "Conferi"; o
+#     "sai de" de cada rodada é o das barras dela; "Conferir com o plano de agora" acusa o aviso que mudou; o consumo
+#     apontado com o nome antigo passa ao nome novo na reemissão; o de-para do custo real só acompanha o RENOMEAR;
+#   · rolos: desmarcar "Corrigir o cadastro" devolve o campo copiado; corrigir o cadastro pede confirmação (corte = Registrar
+#     sobra); o rolo com mais metros hoje que na entrada é avisado ao abrir, marcado na lista e listado neste deploy;
+#     sobra maior que a entrada pede confirmação; o campo Rolo só conclui "não existe" com a lista de Todas desta busca
+#     (e o 2º Enter do leitor também volta à situação de antes da busca).
+#   Provado: npm test 242; API 45; navegador 59 (cadastro de produção de 04/12 na réplica — juntar os roletes, material
+#   de outro corte com "Conferi", prévia refeita quando outra aba mexe, desfazer na ordem, par "não são a mesma peça",
+#   "só o material", editor velho recusado, rolos) e o cadastro voltou IDÊNTICO depois dos desfazer.
 #   Sem par em outro módulo; não muda preço, plano de corte nem consumo — o corte só muda quando o PCP mexe no cadastro.
 # CUMULATIVO: o que vem abaixo (etiqueta dos rolos e as anteriores) já está em produção desde 08/12 21:17; as guardas e o
 #   boot são idempotentes. Depois do git pull o aplicar-etiqueta-rolo.sh aborta na guarda da versão e aponta este.
@@ -434,8 +458,8 @@ grep -q "regra === 'sheer_folga_dobrada'" server/src/producao.js && grep -q "son
   || { echo "ERRO: producao.js / conferir-lista-materiais.js sem a regra do sheer (Nucleo v14.107)"; exit 1; }
 grep -q "a migração única das Estruturas" server/test/producao.test.mjs \
   || { echo "ERRO: npm test nao cobre a regra do sheer"; exit 1; }
-grep -q "export const VERSAO = '2026.12.08g';" server/src/server.js \
-  || { echo "ERRO: server.js nao esta na versao 2026.12.08g no /healthz — rode git pull antes"; exit 1; }
+grep -q "export const VERSAO = '2026.12.09a';" server/src/server.js \
+  || { echo "ERRO: server.js nao esta na versao 2026.12.09a no /healthz — rode git pull antes"; exit 1; }
 # ── materiais das estruturas (09/12/2026): renomear em massa, nomes parecidos, previa, historico; "sai de" no lote
 [ -f server/test/materiais-estruturas.test.mjs ] \
   || { echo "ERRO: falta server/test/materiais-estruturas.test.mjs — rode git pull antes"; exit 1; }
@@ -455,6 +479,17 @@ grep -q "'--materiais'" server/bin/conferir-lista-materiais.js \
   || { echo "ERRO: conferir-lista-materiais.js sem a conferencia --materiais — rode git pull antes"; exit 1; }
 grep -q "estq-f-juntos" pcp/public/assets/js/tecido-estoque.js && grep -q "estqEsperarCarga" pcp/public/assets/js/tecido-estoque.js \
   || { echo "ERRO: tecido-estoque.js sem as correcoes da etiqueta dos rolos — rode git pull antes"; exit 1; }
+# a revisao adversarial de 09/12: conjunto, desfazer em ordem, versao da Estrutura, apontamentos, rolos
+grep -q "export function previaDoConjunto" server/src/estrutura-peca.js && grep -q "export function mudancasPosteriores" server/src/estrutura-peca.js && grep -q "export function deParaDosRenomes" server/src/estrutura-peca.js \
+  || { echo "ERRO: estrutura-peca.js sem a previa do conjunto / o desfazer em ordem / o de-para dos renomes (revisao de 09/12) — rode git pull antes"; exit 1; }
+grep -q "ADD COLUMN IF NOT EXISTS confirmadas JSONB" server/src/db.js && grep -q "estrutura_mudou" server/src/routes/pcp.js && grep -q "atencao_nao_confirmada" server/src/routes/pcp.js \
+  || { echo "ERRO: db.js / routes/pcp.js sem as confirmacoes, a versao da Estrutura e a ATENCAO exigida (revisao de 09/12) — rode git pull antes"; exit 1; }
+grep -q "async function moverApontamentosRenomeados(client, pedido, desde)" server/src/producao-emissao.js && grep -q "export function chaveRenomeada" server/src/plano-emitido.js \
+  || { echo "ERRO: producao-emissao.js / plano-emitido.js sem o consumo apontado acompanhando o renomear (revisao de 09/12) — rode git pull antes"; exit 1; }
+grep -q "function recarregarListaEstrutura" pcp/public/assets/js/app.js && grep -q "function pcdGrupoDoEditor" pcp/public/assets/js/producao-cadastros.js \
+  || { echo "ERRO: app.js / producao-cadastros.js sem as telas da revisao de 09/12 — rode git pull antes"; exit 1; }
+grep -q "function estqJuntosMudou" pcp/public/assets/js/tecido-estoque.js && grep -q "ESTQ.ultimaCarga" pcp/public/assets/js/tecido-estoque.js && grep -q "do que na entrada" server/src/tecido-estoque-db.js && grep -qF "const volta = antes !== 'todas' ? antes : (ESTQ.situacaoAntes || 'todas');" pcp/public/assets/js/tecido-estoque.js \
+  || { echo "ERRO: tecido-estoque.js / tecido-estoque-db.js sem as correcoes dos rolos da revisao de 09/12 — rode git pull antes"; exit 1; }
 # ── etiqueta dos rolos de tecido (08/12/2026): desenho puro, tela, colunas no boot, rota e teste
 [ -f pcp/public/assets/js/etiqueta-rolo.js ] && [ -f server/test/etiqueta-rolo.test.mjs ] \
   || { echo "ERRO: faltam pcp/public/assets/js/etiqueta-rolo.js / server/test/etiqueta-rolo.test.mjs — rode git pull antes"; exit 1; }
@@ -464,7 +499,7 @@ grep -q "r.post('/rolos/etiquetas', requireCsrf, LER, ETIQUETA" server/src/route
   || { echo "ERRO: falta a rota POST /api/pcp/tecido/rolos/etiquetas (registrarEtiquetas)"; exit 1; }
 grep -q "function estqEtiquetas(" pcp/public/assets/js/tecido-estoque.js && grep -q "function estqAbrirRolo(" pcp/public/assets/js/tecido-estoque.js \
   || { echo "ERRO: tecido-estoque.js sem a tela das etiquetas dos rolos / o QR do rolo"; exit 1; }
-grep -qF 'assets/js/etiqueta-rolo.js?v=20261208f' pcp/public/index.html && grep -qF 'assets/js/tecido-estoque.js?v=20261208g' pcp/public/index.html \
+grep -qF 'assets/js/etiqueta-rolo.js?v=20261208f' pcp/public/index.html && grep -qF 'assets/js/tecido-estoque.js?v=20261209a' pcp/public/index.html \
   || { echo "ERRO: index.html sem etiqueta-rolo.js / tecido-estoque.js na versao 20261208f"; exit 1; }
 # a revisao adversarial (08/12): teto da lista recebida antes do laco, 500 rolos na tela como no servidor, metros na
 # entrada editaveis, o aviso do que nao coube medido em cada rolo e o grupo de iguais que quebra na etiqueta alta
@@ -519,7 +554,7 @@ grep -q 'data-campo="delta"' pcp/public/assets/js/producao.js \
   || { echo "ERRO: o previsto x usado nao tem o campo da diferenca (a mais / a menos)"; exit 1; }
 grep -q 'id="pc-margens"' pcp/public/assets/js/producao-cadastros.js && grep -q 'id="pc-nivel"' pcp/public/assets/js/producao-cadastros.js \
   || { echo "ERRO: a tela de Parametros do PCP nao mostra as margens de producao / o nivel do quadro"; exit 1; }
-grep -q "producao.js?v=20261208g" pcp/public/producao.html && grep -q "producao-cadastros.js?v=20261208g" pcp/public/index.html \
+grep -q "producao.js?v=20261209a" pcp/public/producao.html && grep -q "producao-cadastros.js?v=20261209a" pcp/public/index.html \
   || { echo "ERRO: as paginas nao versionam producao.js em 20261208b / producao-cadastros.js em 20261130b (o navegador ficaria com o script antigo)"; exit 1; }
 # ── 3a parte: etiquetas na sequencia do plano
 [ -f server/src/sequencia-plano.js ] || { echo "ERRO: server/src/sequencia-plano.js ausente — rode git pull antes"; exit 1; }
@@ -549,7 +584,7 @@ grep -q 'id="linha-etiquetas"' pcp/public/assets/js/producao.js \
   || { echo "ERRO: a Visao geral do lote nao lista as etiquetas"; exit 1; }
 grep -q "typeof etqAbrirPedido === 'function'" pcp/public/assets/js/app.js \
   || { echo "ERRO: app.js sem o atalho index.html?etiquetas="; exit 1; }
-grep -q "etiquetas.js?v=20261208b" pcp/public/index.html && grep -q "app.js?v=20261208g" pcp/public/index.html \
+grep -q "etiquetas.js?v=20261208b" pcp/public/index.html && grep -q "app.js?v=20261209a" pcp/public/index.html \
   || { echo "ERRO: index.html nao versiona etiquetas.js / app.js em 20261208b"; exit 1; }
 grep -q "test/sequencia-plano.test.mjs" server/package.json \
   || { echo "ERRO: npm test nao roda o teste da sequencia do plano"; exit 1; }
@@ -626,7 +661,7 @@ grep -q "andamento.muitos" pcp/public/producao.html \
   || { echo "ERRO: producao.html sem o quadro compacto para o pedido que passa por muitos setores"; exit 1; }
 grep -q "oQueOSetorCorta(s.nome)" server/test/producao-estrutura.test.mjs \
   || { echo "ERRO: os testes nao cobrem os setores no formato da producao"; exit 1; }
-grep -q "manual.js?v=20261208g" pcp/public/index.html \
+grep -q "manual.js?v=20261209a" pcp/public/index.html \
   || { echo "ERRO: index.html nao versiona o manual em 20261208b (o navegador ficaria com o manual antigo)"; exit 1; }
 # ── desta entrega (30/11, 2a): o esquadro da largura do rolo e as margens com onde e quando (Nucleo v14.105)
 grep -q "esquadro_largura_lisa_cm: eco.esquadro_largura_lisa_cm != null" server/src/producao.js \
@@ -681,7 +716,7 @@ grep -q "test/entrega.test.mjs" server/package.json && grep -q "node --check src
   || { echo "ERRO: npm test/check nao cobrem a data de entrega"; exit 1; }
 grep -q "function blocoEntregaComercial(" pcp/public/assets/js/app.js && grep -q "async function salvarEntrega(" pcp/public/assets/js/app.js \
   || { echo "ERRO: app.js (tela) sem o bloco Entrega do Editar Pedido"; exit 1; }
-grep -q "app.js?v=20261208g" pcp/public/index.html \
+grep -q "app.js?v=20261209a" pcp/public/index.html \
   || { echo "ERRO: index.html nao versiona o app.js em 20261208b (o navegador ficaria com o script antigo)"; exit 1; }
 grep -q "Alterar data de entrega" pcp/public/assets/js/manual.js \
   || { echo "ERRO: o manual nao explica o Alterar data de entrega"; exit 1; }
@@ -739,9 +774,9 @@ grep -q "test/tecido-estoque.test.mjs" server/package.json && grep -q "test/rolo
   || { echo "ERRO: npm test nao cobre o estoque de tecido / os rolos fisicos"; exit 1; }
 grep -q "function quadroDosRolosFisicos(" pcp/public/assets/js/producao.js && grep -qF "window.PCPDivisao.painel()" pcp/public/assets/js/producao.js \
   || { echo "ERRO: producao.js (pagina) sem o quadro dos rolos fisicos / a divisao a mao"; exit 1; }
-grep -q "producao.js?v=20261208g" pcp/public/producao.html && grep -q "producao-divisao.js?v=20261207a" pcp/public/producao.html \
+grep -q "producao.js?v=20261209a" pcp/public/producao.html && grep -q "producao-divisao.js?v=20261207a" pcp/public/producao.html \
   || { echo "ERRO: producao.html nao versiona producao.js em 20261208b / producao-divisao.js em 20261207a"; exit 1; }
-grep -q "tecido-estoque.js?v=20261208g" pcp/public/index.html && grep -q 'id="sec-estoque"' pcp/public/index.html \
+grep -q "tecido-estoque.js?v=20261209a" pcp/public/index.html && grep -q 'id="sec-estoque"' pcp/public/index.html \
   || { echo "ERRO: index.html sem a aba Estoque de tecido (ou sem a versao 20261207a do script)"; exit 1; }
 grep -q "Estoque de tecido" pcp/public/assets/js/manual.js && grep -q "Escolher as pe" pcp/public/assets/js/manual.js \
   || { echo "ERRO: o manual nao explica o estoque de tecido / a divisao a mao"; exit 1; }
@@ -818,7 +853,7 @@ grep -q "export function roloDaPeca(x)" server/src/sequencia-plano.js && grep -q
 grep -q "function etqAtualizarOpcoes()" pcp/public/assets/js/etiquetas.js && grep -q 'id="etq-filtro"' pcp/public/assets/js/etiquetas.js \
   && grep -qF "w.addEventListener('load', () => setTimeout(imprimirJanela, 250), { once: true });" pcp/public/assets/js/etiquetas.js \
   || { echo "ERRO: a aba Etiquetas sem o quadro 'Imprimir so uma parte' / a impressao que abre sozinha"; exit 1; }
-grep -q "etiquetas-selecao.js?v=20261208b" pcp/public/index.html && grep -q "producao.js?v=20261208g" pcp/public/producao.html \
+grep -q "etiquetas-selecao.js?v=20261208b" pcp/public/index.html && grep -q "producao.js?v=20261209a" pcp/public/producao.html \
   || { echo "ERRO: index.html / producao.html nao versionam os scripts em 20261208b (o navegador ficaria com o antigo)"; exit 1; }
 grep -q "test/etiquetas-selecao.test.mjs" server/package.json \
   || { echo "ERRO: npm test nao cobre a impressao de uma selecao"; exit 1; }
@@ -1001,8 +1036,8 @@ echo "== health OK =="
 #    responde 401 sem sessao, exista ou nao, entao rota nova nao serve de sonda)
 NO_AR="$(curl -s http://127.0.0.1:3020/healthz || true)"
 case "$NO_AR" in
-  *'"versao":"2026.12.08g"'*) echo "== processo no ar e o desta entrega (healthz: versao 2026.12.08g) ==" ;;
-  *) echo "ERRO: o /healthz nao diz a versao 2026.12.08g (respondeu: ${NO_AR:-nada}) — o processo no ar e o ANTIGO."
+  *'"versao":"2026.12.09a"'*) echo "== processo no ar e o desta entrega (healthz: versao 2026.12.09a) ==" ;;
+  *) echo "ERRO: o /healthz nao diz a versao 2026.12.09a (respondeu: ${NO_AR:-nada}) — o processo no ar e o ANTIGO."
      echo "      Tente: pm2 delete fabrica-server && cd /var/www/fabrica/server && pm2 start src/server.js --name fabrica-server && pm2 save"
      exit 1 ;;
 esac
@@ -1015,6 +1050,15 @@ COL_ROLO_ETQ="$(sudo -u postgres psql fabrica_db -At -P pager=off -c "SELECT cou
 [ "$COL_ROLO_ETQ" = "2" ] || { echo "ERRO: o boot nao criou as colunas da etiqueta do rolo (achei ${COL_ROLO_ETQ:-?} de 2: etiqueta_vezes, etiqueta_em) — veja: pm2 logs fabrica-server --lines 40"; exit 1; }
 echo "== banco: pcp_tecido_rolos.etiqueta_vezes / etiqueta_em criadas no boot (a lista marca o rolo ainda sem etiqueta) =="
 sudo -u postgres psql fabrica_db -At -P pager=off -c "SELECT '   rolos no estoque (fora os inativos): '||count(*)||' | ainda SEM etiqueta: '||count(*) FILTER (WHERE etiqueta_vezes = 0) FROM pcp_tecido_rolos WHERE situacao <> 'inativo'" 2>/dev/null || true
+# o rolo com MAIS metros hoje do que na entrada (ex.: corrigido so' pela entrada, como mandava a orientacao de 08/12):
+# o plano de corte conta com os metros de HOJE
+ROLOS_MAIS="$(sudo -u postgres psql fabrica_db -At -P pager=off -c "SELECT '     '||codigo||' — '||colecao||COALESCE(' · '||cor,'')||' · '||largura_m||' m de largura: hoje '||metros||' m, entrada '||metros_entrada||' m' FROM pcp_tecido_rolos WHERE situacao <> 'inativo' AND metros_entrada IS NOT NULL AND metros > metros_entrada + 0.01 ORDER BY codigo" 2>/dev/null || true)"
+if [ -n "$ROLOS_MAIS" ]; then
+  echo "   ATENCAO: rolo(s) com MAIS metros hoje do que na entrada — o plano de corte conta com os metros de hoje:"
+  echo "$ROLOS_MAIS"
+  echo "   Confira cada um no Estoque de tecido -> Editar: 'Metros hoje' = o que o rolo tem de verdade; se a entrada mudar,"
+  echo "   imprima a etiqueta de novo. (A lista marca esses rolos com '⚠ mais que a entrada'.)"
+fi
 TAB_CUSTO="$(sudo -u postgres psql fabrica_db -At -P pager=off -c "SELECT count(*) FROM information_schema.tables WHERE table_name = 'pcp_custo_real'" 2>/dev/null || true)"
 [ "$TAB_CUSTO" = "1" ] && echo "== tabela pcp_custo_real criada pelo boot ==" || { echo "ERRO: o boot nao criou a tabela pcp_custo_real"; exit 1; }
 echo "== Estruturas sheer: altura do tecido (o boot corrige UMA vez para (A + folga) * 2) =="
@@ -1118,15 +1162,16 @@ echo "DEPOIS DO DEPLOY (Ctrl+F5 no PCP):"
 echo " ★★★ MATERIAIS DAS ESTRUTURAS (Estrutura do Produto -> Materiais das estruturas): o quadro 'Nomes parecidos' mostra a"
 echo "    mesma peca escrita de jeitos diferentes. Para o SHEER: 'Juntar…' em «Base Duo» (marque «Base Sheer (Duo)») e"
 echo "    'Juntar…' nos roletes («Rolete da Base Duo», «Rolete Base Duo», «Rolete Duo», «Tubo Rolete Duo» — fica o nome que"
-echo "    voces usam). Leia a PREVIA antes de Confirmar: ela diz que Estruturas mudam; ATENCAO em vermelho = a barra passaria a"
+echo "    voces usam; vem marcado so' o que e' parecido com ele e entre si — confira). Leia a PREVIA antes de Confirmar: ela"
+echo "    diz que Estruturas mudam e de que barra cada corte passa a sair; ATENCAO em vermelho = a barra passaria a"
 echo "    ser a de OUTRO corte (como a «Base Quadrada Baixa» que entrou no pedido sheer) — nesse caso Cancelar. Grupo que nao e'"
 echo "    a mesma peca: 'Nao sao a mesma peca'. Errou? Historico (embaixo da tela) -> 'Desfazer'."
 echo " ★★ Na tabela 'Cortes de barra', o selo 'sai de outra barra' marca o corte cujo material e' o de outro perfil — confira cada"
 echo "    um (a conferencia acima lista os que tem ATENCAO). Depois de corrigir: no PED-2026/0025, Lote de producao -> 'Conferir"
 echo "    com o plano de agora' -> 'Reemitir' (o Corte dos perfis diz de que corte e de que Estruturas sai cada barra)."
 echo " ★ ROLO cadastrado com os metros errados (ainda nao usado): 'Editar' -> corrija 'Metros hoje' (com 'Corrigir o cadastro'"
-echo "    marcado, a entrada acompanha) e imprima a etiqueta de novo. 'Metros na entrada' sozinho (caixa desmarcada) e' so' para"
-echo "    o rolo ja' usado; 'Metros hoje' e' o que o plano de corte usa."
+echo "    marcado, a entrada acompanha; a tela pede para confirmar) e imprima a etiqueta de novo. Corte (o rolo foi usado):"
+echo "    'Registrar sobra' — a entrada fica como esta'. 'Metros hoje' e' o que o plano de corte usa."
 echo " As orientacoes das entregas anteriores (etiqueta dos rolos, corte do sheer, custo real, etiquetas por selecao, QR e"
 echo " separacao, desenho do modelo, estoque de tecido, data de entrega, margens, lote de producao) continuam em deploy/README.md."
-registrar_deploy "materiais das estruturas" "MATERIAIS DAS ESTRUTURAS (pedido do cliente 08/12, PED-2026/0025: Base Quadrada Baixa no corte de pecas sheer; nomes parecidos separados na Separacao): renomear corte/componente em todas as Estruturas (key antiga preservada), sugestoes de nomes parecidos (Juntar / Nao sao a mesma peca), previa com ATENCAO quando a barra passa a ser a de outro corte (Conferi), historico pcp_estrutura_mudancas com Desfazer, de-para do custo real acompanha; lote com 'sai de' por perfil e aviso MATERIAL DA BARRA; conferencia --materiais. Correcoes da etiqueta dos rolos (Corrigir o cadastro no Editar, aviso de metros hoje > entrada, campo Rolo sem aviso errado, medida sem QR). npm test 235" "fabrica-server"
+registrar_deploy "materiais das estruturas" "MATERIAIS DAS ESTRUTURAS (pedido do cliente 08/12, PED-2026/0025: Base Quadrada Baixa no corte de pecas sheer; nomes parecidos separados na Separacao): renomear corte/componente em todas as Estruturas (key antiga preservada), sugestoes de nomes parecidos (Juntar / Nao sao a mesma peca), previa com ATENCAO quando a barra passa a ser a de outro corte (Conferi), historico pcp_estrutura_mudancas com Desfazer, de-para do custo real acompanha; lote com 'sai de' por perfil e aviso MATERIAL DA BARRA; conferencia --materiais. Correcoes da etiqueta dos rolos (Corrigir o cadastro no Editar, aviso de metros hoje > entrada, campo Rolo sem aviso errado, medida sem QR). Revisao adversarial de 09/12: juntar = uma mudanca (previa em sequencia, tudo ou nada, um registro), ATENCAO exigida no servidor, previa com hash, desfazer na ordem, editor da Estrutura com versao, renomear leva o material dos dependentes, distintos por par com desfazer, rolos (sobra > entrada, busca). npm test 242" "fabrica-server"

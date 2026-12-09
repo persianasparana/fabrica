@@ -504,7 +504,7 @@
       <td>${rolos && rolos.length ? `rolo(s) <b>${faixasDeNumeros(rolos)}</b>${l && l.n_rolos != null ? ` <span class="sec2">de ${l.n_rolos}</span>` : ''}` : '<span class="sec2">sem numeração de rolo</span>'}</td>
       <td class="n forte">${rolos && rolos.length && l && l.metros_rolo ? `${rolos.length} rolo(s) de ${num(l.metros_rolo, 0)} m` : `${num(metros)} m`}</td><td class="n">${num(metros)} m</td>${cx}</tr>`;
     const tabTecido = (linhas) => (linhas.length ? `<table><thead><tr><th>Tecido — coleção · cor</th><th class="n" style="width:100px">Largura do rolo</th><th style="width:170px">Rolos do plano de corte</th><th class="n" style="width:130px">Levar</th><th class="n" style="width:96px">O plano usa</th><th class="c" style="width:62px">Separado</th></tr></thead><tbody>${linhas.join('')}</tbody></table>` : '');
-    const linhaPerfil = (x, barras) => `<tr><td><b>${esc(x.perfil)}</b>${x.cor && !/—/.test(x.perfil) ? ` <span class="sec2">${esc(x.cor)}</span>` : ''}${deDoPerfil(x) ? `<div class="sec2">${deDoPerfil(x)}</div>` : ''}</td><td class="n">${num(x.barra_m)} m</td><td>barra(s) <b>${faixasDeNumeros(barras)}</b> <span class="sec2">de ${x.n_barras}</span></td><td class="n forte">${barras.length} barra(s)</td>${cx}</tr>`;
+    const linhaPerfil = (x, barras, daRodada) => `<tr><td><b>${esc(x.perfil)}</b>${x.cor && !/—/.test(x.perfil) ? ` <span class="sec2">${esc(x.cor)}</span>` : ''}${deDoPerfil(daRodada || x) ? `<div class="sec2">${deDoPerfil(daRodada || x)}</div>` : ''}</td><td class="n">${num(x.barra_m)} m</td><td>barra(s) <b>${faixasDeNumeros(barras)}</b> <span class="sec2">de ${x.n_barras}</span></td><td class="n forte">${barras.length} barra(s)</td>${cx}</tr>`;
     const tabPerfis = (linhas) => (linhas.length ? `<table><thead><tr><th>Perfil / tubo</th><th class="n" style="width:90px">Barra</th><th style="width:230px">Barras do plano de corte</th><th class="n" style="width:110px">Levar</th><th class="c" style="width:62px">Separado</th></tr></thead><tbody>${linhas.join('')}</tbody></table>` : '');
     const tabComponentes = (parte, lista) => (lista.length ? `<h2>${parte ? `Componentes da ${esc(parte)} — para a caixa da parte` : 'Componentes da montagem'}${parte && temPartes() ? ` &nbsp;${pb(parte)}` : ''}</h2>
       <table><thead><tr><th>Componente</th><th class="n" style="width:90px">Quantidade</th><th style="width:44px">Un.</th><th style="width:200px">Observação</th><th class="c" style="width:62px">Separado</th></tr></thead>
@@ -517,7 +517,7 @@
       const alvo = estado.parte ? rodadas.filter((r) => (r.libera || []).includes(estado.parte) || (!rodadas.some((y) => (y.libera || []).includes(estado.parte)) && r.parte === estado.parte)) : rodadas;
       corpo = alvo.map((r, i) => {
         const tec = (r.tecido || []).map((x) => { const a = larguraDe(x); return linhaTecido(x, a ? a.l : null, x.rolos, x.metros); });
-        const per = (r.perfis || []).map((x) => { const pf = perfilDe(x.perfil); return pf ? linhaPerfil(pf, x.barras) : ''; }).filter(Boolean);
+        const per = (r.perfis || []).map((x) => { const pf = perfilDe(x.perfil); return pf ? linhaPerfil(pf, x.barras, 'de' in x ? x : null) : ''; }).filter(Boolean);
         const partes = (r.libera || []).filter((n) => !estado.parte || n === estado.parte).map((n) => d.partes.find((y) => y.parte === n)).filter(Boolean);
         const nRolos = (r.tecido || []).reduce((n, x) => n + x.rolos.length, 0);
         const nBarras = (r.perfis || []).reduce((n, x) => n + x.barras.length, 0);
@@ -973,7 +973,9 @@
   /** a regra do corte do perfil, em palavras: "largura − 0,6 cm" (duas quando o perfil serve a estruturas diferentes) */
   const regraDoPerfil = (x) => { const r = (x.regras || []).map((y) => y.como).filter(Boolean); return r.length ? `medida = ${r.slice(0, 2).map((t) => esc(t)).join(' ou ')}${r.length > 2 ? '…' : ''}` : ''; };
   // 08/12/2026 — DE ONDE SAI a barra: os cortes (e as Estruturas) que o perfil junta, quando o nome não é o do perfil
-  // (o material da barra) ou quando são mais de um — o próprio papel responde "de onde saiu essa barra?"
+  // (o material da barra) ou quando são mais de um — o próprio papel responde "de onde saiu essa barra?" Nas rodadas,
+  // o "sai de" é o das barras DA RODADA (rev. 09/12/2026: antes repetia o do pedido inteiro em todas) — a chave `de` da
+  // rodada vem null quando nas barras dela não há o que explicar (aí não se mostra o do pedido inteiro)
   const deDoPerfil = (x) => (Array.isArray(x.de) && x.de.length
     ? `sai de: ${x.de.map((y) => `<b>${esc(y.corte)}</b> (${esc((y.estruturas || []).slice(0, 3).join(', '))}${(y.estruturas || []).length > 3 ? '…' : ''}${y.pecas ? ` · ${y.pecas} peça(s)` : ''})`).join(' · ')}`
     : '');
@@ -1008,7 +1010,7 @@
           const barras = x.barras.filter((b) => b.rodada === r.n);
           return `<div class="sub"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m${regraDoPerfil(x) ? ` · ${regraDoPerfil(x)}` : ''}</span>
               <span class="dir">barra(s) ${faixasDeNumeros(barras.map((b) => b.n))} de ${x.n_barras}</span></div>
-            ${deDoPerfil(x) ? `<div class="sec2" style="margin:-2px 0 4px">${deDoPerfil(x)}</div>` : ''}<div class="barras">${cabDasBarras}${barras.map((b) => linhaDaBarra(x, b)).join('')}</div>`;
+            ${deDoPerfil('de' in y ? y : x) ? `<div class="sec2" style="margin:-2px 0 4px">${deDoPerfil('de' in y ? y : x)}</div>` : ''}<div class="barras">${cabDasBarras}${barras.map((b) => linhaDaBarra(x, b)).join('')}</div>`;
         }).join('');
         return `${cabDaRodada(r, rodadas.indexOf(r), rodadas.length, `${nBarras} barra(s)`, i > 0 && totBarras > 30)}${porPerfil}${fimDaRodada(r, 'perfis')}`;
       }).join('') + notaDasRodadasSem(rodadas, comCorte, 'perfis');

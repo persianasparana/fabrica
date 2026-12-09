@@ -442,7 +442,7 @@ async function resumoDoLote(pedidoPedido) {
  *  diferentes) e os cortes que saem da barra de OUTRO corte — o "Base Duo" do sheer saindo das barras de "Base
  *  Quadrada Baixa" foi isso. Quem corrige é o PCP, na tela (Estrutura do Produto → Materiais das estruturas). */
 async function resumoDosMateriais() {
-  const { materiaisDasEstruturas, gruposDeNomesParecidos, chaveMaterial, nomesParecidos } = await import('../src/estrutura-peca.js');
+  const { materiaisDasEstruturas, gruposDeNomesParecidos, chaveMaterial, nomesParecidos, chaveDoParDistinto } = await import('../src/estrutura-peca.js');
   const { rows } = await q('SELECT id, nome, ativo, cortes, componentes FROM pcp_produtos ORDER BY id');
   const ests = rows.map((r) => ({ id: r.id, nome: r.nome, ativo: r.ativo !== false, cortes: Array.isArray(r.cortes) ? r.cortes : [], componentes: Array.isArray(r.componentes) ? r.componentes : [] }));
   const m = materiaisDasEstruturas(ests);
@@ -450,11 +450,18 @@ async function resumoDosMateriais() {
   try {
     const c = await q("SELECT valor FROM pcp_config WHERE chave = 'materiais_distintos'");
     const v = c.rows[0] ? JSON.parse(c.rows[0].valor) : [];
-    if (Array.isArray(v)) distintos = new Set(v.map(String));
+    // os pares "não são a mesma peça" ({ tipo, a, b } desde 09/12/2026; antes, a chave em texto "tipo|a|b")
+    if (Array.isArray(v)) {
+      distintos = new Set(v.map((x) => {
+        if (x && typeof x === 'object') return chaveDoParDistinto(x.tipo, x.a, x.b);
+        const [t, a, b] = String(x).split('|'); return chaveDoParDistinto(t, a, b);
+      }));
+    }
   } catch (e) { /* sem a configuração: nenhum par ignorado */ }
   const lista = (xs) => xs.map((x) => `«${x.nome}» (${x.estruturas})`).join(' ~ ');
-  const gp = gruposDeNomesParecidos(m.perfis.map((x) => ({ nome: x.corte, estruturas: x.estruturas })), 'perfil', distintos);
-  const gc = gruposDeNomesParecidos(m.componentes.map((x) => ({ nome: x.nome, estruturas: x.estruturas })), 'componente', distintos);
+  // `onde`: dois nomes juntos numa mesma Estrutura são peças diferentes ali (a mesma regra da tela)
+  const gp = gruposDeNomesParecidos(m.perfis.map((x) => ({ nome: x.corte, estruturas: x.estruturas, onde: x.onde })), 'perfil', distintos);
+  const gc = gruposDeNomesParecidos(m.componentes.map((x) => ({ nome: x.nome, estruturas: x.estruturas, onde: x.onde })), 'componente', distintos);
   console.log(`  ${ests.filter((e) => e.ativo).length} Estrutura(s) ativa(s) · ${m.perfis.length} corte(s) de barra · ${m.componentes.length} componente(s)`);
   console.log(`  nomes parecidos — a mesma peça? (Juntar ou "Não são a mesma peça" na tela): ${gp.length + gc.length} grupo(s)`);
   for (const g of gp) console.log(`    corte de barra: ${lista(g.nomes)}`);

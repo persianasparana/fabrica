@@ -12,7 +12,7 @@ import { HttpError } from './util.js';
 import { producaoDoPedido, filaDoPedido, carregarProducaoCfg, impressoesDoPedido, SEQUENCIAS } from './producao-pedido.js';
 import {
   retratoDoPlano, assinaturaDaFila, aplicarAndamento, diferencasDoPlano, linhasPlanejadas, compararConsumo,
-  validarApontamento, resumoDoPlano, usoDoEstoqueNoPlano, ETAPAS,
+  validarApontamento, resumoDoPlano, usoDoEstoqueNoPlano, ETAPAS, chaveRenomeada,
 } from './plano-emitido.js';
 import { gravarReservas, reservasDoPedido } from './tecido-estoque-db.js';
 
@@ -113,7 +113,7 @@ export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', u
     await client.query('BEGIN');
     // uma emissão por vez por pedido (duas pessoas imprimindo juntas não criam duas "versão 1")
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`pcp:emissao:${codigo}`]);
-    const { rows: ult } = await client.query('SELECT versao, plano FROM pcp_producao_emissoes WHERE pedido = $1 ORDER BY versao DESC LIMIT 1', [codigo]);
+    const { rows: ult } = await client.query('SELECT versao, plano, created_at FROM pcp_producao_emissoes WHERE pedido = $1 ORDER BY versao DESC LIMIT 1', [codigo]);
     if (ult[0]) {
       const dif = diferencasDoPlano(ult[0].plano, retrato);
       if (dif.iguais && seIgual === 'pular') { await client.query('ROLLBACK'); return { emitido: false, igual: true, versao: Number(ult[0].versao) }; }
@@ -127,9 +127,13 @@ export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', u
       const tinhaReserva = (await reservasDoPedido(codigo, (sql, p) => client.query(sql, p))).length > 0;
       const usava = Number(ult[0].plano && usoDoEstoqueNoPlano(ult[0].plano).rolos) > 0;
       const reserva = await gravarReservas(client, codigo, versao, usoDoEstoque.usos);
+      // 09/12/2026 — o consumo apontado com um nome que foi RENOMEADO em Materiais das estruturas depois da emissão
+      // anterior passa para o nome novo (senão vira "fora das linhas" e o custo real volta ao planejado)
+      const movidos = await moverApontamentosRenomeados(client, codigo, ult[0].created_at);
       await client.query('COMMIT');
       return {
         emitido: true, versao, diferencas: dif, ...estoqueDaEmissao(reserva, usoDoEstoque),
+        ...(movidos.length ? { apontamentos_movidos: movidos } : {}),
         // a versão anterior usava rolos do estoque e o pedido já não tinha reserva: o tecido já teve baixa (ou a
         // sobra foi lançada) — a reemissão replaneja o pedido INTEIRO e reserva de novo
         ...(usava && !tinhaReserva && reserva.reservas.length ? { aviso_estoque: 'O tecido deste pedido já teve BAIXA no estoque (ou a sobra dos rolos foi lançada) depois da versão anterior. Esta reemissão planejou o pedido INTEIRO de novo e reservou os rolos outra vez — se parte já foi cortada, confira as reservas na aba Estoque de tecido.' } : {}),
@@ -147,6 +151,47 @@ export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', u
   } finally {
     client.release();
   }
+}
+
+/**
+ * Na reemissão: os apontamentos do consumo com o nome antigo de um RENOMEAR feito depois da emissão anterior (e em vigor)
+ * passam para a chave do nome novo. Se a linha nova já tem apontamento (dois nomes juntados num só), os números SOMAM
+ * (consumido e sobra) e as observações se juntam. @returns [{ etapa, de, para, somado }]
+ */
+async function moverApontamentosRenomeados(client, pedido, desde) {
+  const { rows: regs } = await client.query(
+    'SELECT mudanca FROM pcp_estrutura_mudancas WHERE desfeita_em IS NULL AND created_at > $1 ORDER BY id', [desde]);
+  const renomes = [];
+  for (const r of regs) {
+    const lista = r.mudanca && Array.isArray(r.mudanca.mudancas) ? r.mudanca.mudancas : [r.mudanca];
+    for (const m of lista) if (m && m.novo_nome !== undefined) renomes.push(m);
+  }
+  if (!renomes.length) return [];
+  const { rows: aps } = await client.query(
+    'SELECT id, etapa, chave, consumido, sobra, motivo_id, obs FROM pcp_consumo_real WHERE pedido = $1 ORDER BY id FOR UPDATE', [pedido]);
+  const porChave = new Map(aps.map((a) => [`${a.etapa}|${a.chave}`, a]));
+  const movidos = [];
+  for (const a of aps) {
+    const nova = chaveRenomeada(a.etapa, a.chave, renomes);
+    if (nova === a.chave || !porChave.has(`${a.etapa}|${a.chave}`)) continue;
+    const alvo = porChave.get(`${a.etapa}|${nova}`);
+    if (alvo && Number(alvo.id) !== Number(a.id)) {
+      const soma = (x, y) => (x == null && y == null ? null : Number(x || 0) + Number(y || 0));
+      const obs = [alvo.obs, a.obs].map((x) => String(x || '').trim()).filter(Boolean).join(' · ') || null;
+      await client.query('UPDATE pcp_consumo_real SET consumido = $2, sobra = $3, motivo_id = COALESCE(motivo_id, $4), obs = $5, updated_at = now() WHERE id = $1',
+        [alvo.id, soma(alvo.consumido, a.consumido), soma(alvo.sobra, a.sobra), a.motivo_id, obs]);
+      await client.query('DELETE FROM pcp_consumo_real WHERE id = $1', [a.id]);
+      alvo.consumido = soma(alvo.consumido, a.consumido); alvo.sobra = soma(alvo.sobra, a.sobra);
+      porChave.delete(`${a.etapa}|${a.chave}`);
+      movidos.push({ etapa: a.etapa, de: a.chave, para: nova, somado: true });
+    } else {
+      const antiga = a.chave;
+      await client.query('UPDATE pcp_consumo_real SET chave = $2, updated_at = now() WHERE id = $1', [a.id, nova]);
+      porChave.delete(`${a.etapa}|${antiga}`); a.chave = nova; porChave.set(`${a.etapa}|${nova}`, a);
+      movidos.push({ etapa: a.etapa, de: antiga, para: nova, somado: false });
+    }
+  }
+  return movidos;
 }
 
 /** o que a emissão diz do estoque de tecido: os rolos reservados e o que falta comprar */

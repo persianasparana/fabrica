@@ -9,6 +9,18 @@
 // ─── SESSÃO / API (PostgreSQL via backend fabrica) ───────────────────────────
 let DB = [];          // itens da fila de produção (espelho local do banco)
 let ESTRUTURA = [];   // estrutura do produto (catálogo oficial)
+// [rev. 09/12/2026] entrar na aba (ou gravar em Materiais das estruturas) relê as Estruturas: outra tela ou outra pessoa
+// pode ter mudado o cadastro — o editor abria a versão velha e o Salvar desfazia a mudança sem ninguém ver
+let estruturaSeq = 0;
+async function recarregarListaEstrutura() {
+  const seq = ++estruturaSeq;
+  try {
+    const r = await api('pcp/estrutura');
+    if (seq !== estruturaSeq) return;
+    ESTRUTURA = (r.data || []).map((p) => Object.assign({}, p, { id: Number(p.id) }));
+    if (document.getElementById('estrutura-lista')) renderEstrutura();
+  } catch (_) { /* fica a lista de antes */ }
+}
 let STATUS = [];      // status de produção configuráveis (admin)
 let TIPOS = [];       // tipos de entrada de pedido configuráveis (admin)
 let SETORES = [];     // setores de produção (admin)
@@ -256,7 +268,7 @@ function goTo(page) {
   if (page === 'comercial') renderComercial();
   if (page === 'busca') { document.getElementById('busca-input').focus(); renderBusca(); }
   if (page === 'indicadores') renderIndicadores();
-  if (page === 'estrutura') { renderEstrutura(); renderMateriaisEstrutura(); renderRegrasEstrutura(); }
+  if (page === 'estrutura') { renderEstrutura(); renderMateriaisEstrutura(); renderRegrasEstrutura(); recarregarListaEstrutura(); }
   if (page === 'ordemcorte') { ocInit(); setTimeout(()=>document.getElementById('oc-pedidos')?.focus(), 80); }
   if (page === 'etiquetas') { renderEtiquetas(); setTimeout(()=>document.getElementById('etq-pedidos')?.focus(), 80); }
   if (page === 'expedicao') { renderExpedicao(); setTimeout(()=>document.getElementById('exp-codigo')?.focus(), 80); }
@@ -2202,10 +2214,14 @@ function epAddEtapa() {
 }
 
 let produtoEditandoId = null;
+// 09/12/2026 — a VERSÃO da Estrutura quando o editor abriu: o servidor recusa (409) gravar por cima de uma mudança feita
+// depois (Materiais das estruturas, outra aba) — senão a cópia velha desfaria a mudança calada
+let produtoEditandoVersao = null;
 
 function abrirProdutoModal(id) {
   produtoEditandoId = id || null;
   const p = id ? ESTRUTURA.find(x => x.id === id) : null;
+  produtoEditandoVersao = p && p.versao ? p.versao : null;
   const familias = Object.keys(FAMILIA_META);
   epCortes = (p && p.cortes ? p.cortes : []).map(corteParaEstado);
   epRoteiro = (p && p.roteiro ? p.roteiro : []).map(r=>({ setor_id:Number(r.setor_id), depende_de:(r.depende_de||[]).map(Number) }));
@@ -2291,7 +2307,7 @@ async function salvarProduto() {
   };
   try {
     if (produtoEditandoId) {
-      await api('pcp/estrutura?id=' + produtoEditandoId, { method: 'PUT', body: payload });
+      await api('pcp/estrutura?id=' + produtoEditandoId, { method: 'PUT', body: Object.assign({}, payload, produtoEditandoVersao ? { versao: produtoEditandoVersao } : {}) });
       toast('Produto atualizado na estrutura.');
     } else {
       await api('pcp/estrutura', { method: 'POST', body: payload });
@@ -2301,9 +2317,17 @@ async function salvarProduto() {
     ESTRUTURA = (estrutura.data || []).map((p) => Object.assign({}, p, { id: Number(p.id) }));
     popularSelectProdutos();
     closeModal();
-    produtoEditandoId = null;
+    produtoEditandoId = null; produtoEditandoVersao = null;
     renderEstrutura();
-  } catch (e) { toast('Erro ao salvar produto: ' + e.message); }
+  } catch (e) {
+    if (e.codigo === 'estrutura_mudou') {
+      // a lista fica com a versão de agora (abrir de novo mostra o que está gravado); o editor fica aberto com o que foi digitado
+      try { const estrutura = await api('pcp/estrutura'); ESTRUTURA = (estrutura.data || []).map((p) => Object.assign({}, p, { id: Number(p.id) })); renderEstrutura(); } catch (_) { /* fica a lista de antes */ }
+      alert(e.message);
+      return;
+    }
+    toast('Erro ao salvar produto: ' + e.message);
+  }
 }
 
 async function desativarProduto(id) {

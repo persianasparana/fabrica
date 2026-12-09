@@ -16,7 +16,8 @@
 
 let PCD = { rel: null, cfg: null, padrao: null, motivos: null, mat: null, aba: 'relatorio', filtroMat: '', matVisiveis: { comps: [], perfis: [] },
   // o que foi digitado e ainda não salvo (por nome do material / id do motivo) — sobrevive ao redesenho da tabela
-  editMat: { comps: new Map(), perfis: new Map() }, editMotivos: new Map(), matHist: [], matEditor: null, matPrevia: null, matHistTudo: false };
+  editMat: { comps: new Map(), perfis: new Map() }, editMotivos: new Map(), matHist: [], matEditor: null, matPrevia: null, matHistTudo: false,
+  matSeq: 0, matPreviaSeq: 0 };
 const pcdNum = (v, casas) => (v == null || v === '' || Number.isNaN(Number(v)) ? '—' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: casas == null ? 2 : casas, maximumFractionDigits: casas == null ? 2 : casas }));
 const pcdCasas = (un) => (un === 'm' ? 2 : 0);
 const PCD_ETAPA = { tecido: 'Corte do tecido', perfis: 'Corte dos perfis', producao: 'Montagem (componentes)', instalacao: 'Instalação (materiais)' };
@@ -287,10 +288,16 @@ async function renderMateriaisEstrutura() {
   const el = document.getElementById('estrutura-materiais');
   if (!el) return;
   if (!podeVer('estrutura')) { el.innerHTML = ''; return; }
+  // [rev. 09/12/2026] cada carga tem número: a resposta de uma carga mais velha (que chegou depois) é descartada
+  const seq = (PCD.matSeq = (PCD.matSeq || 0) + 1);
   try {
     const [m, h] = await Promise.all([api('pcp/estrutura/materiais'), api('pcp/estrutura/materiais/historico').catch(() => ({ data: [] }))]);
-    PCD.mat = m; PCD.matHist = h.data || [];
-  } catch (e) { el.innerHTML = `<div class="card" style="border-left:4px solid var(--red);font-size:12px">Materiais das estruturas: ${esc(e.message)}</div>`; return; }
+    if (seq !== PCD.matSeq) return;
+    pcdAplicarMateriais(m); PCD.matHist = h.data || [];
+  } catch (e) {
+    if (seq === PCD.matSeq) el.innerHTML = `<div class="card" style="border-left:4px solid var(--red);font-size:12px">Materiais das estruturas: ${esc(e.message)}</div>`;
+    return;
+  }
   pintarMateriaisEstrutura();
 }
 function pcdFiltrarMateriais(v) { PCD.filtroMat = String(v || '').toLowerCase(); pintarMateriaisEstrutura(true); }
@@ -299,35 +306,85 @@ function pcdFiltrarMateriais(v) { PCD.filtroMat = String(v || '').toLowerCase();
 // Toda mudança desta tela passa por uma PRÉVIA (as Estruturas que mudam, o que não pode mudar e os avisos) e fica no
 // HISTÓRICO, com Desfazer. O aviso que importa: a barra de um corte passar a ser a de OUTRO corte de nome diferente —
 // foi assim que a "Base Quadrada Baixa" apareceu no Corte dos perfis de um pedido só de sheer.
+// [rev. 09/12/2026] juntar vários nomes é UMA mudança (prévia em sequência, gravada tudo ou nada, um registro no
+// histórico); a prévia some quando algo do que ela mostra é mexido; o servidor confere a prévia (hash) e o "Conferi".
 const pcdTipoDe = (qual) => (qual === 'comps' ? 'componente' : 'perfil');
+const pcdChave = (n) => String(n == null ? '' : n).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const pcdNomesDoGrupo = (g) => g.nomes.map((x) => pcdChave(x.nome)).sort().join('|');
+/** os materiais que chegaram do servidor: a tela passa a mostrar estes (o editor e o que foi digitado acompanham) */
+function pcdAplicarMateriais(r) {
+  PCD.mat = { componentes: r.componentes || [], perfis: r.perfis || [], palavras: r.palavras || [], sugestoes: r.sugestoes || { perfis: [], componentes: [] }, distintos: r.distintos || [] };
+  const ed = PCD.matEditor;
+  // o editor guarda NOMES (não a posição na lista): se o grupo (ou o nome) não existe mais, ele fecha
+  if (ed && ed.modo === 'juntar' && !pcdGrupoDoEditor(ed)) PCD.matEditor = null;
+  if (ed && ed.modo === 'renomear' && !(ed.tipo === 'perfil' ? PCD.mat.perfis.some((c) => pcdChave(c.corte) === pcdChave(ed.nome)) : PCD.mat.componentes.some((c) => pcdChave(c.nome) === pcdChave(ed.nome)))) PCD.matEditor = null;
+  // o que foi digitado e não salvo fica pelo NOME: nome que não existe mais = descartado, e a tela diz
+  let fora = 0;
+  for (const [qual, lista, campo] of [['comps', PCD.mat.componentes, 'nome'], ['perfis', PCD.mat.perfis, 'corte']]) {
+    const existe = new Set(lista.map((c) => c[campo]));
+    for (const k of [...PCD.editMat[qual].keys()]) if (!existe.has(k)) { PCD.editMat[qual].delete(k); fora += 1; }
+  }
+  if (fora) toast(`${fora} linha(s) digitada(s) e não salva(s) foram descartadas: o nome não existe mais.`);
+}
+/** o grupo de nomes parecidos que o editor "Juntar" está mostrando (pelos NOMES), ou null */
+function pcdGrupoDoEditor(ed) {
+  const s = ((PCD.mat && PCD.mat.sugestoes) || {})[ed.tipo === 'perfil' ? 'perfis' : 'componentes'] || [];
+  return s.find((g) => pcdNomesDoGrupo(g) === ed.chaveGrupo) || null;
+}
+/** a prévia some (sem redesenhar a tela inteira — quem está digitando não perde o foco) */
+function pcdInvalidarPrevia() {
+  if (PCD.matPrevia && PCD.matPrevia.aplicando) return;
+  PCD.matPreviaSeq = (PCD.matPreviaSeq || 0) + 1; // a prévia que ainda está a caminho também não vale mais
+  if (!PCD.matPrevia) return;
+  PCD.matPrevia = null;
+  const el = document.getElementById('mat-previa'); if (el) el.remove();
+}
 function pcdHtmlSugestoes(m, pode) {
   const sug = m.sugestoes || { perfis: [], componentes: [] };
-  const grupos = [...(sug.perfis || []).map((g, gi) => ({ g, gi, tipo: 'perfil' })), ...(sug.componentes || []).map((g, gi) => ({ g, gi, tipo: 'componente' }))];
-  if (!grupos.length) return '';
+  const grupos = [...(sug.perfis || []).map((g) => ({ g, tipo: 'perfil' })), ...(sug.componentes || []).map((g) => ({ g, tipo: 'componente' }))];
+  const distintos = m.distintos || [];
+  if (!grupos.length && !distintos.length) return '';
   const ed = PCD.matEditor && PCD.matEditor.modo === 'juntar' ? PCD.matEditor : null;
   return `<div class="card" style="border-left:4px solid var(--amber);margin-bottom:12px">
     <h3 style="font-size:13px">Nomes parecidos — a mesma peça escrita de jeitos diferentes?</h3>
-    <div style="font-size:11px;color:var(--text3);margin:4px 0 8px">Nomes diferentes saem em linhas separadas na Separação e em filas de barras separadas no Corte dos perfis. Se forem a mesma peça, junte num nome só (vale para todas as Estruturas; tem prévia e dá para desfazer). Se não forem, clique em “Não são a mesma peça”.</div>
-    ${grupos.map(({ g, gi, tipo }) => {
-      const aberto = ed && ed.tipo === tipo && ed.grupo === gi;
+    <div style="font-size:11px;color:var(--text3);margin:4px 0 8px">Nomes diferentes saem em linhas separadas na Separação e em filas de barras separadas no Corte dos perfis. Se forem a mesma peça, junte num nome só (vale para todas as Estruturas; tem prévia e dá para desfazer). Se não forem, clique em “Não são a mesma peça”. Dois nomes que estão juntos numa mesma Estrutura nunca são sugeridos (lá eles são peças diferentes).</div>
+    ${grupos.length ? '' : '<div style="font-size:12px;color:var(--text3)">Nenhuma sugestão agora.</div>'}
+    ${grupos.map(({ g, tipo }, n) => {
+      const aberto = ed && ed.tipo === tipo && ed.chaveGrupo === pcdNomesDoGrupo(g);
       return `<div style="border-top:1px solid var(--border);padding:6px 0">
         <span class="st st-atencao" style="font-size:9px">${tipo === 'perfil' ? 'corte de barra' : 'componente'}</span>
         ${g.nomes.map((x) => `<b>${esc(x.nome)}</b> <span style="font-size:10px;color:var(--text3)" title="${esc((x.onde || []).join('\n'))}">(${x.estruturas} estrutura(s))</span>`).join(' &nbsp;·&nbsp; ')}
-        ${pode && !aberto ? ` <button class="btn btn-outline" style="font-size:10px;padding:2px 8px;margin-left:6px" onclick="pcdAbrirJuntar('${tipo}', ${gi})">Juntar…</button>
-          <button class="btn btn-outline" style="font-size:10px;padding:2px 8px" onclick="pcdIgnorarGrupo('${tipo}', ${gi})">Não são a mesma peça</button>` : ''}
+        ${pode && !aberto ? ` <button class="btn btn-outline" style="font-size:10px;padding:2px 8px;margin-left:6px" onclick="pcdAbrirJuntar('${tipo}', ${n})">Juntar…</button>
+          <button class="btn btn-outline" style="font-size:10px;padding:2px 8px" onclick="pcdIgnorarGrupo('${tipo}', ${n})">Não são a mesma peça</button>` : ''}
         ${aberto ? pcdHtmlJuntar(g, ed) : ''}
       </div>`;
     }).join('')}
+    ${distintos.length ? `<details style="margin-top:8px;font-size:11px"><summary style="cursor:pointer;color:var(--text3)">${distintos.length} par(es) marcado(s) como “não são a mesma peça”</summary>
+      <table style="margin-top:4px"><tbody>${distintos.map((p, i) => `<tr><td style="font-size:11px">${p.tipo === 'perfil' ? 'corte' : 'componente'}: <b>${esc(p.a)}</b> × <b>${esc(p.b)}</b></td>${pode ? `<td style="width:90px"><button class="btn btn-outline" style="font-size:10px;padding:2px 8px" onclick="pcdDesfazerDistinto(${i})">desfazer</button></td>` : ''}</tr>`).join('')}</tbody></table></details>` : ''}
   </div>`;
 }
+/** o grupo na ordem em que a tela o mostra: a lista "perfis" e depois "componentes" (o índice do botão) */
+function pcdGrupoNaTela(tipo, n) {
+  const sug = (PCD.mat && PCD.mat.sugestoes) || {};
+  const todos = [...(sug.perfis || []).map((g) => ({ g, tipo: 'perfil' })), ...(sug.componentes || []).map((g) => ({ g, tipo: 'componente' }))];
+  const x = todos[n];
+  return x && x.tipo === tipo ? x.g : null;
+}
+/** o material da barra do nome escolhido (juntar leva os outros para a MESMA barra); null = difere entre as Estruturas */
+function pcdMaterialDoFinal(x) { return x.perfil_varios ? null : (x.perfil || x.nome); }
 function pcdHtmlJuntar(g, ed) {
+  const fin = g.nomes[ed.final];
+  const mat = ed.tipo === 'perfil' ? pcdMaterialDoFinal(fin) : null;
+  const semMaterial = ed.tipo === 'perfil' && mat == null;
+  const proprio = mat && pcdChave(mat) !== pcdChave(fin.nome);
   return `<div style="margin:8px 0 4px 12px;font-size:12px">
     <div style="margin-bottom:4px"><b>Fica com o nome:</b> ${g.nomes.map((x, i) => `<label style="margin-right:10px"><input type="radio" name="mat-final" ${ed.final === i ? 'checked' : ''} onchange="pcdJuntarFinal(${i})"> ${esc(x.nome)}</label>`).join('')}</div>
     <div style="margin-bottom:4px"><b>Juntar a ele:</b> ${g.nomes.map((x, i) => (i === ed.final ? '' : `<label style="margin-right:10px"><input type="checkbox" ${ed.marcados.has(i) ? 'checked' : ''} onchange="pcdJuntarMarcar(${i}, this.checked)"> ${esc(x.nome)}</label>`)).join('')}
-      <div style="font-size:10px;color:var(--text3)">Marcados: os parecidos com o nome escolhido. Confira — um grupo pode juntar peças diferentes.</div></div>
-    ${ed.tipo === 'perfil' ? `<div style="margin-bottom:4px"><label><input type="radio" name="mat-como" ${!ed.soMaterial ? 'checked' : ''} onchange="PCD.matEditor.soMaterial=false"> Renomear os cortes (o nome muda em todas as Estruturas — recomendado)</label><br>
-      <label><input type="radio" name="mat-como" ${ed.soMaterial ? 'checked' : ''} onchange="PCD.matEditor.soMaterial=true"> Só o material da barra (os cortes ficam com o nome de hoje e passam a dividir as barras)</label></div>` : ''}
-    <button class="btn btn-black" style="font-size:11px;padding:3px 10px" onclick="pcdJuntarPrevia()">Ver a prévia</button>
+      <div style="font-size:10px;color:var(--text3)">Marcados: os parecidos com o nome escolhido e entre si. Confira — um grupo pode juntar peças diferentes.</div></div>
+    ${semMaterial ? `<div style="color:var(--red);margin-bottom:4px">«${esc(fin.nome)}» sai de barras DIFERENTES entre as Estruturas (${esc((fin.perfil_varios || []).join(' / '))}): acerte o material da barra dele na tabela abaixo (ou escolha outro nome) antes de juntar.</div>` : ''}
+    ${ed.tipo === 'perfil' && !semMaterial ? `<div style="margin-bottom:4px"><label><input type="radio" name="mat-como" ${!ed.soMaterial ? 'checked' : ''} onchange="pcdJuntarComo(false)"> Renomear os cortes para «${esc(fin.nome)}» (o nome muda em todas as Estruturas — recomendado)${proprio ? ` e todos saem das barras de «${esc(mat)}», como ele` : ''}</label><br>
+      <label><input type="radio" name="mat-como" ${ed.soMaterial ? 'checked' : ''} onchange="pcdJuntarComo(true)"> Só o material da barra: os cortes ficam com o nome de hoje e passam a sair das barras de «${esc(mat)}»</label></div>` : ''}
+    <button class="btn btn-black" style="font-size:11px;padding:3px 10px" ${semMaterial ? 'disabled' : ''} onclick="pcdJuntarPrevia()">Ver a prévia</button>
     <button class="btn btn-outline" style="font-size:11px;padding:3px 10px" onclick="pcdFecharEditor()">Cancelar</button>
   </div>`;
 }
@@ -337,31 +394,41 @@ function pcdHtmlRenomear(ed) {
     .filter((g) => g.nomes.some((x) => x.nome === ed.nome)).flatMap((g) => g.nomes.map((x) => x.nome)).filter((n) => n !== ed.nome))];
   return `<div class="card" style="border-left:4px solid var(--gold);margin-bottom:12px;font-size:12px">
     <b>Renomear ${ed.tipo === 'perfil' ? 'o corte' : 'o componente'} «${esc(ed.nome)}» em todas as Estruturas para:</b>
-    <input type="text" id="mat-novo-nome" maxlength="120" value="${esc(ed.novo || '')}" oninput="PCD.matEditor.novo=this.value" style="width:300px;font-size:12px;margin:0 6px" autocomplete="off">
+    <input type="text" id="mat-novo-nome" maxlength="120" value="${esc(ed.novo || '')}" oninput="PCD.matEditor.novo=this.value;pcdInvalidarPrevia()" style="width:300px;font-size:12px;margin:0 6px" autocomplete="off">
     <button class="btn btn-black" style="font-size:11px;padding:3px 10px" onclick="pcdRenomearPrevia()">Ver a prévia</button>
     <button class="btn btn-outline" style="font-size:11px;padding:3px 10px" onclick="pcdFecharEditor()">Cancelar</button>
     ${ed.parecidos.length ? `<div style="font-size:11px;color:var(--text3);margin-top:4px">Parecidos: ${ed.parecidos.map((n, i) => `<a href="#" onclick="event.preventDefault();pcdUsarNome(${i})">${esc(n)}</a>`).join(' · ')}</div>` : ''}
-    ${ed.tipo === 'perfil' ? '<div style="font-size:11px;color:var(--text3);margin-top:4px">A fórmula que cita este corte continua valendo. Se o nome novo já é de outro corte, os dois passam a sair da mesma barra.</div>' : ''}
+    ${ed.tipo === 'perfil' ? '<div style="font-size:11px;color:var(--text3);margin-top:4px">A fórmula que cita este corte continua valendo. Quem saía das barras deste corte vai junto para o nome novo. A prévia diz de que barra cada corte passa a sair — confira antes de confirmar.</div>' : ''}
   </div>`;
 }
 function pcdHtmlPrevia(pv) {
-  const temConflito = pv.passos.some((x) => (x.previa.conflitos || []).length);
-  const nada = pv.passos.every((x) => !(x.previa.estruturas || []).length);
-  const atencao = pv.passos.some((x) => (x.previa.avisos || []).length);
+  const p = pv.previa;
+  const temConflito = (p.conflitos || []).length > 0;
+  const nada = !(p.estruturas || []).length;
+  const atencao = (p.avisos || []).length > 0;
+  const pode = !temConflito && !nada && !pv.aplicando && (!atencao || pv.conferi);
   return `<div class="card" id="mat-previa" style="border-left:4px solid ${atencao || temConflito ? 'var(--red)' : 'var(--gold)'};margin-bottom:12px;font-size:12px">
     <h3 style="font-size:13px">Prévia — ${esc(pv.titulo)}</h3>
-    ${pv.passos.map((x) => { const v = x.previa; return `<div style="border-top:1px solid var(--border);padding:6px 0">
-      <div><b>${esc(v.texto)}</b></div>
-      <div style="color:var(--text3)">${(v.estruturas || []).length ? `Muda em ${v.estruturas.length} Estrutura(s): ${esc(v.estruturas.map((e) => e.nome).join(', '))}` : 'Nenhuma Estrutura muda.'}</div>
-      ${(v.conflitos || []).map((c) => `<div style="color:var(--red)">✗ Não dá para mudar «${esc(c.nome)}»: ${esc(c.motivo)}</div>`).join('')}
-      ${(v.avisos || []).map((a) => `<div style="border-left:3px solid var(--red);padding:2px 8px;margin:4px 0;color:var(--red)">⚠ ${esc(a)}</div>`).join('')}
-      ${(v.info || []).map((a) => `<div style="color:var(--text2)">• ${esc(a)}</div>`).join('')}
-    </div>`; }).join('')}
-    ${temConflito ? '<div style="color:var(--red);margin:6px 0">Há Estruturas que não podem mudar (acima): junte à mão nessas Estruturas, ou desmarque esse nome. Nada será gravado assim.</div>' : ''}
-    ${atencao && !temConflito && !nada ? '<label style="display:block;margin:6px 0;color:var(--red)"><input type="checkbox" id="mat-conferi" onchange="document.getElementById(\'mat-confirmar\').disabled=!this.checked"> Conferi: é mesmo a mesma peça (o aviso acima não se aplica)</label>' : ''}
-    <button class="btn btn-red" id="mat-confirmar" style="font-size:11px;padding:3px 12px" ${temConflito || nada || atencao || pv.aplicando ? 'disabled' : ''} onclick="pcdConfirmarPrevia()">${pv.aplicando ? 'Gravando…' : 'Confirmar'}</button>
+    ${(p.passos || []).map((x, i) => `<div style="border-top:1px solid var(--border);padding:6px 0">
+      <div><b>${(p.passos.length > 1 ? `${i + 1}. ` : '')}${esc(x.texto)}</b></div>
+      <div style="color:var(--text3)">${(x.estruturas || []).length ? `Muda em ${x.estruturas.length} Estrutura(s): ${esc(x.estruturas.map((e) => e.nome).join(', '))}` : 'Nenhuma Estrutura muda neste passo.'}</div>
+      ${(x.conflitos || []).map((c) => `<div style="color:var(--red)">✗ Não dá para mudar «${esc(c.nome)}»: ${esc(c.motivo)}</div>`).join('')}
+    </div>`).join('')}
+    <div style="border-top:1px solid var(--border);padding:6px 0">
+      <div style="color:var(--text3)">${nada ? 'Nenhuma Estrutura muda.' : `Ao todo, ${p.estruturas.length} Estrutura(s) mudam.`}</div>
+      ${(p.avisos || []).map((a) => `<div style="border-left:3px solid var(--red);padding:2px 8px;margin:4px 0;color:var(--red)">⚠ ${esc(a)}</div>`).join('')}
+      ${(p.info || []).map((a) => `<div style="color:var(--text2)">• ${esc(a)}</div>`).join('')}
+    </div>
+    ${temConflito ? '<div style="color:var(--red);margin:6px 0">Há Estruturas que não podem mudar (acima): desmarque esse nome, ou acerte essas Estruturas à mão. Nada será gravado assim.</div>' : ''}
+    ${atencao && !temConflito && !nada ? `<label style="display:block;margin:6px 0;color:var(--red)"><input type="checkbox" id="mat-conferi" ${pv.conferi ? 'checked' : ''} onchange="pcdConferi(this.checked)"> Conferi os avisos acima e quero gravar assim mesmo</label>` : ''}
+    <button class="btn btn-red" id="mat-confirmar" style="font-size:11px;padding:3px 12px" ${pode ? '' : 'disabled'} onclick="pcdConfirmarPrevia()">${pv.aplicando ? 'Gravando…' : 'Confirmar'}</button>
     <button class="btn btn-outline" style="font-size:11px;padding:3px 12px" ${pv.aplicando ? 'disabled' : ''} onclick="pcdCancelarPrevia()">Cancelar</button>
   </div>`;
+}
+function pcdConferi(sim) {
+  const pv = PCD.matPrevia; if (!pv) return;
+  pv.conferi = !!sim;
+  const b = document.getElementById('mat-confirmar'); if (b) b.disabled = !pv.conferi || pv.aplicando;
 }
 function pcdHtmlHistorico() {
   const h = PCD.matHist || [];
@@ -369,6 +436,7 @@ function pcdHtmlHistorico() {
   const pode = podeEditar('estrutura');
   const linhas = h.slice(0, PCD.matHistTudo ? 40 : 10);
   return `<h3 style="font-size:13px;margin:16px 0 4px">Histórico das mudanças desta tela</h3>
+    <div style="font-size:11px;color:var(--text3);margin-bottom:4px">Desfaz-se da mais nova para a mais antiga quando mexem nas mesmas Estruturas.</div>
     <table><thead><tr><th style="width:120px">Quando</th><th style="width:120px">Quem</th><th>O que mudou</th><th style="width:110px">Estruturas</th>${pode ? '<th style="width:90px"></th>' : ''}</tr></thead>
     <tbody>${linhas.map((x) => `<tr${x.desfeita ? ' style="opacity:.6"' : ''}><td style="font-size:11px">${esc(x.quando)}</td><td style="font-size:11px">${esc(x.por || '—')}</td>
       <td style="font-size:11px">${esc(x.resumo || '')}${x.desfeita ? ` <span class="st" style="font-size:9px">desfeita em ${esc(x.desfeita.quando)}${x.desfeita.por ? ` por ${esc(x.desfeita.por)}` : ''}</span>` : ''}</td>
@@ -405,8 +473,8 @@ function pintarMateriaisEstrutura(manterFoco) {
     <h3 style="font-size:13px;margin:16px 0 4px">Cortes de barra — de que material (perfil) sai cada um</h3>
     <div style="font-size:11px;color:var(--text3);margin-bottom:8px">Cortes de <b>nomes diferentes</b> que saem do <b>mesmo perfil</b> devem ter o mesmo “material da barra”: aí dividem a barra no plano de corte (ex.: “Rolete da Base Duo” e “Tubo Rolete Duo”). Vazio = o nome do corte. <b>Salvar mostra antes a prévia</b> — confira se o material escolhido é mesmo o perfil desse corte.</div>
     <table><thead><tr><th>Corte (como está nas estruturas)</th><th style="width:260px">Material da barra</th><th style="width:90px">Barra</th><th style="width:120px">Onde</th>${pode ? '<th style="width:150px"></th>' : ''}</tr></thead>
-    <tbody>${perfis.map((c, i) => { const ed2 = PCD.editMat.perfis.get(c.corte) || {}; const sujo = Object.keys(ed2).length > 0; const difere = c.perfil && c.perfil.toLowerCase() !== c.corte.toLowerCase(); return `<tr${sujo ? ' style="background:rgba(198,183,132,.16)"' : ''}>
-      <td><b>${esc(c.corte)}</b>${c.misto ? ' <span class="st st-atencao" style="font-size:9px" title="o material está diferente entre as estruturas — escolha um e salve para unificar">misto</span>' : ''}${difere ? ` <span class="st st-atencao" style="font-size:9px" title="este corte sai das barras de «${esc(c.perfil)}»">sai de outra barra</span>` : ''}${sujo ? ' <span class="st st-atencao" style="font-size:9px">por salvar</span>' : ''}</td>
+    <tbody>${perfis.map((c, i) => { const ed2 = PCD.editMat.perfis.get(c.corte) || {}; const sujo = Object.keys(ed2).length > 0; return `<tr${sujo ? ' style="background:rgba(198,183,132,.16)"' : ''}>
+      <td><b>${esc(c.corte)}</b>${c.misto ? ' <span class="st st-atencao" style="font-size:9px" title="o material está diferente entre as estruturas — escolha um e salve para unificar">misto</span>' : ''}${c.sai_de_outra ? ` <span class="st st-atencao" style="font-size:9px" title="este corte sai das barras de «${esc(c.perfil)}»">sai de outra barra</span>` : ''}${sujo ? ' <span class="st st-atencao" style="font-size:9px">por salvar</span>' : ''}</td>
       <td>${pode ? `<input type="text" id="mp-perfil-${i}" value="${esc(ed2.perfil !== undefined ? ed2.perfil : (c.perfil || ''))}" oninput="pcdEditMat('perfis', ${i}, 'perfil', this.value)" maxlength="120" autocomplete="off" ${c.perfil_varios ? `placeholder="vários — escolha um" title="hoje: ${esc(c.perfil_varios.join(' / '))}"` : ''} style="width:240px;font-size:11px">` : esc(c.perfil_varios ? c.perfil_varios.join(' / ') : (c.perfil || c.corte))}</td>
       <td style="font-size:11px">${(c.barras || []).length ? (c.barras || []).map((b) => `${pcdNum(b)} m`).join(' / ') : '—'}${(c.barras || []).length > 1 ? ' <span class="st st-atencao" style="font-size:9px" title="comprimentos de barra diferentes entre as estruturas">difere</span>' : ''}</td>
       <td>${onde(c)}</td>${pode ? `<td style="white-space:nowrap"><button class="btn btn-outline" style="font-size:10px;padding:3px 8px" onclick="pcdSalvarPerfil(${i})">Salvar</button> <button class="btn btn-outline" style="font-size:10px;padding:3px 8px" onclick="pcdAbrirRenomear('perfis', ${i})">Renomear…</button></td>` : ''}</tr>`; }).join('') || '<tr><td colspan="5" style="color:var(--text3);font-size:12px">Nenhum corte de barra com este filtro.</td></tr>'}</tbody></table>
@@ -415,14 +483,20 @@ function pintarMateriaisEstrutura(manterFoco) {
   PCD.matVisiveis = { comps, perfis };
   if (manterFoco) { const b = document.getElementById('mat-busca'); if (b) { b.focus(); b.setSelectionRange(b.value.length, b.value.length); } }
 }
+/** o servidor gravou: a tela mostra os materiais novos NA HORA (os botões das linhas apontam para a lista certa) e,
+ *  depois, o histórico e a lista das Estruturas */
 async function pcdRecarregarEstruturas(r, msg) {
-  PCD.mat = { componentes: r.componentes, perfis: r.perfis, palavras: r.palavras, sugestoes: r.sugestoes };
-  try { PCD.matHist = (await api('pcp/estrutura/materiais/historico')).data || []; } catch (e) { /* o histórico volta na próxima carga */ }
-  const estrutura = await api('pcp/estrutura');
-  ESTRUTURA = (estrutura.data || []).map((p) => Object.assign({}, p, { id: Number(p.id) }));
-  renderEstrutura();
+  const seq = (PCD.matSeq = (PCD.matSeq || 0) + 1);
+  pcdAplicarMateriais(r);
   pintarMateriaisEstrutura();
-  if (msg) toast(`${msg}${r.estruturas_alteradas != null ? ` — ${r.estruturas_alteradas} estrutura(s) alterada(s)` : ''}.`);
+  if (msg) toast(msg);
+  const [h] = await Promise.all([
+    api('pcp/estrutura/materiais/historico').catch(() => null),
+    typeof recarregarListaEstrutura === 'function' ? recarregarListaEstrutura() : Promise.resolve(),
+  ]);
+  if (seq !== PCD.matSeq || !h) return;
+  PCD.matHist = h.data || [];
+  pintarMateriaisEstrutura();
 }
 // [20] cada campo mexido fica guardado pelo NOME do material: salvar uma linha (ou filtrar) redesenha a tabela
 // e as outras linhas continuam com o que foi digitado, marcadas "por salvar"
@@ -432,20 +506,34 @@ function pcdEditMat(qual, i, campo, valor) {
   const ed = PCD.editMat[qual].get(chave) || {};
   ed[campo] = valor;
   PCD.editMat[qual].set(chave, ed);
+  pcdInvalidarPrevia();
 }
+/** depois de RENOMEAR, o que foi digitado (e não salvo) na linha do nome antigo passa para a do nome novo */
+function pcdMoverDigitados(corpos) {
+  for (const c of corpos || []) {
+    if (c.novo_nome === undefined) continue;
+    const qual = c.tipo === 'perfil' ? 'perfis' : 'comps';
+    const v = PCD.editMat[qual].get(c.nome);
+    if (!v) continue;
+    PCD.editMat[qual].delete(c.nome);
+    if (!PCD.editMat[qual].has(c.novo_nome)) PCD.editMat[qual].set(c.novo_nome, v);
+  }
+}
+let pcdSalvando = false;
 async function pcdSalvarComponente(i) {
-  const c = PCD.matVisiveis.comps[i]; if (!c) return;
+  const c = PCD.matVisiveis.comps[i]; if (!c || pcdSalvando) return;
   // o DESTINO do select vai sempre (clicar em Salvar confirma o que está escolhido — é assim que se unifica um
   // "misto"); a UNIDADE e o CÓDIGO só vão quando foram MEXIDOS — senão o que está em cada Estrutura fica como está
   const corpo = { tipo: 'componente', nome: c.nome, destino: document.getElementById('mt-dest-' + i).value };
   const un = document.getElementById('mt-un-' + i).value.trim(); const sku = document.getElementById('mt-sku-' + i).value.trim();
   if (un !== (c.un_varios ? '' : (c.un || ''))) corpo.un = un;
   if (sku !== (c.sku || '')) corpo.sku = sku;
+  pcdSalvando = true;
   try {
     const r = await api('pcp/estrutura/materiais', { method: 'PUT', body: corpo });
     PCD.editMat.comps.delete(c.nome);
-    await pcdRecarregarEstruturas(r, `“${c.nome}” salvo`);
-  } catch (e) { toast('Erro: ' + e.message); }
+    await pcdRecarregarEstruturas(r, `“${c.nome}” salvo — ${r.estruturas_alteradas} estrutura(s) alterada(s)${r.estruturas_alteradas ? ' (dá para desfazer no Histórico)' : ''}.`);
+  } catch (e) { toast('Erro: ' + e.message); } finally { pcdSalvando = false; }
 }
 // o material da barra: PRÉVIA antes de gravar (o engano de 08/12 — "Base Duo" saindo das barras de "Base Quadrada Baixa")
 async function pcdSalvarPerfil(i) {
@@ -454,90 +542,130 @@ async function pcdSalvarPerfil(i) {
   if (!perfil && c.perfil_varios) { toast(`Escolha o material da barra de “${c.corte}” (hoje está diferente entre as estruturas: ${c.perfil_varios.join(' / ')}).`); return; }
   await pcdPrevia([{ tipo: 'perfil', nome: c.corte, perfil }], `material da barra de “${c.corte}”`, () => PCD.editMat.perfis.delete(c.corte));
 }
-function pcdFecharEditor() { PCD.matEditor = null; pintarMateriaisEstrutura(); }
+function pcdFecharEditor() { PCD.matEditor = null; pcdInvalidarPrevia(); pintarMateriaisEstrutura(); }
 function pcdAbrirRenomear(qual, i) {
   const c = (PCD.matVisiveis[qual] || [])[i]; if (!c) return;
-  PCD.matPrevia = null;
+  pcdInvalidarPrevia();
   PCD.matEditor = { modo: 'renomear', tipo: pcdTipoDe(qual), nome: qual === 'comps' ? c.nome : c.corte, novo: '' };
   pintarMateriaisEstrutura();
   const inp = document.getElementById('mat-novo-nome'); if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus(); }
 }
-function pcdUsarNome(i) { const ed = PCD.matEditor; const n = ed && (ed.parecidos || [])[i]; if (n == null) return; ed.novo = n; const inp = document.getElementById('mat-novo-nome'); if (inp) inp.value = n; }
+function pcdUsarNome(i) { const ed = PCD.matEditor; const n = ed && (ed.parecidos || [])[i]; if (n == null) return; ed.novo = n; pcdInvalidarPrevia(); const inp = document.getElementById('mat-novo-nome'); if (inp) inp.value = n; }
 async function pcdRenomearPrevia() {
   const ed = PCD.matEditor; if (!ed || ed.modo !== 'renomear') return;
   const novo = String(ed.novo || '').trim();
   if (!novo) { toast('Escreva o nome novo.'); return; }
-  if (novo.toLowerCase() === ed.nome.toLowerCase() && novo === ed.nome) { toast('O nome novo é igual ao de hoje.'); return; }
+  if (novo === ed.nome) { toast('O nome novo é igual ao de hoje.'); return; }
   await pcdPrevia([{ tipo: ed.tipo, nome: ed.nome, novo_nome: novo }], `renomear “${ed.nome}”`);
 }
-function pcdGrupo(tipo, gi) { const s = (PCD.mat.sugestoes || {})[tipo === 'perfil' ? 'perfis' : 'componentes'] || []; return s[gi] || null; }
-function pcdVizinhos(g, i) { return new Set(g.pares.filter((p) => p[0] === i || p[1] === i).map((p) => (p[0] === i ? p[1] : p[0]))); }
-function pcdAbrirJuntar(tipo, gi) {
-  const g = pcdGrupo(tipo, gi); if (!g) return;
-  PCD.matPrevia = null;
-  PCD.matEditor = { modo: 'juntar', tipo, grupo: gi, final: 0, marcados: pcdVizinhos(g, 0), soMaterial: false };
+function pcdAbrirJuntar(tipo, n) {
+  const g = pcdGrupoNaTela(tipo, n); if (!g) return;
+  pcdInvalidarPrevia();
+  PCD.matEditor = { modo: 'juntar', tipo, chaveGrupo: pcdNomesDoGrupo(g), final: 0, marcados: new Set((g.marcados || [])[0] || []), soMaterial: false };
   pintarMateriaisEstrutura();
 }
-function pcdJuntarFinal(i) { const ed = PCD.matEditor; const g = ed && pcdGrupo(ed.tipo, ed.grupo); if (!g) return; ed.final = i; ed.marcados = pcdVizinhos(g, i); pintarMateriaisEstrutura(); }
-function pcdJuntarMarcar(i, sim) { const ed = PCD.matEditor; if (!ed) return; if (sim) ed.marcados.add(i); else ed.marcados.delete(i); }
-async function pcdJuntarPrevia() {
-  const ed = PCD.matEditor; const g = ed && pcdGrupo(ed.tipo, ed.grupo); if (!g) return;
-  const final = g.nomes[ed.final].nome;
-  const outros = [...ed.marcados].filter((i) => i !== ed.final).map((i) => g.nomes[i].nome);
-  if (!outros.length) { toast('Marque ao menos um nome para juntar.'); return; }
-  const corpos = outros.map((n) => (ed.tipo === 'perfil' && ed.soMaterial ? { tipo: 'perfil', nome: n, perfil: final } : { tipo: ed.tipo, nome: n, novo_nome: final }));
-  await pcdPrevia(corpos, `juntar em “${final}”`);
+function pcdJuntarFinal(i) {
+  const ed = PCD.matEditor; const g = ed && pcdGrupoDoEditor(ed); if (!g) return;
+  // marcados = os que o servidor diz que se juntam a este nome: parecidos com ele E entre si
+  ed.final = i; ed.marcados = new Set((g.marcados || [])[i] || []);
+  pcdInvalidarPrevia(); pintarMateriaisEstrutura();
 }
-async function pcdIgnorarGrupo(tipo, gi) {
-  const g = pcdGrupo(tipo, gi); if (!g) return;
-  if (!confirm(`Estes nomes NÃO são a mesma peça?\n\n${g.nomes.map((x) => '• ' + x.nome).join('\n')}\n\nA sugestão some desta tela (as Estruturas não mudam).`)) return;
+function pcdJuntarMarcar(i, sim) { const ed = PCD.matEditor; if (!ed) return; if (sim) ed.marcados.add(i); else ed.marcados.delete(i); pcdInvalidarPrevia(); }
+function pcdJuntarComo(soMaterial) { const ed = PCD.matEditor; if (!ed) return; ed.soMaterial = !!soMaterial; pcdInvalidarPrevia(); }
+async function pcdJuntarPrevia() {
+  const ed = PCD.matEditor; const g = ed && pcdGrupoDoEditor(ed);
+  if (!g) { PCD.matEditor = null; pintarMateriaisEstrutura(); toast('Os nomes mudaram — abra o “Juntar…” de novo.'); return; }
+  const fin = g.nomes[ed.final];
+  const outros = [...ed.marcados].filter((i) => i !== ed.final && g.nomes[i]).map((i) => g.nomes[i].nome);
+  if (!outros.length) { toast('Marque ao menos um nome para juntar.'); return; }
+  let corpos;
+  if (ed.tipo === 'perfil') {
+    const mat = pcdMaterialDoFinal(fin);
+    if (mat == null) { toast(`Acerte antes o material da barra de “${fin.nome}”.`); return; }
+    // juntar = o mesmo nome E a mesma barra do nome escolhido; "só o material" = a mesma barra, cada um com o seu nome
+    corpos = outros.map((n) => (ed.soMaterial ? { tipo: 'perfil', nome: n, perfil: mat } : { tipo: 'perfil', nome: n, novo_nome: fin.nome, perfil: pcdChave(mat) === pcdChave(fin.nome) ? '' : mat }));
+  } else corpos = outros.map((n) => ({ tipo: 'componente', nome: n, novo_nome: fin.nome }));
+  await pcdPrevia(corpos, `juntar em “${fin.nome}”`);
+}
+async function pcdIgnorarGrupo(tipo, n) {
+  const g = pcdGrupoNaTela(tipo, n); if (!g || pcdSalvando) return;
+  if (!confirm(`Estes nomes NÃO são a mesma peça?\n\n${g.nomes.map((x) => '• ' + x.nome).join('\n')}\n\nA sugestão some desta tela (as Estruturas não mudam; dá para desfazer na lista dos pares, logo abaixo das sugestões).`)) return;
+  pcdSalvando = true;
   try {
     const r = await api('pcp/estrutura/materiais/distintos', { method: 'PUT', body: { tipo, nomes: g.nomes.map((x) => x.nome) } });
-    PCD.matEditor = null;
-    PCD.mat = { componentes: r.componentes, perfis: r.perfis, palavras: r.palavras, sugestoes: r.sugestoes };
-    pintarMateriaisEstrutura();
+    PCD.matSeq = (PCD.matSeq || 0) + 1;
+    pcdAplicarMateriais(r); pintarMateriaisEstrutura();
     toast('Sugestão ignorada.');
-  } catch (e) { toast('Erro: ' + e.message); }
+  } catch (e) { toast('Erro: ' + e.message); } finally { pcdSalvando = false; }
 }
-async function pcdPrevia(corpos, titulo, aoConfirmar) {
+async function pcdDesfazerDistinto(i) {
+  const p = ((PCD.mat && PCD.mat.distintos) || [])[i]; if (!p || pcdSalvando) return;
+  pcdSalvando = true;
   try {
-    const passos = [];
-    for (const corpo of corpos) passos.push({ corpo, previa: await api('pcp/estrutura/materiais/previa', { method: 'POST', body: corpo }) });
-    PCD.matPrevia = { titulo, passos, aplicando: false, aoConfirmar: aoConfirmar || null };
+    const r = await api('pcp/estrutura/materiais/distintos', { method: 'PUT', body: { tipo: p.tipo, remover: [[p.a, p.b]] } });
+    PCD.matSeq = (PCD.matSeq || 0) + 1;
+    pcdAplicarMateriais(r); pintarMateriaisEstrutura();
+    toast(`“${p.a}” × “${p.b}” voltou a poder ser sugerido.`);
+  } catch (e) { toast('Erro: ' + e.message); } finally { pcdSalvando = false; }
+}
+/** a PRÉVIA de um conjunto de mudanças (uma chamada; a 2ª mudança vê a 1ª) */
+async function pcdPrevia(corpos, titulo, aoConfirmar) {
+  const seq = (PCD.matPreviaSeq = (PCD.matPreviaSeq || 0) + 1);
+  try {
+    const r = await api('pcp/estrutura/materiais/previa', { method: 'POST', body: { mudancas: corpos } });
+    if (seq !== PCD.matPreviaSeq) return; // algo foi mexido enquanto ela vinha: vale a próxima
+    PCD.matPrevia = { titulo, corpos, previa: r, aplicando: false, conferi: false, aoConfirmar: aoConfirmar || null };
     pintarMateriaisEstrutura();
     const el = document.getElementById('mat-previa'); if (el) el.scrollIntoView({ block: 'start' });
-  } catch (e) { toast('Erro: ' + e.message); }
+  } catch (e) { if (seq === PCD.matPreviaSeq) toast('Erro: ' + e.message); }
 }
-function pcdCancelarPrevia() { PCD.matPrevia = null; pintarMateriaisEstrutura(); }
+function pcdCancelarPrevia() { if (PCD.matPrevia && PCD.matPrevia.aplicando) return; PCD.matPreviaSeq = (PCD.matPreviaSeq || 0) + 1; PCD.matPrevia = null; pintarMateriaisEstrutura(); }
 async function pcdConfirmarPrevia() {
   const pv = PCD.matPrevia; if (!pv || pv.aplicando) return;
+  const atencao = (pv.previa.avisos || []).length > 0;
+  if (atencao && !pv.conferi) return;
   pv.aplicando = true; pintarMateriaisEstrutura();
-  let r = null; let feitos = 0;
   try {
-    for (const x of pv.passos) { r = await api('pcp/estrutura/materiais', { method: 'PUT', body: x.corpo }); feitos += 1; }
+    const r = await api('pcp/estrutura/materiais', { method: 'PUT', body: { mudancas: pv.corpos, hash: pv.previa.hash, confirmar_atencao: atencao && pv.conferi } });
     if (pv.aoConfirmar) pv.aoConfirmar();
+    pcdMoverDigitados(pv.corpos);
     PCD.matPrevia = null; PCD.matEditor = null;
-    await pcdRecarregarEstruturas(r, `${pv.titulo.charAt(0).toUpperCase()}${pv.titulo.slice(1)} — gravado (dá para desfazer no Histórico)`);
+    const n = r.estruturas_alteradas;
+    await pcdRecarregarEstruturas(r, `${pv.titulo.charAt(0).toUpperCase()}${pv.titulo.slice(1)} — ${n} estrutura(s) alterada(s)${n ? ' (dá para desfazer no Histórico)' : ''}.`);
   } catch (e) {
-    PCD.matPrevia = null;
-    toast(`Erro${feitos ? ` depois de ${feitos} de ${pv.passos.length} mudança(s) gravada(s)` : ''}: ${e.message}`);
-    await renderMateriaisEstrutura();
+    pv.aplicando = false;
+    if (['cadastro_mudou', 'conflito_de_nome', 'atencao_nao_confirmada'].includes(e.codigo)) {
+      // o cadastro mudou depois da prévia (ou ela tem conflito/aviso que a tela não mostrou): a prévia de AGORA
+      toast(e.codigo === 'cadastro_mudou' ? 'As Estruturas mudaram depois da prévia — confira a prévia nova antes de confirmar.' : e.message);
+      PCD.matPrevia = null;
+      await renderMateriaisEstrutura();
+      await pcdPrevia(pv.corpos, pv.titulo, pv.aoConfirmar);
+      return;
+    }
+    toast('Erro: ' + e.message);
+    pintarMateriaisEstrutura();
   }
 }
 async function pcdDesfazer(id, forcar) {
   const h = (PCD.matHist || []).find((x) => x.id === id);
+  if (pcdSalvando) return;
   if (!forcar && !confirm(`Desfazer esta mudança?\n\n${h ? h.resumo : ''}\n\nAs Estruturas voltam como estavam antes dela.`)) return;
+  pcdSalvando = true;
   try {
     const r = await api(`pcp/estrutura/materiais/historico/${id}/desfazer`, { method: 'POST', body: forcar ? { forcar: true } : {} });
-    PCD.matPrevia = null; PCD.matEditor = null;
-    await pcdRecarregarEstruturas(r, `Mudança desfeita — ${r.estruturas_restauradas} estrutura(s) voltaram como estavam`);
+    PCD.matPreviaSeq = (PCD.matPreviaSeq || 0) + 1; PCD.matPrevia = null; PCD.matEditor = null;
+    const sumiram = r.estruturas_que_nao_existem || [];
+    await pcdRecarregarEstruturas(r, `Mudança desfeita — ${r.estruturas_restauradas} estrutura(s) voltaram como estavam${sumiram.length ? ` (${sumiram.length} não existe(m) mais: ${sumiram.join(', ')})` : ''}.`);
   } catch (e) {
+    pcdSalvando = false;
     if (!forcar && e.codigo === 'editado_depois') {
-      if (confirm(`${e.message}\n\nDesfazer mesmo assim? O que foi editado depois nessas Estruturas se perde.`)) return pcdDesfazer(id, true);
+      if (confirm(`${e.message}\n\nDesfazer mesmo assim? O que foi editado depois nessas Estruturas se perde.`)) return await pcdDesfazer(id, true);
       return;
     }
+    // mudanca_posterior: desfaz-se primeiro a mais nova (a mensagem diz qual); ja_desfeita: a tela estava velha
     toast('Erro: ' + e.message);
-  }
+    if (e.codigo === 'ja_desfeita' || e.codigo === 'mudanca_posterior') await renderMateriaisEstrutura();
+  } finally { pcdSalvando = false; }
 }
 
 // o link "Relatório do período" do apontamento abre o PCP direto nesta aba (index.html#consumo)

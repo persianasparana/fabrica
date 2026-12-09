@@ -827,8 +827,12 @@ export async function migrate() {
       created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
       desfeita_em       TIMESTAMPTZ,
       desfeita_por      BIGINT,
-      desfeita_por_nome VARCHAR(160)
+      desfeita_por_nome VARCHAR(160),
+      confirmadas       JSONB
     )`);
+  // 09/12/2026 — a CONFIRMAÇÃO da prévia ("Conferi — é o mesmo perfil"): os pares corte × material da barra que o PCP
+  // confirmou dividir a barra; enquanto a mudança está em vigor, o lote não avisa "MATERIAL DA BARRA" para esses pares
+  await q(`ALTER TABLE pcp_estrutura_mudancas ADD COLUMN IF NOT EXISTS confirmadas JSONB`);
   // 08/12/2026 — CUSTO REAL DA MATÉRIA-PRIMA do pedido (só administrador): cada registro é um retrato (as linhas com o
   // usado, a perda e o custo unitário daquele momento) — registrar de novo acrescenta outro; o último é o que vale
   await q(`

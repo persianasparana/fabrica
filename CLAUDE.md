@@ -30,7 +30,7 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
 ## Estado atual (09/12/2026)
 - **Pendente de deploy (09/12/2026): MATERIAIS DAS ESTRUTURAS — renomear em massa, nomes parecidos, prévia com aviso, histórico
   e desfazer; "sai de" no Corte dos perfis; correções da etiqueta dos rolos** — `deploy/aplicar-materiais-estruturas.sh`
-  (versão `2026.12.08g`; cumulativo sobre a etiqueta dos rolos, já em produção; tabela `pcp_estrutura_mudancas` no boot; sem
+  (versão `2026.12.09a`, com a revisão adversarial de 09/12; cumulativo sobre a etiqueta dos rolos, já em produção; tabela `pcp_estrutura_mudancas` no boot; sem
   par em outro módulo; não muda preço, plano nem consumo — o corte só muda quando o PCP mexe no cadastro). Seção "Estado
   (09/12/2026)" abaixo.
 - **Em produção desde 08/12/2026 21:17 (commit 2df4eb2; 5ª entrega): ETIQUETA DOS ROLOS DE TECIDO** — `deploy/aplicar-etiqueta-rolo.sh` (versão
@@ -338,17 +338,41 @@ tampas) sai em linhas e filas de barras separadas.
   procurar em todas; avisa o filtro de coleção/cor/largura que esconde o achado); a medida do que não coube só reserva o QR
   com a biblioteca carregada.
 - `bin/conferir-lista-materiais.js --materiais` (só lê: os grupos de nomes parecidos e os cortes que saem da barra de OUTRO
-  corte, com ATENÇÃO quando o nome não é parecido); `server.js VERSAO = '2026.12.08g'`; `app.js`, `producao-cadastros.js`,
-  `tecido-estoque.js`, `manual.js` e `producao.js` em `?v=20261208g`; `npm test` = 235.
+  corte, com ATENÇÃO quando o nome não é parecido); `server.js VERSAO = '2026.12.09a'`; `app.js`, `producao-cadastros.js`,
+  `tecido-estoque.js`, `manual.js` e `producao.js` em `?v=20261209a`; `npm test` = 242.
+- **Revisão adversarial (09/12, antes do deploy — 34 apontamentos confirmados, corrigidos na mesma entrega):** (1) juntar
+  vários nomes = UMA mudança — `{mudancas: [...]}` (até 30; `previaDoConjunto`: cada passo vê o anterior, o conflito do 2º nome
+  aparece na prévia), gravada tudo ou nada, um registro no histórico, desfeita junta; (2) o servidor refaz a prévia sobre o
+  cadastro TRAVADO: `hash` diferente do da prévia = 409 `cadastro_mudou`, ATENÇÃO sem `confirmar_atencao` = 422
+  `atencao_nao_confirmada` (a tela anterior gravava direto); a confirmação fica em `pcp_estrutura_mudancas.confirmadas` e cala o
+  aviso MATERIAL DA BARRA do lote (`barrasConfirmadas`); (3) nomes parecidos: nunca dois nomes que convivem numa mesma Estrutura
+  (a tampa da base e a do rolete nas Motorizadas Sheer), nem opostos (c/ × s/, esquerdo × direito, inferior × superior, alumínio
+  × PVC, marcas), flexão de gênero; `marcados[final]` = os parecidos com o nome escolhido E entre si; os distintos ficam
+  listados com desfazer (`remover`); (4) renomear leva junto o material da barra de quem saía das barras do nome antigo; a prévia
+  diz de que barra cada corte sai de verdade; destino automático gravado quando o nome novo o mudaria; corte novo com a chave de um
+  renomeado = 422; (5) desfazer da mais nova para a mais antiga nas mesmas Estruturas (409 `mudanca_posterior`, sem forçar), a
+  Estrutura desativada também volta, o de-para copiado sai, travas na ordem do id; (6) o editor da Estrutura manda a `versao`
+  (`updated_at`) — gravada por cima de mudança posterior = 409 `estrutura_mudou`, o editor fica aberto; entrar na aba relê as
+  Estruturas; (7) lote: aviso MATERIAL DA BARRA também com material-código, "sai de" por RODADA, o aviso entra no "emitido ×
+  agora", o consumo apontado com o nome antigo passa ao novo na reemissão (`moverApontamentosRenomeados`); (8) telas: a prévia
+  some a cada mudança no editor, sem índices velhos, recarga sem corrida (`recarregarListaEstrutura`), selo pela chave do servidor
+  (`sai_de_outra`); (9) rolos: desmarcar "Corrigir o cadastro" devolve o campo copiado, corrigir pede confirmação, sobra maior que
+  a entrada pede confirmação (e o servidor avisa), o rolo com mais metros que a entrada é marcado na lista e listado no deploy, a
+  busca do campo Rolo só conclui com a lista de Todas DESTA busca (500 = "Não deu para procurar"), o Enter duplo do leitor volta à
+  situação de antes, a medida das barras finas só reserva o QR com a biblioteca carregada.
 - **Provado na réplica** (cadastro de produção de 04/12): API materiais 23 + aviso dos rolos 7; navegador materiais e
-  documentos 24 + rolos 18 (roteiros no scratchpad da sessão). Deploy ensaiado no `/var/www` simulado a partir de d191963
-  (produção): o `aplicar-etiqueta-rolo.sh` por engano aborta e aponta este; este rc=0 (306 guardas, 235 testes, a tabela
-  criada no boot, versão 2026.12.08g no ar); reexecução = REAPLICADO. A conferência das Estruturas sheer passou a comparar a
+  documentos 24 + rolos 18; depois da revisão: API **45** e navegador **59** (juntar os 4 roletes num registro só; material de
+  outro corte com "Conferi"; outra aba mexendo depois da prévia → prévia nova; desfazer fora de ordem recusado e na ordem aceito;
+  conflito trava o Confirmar; "não são a mesma peça" e o desfazer do par; "só o material"; editor velho recusado; rolos) — e o
+  cadastro (`pcp_produtos` e `pcp_config`) voltou IDÊNTICO ao retrato depois dos desfazer (roteiros no scratchpad da sessão).
+  Deploy ensaiado no `/var/www` simulado a partir de d191963 (produção): o `aplicar-etiqueta-rolo.sh` por engano aborta e
+  aponta este; este rc=0 (320 guardas, 242 testes, a tabela criada no boot, versão 2026.12.09a no ar); reexecução = REAPLICADO. A conferência das Estruturas sheer passou a comparar a
   fórmula inteira com a do TUBO de cada uma (`(A+20)*2` no tubo 32 é acusado).
 - ⚠ **Para quem for mexer:** (a) renomear um corte nunca pode perder a `key` (as fórmulas citam a key); quem editar cortes por
   outro caminho preserva a `key`; (b) mudança em massa de Estruturas passa pela prévia e pelo histórico — não grave Estruturas
   em massa por fora; (c) "nomes parecidos" é sugestão: quem decide é o PCP; (d) `perfis[].de` é exibição — não entra na
-  comparação do plano emitido.
+  comparação do plano emitido (o aviso MATERIAL DA BARRA entra); (e) quem gravar materiais pela API manda o `hash` da prévia e
+  `confirmar_atencao` quando ela tem aviso; (f) tela que grava uma Estrutura inteira manda a `versao` que leu.
 - ⚠ **Depois do deploy (cadastro, uma vez):** Juntar os nomes parecidos do sheer, conferir os cortes com "sai de outra barra"
   e reemitir o PED-2026/0025 (Conferir com o plano de agora → Reemitir).
 - **Em aberto (decisão do cliente):** na etiqueta do rolo 100 × 50, um grupo de iguais longo em 2 linhas tira a linha da cor

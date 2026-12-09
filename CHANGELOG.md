@@ -15,11 +15,23 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
   prévia de toda mudança com ATENÇÃO quando a barra passa a ser a de outro corte (Confirmar só depois de "Conferi"), histórico com
   Desfazer (tabela `pcp_estrutura_mudancas`, boot); o código do custo real acompanha o nome novo. No lote, o Corte dos perfis e a
   Separação dizem de que corte e de que Estruturas sai cada barra, com o aviso MATERIAL DA BARRA. Conferência
-  `conferir-lista-materiais.js --materiais`. Muda preço? Não. Testes 235 (versão 2026.12.08g).
+  `conferir-lista-materiais.js --materiais`. Muda preço? Não. Testes 242 (versão 2026.12.09a).
 - Etiqueta dos rolos (achados da revisão de 08/12): "Corrigir o cadastro" no Editar (rolo não usado: os metros de hoje e os da
   entrada andam juntos; esgotar não mexe na entrada), aviso de mais metros hoje do que na entrada, o campo da entrada marcado no
   erro, campo Rolo sem avisos errados com a lista carregando, medida do que não coube sem o QR que não carregou. O deploy confere a
   fórmula do sheer pelo tubo de cada Estrutura.
+- Revisão adversarial (09/12, antes do deploy — 34 apontamentos confirmados, corrigidos na mesma entrega): juntar vários nomes
+  é UMA mudança (prévia em sequência — o conflito do 2º nome aparece na prévia —, gravada tudo ou nada, um registro no histórico,
+  desfeita junta); o servidor refaz a prévia sobre o cadastro travado (ATENÇÃO sem "Conferi" = recusado; prévia que mudou no meio
+  = "veja a prévia de novo"); nomes parecidos não juntam o que convive numa mesma Estrutura nem opostos (c/ × s/, esquerdo ×
+  direito…), "Juntar…" marca só os parecidos com o nome escolhido e entre si, pares "não são a mesma peça" com desfazer; renomear
+  leva junto o material da barra de quem saía das barras do nome antigo; desfazer da mais nova para a mais antiga nas mesmas
+  Estruturas (a Estrutura desativada também volta); o editor da Estrutura não grava por cima de uma mudança feita depois que ele
+  abriu; no lote, o aviso MATERIAL DA BARRA também com material-código e confirmado pelo "Conferi", o "sai de" de cada rodada, o
+  consumo apontado acompanha o nome novo na reemissão; rolos: desmarcar "Corrigir o cadastro" devolve o campo, corrigir pede
+  confirmação, sobra maior que a entrada pede confirmação, o rolo com mais metros que a entrada é marcado na lista e listado no
+  deploy, a busca do campo Rolo só conclui com a lista de Todas desta busca (e o Enter duplo do leitor volta à situação de antes).
+  Provado na réplica com o cadastro de produção: API 45, navegador 59, e o cadastro voltou idêntico depois dos desfazer.
 
 ## 08/12/2026 — etiqueta dos rolos de tecido (em produção desde 08/12/2026 21:17, `aplicar-etiqueta-rolo.sh`, commit `2df4eb2`; levou o custo real e o sheer)
 - Pedido do cliente: "preciso de uma etiqueta para os rolos quando chegar, identificar quem é quem para a produção". Na aba Estoque de
