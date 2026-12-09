@@ -18,7 +18,7 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
   `npm test` 243. Provado na réplica (PED-2026/1348: rodadas 1, 2, 3, 4 e 6; imprimir a Rodada 3 = 65 etiquetas na ordem do plano).
 - Cumulativo sobre a estrutura da venda (2026.12.09b); depois do `git pull` o `aplicar-estrutura-da-venda.sh` aborta e aponta este.
 
-## 09/12/2026 (2ª entrega) — achar e trocar a Estrutura errada de um item (pendente de deploy, `aplicar-estrutura-da-venda.sh`)
+## 09/12/2026 (2ª entrega) — achar e trocar a Estrutura errada de um item (em produção desde 09/12/2026 13:33, `aplicar-estrutura-da-venda.sh`, commit 70c7003)
 - Pergunta do cliente, com o PED-2026/0025 (350 peças, liberado antes das alterações): como achar as peças com a Estrutura
   errada — eram as PP89-1 e PP89-2, sheer, com a Base Quadrada Baixa. O lote contava essas peças ("o PCP escolheu no item uma
   Estrutura que não é a da variante vendida · N peça(s)") sem dizer quais. Agora a Visão geral do lote mostra o quadro "Estrutura

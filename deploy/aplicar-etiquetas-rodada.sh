@@ -7,7 +7,7 @@
 #   duas rodadas sai na primeira); só aparece em pedido cortado por partes (com rodadas). O servidor leva a rodada em
 #   cada etiqueta (GET /api/pcp/etiquetas/dados → rodada_perfis {chave, n, total, libera, nome}, chave aditiva).
 #   Não muda preço, plano, consumo nem a numeração das etiquetas; imprimir a seleção não emite o plano (como sempre).
-#   Sem migration. Cumulativo sobre a ESTRUTURA DA VENDA (2026.12.09b): depois do git pull o aplicar-estrutura-da-venda.sh
+#   Sem migration. Cumulativo sobre a ESTRUTURA DA VENDA (2026.12.09b, em produção desde 09/12/2026 13:33): depois do git pull o aplicar-estrutura-da-venda.sh
 #   aborta na guarda da versão e aponta este.
 #
 # ── a entrega anterior (2026.12.09b), que este script também leva ─────────────────────────────────────────────────────
