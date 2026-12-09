@@ -14,7 +14,7 @@ import { retratoDoPlano } from '../src/plano-emitido.js';
 import {
   SEQUENCIAS_DE_ETIQUETA, NOME_DA_SEQUENCIA, COMO_DA_SEQUENCIA, rodadasDoPlano, sequenciasDoPlano, ondeNoPlano,
   assinaturaDaSequencia, sequenciaAutomaticaDoSetor, sequenciaDoSetor, ordenarPelaSequencia, dadosDoPlanoPorPeca,
-  etiquetaComOPlano, vezesDoCorte,
+  etiquetaComOPlano, vezesDoCorte, rodadaDosPerfisDaPeca,
 } from '../src/sequencia-plano.js';
 import { QTD_MAX_DO_CORTE } from '../src/estrutura-peca.js';
 
@@ -148,6 +148,33 @@ test('corte dos perfis: a peça entra na 1ª barra em que aparece, na ordem do d
   assert.match(ondeNoPlano('perfis', s.perfis[0]), / · barra \d+$/);
   // toda lista traz cada peça UMA vez
   for (const k of ['tecido', 'perfis', 'montagem', 'pedido']) assert.deepEqual([...ids(s[k])].sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8], k);
+});
+
+test('rodada do corte dos perfis da etiqueta (09/12/2026): a da 1ª barra da peça, com o nº que o documento imprime', () => {
+  const d = doc();
+  const rodadas = rodadasDoPlano(d);
+  const s = sequenciasDoPlano(d);
+  const primeira = new Map();
+  for (const r of rodadas.filter((x) => (x.perfis || []).length)) {
+    for (const y of r.perfis) {
+      const x = d.perfis.find((z) => z.perfil === y.perfil);
+      for (const b of x.barras.filter((z) => z.rodada === r.n)) for (const c of b.cortes) if (!primeira.has(c.id)) primeira.set(c.id, r);
+    }
+  }
+  assert.ok(primeira.size === 7);
+  for (const x of s.perfis) {
+    const rd = rodadaDosPerfisDaPeca(x);
+    if (!primeira.has(x.id)) { assert.equal(rd, null, 'a cortina (sem perfil) não tem rodada'); continue; }
+    const r = primeira.get(x.id);
+    assert.equal(rd.n, rodadas.indexOf(r) + 1);
+    assert.equal(rd.chave, String(rd.n));
+    assert.equal(rd.total, rodadas.length);
+    assert.match(rd.nome, new RegExp(`^Rodada ${rd.n} de ${rodadas.length}( · (libera|adianta) .+)?$`));
+  }
+  // pedido cortado inteiro: não há rodada
+  assert.equal(rodadaDosPerfisDaPeca({ id: 1, perfil: 'X', barra_n: 1 }), null);
+  assert.equal(rodadaDosPerfisDaPeca({ id: 1, sem_posicao: true }), null);
+  assert.equal(rodadaDosPerfisDaPeca({ id: 1, rodada_n: 2, rodada_total: 3, rodada_libera: ['PARTE 1', 'PARTE 2'] }).nome, 'Rodada 2 de 3 · libera PARTE 1 e PARTE 2');
 });
 
 test('vale igual no plano EMITIDO (o retrato) — e sem plano de tecido tudo cai na ordem dos itens', () => {

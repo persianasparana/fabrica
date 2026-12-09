@@ -28,7 +28,16 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (09/12/2026)
-- **Pendente de deploy (09/12/2026, 2ª entrega): ACHAR E TROCAR A ESTRUTURA ERRADA DE UM ITEM** — `deploy/aplicar-estrutura-da-venda.sh`
+- **Pendente de deploy (09/12/2026, 3ª entrega): ETIQUETAS — FILTRO POR RODADA DO CORTE DOS PERFIS** — `deploy/aplicar-etiquetas-rodada.sh`
+  (versão `2026.12.09c`; cumulativo: leva a 2ª entrega abaixo; sem migration; não muda preço, plano nem numeração). Pedido do
+  cliente: o "Imprimir só uma parte" das Etiquetas não filtrava pelas rodadas do Corte dos perfis, como já filtrava pelo rolo do
+  tecido. Agora: filtro **"Rodada do corte dos perfis"** (`etiquetas-selecao.js` da página, chave `rodada`); o servidor leva a
+  rodada em cada etiqueta (`sequencia-plano.js rodadaDosPerfisDaPeca` → `GET /etiquetas/dados` `rodada_perfis {chave, n, total,
+  libera, nome}`; o nº é o que o documento imprime — a posição entre as rodadas do plano). ⚠ A etiqueta da peça entra na rodada da
+  **1ª barra em que ela é cortada** (a mesma regra da sequência: uma etiqueta por peça e setor) — peça com cortes em barras de duas
+  rodadas sai na primeira. Provado na réplica (PED-2026/1348: rodadas 1/2/3/4/6 com 155/90/65/35/5 peças; imprimir a Rodada 3 = 65
+  etiquetas na ordem do plano; tela sem erros). `npm test` = 243.
+- **Pendente de deploy (09/12/2026, 2ª entrega; levada pelo script da 3ª): ACHAR E TROCAR A ESTRUTURA ERRADA DE UM ITEM** — `deploy/aplicar-estrutura-da-venda.sh`
   (versão `2026.12.09b`; cumulativo sobre os materiais das estruturas; sem migration; não muda preço). Pergunta do cliente com o
   PED-2026/0025: como achar, entre 350 peças, as que ficaram com a Estrutura errada (eram as PP89-1/PP89-2, sheer, com a Base
   Quadrada Baixa de uma Estrutura lisa). O lote só CONTAVA essas peças; agora a Visão geral → Conferência dos cortes mostra o

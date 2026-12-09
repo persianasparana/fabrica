@@ -393,7 +393,7 @@ cd /var/www/fabrica
 
 [ -f deploy/lib-estado.sh ] || { echo "ERRO: deploy/lib-estado.sh ausente — rode git pull antes"; exit 1; }
 source deploy/lib-estado.sh
-estado_antes "$(basename "$0")" "materiais das estruturas"
+estado_antes "$(basename "$0")" "estrutura da venda"
 
 # ── guardas: o commit desta entrega está no checkout?
 [ -f server/src/estrutura-peca.js ] || { echo "ERRO: server/src/estrutura-peca.js ausente — rode git pull antes"; exit 1; }
@@ -477,7 +477,7 @@ grep -q "regra === 'sheer_folga_dobrada'" server/src/producao.js && grep -q "son
 grep -q "a migração única das Estruturas" server/test/producao.test.mjs \
   || { echo "ERRO: npm test nao cobre a regra do sheer"; exit 1; }
 grep -q "export const VERSAO = '2026.12.09b';" server/src/server.js \
-  || { echo "ERRO: server.js nao esta na versao 2026.12.09b no /healthz — rode git pull antes"; exit 1; }
+  || { echo "ERRO: server.js nao esta na versao 2026.12.09b no /healthz — se o git pull trouxe uma versao mais nova, rode deploy/aplicar-etiquetas-rodada.sh (cumulativo); senao, rode git pull antes"; exit 1; }
 # ── a Estrutura errada de um item (09/12/2026, 2026.12.09b): quadro com os itens e as pecas, troca, busca pela etiqueta
 grep -qF "venda_estrutura: daVenda.estrutura ?" server/src/producao.js && grep -qF "g.itensMap.get(p.item_id).pecas.push(identificacao(p));" server/src/producao.js \
   || { echo "ERRO: producao.js sem os itens e a Estrutura da venda na conferencia — rode git pull antes"; exit 1; }

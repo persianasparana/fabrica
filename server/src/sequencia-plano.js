@@ -107,13 +107,19 @@ export function sequenciasDoPlano(doc) {
 
   // ── CORTE DOS PERFIS — a travessia de `docPerfis`; a peça entra na 1ª barra em que aparece
   const perfis = nova();
-  const daBarra = (x, b) => { for (const c of b.cortes || []) por(perfis, c.id, { perfil: x.perfil, barra_n: Number(b.n) || null }); };
+  const daBarra = (x, b, rd) => { for (const c of b.cortes || []) por(perfis, c.id, { perfil: x.perfil, barra_n: Number(b.n) || null, ...(rd || {}) }); };
   if (rodadas.length) {
     for (const r of rodadas.filter((x) => (x.perfis || []).length)) {
+      // 09/12/2026 — a RODADA com o nº que o documento Corte dos perfis imprime (a posição entre as rodadas do plano):
+      // a tela escolhe as etiquetas "por rodada do corte dos perfis" (as chaves a mais não mudam a impressão digital)
+      const rd = {
+        rodada_n: rodadas.indexOf(r) + 1, rodada_total: rodadas.length,
+        rodada_libera: (r.libera || []).map(txt).filter(Boolean), rodada_parte: txt(r.parte) || null,
+      };
       for (const y of r.perfis) {
         const x = (d.perfis || []).find((z) => z.perfil === y.perfil);
         if (!x) continue;
-        for (const b of (x.barras || []).filter((z) => z.rodada === r.n)) daBarra(x, b);
+        for (const b of (x.barras || []).filter((z) => z.rodada === r.n)) daBarra(x, b, rd);
       }
     }
   } else {
@@ -162,6 +168,24 @@ export function roloDaPeca(x) {
     faixa: x.faixa_n != null && Number.isFinite(Number(x.faixa_n)) ? Number(x.faixa_n) : null,
     nome: nome || 'rolo',
   };
+}
+
+/**
+ * 09/12/2026 — a RODADA do corte dos perfis em que a etiqueta da peça sai (a da 1ª barra em que ela aparece — a mesma
+ * posição da impressão do pedido inteiro), para escolher as etiquetas "por rodada": o nº impresso no documento Corte dos
+ * perfis e o que a rodada libera. null = pedido cortado inteiro (sem rodadas) ou peça sem corte de perfil.
+ * @param x  a entrada da peça na sequência `perfis` (`sequenciasDoPlano`)
+ */
+export function rodadaDosPerfisDaPeca(x) {
+  if (!x || x.sem_posicao || x.rodada_n == null) return null;
+  const n = Number(x.rodada_n);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const total = x.rodada_total != null && Number.isFinite(Number(x.rodada_total)) ? Number(x.rodada_total) : null;
+  const libera = Array.isArray(x.rodada_libera) ? x.rodada_libera.map(txt).filter(Boolean) : [];
+  const lista = libera.length > 1 ? `${libera.slice(0, -1).join(', ')} e ${libera[libera.length - 1]}` : libera[0] || '';
+  // curto (cabe no campo da tela): "Rodada 3 de 8 · libera PARTE 3" — o documento diz "libera a montagem da PARTE 3"
+  const oQue = libera.length ? `libera ${lista}` : (txt(x.rodada_parte) ? `adianta ${txt(x.rodada_parte)}` : '');
+  return { chave: String(n), n, total, libera, nome: `Rodada ${n}${total ? ` de ${total}` : ''}${oQue ? ` · ${oQue}` : ''}` };
 }
 
 /** Onde a peça está no documento, em palavras curtas ("2,20 m · rolo 3 · faixa 12"). Vazio = o documento não a cita. */

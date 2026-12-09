@@ -22,7 +22,7 @@ import { emissaoAtual, emitirPlano } from './producao-emissao.js';
 import { producaoDoPedido, carregarProducaoCfg, impressoesDoPedido } from './producao-pedido.js';
 import {
   SEQUENCIAS_DE_ETIQUETA, NOME_DA_SEQUENCIA, COMO_DA_SEQUENCIA, sequenciasDoPlano, sequenciaDoSetor, ondeNoPlano,
-  assinaturaDaSequencia, ordenarPelaSequencia, dadosDoPlanoPorPeca, etiquetaComOPlano, roloDaPeca,
+  assinaturaDaSequencia, ordenarPelaSequencia, dadosDoPlanoPorPeca, etiquetaComOPlano, roloDaPeca, rodadaDosPerfisDaPeca,
 } from './sequencia-plano.js';
 import { coberturaDasEtiquetas } from './etiquetas-selecao.js';
 import { modeloUsaPlano } from './etiquetas-modelo.js';
@@ -157,6 +157,7 @@ export async function ordenarEtiquetasPeloPlano(dados, { escolhas = null, emitir
       const lista = seqs ? seqs[efetivo] : null;
       const pos = new Map((lista || []).map((x, i) => [Number(x.id), { n: i + 1, x }]));
       const noTecido = new Map(((seqs && seqs.tecido) || []).map((x) => [Number(x.id), x]));
+      const noPerfis = new Map(((seqs && seqs.perfis) || []).map((x) => [Number(x.id), x]));
       let fora = 0;
       for (const e of (lista ? ordenarPelaSequencia(es, lista) : es)) {
         const p = pos.get(Number(e.peca_id)) || null;
@@ -171,6 +172,8 @@ export async function ordenarEtiquetasPeloPlano(dados, { escolhas = null, emitir
           corte_tecido: noTecido.has(Number(e.peca_id)) ? ondeNoPlano('tecido', noTecido.get(Number(e.peca_id))) : '',
           // 08/12/2026 — o rolo do tecido de onde a peça sai (a tela escolhe as etiquetas "por rolo")
           rolo: noTecido.has(Number(e.peca_id)) ? roloDaPeca(noTecido.get(Number(e.peca_id))) : null,
+          // 09/12/2026 — a rodada do corte dos perfis (a tela escolhe as etiquetas "por rodada")
+          rodada_perfis: noPerfis.has(Number(e.peca_id)) ? rodadaDosPerfisDaPeca(noPerfis.get(Number(e.peca_id))) : null,
           fora_do_plano: !!(lista && !p),
         });
       }

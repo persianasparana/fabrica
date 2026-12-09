@@ -28,12 +28,12 @@
 
   /** o filtro sem nada escolhido (imprime-se o pedido inteiro, como sempre) */
   function filtroVazio() {
-    return { parte: '', ambiente: '', rolo: '', item: '', busca: '', naoImpressas: false };
+    return { parte: '', ambiente: '', rolo: '', rodada: '', item: '', busca: '', naoImpressas: false };
   }
 
   /** algum filtro escolhido? (sem nenhum, a impressão é a de sempre: o pedido ou o setor inteiro) */
   function ativo(f) {
-    return !!(f && (f.parte || f.ambiente || f.rolo || f.item || txt(f.busca) || f.naoImpressas));
+    return !!(f && (f.parte || f.ambiente || f.rolo || f.rodada || f.item || txt(f.busca) || f.naoImpressas));
   }
 
   /** uma etiqueta por peça (as do primeiro setor que a tiver) — a parte, o cômodo e o rolo são da peça */
@@ -48,6 +48,8 @@
   const chaveParte = (e) => (txt(e.parte) ? `${e.pedido}${SEP}${txt(e.parte)}` : null);
   const chaveAmbiente = (e) => `${e.pedido}${SEP}${txt(e.comodo)}`;
   const chaveRolo = (e) => (e.rolo && e.rolo.chave != null ? `${e.pedido}${SEP}${e.rolo.chave}` : null);
+  // 09/12/2026 — a rodada do corte dos perfis em que a etiqueta da peça sai (a da 1ª barra dela)
+  const chaveRodada = (e) => (e.rodada_perfis && e.rodada_perfis.chave != null ? `${e.pedido}${SEP}${e.rodada_perfis.chave}` : null);
   const chaveItem = (e) => (e.item_seq != null ? `${e.pedido}${SEP}${e.item_seq}` : null);
 
   /**
@@ -68,6 +70,7 @@
       || ((!f.parte || chaveParte(e) === f.parte)
         && (exceto === 'ambiente' || !f.ambiente || chaveAmbiente(e) === f.ambiente)
         && (exceto === 'rolo' || !f.rolo || chaveRolo(e) === f.rolo)
+        && (exceto === 'rodada' || !f.rodada || chaveRodada(e) === f.rodada)
         && (exceto === 'item' || !f.item || chaveItem(e) === f.item));
     const varios = pedidos.length > 1;
     const com = (pedido, nome) => (varios ? `${pedido} · ${nome}` : nome);
@@ -95,8 +98,10 @@
         || ((a.r.n == null ? 0 : a.r.n) - (b.r.n == null ? 0 : b.r.n)));
     const itens = juntar('item', chaveItem, (e) => ({ nome: com(e.pedido, `Item ${e.item_seq}${txt(e.produto) ? ` — ${txt(e.produto)}` : ''}`), pedido: e.pedido, seq: Number(e.item_seq) }))
       .sort((a, b) => (ordemPedido(a.pedido) - ordemPedido(b.pedido)) || (a.seq - b.seq));
+    const rodadas = juntar('rodada', chaveRodada, (e) => ({ nome: com(e.pedido, txt(e.rodada_perfis.nome) || 'rodada'), pedido: e.pedido, num: Number(e.rodada_perfis.n) || 0 }))
+      .sort((a, b) => (ordemPedido(a.pedido) - ordemPedido(b.pedido)) || (a.num - b.num));
     const limpo = (lista) => lista.map((o) => ({ valor: o.valor, nome: o.nome, n: o.n }));
-    return { total: todas.length, pedidos, partes: limpo(partes), ambientes: limpo(ambientes), rolos: limpo(rolos), itens: limpo(itens) };
+    return { total: todas.length, pedidos, partes: limpo(partes), ambientes: limpo(ambientes), rolos: limpo(rolos), rodadas: limpo(rodadas), itens: limpo(itens) };
   }
 
   /** a escolha que não existe mais nas opções (outra prévia, outro plano, ou que não combina com os outros filtros —
@@ -107,6 +112,7 @@
     if (out.parte && !tem(ops && ops.partes, out.parte)) out.parte = '';
     if (out.ambiente && !tem(ops && ops.ambientes, out.ambiente)) out.ambiente = '';
     if (out.rolo && !tem(ops && ops.rolos, out.rolo)) out.rolo = '';
+    if (out.rodada && !tem(ops && ops.rodadas, out.rodada)) out.rodada = '';
     if (out.item && !tem(ops && ops.itens, out.item)) out.item = '';
     out.busca = txt(out.busca);
     out.naoImpressas = out.naoImpressas === true;
@@ -141,6 +147,7 @@
       if (f && f.parte && chaveParte(e) !== f.parte) continue;
       if (f && f.ambiente && chaveAmbiente(e) !== f.ambiente) continue;
       if (f && f.rolo && chaveRolo(e) !== f.rolo) continue;
+      if (f && f.rodada && chaveRodada(e) !== f.rodada) continue;
       if (f && f.item && chaveItem(e) !== f.item) continue;
       if (!combinaBusca(e, termos)) continue;
       out.add(id);
@@ -162,6 +169,7 @@
     if (f.parte) partes.push(nome(ops && ops.partes, f.parte) || 'parte');
     if (f.ambiente) partes.push(`ambiente ${nome(ops && ops.ambientes, f.ambiente) || '?'}`);
     if (f.rolo) partes.push(`rolo ${nome(ops && ops.rolos, f.rolo) || '?'}`);
+    if (f.rodada) partes.push(`corte dos perfis: ${nome(ops && ops.rodadas, f.rodada) || 'rodada'}`);
     if (f.item) partes.push(nome(ops && ops.itens, f.item) || 'item');
     if (txt(f.busca)) partes.push(`busca "${txt(f.busca)}"`);
     if (f.naoImpressas) partes.push('só as que ainda não têm etiqueta');

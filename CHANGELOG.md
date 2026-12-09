@@ -7,6 +7,17 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 09/12/2026 (3ª entrega) — etiquetas: filtro por RODADA do corte dos perfis (pendente de deploy, `aplicar-etiquetas-rodada.sh`)
+- Pedido do cliente: *"as etiquetas do corte de perfil não têm o filtro de impressão das rodadas do plano de corte dos perfis, que
+  nem tem do plano do rolo"*. Aba Etiquetas → "Imprimir só uma parte": o filtro **Rodada do corte dos perfis** ("Rodada 3 de 8 ·
+  libera PARTE 3", com quantas peças), ao lado do "Rolo do tecido"; só aparece em pedido cortado por partes. A etiqueta da peça
+  entra na rodada da **1ª barra em que ela é cortada** — a mesma posição da impressão completa (a peça cortada em barras de duas
+  rodadas sai na primeira; por isso a Rodada 1 do PED-2026/1348 traz 155 peças: barras da rodada 1 levam cortes de outras partes).
+- `sequencia-plano.js rodadaDosPerfisDaPeca`; `GET /etiquetas/dados` → `rodada_perfis {chave, n, total, libera, nome}` (aditiva).
+  Não muda preço, plano, consumo nem a numeração; imprimir a seleção não emite o plano. Sem migration. Versão `2026.12.09c`;
+  `npm test` 243. Provado na réplica (PED-2026/1348: rodadas 1, 2, 3, 4 e 6; imprimir a Rodada 3 = 65 etiquetas na ordem do plano).
+- Cumulativo sobre a estrutura da venda (2026.12.09b); depois do `git pull` o `aplicar-estrutura-da-venda.sh` aborta e aponta este.
+
 ## 09/12/2026 (2ª entrega) — achar e trocar a Estrutura errada de um item (pendente de deploy, `aplicar-estrutura-da-venda.sh`)
 - Pergunta do cliente, com o PED-2026/0025 (350 peças, liberado antes das alterações): como achar as peças com a Estrutura
   errada — eram as PP89-1 e PP89-2, sheer, com a Base Quadrada Baixa. O lote contava essas peças ("o PCP escolheu no item uma

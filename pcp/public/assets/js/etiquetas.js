@@ -168,7 +168,7 @@ function etqAtualizarOpcoes() {
   for (let i = 0; i < 4; i += 1) {
     etqOpcoes = SEL.opcoes(etqDados, etqFiltro);
     const limpo = SEL.limpar(etqFiltro, etqOpcoes);
-    const mudou = ['parte', 'ambiente', 'rolo', 'item'].some((k) => limpo[k] !== (etqFiltro || {})[k]);
+    const mudou = ['parte', 'ambiente', 'rolo', 'rodada', 'item'].some((k) => limpo[k] !== (etqFiltro || {})[k]);
     etqFiltro = limpo;
     if (!mudou) return;
   }
@@ -185,6 +185,7 @@ function etqHtmlSelects() {
   return `${todas.partes.length ? sel('parte', 'Parte', ops.partes, 'Todas as partes') : ''}
       ${todas.ambientes.length > 1 ? sel('ambiente', 'Ambiente', ops.ambientes, 'Todos os ambientes') : ''}
       ${todas.rolos.length ? sel('rolo', 'Rolo do tecido', ops.rolos, 'Todos os rolos') : ''}
+      ${(todas.rodadas || []).length ? sel('rodada', 'Rodada do corte dos perfis', ops.rodadas || [], 'Todas as rodadas') : ''}
       ${todas.itens.length > 1 ? sel('item', 'Item do pedido', ops.itens, 'Todos os itens') : ''}`;
 }
 
@@ -265,7 +266,7 @@ function etqRenderSelecao() {
   const resumo = document.getElementById('etq-filtro-resumo');
   if (resumo) {
     let r;
-    if (!filtrado) r = `<span style="color:var(--text3)">Sem filtro: “Imprimir tudo” sai o pedido inteiro (${totalPecas} peça(s) em cada setor) e “Imprimir só este setor”, o setor inteiro. Escolha uma parte, um ambiente, um rolo, um item ou busque uma peça para imprimir só elas — ou use o 🖨 de cada peça na lista do setor.</span>`;
+    if (!filtrado) r = `<span style="color:var(--text3)">Sem filtro: “Imprimir tudo” sai o pedido inteiro (${totalPecas} peça(s) em cada setor) e “Imprimir só este setor”, o setor inteiro. Escolha uma parte, um ambiente, um rolo, uma rodada do corte dos perfis, um item ou busque uma peça para imprimir só elas — ou use o 🖨 de cada peça na lista do setor.</span>`;
     else if (!sel.size) r = '<b style="color:var(--red)">Nenhuma peça com este filtro.</b>';
     else if (!nEtq) r = `<b style="color:var(--red)">As ${sel.size} peça(s) escolhida(s) já têm etiqueta impressa em todos os setores.</b> Desmarque “só as que ainda não têm etiqueta” para reimprimir.`;
     else r = `<b>${sel.size}</b> de ${totalPecas} peça(s) escolhida(s) · <b>${nEtq}</b> etiqueta(s) em ${nSet} setor(es) — ${esc(SEL.descricao(etqFiltro, etqOpcoes))}`;
