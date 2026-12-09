@@ -37,7 +37,8 @@ const TIPO_DA_ETAPA = { tecido: 'tecido', perfis: 'perfil', producao: 'component
 export function retratoDoPlano(doc) {
   // (`cortado` = as marcas do que já foi cortado — vêm da tabela a cada leitura, não do plano)
   const { impressoes, gerado_em: _g, emissao: _e, cortado: _c, ...resto } = doc || {};
-  return JSON.parse(JSON.stringify(resto));
+  // (as chaves que a tela usa para marcar o que foi cortado — `chave_trava` — também são da leitura)
+  return JSON.parse(JSON.stringify(resto, (k, v) => (k === 'chave_trava' ? undefined : v)));
 }
 
 /**

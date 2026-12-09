@@ -178,6 +178,8 @@ async function pcdParametros() {
         <div class="form-group"><label>Perfil que dá a sequência</label>
           <select id="pc-guia"><option value="" ${!c.perfil_guia ? 'selected' : ''}>Automático — o perfil que custa menos barras a mais</option>${(r.materiais_de_barra || []).map((m) => `<option value="${esc(m.material)}" ${c.perfil_guia && pcdChave(c.perfil_guia) === pcdChave(m.material) ? 'selected' : ''}>${esc(m.material)} (${m.estruturas} Estrutura${m.estruturas === 1 ? '' : 's'})</option>`).join('')}${c.perfil_guia && !(r.materiais_de_barra || []).some((m) => pcdChave(m.material) === pcdChave(c.perfil_guia)) ? `<option value="${esc(c.perfil_guia)}" selected>${esc(c.perfil_guia)} (não está em nenhuma Estrutura ativa)</option>` : ''}</select>
           <div style="font-size:10px;color:var(--text3);margin-top:2px">Ex.: “Bandô Vision” — os demais perfis seguem a ordem das peças do bandô. O automático testa cada perfil do pedido como guia e fica com o que custa menos barras a mais; o pedido que não tem o perfil escolhido também usa o automático.</div></div>
+        <div class="form-group"><label style="display:flex;gap:8px;align-items:center;text-transform:none"><input type="checkbox" id="pc-fecha-rodada" ${c.perfis_fechar_na_rodada === true ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--red)"> Cada RODADA fecha as barras dela (perfis que seguem a sequência)</label>
+          <div style="font-size:10px;color:var(--text3);margin-top:2px">Desmarcado (padrão): a barra aberta no fim de uma rodada segue na rodada seguinte, sempre na ordem das peças — menos barras. Marcado: cada rodada termina as barras dela (a sobra fica na rodada) — mais barras, mas o perfil de uma rodada não espera a próxima.</div></div>
       </div></div>
     <div class="card" id="pc-corte"><h3 style="font-size:13px;margin-bottom:4px">Setores que contam como CORTE</h3>
       <div style="font-size:11px;color:var(--text3);margin-bottom:8px">A montagem de uma parte só fica <b>liberada</b> quando o <b>tecido</b> e os <b>perfis</b> de todas as peças dela foram cortados — etapa concluída na bipagem nestes setores. Sem nenhum marcado vale o automático: ${automatico.length ? `<b>${esc(automatico.join(', '))}</b>` : '<b style="color:var(--amber)">nenhum setor identificado — marque abaixo</b>'}.</div>
@@ -233,6 +235,7 @@ async function pcdSalvarParametros() {
       barras_sem_cor_palavras: document.getElementById('pc-sem-cor').value.split(',').map((x) => x.trim()).filter(Boolean),
       perfis_mesma_sequencia: document.getElementById('pc-mesma-seq').checked,
       perfil_guia: document.getElementById('pc-guia').value,
+      perfis_fechar_na_rodada: document.getElementById('pc-fecha-rodada').checked,
       setores_de_corte: [...document.querySelectorAll('.pc-setor:checked')].map((x) => Number(x.value)),
       instalacao_palavras: document.getElementById('pc-palavras').value.split(',').map((x) => x.trim()).filter(Boolean),
       // etiquetas: a ordem geral e o documento de cada setor (vazio = automático)

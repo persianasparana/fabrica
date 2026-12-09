@@ -243,6 +243,26 @@ tr.branco td { height: 27px; }
 .b-lin > .bs { flex-direction: column; align-items: flex-end; justify-content: center; }
 .b-lin > .bs .ret { font-size: 8.5px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--texto2); }
 .b-obs { font-size: 10.5px; color: var(--texto2); margin-top: 3px; }
+
+/* ── O QUE JÁ FOI CORTADO (09/12/2026): o carimbo sai também no papel; os botões, só na tela ──────────────── */
+.carimbo { display: inline-block; border: 1.6px solid var(--preto); border-radius: 2px; padding: 0 5px; font-size: 9.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; line-height: 1.55; background: #fff; color: var(--preto); white-space: nowrap; vertical-align: middle; }
+.carimbo.meio { border-style: dashed; }
+.carimbo-q { font-size: 10px; color: var(--texto2); margin-left: 6px; }
+.sec .carimbo { border-color: #fff; background: transparent; color: #fff; margin-left: 6px; }
+.rolo-cab .carimbo { align-self: center; }
+.refazer { display: inline-block; border: 1.4px solid var(--vermelho); color: var(--vermelho); border-radius: 2px; padding: 0 4px; font-size: 9px; font-weight: 800; letter-spacing: .06em; line-height: 1.5; background: #fff; margin: 0 3px; vertical-align: middle; }
+.b-ct { margin-top: 3px; display: flex; align-items: center; flex-wrap: wrap; }
+.b-lin.cortada { background: var(--cinza-claro); }
+.b-lin.cortada .bar { opacity: .55; }
+.b-lin > .bx { flex-direction: column; gap: 3px; }
+.bx .mini, td.fx .mini { padding: 0 5px; font-size: 11px; line-height: 1.4; }
+.cx.ok { font-size: 12px; line-height: 11px; text-align: center; font-weight: 900; }
+.seg.perdido { background: repeating-linear-gradient(45deg, #fff 0 3px, #E2A9AE 3px 4.6px); }
+section.rolo.cortado .rolo-dz, section.rolo.cortado table { opacity: .6; }
+tr.cortada td { background: var(--cinza-claro); }
+.rolo td.fx .carimbo { display: block; margin: 3px auto 2px; padding: 0 2px; font-size: 7.5px; letter-spacing: 0; width: max-content; }
+.so-falta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; border: 1px dashed var(--linha); background: var(--cinza-claro); border-radius: 4px; padding: 6px 10px; margin: 8px 0; font-size: 11.5px; }
+.nota.cortado-fora { font-weight: 700; color: var(--preto); }
 .b-obs .etq { font-size: 10.5px; }
 .uso { display: inline-block; width: 70px; height: 8px; border: 1px solid var(--preto); vertical-align: middle; margin-right: 6px; background: #fff; }
 .uso > span { display: block; height: 100%; background: var(--preto); }
@@ -408,6 +428,7 @@ details.conf-mais summary { cursor: pointer; font-size: 11.5px; font-weight: 700
 </div>
 <script src="assets/vendor/qrcode.js" defer></script>
 <script src="assets/js/producao-divisao.js?v=20261207a" defer></script>
-<script src="assets/js/producao.js?v=20261209d" defer></script>
+<script src="assets/js/producao-cortado.js?v=20261209e" defer></script>
+<script src="assets/js/producao.js?v=20261209e" defer></script>
 </body>
 </html>

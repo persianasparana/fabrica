@@ -569,6 +569,7 @@ export function aplicarTravas(doc, rows) {
   for (const x of d.perfis || []) {
     for (const b of x.barras || []) {
       barras += 1;
+      b.chave_trava = chaveDaBarra(x.perfil, b.n); // a tela devolve a chave ao marcar/desmarcar
       const r = porChave.get(`barra|${chaveDaBarra(x.perfil, b.n)}`);
       const casa = r && mesmosCortes(r.conteudo && r.conteudo.cortes, b.cortes);
       if (casa) { b.cortada = marca(r); usadas.add(`barra|${r.chave}`); barrasCortadas += 1; } else delete b.cortada;
@@ -581,7 +582,7 @@ export function aplicarTravas(doc, rows) {
   for (const t of d.tecido || []) {
     for (const l of t.larguras || []) {
       for (const r of l.rolos || []) {
-        if (l.rolo_a_rolo && r.n != null) rolos += 1;
+        if (l.rolo_a_rolo && r.n != null) { rolos += 1; r.chave_trava = chaveDoRolo(t, l, r); }
         const rr = l.rolo_a_rolo && r.n != null ? porChave.get(`rolo|${chaveDoRolo(t, l, r)}`) : null;
         const fotoFaixas = rr && rr.conteudo && rr.conteudo.rolo ? (rr.conteudo.rolo.faixas || []) : null;
         const casaRolo = !!rr && fotoFaixas.every((ff) => (r.faixas || []).some((f) => Number(f.n) === Number(ff.n) && mesmasPecas(f.pecas, ff.pecas)));
@@ -590,7 +591,8 @@ export function aplicarTravas(doc, rows) {
         let algumaFaixa = false;
         for (const f of r.faixas || []) {
           faixas += 1;
-          const rf = porChave.get(`faixa|${chaveDaFaixa(t, l, f)}`);
+          f.chave_trava = chaveDaFaixa(t, l, f);
+          const rf = porChave.get(`faixa|${f.chave_trava}`);
           const daFotoDoRolo = casaRolo && fotoFaixas.some((ff) => Number(ff.n) === Number(f.n));
           const casaFaixa = !!rf && mesmasPecas(rf.conteudo && rf.conteudo.faixa && rf.conteudo.faixa.pecas, f.pecas);
           if (rf && !casaFaixa) conflitos.push(`${rf.descricao || `Faixa ${f.n}`}: marcada como cortada, mas não é a mesma faixa deste plano.`);
