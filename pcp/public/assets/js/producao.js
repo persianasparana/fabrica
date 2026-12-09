@@ -696,7 +696,7 @@
         <td class="n forte">${cm(larg)}${difere(cf.largura, cf.pcp_largura_cm)}</td>
         <td class="n forte">${cm(alt)}${difere(cf.altura, cf.pcp_altura_cm)}</td>
         <td><div class="onde">${pb(parte)}<span>${esc(comodo || '')}${deitada ? ' <span class="sit">deitada: a largura vai no comprimento do rolo</span>' : ''}</span></div></td>
-        <td class="c"><span class="cx"></span></td></tr>`;
+        <td class="c">${f.cortada ? '<span class="cx ok">✓</span>' : '<span class="cx"></span>'}</td></tr>`;
     }).join('');
   }
   /** como a medida de corte do tecido foi calculada, em palavras (uma frase por regra diferente no pedido) */
@@ -960,12 +960,15 @@
   // A barra desenhada tem ~530 px na folha A4 (a tela é mais larga): o que cabe em cada corte é decidido
   // pelo PAPEL. Corte curto demais para a etiqueta leva só a medida, e a etiqueta vai na linha de baixo.
   const BARRA_NO_PAPEL = 530;
+  /** 09/12/2026 — a linha do "refazer" de uma barra cortada (producao-cortado.js), com o código e a medida de cada corte */
+  const refazerDaBarra = (x, b) => (window.PCPCortado && b.cortada ? window.PCPCortado.refazerDaBarra(x, b,
+    (c) => { const p = peca(c.id); return p ? (p.etiqueta || `Item ${p.item_seq != null ? p.item_seq : '?'} · #${p.numero != null ? p.numero : '?'}`) : `peça ${c.id}`; },
+    (c) => cm(c.cm_na_barra != null ? c.cm_na_barra : c.cm)) : '');
   function linhaDaBarra(x, b) {
     const barraCm = Number(x.barra_m) * 100 || 600;
     const curtos = [];
     // 09/12/2026 — o que já foi CORTADO: o carimbo (também no papel) e, na tela, marcar/desmarcar e "refazer" num corte
     const ct = window.PCPCortado ? window.PCPCortado.daBarra(x, b) : { carimbo: '', botao: '' };
-    const refazer = window.PCPCortado && b.cortada ? b.cortes.map((c) => window.PCPCortado.doCorte(x, b, c)) : [];
     const segs = b.cortes.map((c, ci) => {
       const p = peca(c.id);
       const naBarra = c.cm_na_barra != null ? c.cm_na_barra : c.cm;
@@ -976,12 +979,11 @@
       const emenda = c.emenda ? `emenda ${c.emenda} · ` : '';
       const linha1 = medida.length * 7.4 + (p && pb(p.parte) ? 21 : 0);
       const linha2 = (emenda.length + etiqueta.length) * 5.9;
-      if (refazer[ci]) curtos.push(`<b>${medida}</b> <span class="etq">${esc(etiqueta)}</span> ${refazer[ci]}`);
       if (px >= Math.max(linha1, linha2)) {
         return `<div class="seg${c.refazer && b.cortada ? ' perdido' : ''}" style="width:${larg.toFixed(3)}%"><b>${medida}${p ? pb(p.parte) : ''}</b><span class="etq">${esc(emenda)}${esc(etiqueta)}</span></div>`;
       }
-      if (!refazer[ci]) curtos.push(`<b>${medida}</b> ${esc(emenda)}<span class="etq">${esc(etiqueta)}</span> ${p ? pb(p.parte) : ''}`);
-      return `<div class="seg estreito" style="width:${larg.toFixed(3)}%">${px >= medida.length * 5.9 ? `<b>${medida}</b>` : ''}</div>`;
+      curtos.push(`<b>${medida}</b> ${esc(emenda)}<span class="etq">${esc(etiqueta)}</span> ${p ? pb(p.parte) : ''}`);
+      return `<div class="seg estreito${c.refazer && b.cortada ? ' perdido' : ''}" style="width:${larg.toFixed(3)}%">${px >= medida.length * 5.9 ? `<b>${medida}</b>` : ''}</div>`;
     }).join('');
     const sobra = (Number(b.sobra_cm) / barraCm) * 100;
     const rotSobra = `${b.retalho ? 'retalho' : 'sobra'} ${cm(b.sobra_cm)}`;
@@ -991,7 +993,7 @@
     const segPonta = pontaCm > 0 ? `<div class="seg ponta" style="width:${Math.max(0.5, (pontaCm / barraCm) * 100).toFixed(3)}%" title="ponta que não se aproveita"></div>` : '';
     return `<div class="b-lin${b.cortada ? ' cortada' : ''}">
       <div class="bn">${b.n}</div>
-      <div class="bd"><div class="bar">${segs}${segSobra}${segPonta}</div>${ct.carimbo}${curtos.length ? `<div class="b-obs">${b.cortada && refazer.some(Boolean) ? 'cortes desta barra' : 'cortes curtos, na ordem'}: ${curtos.join(' &nbsp;·&nbsp; ')}</div>` : ''}</div>
+      <div class="bd"><div class="bar">${segs}${segSobra}${segPonta}</div>${ct.carimbo}${curtos.length ? `<div class="b-obs">cortes curtos, na ordem: ${curtos.join(' &nbsp;·&nbsp; ')}</div>` : ''}${refazerDaBarra(x, b)}</div>
       <div class="bs">${cm(b.sobra_cm)}${b.retalho ? '<span class="ret">retalho</span>' : ''}</div>
       <div class="bx">${b.cortada ? '<span class="cx ok">✓</span>' : '<span class="cx"></span>'}${ct.botao}</div>
     </div>`;

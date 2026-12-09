@@ -50,13 +50,23 @@
     const attrs = ` data-perfil="${esc(x.perfil)}" data-n="${Number(b.n)}"`;
     return { carimbo, botao: b.cortada ? mini('ct-barra-desmarcar', '↺', attrs, 'Desmarcar: esta barra NÃO foi cortada (volta a poder mudar no próximo replanejamento)') : mini('ct-barra', '✓', attrs, 'Marcar esta barra como CORTADA: ela fica igual em todo replanejamento') };
   }
-  /** no corte de uma barra cortada: "refazer" (o corte que deu errado volta ao plano) */
-  function doCorte(x, b, c) {
+  /**
+   * Numa barra CORTADA: a linha dos cortes a REFAZER (também no papel — o corte que deu errado, que volta ao plano) e, só na
+   * tela, um botão por corte para marcar/desmarcar o "refazer". Barra sem corte a refazer e sem permissão = nada.
+   * @param etiquetaDe (c) => o código da peça do corte ("PP3-5")
+   */
+  function refazerDaBarra(x, b, etiquetaDe, medidaDe) {
     if (!b.cortada) return '';
-    const marca = c.refazer ? '<span class="refazer">REFAZER</span>' : '';
-    if (!podeMarcar()) return marca;
-    const attrs = ` data-perfil="${esc(x.perfil)}" data-peca="${Number(c.id)}"`;
-    return `${marca}${c.refazer ? mini('ct-refazer-desfazer', 'não refazer', attrs, 'O corte desta peça ficou bom: tirar a marca de refazer') : mini('ct-refazer', 'refazer', ` data-etapa="perfis"${attrs}`, 'O corte desta peça deu errado: ele volta ao plano (numa barra inteira nova) no replanejamento')}`;
+    const marcados = b.cortes.filter((c) => c.refazer);
+    const papel = marcados.length ? `<div class="b-ref"><span class="refazer">REFAZER</span> ${marcados.map((c) => `<b>${esc(medidaDe(c))}</b> ${esc(etiquetaDe(c))}`).join(' &nbsp;·&nbsp; ')} <span class="sec2">— o corte volta ao plano numa barra que falta cortar</span></div>` : '';
+    if (!podeMarcar()) return papel;
+    const botoes = b.cortes.map((c) => {
+      const attrs = ` data-perfil="${esc(x.perfil)}" data-peca="${Number(c.id)}"`;
+      return c.refazer
+        ? mini('ct-refazer-desfazer', `${etiquetaDe(c)} ✕`, ` data-etapa="perfis"${attrs}`, 'O corte desta peça ficou bom: tirar a marca de refazer')
+        : mini('ct-refazer', etiquetaDe(c), ` data-etapa="perfis"${attrs}`, `Refazer o corte de ${medidaDe(c)} cm desta peça (deu errado): ele volta ao plano no replanejamento`);
+    }).join(' ');
+    return `${papel}<div class="b-ref no-print"><span class="sec2">refazer um corte desta barra:</span> ${botoes}</div>`;
   }
   /** no cabeçalho do rolo (corte do tecido): o carimbo e "rolo cortado" */
   function doRolo(r) {
@@ -206,5 +216,5 @@
     });
   }
 
-  window.PCPCortado = { ligar, painel, daBarra, doCorte, doRolo, daFaixa, daPecaNaFaixa, daRodada, motivoPadrao, chaveSoFalta, barrasVisiveis, rolosVisiveis };
+  window.PCPCortado = { ligar, painel, daBarra, refazerDaBarra, doRolo, daFaixa, daPecaNaFaixa, daRodada, motivoPadrao, chaveSoFalta, barrasVisiveis, rolosVisiveis };
 })();

@@ -522,7 +522,7 @@ grep -q "regra === 'sheer_folga_dobrada'" server/src/producao.js && grep -q "son
 grep -q "a migração única das Estruturas" server/test/producao.test.mjs \
   || { echo "ERRO: npm test nao cobre a regra do sheer"; exit 1; }
 grep -q "export const VERSAO = '2026.12.09d';" server/src/server.js \
-  || { echo "ERRO: server.js nao esta na versao 2026.12.09d no /healthz — rode git pull antes"; exit 1; }
+  || { echo "ERRO: server.js nao esta na versao 2026.12.09d no /healthz — se o git pull trouxe uma versao mais nova, rode deploy/aplicar-trava-do-cortado.sh (cumulativo); senao, rode git pull antes"; exit 1; }
 # ── os cortes da mesma peça na MESMA SEQUÊNCIA em todos os perfis (09/12/2026, 2026.12.09d)
 grep -qF "export function encaixarNaSequencia(cortes, barraCm" server/src/producao.js && grep -qF "export function escolherPerfilGuia(grupos" server/src/producao.js \
   || { echo "ERRO: producao.js sem o encaixe na sequencia da guia — rode git pull antes"; exit 1; }
