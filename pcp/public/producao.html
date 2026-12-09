@@ -278,6 +278,16 @@ tr.branco td { height: 27px; }
 .sub .d { font-size: 11.5px; color: var(--texto2); }
 .sub .dir { margin-left: auto; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
 .sub + .barras { border-top: none; }
+/* 09/12/2026 — corte dos perfis: cada perfil é um bloco que NÃO se divide na folha — a quebra de página cai entre um perfil
+   e outro (o perfil maior que uma folha começa numa folha nova); as contas do perfil na rodada e o resumo da rodada */
+.perfil-bl { break-inside: avoid; }
+.pf-conta { display: flex; flex-wrap: wrap; gap: 2px 16px; border: 1.2px solid var(--preto); border-top: none; padding: 3px 10px 4px; font-size: 11px; background: #fff; break-after: avoid; }
+.pf-conta + .barras, .pf-conta + .sec2 + .barras { border-top: none; }
+.res-rd { margin: 8px 0 4px; break-inside: avoid; }
+.res-rd-t { font-size: 10.5px; font-weight: 800; letter-spacing: .06em; margin-bottom: 3px; }
+table.res-tab { font-size: 11.5px; }
+table.res-tab td, table.res-tab th { padding-top: 3px; padding-bottom: 3px; }
+table.res-mtz td.c, table.res-mtz th.c { text-align: center; }
 /* o fim da rodada: o sinal para a montagem */
 .fim-rd { display: flex; align-items: center; gap: 10px; border: 1.6px solid var(--preto); border-left-width: 9px; padding: 6px 10px; margin: 10px 0 4px; font-size: 12px; break-inside: avoid; background: #fff; }
 .fim-rd > div:first-of-type { flex: 1; }
@@ -408,6 +418,6 @@ details.conf-mais summary { cursor: pointer; font-size: 11.5px; font-weight: 700
 </div>
 <script src="assets/vendor/qrcode.js" defer></script>
 <script src="assets/js/producao-divisao.js?v=20261207a" defer></script>
-<script src="assets/js/producao.js?v=20261209d" defer></script>
+<script src="assets/js/producao.js?v=20261209e" defer></script>
 </body>
 </html>

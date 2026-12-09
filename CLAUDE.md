@@ -28,7 +28,11 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (09/12/2026)
-- **Pendente de deploy (09/12/2026, 4ª entrega): CORTE DOS PERFIS — OS CORTES DA MESMA PEÇA NA MESMA SEQUÊNCIA EM TODOS OS PERFIS** —
+- **Pendente de deploy (09/12/2026, 5ª entrega): CORTE DOS PERFIS — A QUEBRA DE PÁGINA ENTRE UM PERFIL E OUTRO + RESUMO POR RODADA E POR
+  PERFIL** — `deploy/aplicar-perfis-resumo-rodada.sh` (versão `2026.12.09e`; cumulativo sobre a 4ª entrega abaixo, em produção desde
+  09/12/2026 16:17 — o script dela aborta depois do `git pull` e aponta este; só a página do lote; sem migration; não muda plano, barras,
+  etiquetas nem preço). Seção "Estado (09/12/2026, 5ª entrega)" abaixo.
+- **Em produção desde 09/12/2026 16:17 (commit 92ddb93; 4ª entrega): CORTE DOS PERFIS — OS CORTES DA MESMA PEÇA NA MESMA SEQUÊNCIA EM TODOS OS PERFIS** —
   `deploy/aplicar-perfis-mesma-sequencia.sh` (versão `2026.12.09d`; cumulativo sobre as etiquetas por rodada abaixo, em produção desde
   09/12/2026 13:56 — o script delas aborta depois do `git pull` e aponta este; migração única no boot: `perfil_guia` = «Bandô Vision»
   onde a chave não existe; não muda preço nem o tecido). Seção "Estado (09/12/2026, 4ª entrega)" abaixo.
@@ -320,7 +324,27 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (09/12/2026, 4ª entrega) — PENDENTE DE DEPLOY (`aplicar-perfis-mesma-sequencia.sh`, versão 2026.12.09d): **OS CORTES DA MESMA PEÇA NA MESMA SEQUÊNCIA EM TODOS OS PERFIS**
+## Estado (09/12/2026, 5ª entrega) — PENDENTE DE DEPLOY (`aplicar-perfis-resumo-rodada.sh`, versão 2026.12.09e): **CORTE DOS PERFIS — A QUEBRA ENTRE UM PERFIL E OUTRO + RESUMO POR RODADA E POR PERFIL**
+Pedido do cliente (09/12): *"a quebra de página do layout das rodadas do corte de perfil dentro do lote de produção, preciso que
+esteja entre um perfil e outro, fora que seria melhor ter um resumo por rodada e por perfil para as contabilizações de barras, metros
+e etc."* **Apurado:** nas rodadas, só o cabeçalho da RODADA tinha `.quebra` (folha nova em pedido com mais de 30 barras); dentro dela a
+folha virava no meio das barras de um perfil, e o único resumo era o do pedido inteiro por perfil.
+- **Só a página** (`pcp/public/assets/js/producao.js` → `docPerfis`; CSS em `producao.html`). Nada no servidor nem no lote muda.
+- **Quebra:** cada perfil (nas rodadas e no pedido inteiro) vai num `<div class="perfil-bl">` com `break-inside: avoid` — a folha vira
+  entre um perfil e outro; o perfil que não cabe no resto da folha começa na seguinte; o maior que uma folha continua na seguinte
+  (inevitável). O cabeçalho da rodada segue com a folha nova de antes.
+- **Contas** (`contaDasBarras(x, barras)` — mesma conta do "Resumo por perfil": metros cortados = Σ medida na barra; a emenda conta
+  um corte; aproveitamento = metros cortados ÷ metros de barra): faixa `.pf-conta` embaixo do nome de cada perfil na rodada (barras,
+  cortes, peças, metros cortados de quantos metros de barra, sobra e retalhos, aproveitamento); **RESUMO DA RODADA — por perfil** no
+  início de cada rodada (com os nºs das barras); no resumo do documento, **Resumo por rodada** (totais e o que cada rodada libera) e
+  **Barras de cada perfil em cada rodada** (barras e metros cortados, com os totais) — `resumoPorRodada(rodadas)`.
+- Provado com um lote de 140 peças / 4 partes montado por `montarProducao` (fixture dos testes) e a página no Chromium com a API
+  simulada: PDF A4 de 16 folhas, nenhuma folha começa no meio de um perfil; totais das tabelas = os do Resumo por perfil (157 barras,
+  855,80 m); sem erro no console. `npm test` = 246. `server.js VERSAO = '2026.12.09e'`; `producao.js` e `manual.js` em `?v=20261209e`.
+- ⚠ **Para quem for mexer:** um bloco novo dentro do perfil entra DENTRO do `.perfil-bl` (senão a quebra pode cair entre ele e o
+  perfil).
+
+## Estado (09/12/2026, 4ª entrega) — EM PRODUÇÃO desde 09/12/2026 16:17 (`aplicar-perfis-mesma-sequencia.sh`, versão 2026.12.09d): **OS CORTES DA MESMA PEÇA NA MESMA SEQUÊNCIA EM TODOS OS PERFIS**
 Pedido do cliente (09/12), com o PED-2026/0025: *"nas rodadas não está casando os perfis — o corte precisa estar na sequência; base
 duo e rolete da base duo da mesma peça devem estar na sequência quando forem cortadas, senão não casa no corte de perfil (...)
 quando cortar o bandô da peça PP89-1, quando for cortar o tubo, a base duo e o rolete devem estar na mesma sequência do bandô, pois

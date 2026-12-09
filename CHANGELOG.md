@@ -7,7 +7,15 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 09/12/2026 (4ª entrega) — corte dos perfis: os cortes da MESMA PEÇA na MESMA SEQUÊNCIA em todos os perfis (pendente de deploy, `aplicar-perfis-mesma-sequencia.sh`)
+## 09/12/2026 (5ª entrega) — corte dos perfis: a quebra de página entre um perfil e outro + resumo por rodada e por perfil (pendente de deploy, `aplicar-perfis-resumo-rodada.sh`)
+- Pedido do cliente: *"a quebra de página do layout das rodadas do corte de perfil dentro do lote de produção, preciso que esteja
+  entre um perfil e outro, fora que seria melhor ter um resumo por rodada e por perfil para as contabilizações de barras, metros e
+  etc."* Só a página do lote (`producao.js`/`producao.html`): cada perfil é um bloco que não se divide na folha (a folha vira entre
+  os perfis); embaixo de cada perfil, as contas dele na rodada; no início de cada rodada, o resumo da rodada por perfil; no resumo do
+  documento, o resumo por rodada e as barras de cada perfil em cada rodada. Não muda plano, barras, etiquetas nem consumo; nada a
+  reemitir (basta reimprimir). Sem migration. Versão `2026.12.09e`; `npm test` 246.
+
+## 09/12/2026 (4ª entrega) — corte dos perfis: os cortes da MESMA PEÇA na MESMA SEQUÊNCIA em todos os perfis (em produção desde 09/12/2026 16:17, `aplicar-perfis-mesma-sequencia.sh`)
 - Pedido do cliente, com o PED-2026/0025: *"nas rodadas não está casando os perfis (...) base duo e rolete da base duo da mesma peça
   devem estar na sequência quando forem cortadas, senão não casa no corte de perfil (...) quando cortar o bandô da peça PP89-1, o
   tubo, a base duo e o rolete devem estar na mesma sequência do bandô, pois compõe a mesma peça (...) em resumo, se são cortes do
