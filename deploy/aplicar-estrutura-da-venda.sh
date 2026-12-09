@@ -1188,6 +1188,11 @@ sudo -u postgres psql fabrica_db -At -P pager=off -c "SELECT '   '||m.nome||' | 
 
 echo
 echo "DEPOIS DO DEPLOY (Ctrl+F5 no PCP):"
+echo " ★★★★ ESTRUTURA ERRADA NUM ITEM (PP89-1/PP89-2 do PED-2026/0025): Lote de producao do pedido -> Visao geral ->"
+echo "    'Conferir com o plano de agora' -> quadro 'Estrutura escolhida no item diferente da que a venda pede': cada grupo"
+echo "    diz a Estrutura escolhida, a que a venda pede, os itens e as pecas. 'Usar a da venda' troca os itens do grupo (ou"
+echo "    'abrir' e troque no 'Ver' do item); depois 'Reemitir'. Na Fila, a busca acha o item pelo codigo da etiqueta"
+echo "    (digite ou bipe PP89-1)."
 echo " ★★★ MATERIAIS DAS ESTRUTURAS (Estrutura do Produto -> Materiais das estruturas): o quadro 'Nomes parecidos' mostra a"
 echo "    mesma peca escrita de jeitos diferentes. Para o SHEER: 'Juntar…' em «Base Duo» (marque «Base Sheer (Duo)») e"
 echo "    'Juntar…' nos roletes («Rolete da Base Duo», «Rolete Base Duo», «Rolete Duo», «Tubo Rolete Duo» — fica o nome que"
