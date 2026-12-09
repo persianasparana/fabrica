@@ -690,13 +690,21 @@ test('MESMA SEQUÊNCIA no lote: os outros perfis seguem a ordem das peças do pe
       assert.deepEqual(ordem, [...ordem].sort((a, b) => a - b), `${x.perfil}: as peças na ordem da guia`);
       assert.deepEqual(x.barras.map((b) => b.n), x.barras.map((_, i) => i + 1));
       if (d.rodadas.length) {
-        // a barra do perfil que segue fica na rodada em que a peça sai na guia (nunca depois da parte dela)
+        // a barra do perfil que segue fica na rodada em que a peça sai na guia (nunca depois da parte dela); com a barra
+        // que NÃO fecha na rodada (o padrão desde 09/12/2026 — "a mesma sequência, melhorada") a barra é da rodada em que
+        // foi aberta: a da 1ª peça dela, e nenhuma peça dela sai depois da rodada em que está na guia
+        const fecha = d.__cfg.perfis_fechar_na_rodada === true;
         const rodadaNaSeq = new Map();
         for (const k of rodadas) for (const b of guia.barras.filter((y) => y.rodada === k)) for (const y of b.cortes) if (!rodadaNaSeq.has(y.id)) rodadaNaSeq.set(y.id, k);
-        for (const b of x.barras) for (const y of b.cortes) {
-          const p = d.pecas.find((z) => z.id === y.id);
-          assert.equal(b.rodada, rodadaNaSeq.has(y.id) ? rodadaNaSeq.get(y.id) : rodadaDaParte.get(p.parte));
-          assert.ok(b.rodada <= rodadaDaParte.get(p.parte));
+        const daPecaNaSeq = (id) => { const p = d.pecas.find((z) => z.id === id); return rodadaNaSeq.has(id) ? rodadaNaSeq.get(id) : rodadaDaParte.get(p.parte); };
+        for (const b of x.barras) {
+          if (!fecha) assert.equal(b.rodada, daPecaNaSeq(b.cortes[0].id), 'a barra é da rodada em que foi aberta');
+          for (const y of b.cortes) {
+            const p = d.pecas.find((z) => z.id === y.id);
+            if (fecha) assert.equal(b.rodada, daPecaNaSeq(y.id));
+            else assert.ok(b.rodada <= daPecaNaSeq(y.id), 'o corte nunca sai depois da rodada da peça na guia');
+            assert.ok(b.rodada <= rodadaDaParte.get(p.parte));
+          }
         }
       }
     }
@@ -713,6 +721,10 @@ test('MESMA SEQUÊNCIA no lote: os outros perfis seguem a ordem das peças do pe
   assert.equal(porRodada.sequencia, 'partes');
   assert.ok(porRodada.perfis.length >= 3);
   confere(Object.assign(porRodada, { __ped: ped, __cfg: {} }));
+  // cada rodada FECHA as barras dela (o parâmetro `perfis_fechar_na_rodada`, como até 09/12/2026): nunca menos barras
+  const fechando = montarProducao({ ...ped, cfg: producaoCfg({ perfis_fechar_na_rodada: true }) });
+  confere(Object.assign(fechando, { __ped: ped, __cfg: { perfis_fechar_na_rodada: true } }));
+  for (const x of porRodada.perfis.slice(1)) assert.ok(x.n_barras <= fechando.perfis.find((y) => y.perfil === x.perfil).n_barras, `${x.perfil}: a barra que segue na rodada seguinte nunca gasta mais`);
   const inteiro = montarProducao({ ...ped, cfg: producaoCfg({ sequencia_de_corte: 'pedido' }) });
   const inteiro_barras_a_mais = () => inteiro.sequencia_dos_perfis.barras_a_mais;
   assert.equal(inteiro.sequencia, 'pedido');

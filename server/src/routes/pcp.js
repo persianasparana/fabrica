@@ -65,6 +65,7 @@ import { necessidadeMateriais, necessidadeCsv, requisitarCompras, listarRequisic
 import { materiaisDaPecaParaBaixa } from '../lista-materiais.js';
 import { enviarComOutbox, comprasHabilitado } from '../compras-client.js';
 import { soltarReservasDoPedido } from '../tecido-estoque-db.js'; // 07/12/2026 — pedido excluído solta a reserva dos rolos
+import { travasDoPedido, alterarCortado, apagarCortadoDoPedido } from '../producao-travas-db.js'; // 09/12/2026 — o que já foi cortado
 
 const r = Router();
 r.use(requireAuth);
@@ -661,12 +662,35 @@ r.post(
   ah(async (req, res) => {
     const pedido = String(req.body?.pedido || '').trim();
     if (!pedido) throw new HttpError(400, 'Envie { pedido, motivo? }');
+    // 'replanejamento' (09/12/2026): a reemissão pedida pelo botão "Replanejar o que falta" — mantém o que já foi cortado
+    const origem = req.body?.origem === 'replanejamento' ? 'replanejamento' : 'emissao';
     const out = await emitirPlano(pedido, {
-      motivo: req.body?.motivo || null, origem: 'emissao', seIgual: req.body?.mesmo_igual === true ? 'emitir' : 'pular',
+      motivo: req.body?.motivo || null, origem, seIgual: req.body?.mesmo_igual === true ? 'emitir' : 'pular',
       userId: req.session.user.id, userNome: req.session.user.full_name,
     });
     if (out.emitido) await audit(req.session.user.id, 'pcp', `producao.emitir.v${out.versao}`, { entityType: 'pcp_pedido', entityId: pedido });
     res.json({ ok: true, ...out, emissoes: await emissoesDoPedido(pedido) });
+  })
+);
+// 09/12/2026 — O QUE JÁ FOI CORTADO do plano emitido (pedido do cliente: "já imprimi a rodada 1 para corte, preciso ter onde
+// marcar isso para não alterar, e aplicar o replanejamento somente no que ainda não foi cortado"): marcar/desmarcar a rodada,
+// a barra, o rolo ou a faixa como cortados, e a peça a REFAZER. O replanejamento é a reemissão (`/emitir`), que mantém o
+// que está marcado e planeja só o resto.
+r.get('/pedido/producao/cortado', requireUmaDe(['fila', 'ver'], ['consumo', 'ver']), ah(async (req, res) => {
+  const pedido = String(req.query.pedido || '').trim();
+  if (!pedido) throw new HttpError(400, 'Parâmetro "pedido" obrigatório');
+  res.json({ pedido, data: await travasDoPedido(pedido) });
+}));
+r.put(
+  '/pedido/producao/cortado',
+  requireCsrf,
+  requireUmaDe(['fila', 'editar'], ['consumo', 'editar']),
+  ah(async (req, res) => {
+    const pedido = String(req.body?.pedido || '').trim();
+    if (!pedido) throw new HttpError(400, 'Envie { pedido, versao, acao: marcar | desmarcar | refazer | desfazer_refazer, rodada?, etapa?, barras?, rolos?, faixas?, pecas? }');
+    const out = await alterarCortado(pedido, req.body || {}, { userId: req.session.user.id, userNome: req.session.user.full_name });
+    await audit(req.session.user.id, 'pcp', `producao.cortado.${String(req.body?.acao || '')}`, { entityType: 'pcp_pedido', entityId: pedido });
+    res.json({ ok: true, pedido, travas: out.travas });
   })
 );
 r.get('/pedido/producao/emissoes', requirePerm('fila', 'ver'), ah(async (req, res) => {
@@ -862,7 +886,8 @@ r.put('/producao/cfg', requireAdmin, requireCsrf, ah(async (req, res) => {
   if (d.fonte_cortes !== undefined && !['estrutura', 'nucleo'].includes(d.fonte_cortes)) throw new HttpError(422, 'fonte_cortes deve ser "estrutura" ou "nucleo"');
   if (d.sequencia_de_corte !== undefined && !['partes', 'pedido'].includes(d.sequencia_de_corte)) throw new HttpError(422, 'sequencia_de_corte deve ser "partes" ou "pedido"');
   if (d.perfis_mesma_sequencia !== undefined && typeof d.perfis_mesma_sequencia !== 'boolean') throw new HttpError(422, 'perfis_mesma_sequencia: envie true (a mesma sequência das peças em todos os perfis) ou false (cada perfil no seu melhor encaixe)');
-  if (d.perfil_guia !== undefined && (typeof d.perfil_guia !== 'string' || d.perfil_guia.trim().length > 120)) throw new HttpError(422, 'Perfil que dá a sequência: informe o nome do material da barra (até 120 caracteres) ou deixe vazio (automático: o de mais barras)');
+  if (d.perfil_guia !== undefined && (typeof d.perfil_guia !== 'string' || d.perfil_guia.trim().length > 120)) throw new HttpError(422, 'Perfil que dá a sequência: informe o nome do material da barra (até 120 caracteres) ou deixe vazio (automático: o que custa menos barras a mais)');
+  if (d.perfis_fechar_na_rodada !== undefined && typeof d.perfis_fechar_na_rodada !== 'boolean') throw new HttpError(422, 'perfis_fechar_na_rodada: envie true (cada rodada fecha as barras dela) ou false (a barra aberta segue na rodada seguinte)');
   if (d.consumo && d.consumo.nivel !== undefined && !['pedido', 'detalhado'].includes(d.consumo.nivel)) throw new HttpError(422, 'O nível do planejado × consumido deve ser "pedido" (resumido) ou "detalhado" (rolo a rolo e parte a parte)');
   // número fora da faixa NÃO vira o padrão em silêncio: recusa dizendo o campo
   const faixa = (valor, nome, min, max) => {
@@ -1144,6 +1169,7 @@ r.delete(
     await q(`DELETE FROM pcp_compras_pendencias WHERE tipo = 'saida' AND payload->>'pedido' = $1`, [pedido]).catch(() => {});
     // estoque de tecido: a reserva dos rolos é por texto do pedido (sem cascata) — solta os metros
     await soltarReservasDoPedido(pedido).catch((e) => console.warn(`[pedido.delete] reservas de tecido do ${pedido} não soltas: ${e.message}`));
+    await apagarCortadoDoPedido(pedido).catch((e) => console.warn(`[pedido.delete] marcas de cortado do ${pedido} não apagadas: ${e.message}`));
     await audit(req.session.user.id, 'pcp', 'pedido.delete', { entityType: 'pcp_pedido' });
     res.json({ ok: true, count: result.rowCount });
   })

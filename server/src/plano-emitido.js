@@ -35,7 +35,8 @@ const TIPO_DA_ETAPA = { tecido: 'tecido', perfis: 'perfil', producao: 'component
 // ── O RETRATO ──────────────────────────────────────────────────────────────────────────────────
 /** O que muda sozinho (andamento, impressões, hora) não faz parte do plano emitido. */
 export function retratoDoPlano(doc) {
-  const { impressoes, gerado_em: _g, emissao: _e, ...resto } = doc || {};
+  // (`cortado` = as marcas do que já foi cortado — vêm da tabela a cada leitura, não do plano)
+  const { impressoes, gerado_em: _g, emissao: _e, cortado: _c, ...resto } = doc || {};
   return JSON.parse(JSON.stringify(resto));
 }
 
@@ -517,6 +518,9 @@ export function usoDoEstoqueNoPlano(doc) {
           const id = Number(r.estoque.id);
           const u = usos.get(id) || { rolo_id: id, codigo: r.estoque.codigo || null, metros: 0 };
           u.metros = r2(u.metros + Number(r.usado_m));
+          // 09/12/2026 — o que deste rolo já foi CORTADO (faixas marcadas como cortadas): a emissão só o reserva de novo
+          // enquanto o pedido ainda tem a reserva do rolo (`travas.js reservasComCortado`)
+          if (Number(r.usado_travado_m) > 0) u.metros_cortados = r2((u.metros_cortados || 0) + Number(r.usado_travado_m));
           usos.set(id, u);
         } else if (r.a_comprar) { comprarRolos += 1; comprarMetros += Number(r.metros_rolo) || 0; }
       }

@@ -11,6 +11,9 @@ import { montarProducao, planoComoAVenda, resumoDasPartes, parteDoItem, comodoDo
 import { producaoCfg, chaveDaConfirmacao } from './estrutura-peca.js';
 import { roteiroDaLinha } from './roteiro.js';
 import { linhaDoSku, semEstruturaLocal } from './nucleo-spec.js';
+import { travasDoPedido } from './producao-travas-db.js';
+import { prepararTravas, rolosParaReplanejar, avisoDoPlanoDoTecido } from './travas.js';
+import { rolosDisponiveisParaPedido, reservasDoPedido, divisaoDoPedido } from './tecido-estoque-db.js';
 
 /** itens, peças (com as etapas por setor) e setores do pedido — só leitura */
 export async function filaDoPedido(pedido) {
@@ -158,9 +161,12 @@ export async function producaoDoPedido(pedido, { compativel = false } = {}) {
   const { rows: info } = await q(
     `SELECT cliente, vendedor, modalidade, observacoes, prazo_dias, to_char(aprovado_fin, 'YYYY-MM-DD') AS aprovado_fin, por_partes, ordem_partes, sequencia_corte
      FROM pcp_pedido_info WHERE pedido = $1`, [codigo]);
-  const [estruturas, cfgGravada, impressoes, confirmadas] = await Promise.all([
+  const [estruturas, cfgGravada, impressoes, confirmadas, marcas] = await Promise.all([
     estruturasDoPcp(), carregarProducaoCfg(), impressoesDoPedido(codigo).catch(() => ({})), barrasConfirmadas().catch(() => new Set()),
+    travasDoPedido(codigo),
   ]);
+  // 09/12/2026 — O QUE JÁ FOI CORTADO (marcado no plano emitido): volta igual e só o resto é planejado
+  const travas = prepararTravas(marcas);
   // a sequência do corte: a escolhida para ESTE pedido vence o padrão da fábrica
   const doPedido = info[0] && SEQUENCIAS.includes(info[0].sequencia_corte) ? info[0].sequencia_corte : null;
   const cfg = compativel
@@ -168,7 +174,9 @@ export async function producaoDoPedido(pedido, { compativel = false } = {}) {
     : (doPedido ? { ...cfgGravada, sequencia_de_corte: doPedido } : cfgGravada);
   // 1º a lista de materiais (a peça como a venda cotou — é ela que diz a variante de corte); 2º o plano de
   // corte por peça, pedido com essa variante. Cada um falha sozinho.
-  const lista = await listaMateriaisDosPedidos([codigo], { rolos: true }).catch((e) => ({ habilitado: false, motivo: e.message, data: null, avisos: [] }));
+  // (com TECIDO CORTADO, o plano do tecido do pedido inteiro não serve: ele sai do replanejamento, logo abaixo)
+  const lista = await listaMateriaisDosPedidos([codigo], travas.tem.tecido ? {} : { rolos: true }).catch((e) => ({ habilitado: false, motivo: e.message, data: null, avisos: [] }));
+  if (travas.tem.tecido && lista && lista.data) await replanejarOTecido(codigo, pecas, travas, lista);
   const plano = planoCorteHabilitado()
     ? await calcularPlanoNucleo(codigo, planoComoAVenda({ itens, pecas, lista, estruturas })).catch(() => null)
     : null;
@@ -177,6 +185,7 @@ export async function producaoDoPedido(pedido, { compativel = false } = {}) {
     lista: lista && lista.data ? lista : (lista ? { ...lista, data: null } : null),
     porPartes: info[0] ? info[0].por_partes : null,
     ordemPartes: info[0] ? info[0].ordem_partes : null,
+    travas,
   });
   return {
     ...doc,
@@ -190,6 +199,38 @@ export async function producaoDoPedido(pedido, { compativel = false } = {}) {
     sequencia_escolha: { do_pedido: doPedido, da_fabrica: cfgGravada.sequencia_de_corte },
     impressoes,
   };
+}
+
+/**
+ * 09/12/2026 — O REPLANEJAMENTO DO TECIDO: com faixas/rolos marcados como CORTADOS, o plano do tecido sai de uma 2ª consulta
+ * ao Núcleo só com as peças que FALTAM (fora das faixas cortadas, mais as peças a refazer) e com os rolos do estoque que
+ * ainda não foram cortados (o rolo cortado inteiro sai; o cortado em parte entra com o que sobrou). A lista do pedido
+ * inteiro (`lista`, a 1ª consulta) segue valendo para o resto (cada peça, os perfis, as margens); o plano do tecido dela e
+ * os avisos sobre ele são trocados pelos do replanejamento. Se o replanejamento não responder, o plano sai só com o
+ * cortado e com `estoque_incompleto` — a emissão recusa (não fotografa um plano pela metade). `lista` é alterada.
+ */
+async function replanejarOTecido(codigo, pecas, travas, lista) {
+  const cobertas = new Set([...travas.pecasNoTecidoCortado].filter((id) => !travas.refazer.tecido.has(id)));
+  const restantes = pecas.map((p) => Number(p.id)).filter((id) => !cobertas.has(id));
+  const tecidosDoPedido = (lista.data.plano_tecido || []).map((pt) => ({ colecao: pt.colecao, cor: pt.cor }));
+  let planoTecido = []; let avisosDoTecido = [];
+  if (restantes.length) {
+    try {
+      const [rolos, reservas, divisao] = await Promise.all([rolosDisponiveisParaPedido(codigo), reservasDoPedido(codigo), divisaoDoPedido(codigo)]);
+      const aj = rolosParaReplanejar(rolos, travas, reservas);
+      const b = await listaMateriaisDosPedidos([codigo], { rolos: aj.rolos, divisao, pecaIds: restantes });
+      if (!b || !b.data) throw new Error((b && b.motivo) || 'o Núcleo de Produtos não respondeu');
+      planoTecido = b.data.plano_tecido || [];
+      avisosDoTecido = (b.avisos || []).filter((a) => avisoDoPlanoDoTecido(a, [...tecidosDoPedido, ...planoTecido]));
+      if (b.estoque_incompleto) lista.estoque_incompleto = b.estoque_incompleto;
+      lista.replanejamento_tecido = { pecas: restantes.length, cortadas: cobertas.size, rolos_fechados: aj.fechados.length, rolos_em_parte: aj.descontados.length };
+    } catch (e) {
+      lista.estoque_incompleto = `o replanejamento do tecido (o que falta cortar) não respondeu: ${(e && e.message) || e}`;
+      avisosDoTecido = [`O REPLANEJAMENTO DO TECIDO não respondeu (${(e && e.message) || e}): o plano mostra só o que já foi cortado. Recarregue antes de emitir.`];
+    }
+  }
+  lista.avisos = [...(lista.avisos || []).filter((a) => !avisoDoPlanoDoTecido(a, tecidosDoPedido)), ...avisosDoTecido];
+  lista.data = { ...lista.data, plano_tecido: planoTecido };
 }
 
 /** A SEQUÊNCIA DO CORTE deste pedido: 'partes' (rodadas por parte), 'pedido' (inteiro) ou null = padrão da fábrica. */

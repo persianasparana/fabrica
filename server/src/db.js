@@ -774,6 +774,22 @@ export async function migrate() {
       }
     }
   }
+  // 09/12/2026 (2ª) — o perfil-guia volta ao AUTOMÁTICO, uma vez: o cliente escolheu "a mesma sequência, melhorada" (o perfil
+  // que custa MENOS barras a mais dá a ordem — no PED-2026/0025, a base; a barra aberta segue na rodada seguinte). Só onde o
+  // gravado ainda é o «Bandô Vision» que o deploy de 09/12 16:17 escreveu: a escolha feita depois na tela fica
+  const { rows: marcaGuiaAuto } = await q(
+    `INSERT INTO pcp_config (chave, valor) VALUES ('migracao_perfil_guia_auto', $1) ON CONFLICT (chave) DO NOTHING RETURNING chave`,
+    [new Date().toISOString()],
+  );
+  if (marcaGuiaAuto.length) {
+    const { rows: cfgGravada } = await q(`SELECT valor FROM pcp_config WHERE chave = 'producao_cfg'`);
+    let cfg = null;
+    try { cfg = cfgGravada[0] ? JSON.parse(cfgGravada[0].valor) : null; } catch { cfg = null; }
+    if (cfg && typeof cfg === 'object' && !Array.isArray(cfg) && chaveMaterial(String(cfg.perfil_guia || '')) === 'bando vision') {
+      await q(`UPDATE pcp_config SET valor = $1 WHERE chave = 'producao_cfg'`, [JSON.stringify({ ...cfg, perfil_guia: '' })]);
+      await q(`UPDATE pcp_config SET valor = $1 WHERE chave = 'migracao_perfil_guia_auto'`, [`${new Date().toISOString()} perfil_guia=${cfg.perfil_guia} -> automatico`]);
+    }
+  }
   // a ORDEM DE PRIORIDADE das partes do pedido (a ordem de entrega): o corte segue por rodadas nessa ordem.
   // NULL = a ordem natural dos nomes ("PARTE 1", "PARTE 2"…); a liberação não mexe nela.
   await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS ordem_partes JSONB`);
@@ -840,6 +856,29 @@ export async function migrate() {
       UNIQUE (pedido, etapa, chave)
     )`);
   await q(`CREATE INDEX IF NOT EXISTS idx_consumo_real_pedido ON pcp_consumo_real (pedido)`);
+  // (e2) 09/12/2026 — O QUE JÁ FOI CORTADO do plano emitido (pedido do cliente com o PED-2026/0025: "já imprimi a rodada 1
+  //      para corte, preciso ter onde marcar isso para não alterar, e aplicar o replanejamento somente no que ainda não foi
+  //      cortado"): uma linha por barra (perfis), rolo inteiro ou faixa (tecido) marcados como cortados, com a FOTO do que
+  //      estava no plano — todo cálculo do plano põe a foto de volta, igual, e planeja só o resto — e por peça a REFAZER
+  //      (o corte que deu errado volta ao plano). `chave` = `travas.js` (chaveDaBarra / chaveDoRolo / chaveDaFaixa /
+  //      chaveDoRefazer); `versao` = a do plano emitido em que foi marcado (informativo).
+  await q(`
+    CREATE TABLE IF NOT EXISTS pcp_producao_cortado (
+      id         BIGSERIAL PRIMARY KEY,
+      pedido     VARCHAR(64) NOT NULL,
+      etapa      VARCHAR(10) NOT NULL CHECK (etapa IN ('perfis','tecido')),
+      tipo       VARCHAR(10) NOT NULL CHECK (tipo IN ('barra','rolo','faixa','refazer')),
+      chave      VARCHAR(300) NOT NULL,
+      versao     INTEGER,
+      rodada     INTEGER,
+      descricao  VARCHAR(300),
+      conteudo   JSONB NOT NULL,
+      por        BIGINT,
+      por_nome   VARCHAR(160),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (pedido, etapa, tipo, chave)
+    )`);
+  await q(`CREATE INDEX IF NOT EXISTS idx_producao_cortado_pedido ON pcp_producao_cortado (pedido)`);
   // (f2) 08/12/2026 — o HISTÓRICO das mudanças em massa da tela "Materiais das estruturas" (renomear, material da
   //      barra, destino…): cada mudança guarda as Estruturas como estavam ANTES e como ficaram — é o que permite
   //      ver quem mudou o quê e DESFAZER (a "Base Quadrada Baixa" no Corte dos perfis do sheer veio de uma mudança dessas)

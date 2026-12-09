@@ -55,6 +55,10 @@ export const PRODUCAO_CFG_PADRAO = Object.freeze({
   // barras a mais no pedido (cada perfil é simulado como guia). Pedido que não tem o perfil escolhido usa o automático.
   // O boot grava UMA vez «Bandô Vision» onde os parâmetros ainda não têm a chave (db.js, migracao_perfil_guia_bando)
   perfil_guia: '',
+  // 09/12/2026 — a barra de um perfil que SEGUE a sequência FECHA no fim de cada rodada? false (padrão, decisão do cliente:
+  // "a mesma sequência, melhorada") = a barra aberta segue na rodada seguinte (o corte da peça da rodada seguinte sai
+  // antes do dela no perfil-guia — nunca depois) e o pedido gasta menos barras; true = cada rodada fecha as suas barras
+  perfis_fechar_na_rodada: false,
   // …menos os perfis SEM COR (o tubo de alumínio natural serve a qualquer cor): o perfil cujo nome traz uma
   // destas palavras não é separado por cor — senão o plano pede barras a mais e o consumido nunca fecha
   barras_sem_cor_palavras: ['natural'],
@@ -123,6 +127,7 @@ export function producaoCfg(bruto) {
     barras_por_cor: o.barras_por_cor === undefined ? p.barras_por_cor : o.barras_por_cor === true,
     perfis_mesma_sequencia: o.perfis_mesma_sequencia === undefined ? p.perfis_mesma_sequencia : o.perfis_mesma_sequencia === true,
     perfil_guia: typeof o.perfil_guia === 'string' ? o.perfil_guia.trim().slice(0, 120) : p.perfil_guia,
+    perfis_fechar_na_rodada: o.perfis_fechar_na_rodada === undefined ? p.perfis_fechar_na_rodada : o.perfis_fechar_na_rodada === true,
     barras_sem_cor_palavras: semCor,
     setores_de_corte: Array.isArray(o.setores_de_corte)
       ? [...new Set(o.setores_de_corte.map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 30)

@@ -15,8 +15,11 @@ import {
   validarApontamento, resumoDoPlano, usoDoEstoqueNoPlano, ETAPAS, chaveRenomeada,
 } from './plano-emitido.js';
 import { gravarReservas, reservasDoPedido } from './tecido-estoque-db.js';
+import { travasDoPedido } from './producao-travas-db.js';
+import { aplicarTravas, reservasComCortado } from './travas.js';
 
-const ORIGENS = ['emissao', 'impressao', 'apontamento', 'implantacao'];
+// 'replanejamento' (09/12/2026) = a reemissão que mantém o que já foi CORTADO e replaneja o resto
+const ORIGENS = ['emissao', 'impressao', 'apontamento', 'implantacao', 'replanejamento'];
 
 /** a emissão em vigor do pedido (a de maior versão), sem o plano — ou null */
 export async function emissaoAtual(pedido, { comPlano = false } = {}) {
@@ -46,9 +49,15 @@ const cabecalho = (e, extra = {}) => (e ? {
  *   · `aoVivo` → o plano calculado AGORA (com `emissao.diferencas` contra o emitido, quando há);
  *   · pedido não emitido → o plano calculado agora, `emissao: null`.
  */
-export async function producaoDoPedidoEmitida(pedido, { aoVivo = false } = {}) {
+export async function producaoDoPedidoEmitida(pedido, opts = {}) {
   const codigo = String(pedido || '').trim();
   if (!codigo) throw new HttpError(422, 'Informe ?pedido=');
+  // 09/12/2026 — as marcas do que já foi CORTADO (barras, rolos, faixas, peças a refazer) vão no documento: `cortado`
+  const marcas = await travasDoPedido(codigo);
+  return aplicarTravas(await documentosDoPedido(codigo, opts), marcas);
+}
+
+async function documentosDoPedido(codigo, { aoVivo = false } = {}) {
   const emitida = await emissaoAtual(codigo, { comPlano: true });
   if (!emitida) return { ...(await producaoDoPedido(codigo)), emissao: null };
   if (aoVivo) {
@@ -117,16 +126,19 @@ export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', u
     if (ult[0]) {
       const dif = diferencasDoPlano(ult[0].plano, retrato);
       if (dif.iguais && seIgual === 'pular') { await client.query('ROLLBACK'); return { emitido: false, igual: true, versao: Number(ult[0].versao) }; }
-      if (!dif.iguais && !String(motivo || '').trim() && origem === 'emissao') throw new HttpError(422, 'Diga o MOTIVO da reemissão (o plano mudou em relação à versão emitida)');
+      if (!dif.iguais && !String(motivo || '').trim() && (origem === 'emissao' || origem === 'replanejamento')) throw new HttpError(422, 'Diga o MOTIVO da reemissão (o plano mudou em relação à versão emitida)');
       const versao = Number(ult[0].versao) + 1;
       await client.query(
         `INSERT INTO pcp_producao_emissoes (pedido, versao, plano, resumo, origem, motivo, por, por_nome) VALUES ($1,$2,$3::jsonb,$4::jsonb,$5,$6,$7,$8)`,
         [codigo, versao, JSON.stringify(retrato), JSON.stringify(resumo), origem, String(motivo || '').trim().slice(0, 500) || null, userId, userNome]);
       // 07/12/2026 — ESTOQUE DE TECIDO: a emissão RESERVA os rolos que o plano usa (troca as reservas da versão
       // anterior). Rolo que outro pedido reservou nesse meio-tempo = 409 e nada é emitido (recalcule).
-      const tinhaReserva = (await reservasDoPedido(codigo, (sql, p) => client.query(sql, p))).length > 0;
+      const reservasAtuais = await reservasDoPedido(codigo, (sql, p) => client.query(sql, p));
+      const tinhaReserva = reservasAtuais.length > 0;
       const usava = Number(ult[0].plano && usoDoEstoqueNoPlano(ult[0].plano).rolos) > 0;
-      const reserva = await gravarReservas(client, codigo, versao, usoDoEstoque.usos);
+      // 09/12/2026 — o tecido JÁ CORTADO segue reservado enquanto o pedido tiver a reserva do rolo (sem ela, a baixa ou a
+      // sobra já foi lançada: reservar de novo passaria do que o rolo tem)
+      const reserva = await gravarReservas(client, codigo, versao, reservasComCortado(usoDoEstoque.usos, reservasAtuais));
       // 09/12/2026 — o consumo apontado com um nome que foi RENOMEADO em Materiais das estruturas depois da emissão
       // anterior passa para o nome novo (senão vira "fora das linhas" e o custo real volta ao planejado)
       const movidos = await moverApontamentosRenomeados(client, codigo, ult[0].created_at);

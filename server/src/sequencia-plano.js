@@ -87,7 +87,8 @@ export function sequenciasDoPlano(doc) {
   // (a impressão digital da ordem — `assinaturaDaSequencia` — só lê os ids: as chaves a mais não a mudam)
   const daFaixa = (t, l, rolo, f) => {
     const fisico = rolo.estoque && txt(rolo.estoque.codigo) ? { rolo_codigo: txt(rolo.estoque.codigo) } : (rolo.a_comprar ? { rolo_comprar: true } : {});
-    for (const ref of f.pecas || []) por(tecido, ref.id, { rolo_m: Number(l.largura_rolo) || null, rolo_n: rolo.n != null ? Number(rolo.n) : null, faixa_n: f.n != null ? Number(f.n) : null, tecido: nomeDoTecido(t), ...fisico });
+    // 09/12/2026 — a peça a REFAZER fica na faixa cortada só como registro: a etiqueta dela segue a faixa nova
+    for (const ref of f.pecas || []) if (!(f.cortada && ref.refazer)) por(tecido, ref.id, { rolo_m: Number(l.largura_rolo) || null, rolo_n: rolo.n != null ? Number(rolo.n) : null, faixa_n: f.n != null ? Number(f.n) : null, tecido: nomeDoTecido(t), ...fisico });
   };
   if (rodadas.length) {
     const prioridade = new Map((d.partes || []).map((pt) => [pt.parte, pt.rodada]));
@@ -107,15 +108,50 @@ export function sequenciasDoPlano(doc) {
 
   // ── CORTE DOS PERFIS — a travessia de `docPerfis`; a peça entra na 1ª barra em que aparece
   const perfis = nova();
-  const daBarra = (x, b, rd) => { for (const c of b.cortes || []) por(perfis, c.id, { perfil: x.perfil, barra_n: Number(b.n) || null, ...(rd || {}) }); };
-  if (rodadas.length) {
+  // (o corte a REFAZER numa barra cortada não conta: a etiqueta segue a barra nova)
+  const daBarra = (x, b, rd) => { for (const c of b.cortes || []) if (!(b.cortada && c.refazer)) por(perfis, c.id, { perfil: x.perfil, barra_n: Number(b.n) || null, ...(rd || {}) }); };
+  // 09/12/2026 — a RODADA com o nº que o documento Corte dos perfis imprime (a posição entre as rodadas do plano):
+  // a tela escolhe as etiquetas "por rodada do corte dos perfis" (as chaves a mais não mudam a impressão digital)
+  const rdDe = (r) => ({
+    rodada_n: rodadas.indexOf(r) + 1, rodada_total: rodadas.length,
+    rodada_libera: (r.libera || []).map(txt).filter(Boolean), rodada_parte: txt(r.parte) || null,
+  });
+  const guias = (d.perfis || []).filter((x) => x.guia_da_sequencia);
+  if (guias.length) {
+    // COM O PERFIL-GUIA ("a mesma sequência", 09/12/2026): a etiqueta segue a SEQUÊNCIA das peças — rodada por rodada, as
+    // peças na ordem das barras da guia e, no fim da rodada, as que não têm corte da guia (na ordem dos itens). É a ordem
+    // que os outros perfis seguem; com a barra que não fecha na rodada, o corte de uma peça da rodada seguinte pode sair
+    // antes num outro perfil — a etiqueta dela fica na rodada dela, junto com a guia.
+    const conta = (b, c) => !(b.cortada && c.refazer);
+    const naGuia = new Set();
+    for (const x of guias) for (const b of x.barras || []) for (const c of b.cortes || []) if (conta(b, c)) naGuia.add(Number(c.id));
+    const primeiro = new Map(); // a peça sem corte da guia: o perfil e a barra em que ela aparece primeiro
+    for (const x of d.perfis || []) {
+      if (x.guia_da_sequencia) continue;
+      for (const b of x.barras || []) for (const c of b.cortes || []) if (conta(b, c) && !primeiro.has(Number(c.id))) primeiro.set(Number(c.id), { perfil: x.perfil, barra_n: Number(b.n) || null });
+    }
+    const rodadaDaParte = new Map((d.partes || []).map((pt) => [pt.parte, Number(pt.rodada)]));
+    const semGuia = (filtro, rd) => {
+      for (const p of pecas) {
+        const id = Number(p.id);
+        if (naGuia.has(id) || !primeiro.has(id) || !filtro(p)) continue;
+        por(perfis, id, { ...primeiro.get(id), ...(rd || {}) });
+      }
+    };
+    if (rodadas.length) {
+      for (const r of rodadas) {
+        const rd = rdDe(r);
+        for (const x of guias) for (const b of (x.barras || []).filter((z) => z.rodada === r.n)) daBarra(x, b, rd);
+        semGuia((p) => rodadaDaParte.get(p.parte) === Number(r.n), rd);
+      }
+      semGuia(() => true, null);
+    } else {
+      for (const x of guias) for (const b of x.barras || []) daBarra(x, b);
+      semGuia(() => true, null);
+    }
+  } else if (rodadas.length) {
     for (const r of rodadas.filter((x) => (x.perfis || []).length)) {
-      // 09/12/2026 — a RODADA com o nº que o documento Corte dos perfis imprime (a posição entre as rodadas do plano):
-      // a tela escolhe as etiquetas "por rodada do corte dos perfis" (as chaves a mais não mudam a impressão digital)
-      const rd = {
-        rodada_n: rodadas.indexOf(r) + 1, rodada_total: rodadas.length,
-        rodada_libera: (r.libera || []).map(txt).filter(Boolean), rodada_parte: txt(r.parte) || null,
-      };
+      const rd = rdDe(r);
       for (const y of r.perfis) {
         const x = (d.perfis || []).find((z) => z.perfil === y.perfil);
         if (!x) continue;
