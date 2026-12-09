@@ -7,7 +7,17 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 09/12/2026 — materiais das estruturas: renomear em massa, nomes parecidos, prévia e histórico; "sai de" no corte dos perfis (pendente de deploy, `aplicar-materiais-estruturas.sh`)
+## 09/12/2026 (2ª entrega) — achar e trocar a Estrutura errada de um item (pendente de deploy, `aplicar-estrutura-da-venda.sh`)
+- Pergunta do cliente, com o PED-2026/0025 (350 peças, liberado antes das alterações): como achar as peças com a Estrutura
+  errada — eram as PP89-1 e PP89-2, sheer, com a Base Quadrada Baixa. O lote contava essas peças ("o PCP escolheu no item uma
+  Estrutura que não é a da variante vendida · N peça(s)") sem dizer quais. Agora a Visão geral do lote mostra o quadro "Estrutura
+  escolhida no item diferente da que a venda pede": a escolhida, a que a venda pede, os itens e as peças (código da etiqueta,
+  parte, cômodo), o link "abrir" e o botão "Usar a da venda" (`PUT /api/pcp/pedido/producao/estrutura-da-venda`; troca só quem
+  ainda está com a Estrutura de antes; auditado). A busca da Fila acha o item pelo código da etiqueta ("PP89-1"),
+  `index.html?item=89` abre o "Ver" do item e `?codigo=PP89-1` sem código vinculado também acha. Muda preço? Não. Plano emitido
+  muda só ao reemitir. Testes 242 (versão 2026.12.09b; cumulativo sobre a 2026.12.09a).
+
+## 09/12/2026 — materiais das estruturas: renomear em massa, nomes parecidos, prévia e histórico; "sai de" no corte dos perfis (em produção desde 09/12/2026 12:51, `aplicar-materiais-estruturas.sh`)
 - Pedido do cliente, com o PED-2026/0025 (todo sheer): de onde saiu a "Base Quadrada Baixa" no Corte dos perfis, e a mesma peça
   com nomes parecidos saindo separada na Separação. Apurado: o "Material da barra" escolhido em Materiais das estruturas vale para
   todas as Estruturas com aquele nome de corte. Em Estrutura do Produto → Materiais das estruturas: renomear corte/componente em

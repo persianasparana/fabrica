@@ -459,7 +459,7 @@ grep -q "regra === 'sheer_folga_dobrada'" server/src/producao.js && grep -q "son
 grep -q "a migração única das Estruturas" server/test/producao.test.mjs \
   || { echo "ERRO: npm test nao cobre a regra do sheer"; exit 1; }
 grep -q "export const VERSAO = '2026.12.09a';" server/src/server.js \
-  || { echo "ERRO: server.js nao esta na versao 2026.12.09a no /healthz — rode git pull antes"; exit 1; }
+  || { echo "ERRO: server.js nao esta na versao 2026.12.09a no /healthz — se o git pull trouxe uma versao mais nova, rode deploy/aplicar-estrutura-da-venda.sh (cumulativo); senao, rode git pull antes"; exit 1; }
 # ── materiais das estruturas (09/12/2026): renomear em massa, nomes parecidos, previa, historico; "sai de" no lote
 [ -f server/test/materiais-estruturas.test.mjs ] \
   || { echo "ERRO: falta server/test/materiais-estruturas.test.mjs — rode git pull antes"; exit 1; }

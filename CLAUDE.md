@@ -28,9 +28,21 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (09/12/2026)
-- **Pendente de deploy (09/12/2026): MATERIAIS DAS ESTRUTURAS — renomear em massa, nomes parecidos, prévia com aviso, histórico
+- **Pendente de deploy (09/12/2026, 2ª entrega): ACHAR E TROCAR A ESTRUTURA ERRADA DE UM ITEM** — `deploy/aplicar-estrutura-da-venda.sh`
+  (versão `2026.12.09b`; cumulativo sobre os materiais das estruturas; sem migration; não muda preço). Pergunta do cliente com o
+  PED-2026/0025: como achar, entre 350 peças, as que ficaram com a Estrutura errada (eram as PP89-1/PP89-2, sheer, com a Base
+  Quadrada Baixa de uma Estrutura lisa). O lote só CONTAVA essas peças; agora a Visão geral → Conferência dos cortes mostra o
+  quadro "Estrutura escolhida no item diferente da que a venda pede" (`conferencia.estrutura_do_item_difere[]` ganhou
+  `estrutura_id`, `venda_estrutura {id, nome}`, `venda_candidatas[]` e `itens[{item_id, item_seq, produto, parte, comodo,
+  pecas[]}]`), com o link "abrir" (`index.html?item=ID` abre o "Ver" do item) e o botão "Usar a da venda" (`PUT
+  /api/pcp/pedido/producao/estrutura-da-venda {pedido, de, para, itens}` — só troca quem ainda está com a `de`; auditado). A busca
+  da Fila acha o item pelo código da etiqueta ("PP89-1" = item 89, `casaBuscaDaFila`) e `?codigo=PP89-1` sem código vinculado
+  também. Plano já emitido aparece com a contagem antiga até "Conferir com o plano de agora"; muda só ao reemitir. Provado na
+  réplica (27: grupo com os itens e as peças, recusas 422/403, busca, `?item=`, `?codigo=`, o botão e o recado, repetição
+  ignorada, auditoria). `npm test` = 242.
+- **Em produção desde 09/12/2026 12:51 (commit 16c4e6d): MATERIAIS DAS ESTRUTURAS — renomear em massa, nomes parecidos, prévia com aviso, histórico
   e desfazer; "sai de" no Corte dos perfis; correções da etiqueta dos rolos** — `deploy/aplicar-materiais-estruturas.sh`
-  (versão `2026.12.09a`, com a revisão adversarial de 09/12; cumulativo sobre a etiqueta dos rolos, já em produção; tabela `pcp_estrutura_mudancas` no boot; sem
+  (versão `2026.12.09a`, com a revisão adversarial de 09/12; cumulativo sobre a etiqueta dos rolos; tabela `pcp_estrutura_mudancas` no boot; sem
   par em outro módulo; não muda preço, plano nem consumo — o corte só muda quando o PCP mexe no cadastro). Seção "Estado
   (09/12/2026)" abaixo.
 - **Em produção desde 08/12/2026 21:17 (commit 2df4eb2; 5ª entrega): ETIQUETA DOS ROLOS DE TECIDO** — `deploy/aplicar-etiqueta-rolo.sh` (versão
@@ -295,7 +307,7 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (09/12/2026) — PENDENTE DE DEPLOY (`aplicar-materiais-estruturas.sh`, cumulativo): **MATERIAIS DAS ESTRUTURAS — RENOMEAR EM MASSA, NOMES PARECIDOS, PRÉVIA E HISTÓRICO; "SAI DE" NO CORTE DOS PERFIS**
+## Estado (09/12/2026) — EM PRODUÇÃO desde 09/12/2026 12:51 (commit 16c4e6d, `aplicar-materiais-estruturas.sh`): **MATERIAIS DAS ESTRUTURAS — RENOMEAR EM MASSA, NOMES PARECIDOS, PRÉVIA E HISTÓRICO; "SAI DE" NO CORTE DOS PERFIS**
 Pedido do cliente (08/12), com o PED-2026/0025 (todo sheer): *"a estrutura do produto pelo que verifiquei está certa mas apareceu no
 plano de corte dos perfis base quadrada baixa, sendo que todas as peças são sheer e a base usada é a base duo e o rolete da base duo.
 de onde saiu essa base? outra coisa preciso corrigir os cadastros de produtos com nome semelhante (...) na separação de materiais o

@@ -158,7 +158,12 @@ test('o PCP escolheu no item uma Estrutura (intermediária): vale a dele; o plan
   const d = montarProducao(ped);
   assert.deepEqual(peca(d, 2).estrutura, { id: idDa('intermed-bv-32-sheer'), nome: 'Intermediária Bandô Vision 32mm — Sheer', origem: 'item' });
   assert.deepEqual(peca(d, 2).cortes.map((c) => c.cm), [149.4, 147.7, 147.7, 147.3], 'os descontos da intermediária (tubo L − 2,3)');
-  assert.deepEqual(d.conferencia.estrutura_do_item_difere, [{ estrutura: 'Intermediária Bandô Vision 32mm — Sheer', variante: 'soft_sheer_bando', pecas: 1 }]);
+  // 09/12/2026: além da contagem, QUAIS itens e peças (achar a escolha errada num pedido grande) e a Estrutura da venda
+  assert.deepEqual(d.conferencia.estrutura_do_item_difere, [{
+    estrutura: 'Intermediária Bandô Vision 32mm — Sheer', estrutura_id: idDa('intermed-bv-32-sheer'), variante: 'soft_sheer_bando',
+    venda_estrutura: { id: idDa('soft-sheer-bando-vision'), nome: 'Soft Sheer Arco-Íris — Bandô Vision' }, venda_candidatas: [], pecas: 1,
+    itens: [{ item_id: 11, item_seq: 2, produto: 'Rolô', parte: 'Pedido inteiro', comodo: 'Sala', pecas: ['PP11-2'] }],
+  }]);
   assert.equal(d.conferencia.conferidas, 1, 'a peça do item escolhido não entra na comparação regra a regra');
   // peça sem resposta na lista (ou troca de tela) fica de fora: o plano resolve como sempre
   assert.deepEqual(planoComoAVenda(pedido([{ id: 9, item: 1, parte: 'A', comodo: 'x', L: 100, A: 100, variante: 'soft_sheer_bando', soTecido: true }])), {});

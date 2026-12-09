@@ -303,7 +303,21 @@
       <table class="conf">${cabDiv}<tbody>${leves.map(linhaDiv).join('')}</tbody></table></details>` : ''}`;
     const sem = c.sem_estrutura.length ? `<table><thead><tr><th>Peças sem Estrutura do Produto no PCP (plano do Núcleo)</th><th class="n" style="width:70px">Peças</th><th>O que fazer</th></tr></thead>
       <tbody>${c.sem_estrutura.map((x) => `<tr><td><b>${esc(x.plano || x.variante || '—')}</b> <span class="sec2">${esc(x.variante || '')}</span></td><td class="n forte">${x.pecas}</td><td class="sec2">${x.motivo === 'ambigua' ? `Mais de uma Estrutura diz corresponder a esta variante (${(x.candidatas || []).map((n) => esc(n)).join(', ')}): escolha a Estrutura no item (fila → Ver).` : 'Cadastre a Estrutura do Produto, ou diga na Estrutura a que variante do Núcleo ela corresponde. Enquanto isso os cortes e os materiais saem só pelo Núcleo, sem conferência.'}</td></tr>`).join('')}</tbody></table>` : '';
-    const dif = c.estrutura_do_item_difere.length ? `<div class="nota">O PCP escolheu no item uma Estrutura que não é a da variante vendida — vale a escolha do PCP, sem comparação: ${c.estrutura_do_item_difere.map((x) => `<b>${esc(x.estrutura)}</b> (venda: ${esc(x.variante || '—')}) · ${x.pecas} peça(s)`).join('; ')}.</div>` : '';
+    // 09/12/2026: QUAIS itens/peças têm a Estrutura do item diferente da venda (plano emitido antes desta versão: só a contagem)
+    const dif = c.estrutura_do_item_difere.length ? `<h2 class="h3">Estrutura escolhida no item diferente da que a venda pede</h2>
+      <div class="nota">Nestes itens o PCP (ou a seleção automática, na liberação) escolheu uma Estrutura que não corresponde ao que foi vendido: os cortes dos perfis saem pela Estrutura do item, sem conferência com o Núcleo. Se a escolha estiver errada, troque e emita o plano de novo.</div>
+      <table class="conf"><thead><tr><th>Escolhida no item</th><th>A venda pede</th><th class="n" style="width:56px">Itens</th><th class="n" style="width:56px">Peças</th><th class="no-print" style="width:210px"></th></tr></thead>
+      <tbody>${c.estrutura_do_item_difere.map((x, i) => {
+        const itens = Array.isArray(x.itens) ? x.itens : null;
+        const venda = x.venda_estrutura ? `<b>${esc(x.venda_estrutura.nome)}</b>` : ((x.venda_candidatas || []).length ? `mais de uma: ${x.venda_candidatas.map(esc).join(', ')}` : 'nenhuma Estrutura cadastrada para esta venda');
+        const acao = itens && x.venda_estrutura && estado.podeFila
+          ? `<button class="btn" data-acao="estr-venda" data-grupo="${i}" style="padding:4px 10px;font-size:11px">Usar a da venda ${itens.length > 1 ? `nos ${itens.length} itens` : 'no item'}</button>`
+          : (itens && !x.venda_estrutura ? '<span class="sec2">escolha no item (Fila → Ver)</span>' : '');
+        const lista = itens ? `<tr><td colspan="5"><details${itens.length <= 8 ? ' open' : ''}><summary>Ver os itens e as peças (${itens.length} item(ns), ${x.pecas} peça(s))</summary>
+          <table class="conf"><tbody>${itens.map((it) => `<tr><td style="width:70px" class="forte">Item ${esc(it.item_seq != null ? it.item_seq : '?')}</td><td>${esc(it.produto || '')}${it.parte || it.comodo ? `<div class="sec2">${esc([it.parte, it.comodo].filter(Boolean).join(' · '))}</div>` : ''}</td><td class="quebra-texto">${it.pecas.map(esc).join(', ')}</td><td class="no-print" style="width:60px"><a href="index.html?item=${Number(it.item_id)}" target="_blank" rel="noopener" title="Abrir o item na Fila (Estrutura do Produto, peças)">abrir</a></td></tr>`).join('')}</tbody></table></details></td></tr>` : '';
+        return `<tr><td><b>${esc(x.estrutura)}</b></td><td>${venda}<div class="sec2">variante ${esc(x.variante || '—')}</div></td><td class="n forte">${itens ? itens.length : '—'}</td><td class="n forte">${x.pecas}</td><td class="no-print">${acao}</td></tr>${lista}`;
+      }).join('')}</tbody></table>
+      ${c.estrutura_do_item_difere.some((x) => !Array.isArray(x.itens)) ? '<div class="nota no-print">Este é o plano emitido antes da lista por item: clique em <b>Conferir com o plano de agora</b> para ver quais itens e peças.</div>' : ''}` : '';
     return `<h2>Conferência dos cortes — Estrutura do PCP × Núcleo de Produtos</h2>
       <div class="nota">${fonte}</div>
       <div class="kpis">
@@ -1445,7 +1459,7 @@
     render();
   };
   async function comErro(fn) {
-    try { estado.recado = ''; estado.recadoOk = ''; await fn(); } catch (e) { estado.recado = e.message; render(); window.scrollTo(0, 0); }
+    try { estado.recado = ''; estado.recadoOk = ''; estado.recadoSinal = ''; await fn(); } catch (e) { estado.recado = e.message; render(); window.scrollTo(0, 0); }
   }
   const linhaDoConsumoPorChave = (k) => (estado.linhasConsumo || new Map()).get(k) || null;
   function pintarLinhaDoConsumo(tr) {
@@ -1542,6 +1556,18 @@
     }),
     'ver-agora': () => comErro(async () => { await carregar({ aoVivo: true }); render(); }),
     'ver-emitido': () => comErro(async () => { await carregar(); render(); }),
+    // 09/12/2026: os itens do grupo passam à Estrutura que a venda pede (só os que ainda estão com a de antes)
+    'estr-venda': (el) => comErro(async () => {
+      const g = ((estado.d && estado.d.conferencia && estado.d.conferencia.estrutura_do_item_difere) || [])[Number(el.getAttribute('data-grupo'))];
+      if (!g || !g.venda_estrutura || !Array.isArray(g.itens) || !g.itens.length) return;
+      if (!window.confirm(`Trocar a Estrutura de ${g.itens.length} item(ns) (${g.pecas} peça(s))\n\nde «${g.estrutura}»\npara «${g.venda_estrutura.nome}» (a que a venda pede)?\n\nOs cortes dos perfis passam a sair pela Estrutura nova. Plano já emitido não muda sozinho: confira com o plano de agora e reemita.`)) return;
+      el.disabled = true; el.textContent = 'Trocando e recalculando o plano…';
+      const r = await api('pcp/pedido/producao/estrutura-da-venda', { method: 'PUT', body: { pedido: estado.pedido, de: g.estrutura_id, para: g.venda_estrutura.id, itens: g.itens.map((it) => it.item_id) } });
+      await aposMudarOPlano();
+      estado.recadoSinal = 'ESTRUTURA DO PRODUTO';
+      estado.recadoOk = `${r.trocados} item(ns) passaram a «${r.estrutura}».${r.ignorados && r.ignorados.length ? ` ${r.ignorados.length} não mudaram (a Estrutura deles já tinha sido trocada).` : ''}${estado.d && estado.d.emissao && !estado.d.emissao.ao_vivo ? '' : ' Este é o plano de agora — reemita para valer na produção.'}`;
+      render();
+    }),
     'ordem-subir': (el) => moverNaOrdem(el.getAttribute('data-parte'), -1),
     'ordem-descer': (el) => moverNaOrdem(el.getAttribute('data-parte'), +1),
     'ordem-cancelar': () => { estado.ordem = null; render(); },
@@ -1574,7 +1600,7 @@
     $('#filtro-parte').innerHTML = doc.porParte && d.partes.length > 1
       ? `<select id="sel-parte" title="ver e imprimir uma parte só"><option value="">Todas as partes</option>${partesNaOrdem().map((p) => `<option value="${esc(p.parte)}"${estado.parte === p.parte ? ' selected' : ''}>${esc(p.parte)} (${p.pecas} peças)</option>`).join('')}</select>` : '';
     const recado = (estado.recado ? `<div class="nt atencao no-print"><span class="sinal">ATENÇÃO</span><div>${esc(estado.recado)}</div></div>` : '')
-      + (estado.recadoOk ? `<div class="nt instr no-print" id="recado-estoque"><span class="sinal">ESTOQUE DE TECIDO</span><div>${esc(estado.recadoOk)}</div></div>` : '');
+      + (estado.recadoOk ? `<div class="nt instr no-print" id="recado-estoque"><span class="sinal">${esc(estado.recadoSinal || 'ESTOQUE DE TECIDO')}</span><div>${esc(estado.recadoOk)}</div></div>` : '');
     $('#conteudo').innerHTML = recado + avisoDeImpressao() + RENDER[estado.doc]();
     cssDaFolha();
     document.title = `${doc.aba} — ${d.pedido}`;
@@ -1605,7 +1631,7 @@
 
   async function irPara(doc) {
     estado.doc = RENDER[doc] ? doc : 'partes';
-    estado.recado = ''; estado.recadoOk = '';
+    estado.recado = ''; estado.recadoOk = ''; estado.recadoSinal = '';
     const u = new URL(window.location.href);
     u.searchParams.set('doc', estado.doc);
     window.history.replaceState(null, '', u.toString());
@@ -1686,6 +1712,7 @@
       csrfToken = sess.csrf_token;
       estado.usuario = (sess.user && (sess.user.full_name || sess.user.username)) || '';
       estado.admin = !!(sess.user && sess.user.role === 'admin'); // 08/12/2026 — o custo real só o administrador vê
+      estado.podeFila = estado.admin || !!(sess.user && sess.user.permissoes && sess.user.permissoes.fila === 'editar'); // 09/12/2026
       await carregar();
       if (estado.doc === 'consumo') await carregarConsumo().catch((e) => { estado.msgConsumo = { erro: true, texto: e.message }; });
       render();

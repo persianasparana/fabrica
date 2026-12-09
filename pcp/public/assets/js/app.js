@@ -520,6 +520,15 @@ function applySort(items) {
 let filaPage = 1;
 const PER_PAGE = 50;
 
+// 09/12/2026: a busca da Fila também acha o item pelo código da etiqueta da peça — "PP89-1" (ou "PP89") é a peça 1 do
+// item 89 (o código que a etiqueta imprime quando a peça não tem código vinculado) — e pelo código vinculado na bipagem
+const codigoDaEtiqueta = (q) => { const m = /^pp\s*(\d+)(?:\s*-\s*\d+)?$/i.exec(String(q || '').trim()); return m ? Number(m[1]) : null; };
+function casaBuscaDaFila(item, q) {
+  if (item.produto.toLowerCase().includes(q) || String(item.pedido).includes(q)) return true;
+  const id = codigoDaEtiqueta(q);
+  if (id != null && Number(item.id) === id) return true;
+  return (item.pecas || []).some((x) => String(x.cod_barras || '').toLowerCase() === q);
+}
 function renderFila() {
   const q = document.getElementById('fila-search').value.toLowerCase().trim();
   const fs = document.getElementById('fila-status').value;
@@ -532,7 +541,7 @@ function renderFila() {
   const dateRange = getDateFilterRange();
   let items = DB.filter(item => {
     const s = calcStatus(item);
-    if (q && !item.produto.toLowerCase().includes(q) && !String(item.pedido).includes(q)) return false;
+    if (q && !casaBuscaDaFila(item, q)) return false;
     if (fs && s !== fs) return false;
     if (ft && item.tipo !== ft) return false;
     if (fsi === 'aberto' && item.conclusao) return false;
@@ -616,6 +625,13 @@ function abrirPecaPorCodigo(codigo) {
   for (const item of DB) {
     const p = (item.pecas || []).find((x) => String(x.cod_barras || '') === codigo);
     if (p) { achado = { item, peca: p }; break; }
+  }
+  if (!achado) {
+    const id = codigoDaEtiqueta(codigo); // 09/12/2026: "PP89-1" = peça 1 do item 89 (etiqueta sem código vinculado)
+    const item = id != null ? DB.find((i) => Number(i.id) === id) : null;
+    const n = /-(\d+)\s*$/.exec(String(codigo));
+    const peca = item ? ((item.pecas || []).find((x) => n && Number(x.numero) === Number(n[1])) || { numero: n ? n[1] : '?' }) : null;
+    if (item) achado = { item, peca };
   }
   if (!achado) { toast(`Código ${codigo} não encontrado na fila.`); return; }
   if (!podeVer('busca')) { toast('Sem permissão para a busca.'); return; }
@@ -3007,6 +3023,12 @@ document.getElementById('btn-sair').addEventListener('click', sair);
     const codigoQR = new URLSearchParams(location.search).get('codigo');
     if (codigoQR) abrirPecaPorCodigo(codigoQR.trim());
     // QR da etiqueta do ROLO de tecido (?rolo=R-0007, 08/12/2026): abre o Estoque de tecido no rolo
+    // 09/12/2026: index.html?item=89 abre o "Ver" do item (Estrutura do Produto, peças) — link do Lote de produção
+    const itemQS = Number(new URLSearchParams(location.search).get('item'));
+    if (itemQS > 0) {
+      if (DB.some((i) => Number(i.id) === itemQS)) { if (podeVer('fila')) goTo('fila'); openDetail(itemQS); }
+      else toast(`Item ${itemQS} não está na fila.`);
+    }
     const roloQR = new URLSearchParams(location.search).get('rolo');
     if (roloQR && typeof estqAbrirRolo === 'function') estqAbrirRolo(roloQR.trim());
     // Atalho do Lote de produção: index.html?etiquetas=PED-…[&parte=PARTE 1] abre a aba Etiquetas com a prévia do

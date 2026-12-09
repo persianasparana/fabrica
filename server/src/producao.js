@@ -1075,9 +1075,24 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     // o PCP escolheu no item uma Estrutura que NÃO corresponde à variante da venda (ex.: intermediária):
     // vale a escolha do PCP; a comparação linha a linha com a variante da venda não diz nada
     if (p.res.origem === 'item' && p.res.variante_confere === false) {
-      const k = `${p.estrutura.id}|${p.variante_da_venda || p.variante}`;
-      if (!itemDifere.has(k)) itemDifere.set(k, { estrutura: p.estrutura.nome, variante: p.variante_da_venda || p.variante, pecas: 0 });
-      itemDifere.get(k).pecas += 1;
+      const vv = p.variante_da_venda || p.variante;
+      const k = `${p.estrutura.id}|${vv}`;
+      if (!itemDifere.has(k)) {
+        // 09/12/2026: QUAIS itens e peças (pedido grande liberado antes: achar as escolhas erradas sem olhar 350 peças)
+        // e a Estrutura que corresponde à venda (a que valeria sem a escolha do item; null = nenhuma ou mais de uma)
+        const daVenda = resolverEstrutura({ item: null, variante: vv, estruturas });
+        itemDifere.set(k, {
+          estrutura: p.estrutura.nome, estrutura_id: Number(p.estrutura.id), variante: vv,
+          venda_estrutura: daVenda.estrutura ? { id: Number(daVenda.estrutura.id), nome: daVenda.estrutura.nome } : null,
+          venda_candidatas: (daVenda.candidatas || []).map((x) => x.nome), pecas: 0, itensMap: new Map(),
+        });
+      }
+      const g = itemDifere.get(k);
+      g.pecas += 1;
+      if (!g.itensMap.has(p.item_id)) {
+        g.itensMap.set(p.item_id, { item_id: Number(p.item_id), item_seq: p.item_seq != null ? p.item_seq : null, produto: p.produto_nome || p.produto || null, parte: p.parte || null, comodo: p.comodo || null, pecas: [] });
+      }
+      g.itensMap.get(p.item_id).pecas.push(identificacao(p));
       continue;
     }
     if (!p.pe.tem_nucleo) continue;
@@ -1127,7 +1142,8 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     divergentes: pecasDivergentes.size,
     divergencias: listaDiv,
     sem_estrutura: [...semEstrutura.values()].sort((a, b) => b.pecas - a.pecas),
-    estrutura_do_item_difere: [...itemDifere.values()].sort((a, b) => b.pecas - a.pecas),
+    estrutura_do_item_difere: [...itemDifere.values()].sort((a, b) => b.pecas - a.pecas)
+      .map(({ itensMap, ...g }) => ({ ...g, itens: [...itensMap.values()].sort((a, b) => (a.item_seq ?? 1e9) - (b.item_seq ?? 1e9) || a.item_id - b.item_id) })),
   };
   if (graves.length) {
     avisar(`CONFERÊNCIA DOS CORTES: ${graves.length} regra(s) de corte diferem entre a Estrutura do PCP e o plano do Núcleo (${graves.slice(0, 3).map((x) => `${x.linha} — ${x.estrutura}`).join('; ')}${graves.length > 3 ? '…' : ''}). ${conf.fonte_cortes === 'estrutura' ? 'Os perfis saem pelas medidas da Estrutura do PCP; o tecido, pelo plano do Núcleo (o mesmo dos rolos)' : 'Este documento usa as medidas do Núcleo'}; a lista completa está na Visão geral. Confirme com o PCP antes de cortar.`, ['partes', 'perfis', 'tecido', 'montagem']);

@@ -925,6 +925,34 @@ r.put(
   })
 );
 
+// 09/12/2026 — os itens do pedido cuja Estrutura escolhida NÃO é a da venda (Visão geral → Conferência dos cortes)
+// passam à Estrutura que corresponde à venda, de uma vez. Só troca o item que ainda está com a Estrutura de antes
+// (`de`): o que alguém mudou depois de a tela abrir fica como está e volta em `ignorados`.
+r.put(
+  '/pedido/producao/estrutura-da-venda',
+  requireCsrf,
+  requirePerm('fila', 'editar'),
+  ah(async (req, res) => {
+    const b = req.body || {};
+    const pedido = String(b.pedido || '').trim();
+    const de = Number(b.de); const para = Number(b.para);
+    const itens = Array.isArray(b.itens) ? [...new Set(b.itens.map(Number))] : [];
+    if (!pedido || !Number.isInteger(de) || de <= 0 || !Number.isInteger(para) || para <= 0 || de === para) {
+      throw new HttpError(422, 'Envie { pedido, de: id da Estrutura de agora, para: id da Estrutura da venda, itens: [ids] }');
+    }
+    if (!itens.length || itens.length > 2000 || itens.some((x) => !Number.isInteger(x) || x <= 0)) throw new HttpError(422, 'Lista de itens inválida (1 a 2.000 ids).');
+    const { rows: est } = await q('SELECT id, nome FROM pcp_produtos WHERE id = $1 AND ativo', [para]);
+    if (!est.length) throw new HttpError(422, 'A Estrutura da venda não existe (ou está desativada) — recarregue a Visão geral.');
+    const { rows } = await q(
+      `UPDATE pcp_itens SET produto_id = $3 WHERE pedido = $1 AND id = ANY($2::int[]) AND produto_id = $4 RETURNING id`,
+      [pedido, itens, para, de]
+    );
+    const trocados = rows.map((x) => Number(x.id));
+    await audit(req.session.user.id, 'pcp', 'pedido.estrutura_da_venda', { entityType: 'pcp_pedido', entityId: pedido });
+    res.json({ ok: true, estrutura: est[0].nome, trocados: trocados.length, ignorados: itens.filter((x) => !trocados.includes(x)) });
+  })
+);
+
 // a SEQUÊNCIA DO CORTE deste pedido: 'partes' (rodadas por parte) | 'pedido' (inteiro) | null = padrão da fábrica
 r.put(
   '/pedido/producao/sequencia',
