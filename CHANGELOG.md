@@ -14,6 +14,14 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
   os perfis); embaixo de cada perfil, as contas dele na rodada; no início de cada rodada, o resumo da rodada por perfil; no resumo do
   documento, o resumo por rodada e as barras de cada perfil em cada rodada. Não muda plano, barras, etiquetas nem consumo; nada a
   reemitir (basta reimprimir). Sem migration. Versão `2026.12.09e`; `npm test` 246.
+- Revisão de 10/12/2026, antes do deploy (mesma versão): os totais de metros e de sobra saem todos das barras (o KPI, o Resumo por
+  perfil, o Resumo por rodada, as barras de cada perfil em cada rodada e o resumo de cada rodada dão o mesmo número — antes
+  divergiam em 0,01–0,02 m, e a Sobra do rodapé do Resumo por perfil era "barra − cortado", que com ponta e serra não batia com as
+  linhas); a emenda cujo resto cai em outra rodada aparece como "+ N parte(s) de emenda" (o corte conta na rodada da emenda 1); a
+  tabela das barras em cada rodada sai em quadros de até 8 rodadas (com 12 ou mais ela passava da largura do A4 e o Chrome
+  reduzia o documento inteiro); o FIM DA RODADA não abre uma folha sozinho; e o cabeçalho e o resumo da rodada vão na folha do 1º
+  perfil quando ele é maior que uma folha ou quando os três cabem numa folha — no meio-termo a folha vira antes do perfil (nunca no
+  meio de um perfil que cabe numa folha).
 
 ## 09/12/2026 (4ª entrega) — corte dos perfis: os cortes da MESMA PEÇA na MESMA SEQUÊNCIA em todos os perfis (em produção desde 09/12/2026 16:17, `aplicar-perfis-mesma-sequencia.sh`)
 - Pedido do cliente, com o PED-2026/0025: *"nas rodadas não está casando os perfis (...) base duo e rolete da base duo da mesma peça

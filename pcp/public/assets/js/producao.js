@@ -999,30 +999,49 @@
   const papelNaSequencia = (x) => (x.guia_da_sequencia ? '<b>dá a sequência das peças</b>'
     : (x.segue_sequencia ? `na sequência de <b>${esc(x.segue_sequencia)}</b>` : ''));
   // 09/12/2026 — as CONTAS de um conjunto de barras de um perfil (a rodada, ou o perfil inteiro): barras, cortes (a emenda
-  // conta uma vez), peças, metros cortados (o que vai na barra), metros de barra, sobra e aproveitamento — a mesma conta do
-  // "Resumo por perfil" (metros cortados ÷ metros de barra)
+  // conta uma vez, na barra da emenda 1), peças, metros cortados (o que vai na barra), metros de barra, sobra (a soma das
+  // sobras impressas em cada barra) e aproveitamento — a mesma conta do "Resumo por perfil" (metros cortados ÷ metros de
+  // barra). As somas são feitas em DÉCIMOS de cm (inteiros): o total de um quadro é igual ao de outro, sem resto de
+  // arredondamento. `continua` = partes de emenda (2ª em diante) cujo corte é contado em OUTRO conjunto de barras — no
+  // "melhor encaixe" o resto de uma emenda pode cair numa barra de rodada anterior à das barras inteiras.
+  const decimos = (v) => Math.round((Number(v) || 0) * 10);
   function contaDasBarras(x, barras) {
-    const pecas = new Set(); let cortes = 0; let cortadoCm = 0; let sobraCm = 0; let retalhos = 0;
+    const pecas = new Set(); let cortes = 0; let cortadoD = 0; let sobraD = 0; let retalhos = 0;
+    const emendas = new Map(); // chave do corte (peça + medida) → { n1, porParte: Map(parte → quantas) }
     for (const b of barras) {
-      sobraCm += Number(b.sobra_cm) || 0; if (b.retalho) retalhos += 1;
+      sobraD += decimos(b.sobra_cm); if (b.retalho) retalhos += 1;
       for (const c of b.cortes || []) {
-        cortadoCm += Number(c.cm_na_barra != null ? c.cm_na_barra : c.cm) || 0;
-        if (!(Number(c.emenda) > 1)) cortes += 1;
+        cortadoD += decimos(c.cm_na_barra != null ? c.cm_na_barra : c.cm);
+        const parte = Number(c.emenda) || 0;
+        if (!(parte > 1)) cortes += 1;
         if (c.id != null) pecas.add(c.id);
+        if (parte >= 1) {
+          const ch = `${c.id}|${c.cm}`; let e = emendas.get(ch);
+          if (!e) { e = { n1: 0, porParte: new Map() }; emendas.set(ch, e); }
+          if (parte === 1) e.n1 += 1; else e.porParte.set(parte, (e.porParte.get(parte) || 0) + 1);
+        }
       }
     }
-    return { barras: barras.length, cortes, pecas: pecas.size, metros: cortadoCm / 100, barra_m: barras.length * (Number(x.barra_m) || 6), sobra: sobraCm / 100, retalhos };
+    let continua = 0;
+    for (const e of emendas.values()) continua += Math.max(0, Math.max(0, ...e.porParte.values()) - e.n1);
+    const barraM = Number(x.barra_m) || 6;
+    return { barras: barras.length, cortes, continua, pecas: pecas.size, metros: cortadoD / 1000, barra_m: barras.length * barraM, sobra: sobraD / 1000, retalhos };
   }
-  const somaDasContas = (contas) => contas.reduce((t, k) => ({ barras: t.barras + k.barras, cortes: t.cortes + k.cortes, pecas: t.pecas + k.pecas, metros: t.metros + k.metros, barra_m: t.barra_m + k.barra_m, sobra: t.sobra + k.sobra, retalhos: t.retalhos + k.retalhos }), { barras: 0, cortes: 0, pecas: 0, metros: 0, barra_m: 0, sobra: 0, retalhos: 0 });
+  const somaDasContas = (contas) => contas.reduce((t, k) => ({ barras: t.barras + k.barras, cortes: t.cortes + k.cortes, continua: t.continua + (k.continua || 0), pecas: t.pecas + k.pecas, metros: (decimos(t.metros * 100) + decimos(k.metros * 100)) / 1000, barra_m: t.barra_m + k.barra_m, sobra: (decimos(t.sobra * 100) + decimos(k.sobra * 100)) / 1000, retalhos: t.retalhos + k.retalhos }), { barras: 0, cortes: 0, continua: 0, pecas: 0, metros: 0, barra_m: 0, sobra: 0, retalhos: 0 });
+  /** as contas do perfil INTEIRO (todas as barras) — os totais do documento saem daqui, para baterem com os das rodadas */
+  const contaDoPerfil = (x) => contaDasBarras(x, x.barras || []);
   const usoDe = (k) => pct(k.metros, k.barra_m);
   const barraUso = (k) => `<span class="uso"><span style="width:${usoDe(k)}%"></span></span>${usoDe(k)}%`;
   /** a faixa de contas embaixo do nome do perfil, na rodada */
-  const faixaDaConta = (k) => `<div class="pf-conta"><span><b>${k.barras}</b> barra(s)</span><span><b>${k.cortes}</b> corte(s) · ${k.pecas} peça(s)</span><span><b>${num(k.metros)} m</b> cortados de ${num(k.barra_m)} m de barra</span><span>sobra <b>${num(k.sobra)} m</b>${k.retalhos ? ` (${k.retalhos} retalho(s))` : ''}</span><span>aproveitamento <b>${usoDe(k)}%</b></span></div>`;
+  const faixaDaConta = (k) => `<div class="pf-conta"><span><b>${k.barras}</b> barra(s)</span><span><b>${k.cortes}</b> corte(s)${k.continua ? ` + ${k.continua} parte(s) de emenda (o corte conta na rodada da emenda 1)` : ''} · ${k.pecas} peça(s)</span><span><b>${num(k.metros)} m</b> cortados de ${num(k.barra_m)} m de barra</span><span>sobra <b>${num(k.sobra)} m</b>${k.retalhos ? ` (${k.retalhos} retalho(s))` : ''}</span><span>aproveitamento <b>${usoDe(k)}%</b></span></div>`;
+  /** a célula "Cortes": a emenda que continua de outra rodada aparece embaixo (ela não soma no total de cortes) */
+  const celCortes = (k) => `${k.cortes}${k.continua ? `<div class="sec2">+ ${k.continua} parte(s) de emenda</div>` : ''}`;
   /** a tabela das contas por perfil (o resumo da rodada) */
   const tabelaDasContas = (contas, t, { colBarrasNum } = {}) => `<table class="res-tab"><thead><tr><th>Perfil</th><th class="n">Barras</th>${colBarrasNum ? '<th>Nº das barras</th>' : ''}<th class="n">Cortes</th><th class="n">Peças</th><th class="n">Metros cortados</th><th class="n">Metros de barra</th><th class="n">Sobra</th><th style="width:118px">Aproveitamento</th></tr></thead>
-    <tbody>${contas.map((k) => `<tr><td><b>${esc(k.perfil)}</b></td><td class="n forte">${k.barras}</td>${colBarrasNum ? `<td>${k.nums} <span class="sec2">de ${k.de}</span></td>` : ''}<td class="n">${k.cortes}</td><td class="n">${k.pecas}</td><td class="n">${num(k.metros)} m</td><td class="n">${num(k.barra_m)} m</td><td class="n">${num(k.sobra)} m</td><td>${barraUso(k)}</td></tr>`).join('')}</tbody>
-    <tfoot><tr><th>Total</th><th class="n">${t.barras}</th>${colBarrasNum ? '<th></th>' : ''}<th class="n">${t.cortes}</th><th class="n"></th><th class="n">${num(t.metros)} m</th><th class="n">${num(t.barra_m)} m</th><th class="n">${num(t.sobra)} m</th><th>${barraUso(t)}</th></tr></tfoot></table>`;
+    <tbody>${contas.map((k) => `<tr><td><b>${esc(k.perfil)}</b></td><td class="n forte">${k.barras}</td>${colBarrasNum ? `<td>${k.nums} <span class="sec2">de ${k.de}</span></td>` : ''}<td class="n">${celCortes(k)}</td><td class="n">${k.pecas}</td><td class="n">${num(k.metros)} m</td><td class="n">${num(k.barra_m)} m</td><td class="n">${num(k.sobra)} m</td><td>${barraUso(k)}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><th>Total</th><th class="n">${t.barras}</th>${colBarrasNum ? '<th></th>' : ''}<th class="n">${celCortes(t)}</th><th class="n"></th><th class="n">${num(t.metros)} m</th><th class="n">${num(t.barra_m)} m</th><th class="n">${num(t.sobra)} m</th><th>${barraUso(t)}</th></tr></tfoot></table>`;
   /** o resumo do pedido POR RODADA (totais de cada rodada) e as barras de cada perfil em cada rodada */
+  const RODADAS_POR_QUADRO = 8;
   function resumoPorRodada(rodadas) {
     const comCorte = (rodadas || []).filter((r) => (r.perfis || []).length);
     if (!comCorte.length) return '';
@@ -1033,29 +1052,62 @@
     const geral = somaDasContas(linhas.map((l) => l.t));
     const perfis = estado.d.perfis.map((x) => x.perfil);
     const tab1 = `<table class="res-tab"><thead><tr><th class="c" style="width:62px">Rodada</th><th>Ao fim da rodada</th><th class="n">Perfis</th><th class="n">Barras</th><th class="n">Cortes</th><th class="n">Metros cortados</th><th class="n">Metros de barra</th><th class="n">Sobra</th><th style="width:118px">Aproveitamento</th></tr></thead>
-      <tbody>${linhas.map(({ r, contas, t }) => `<tr><td class="c forte">${nRodada(r.n)}</td><td>${(r.libera || []).length ? `libera <b>${emLista(r.libera)}</b>` : '<span class="sec2">nenhuma parte fecha</span>'}</td><td class="n">${contas.length}</td><td class="n forte">${t.barras}</td><td class="n">${t.cortes}</td><td class="n">${num(t.metros)} m</td><td class="n">${num(t.barra_m)} m</td><td class="n">${num(t.sobra)} m</td><td>${barraUso(t)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><th></th><th>Total</th><th class="n"></th><th class="n">${geral.barras}</th><th class="n">${geral.cortes}</th><th class="n">${num(geral.metros)} m</th><th class="n">${num(geral.barra_m)} m</th><th class="n">${num(geral.sobra)} m</th><th>${barraUso(geral)}</th></tr></tfoot></table>`;
+      <tbody>${linhas.map(({ r, contas, t }) => `<tr><td class="c forte">${nRodada(r.n)}</td><td>${(r.libera || []).length ? `libera <b>${emLista(r.libera)}</b>` : '<span class="sec2">nenhuma parte fecha</span>'}</td><td class="n">${contas.length}</td><td class="n forte">${t.barras}</td><td class="n">${celCortes(t)}</td><td class="n">${num(t.metros)} m</td><td class="n">${num(t.barra_m)} m</td><td class="n">${num(t.sobra)} m</td><td>${barraUso(t)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><th></th><th>Total</th><th class="n"></th><th class="n">${geral.barras}</th><th class="n">${celCortes(geral)}</th><th class="n">${num(geral.metros)} m</th><th class="n">${num(geral.barra_m)} m</th><th class="n">${num(geral.sobra)} m</th><th>${barraUso(geral)}</th></tr></tfoot></table>`;
     const cel = (l, nome) => { const k = l.contas.find((c) => c.perfil === nome); return k ? `<b>${k.barras}</b><div class="sec2">${num(k.metros)} m</div>` : '<span class="sec2">—</span>'; };
-    const tab2 = `<table class="res-tab res-mtz"><thead><tr><th>Perfil · barras (metros cortados)</th>${linhas.map(({ r }) => `<th class="c">Rodada ${nRodada(r.n)}</th>`).join('')}<th class="c">Total</th></tr></thead>
-      <tbody>${perfis.map((nome) => { const x = perfilDe(nome); return `<tr><td><b>${esc(nome)}</b></td>${linhas.map((l) => `<td class="c">${cel(l, nome)}</td>`).join('')}<td class="c forte">${x.n_barras}<div class="sec2">${num(x.metros)} m</div></td></tr>`; }).join('')}</tbody>
-      <tfoot><tr><th>Total</th>${linhas.map(({ t }) => `<th class="c">${t.barras}<div class="sec2">${num(t.metros)} m</div></th>`).join('')}<th class="c">${geral.barras}<div class="sec2">${num(geral.metros)} m</div></th></tr></tfoot></table>`;
+    // até RODADAS_POR_QUADRO rodadas por quadro: com mais, a tabela passava da largura da folha A4 e o Chrome reduzia o
+    // documento inteiro na impressão. O Total do perfil vai no último quadro.
+    const blocos = [];
+    for (let i = 0; i < linhas.length; i += RODADAS_POR_QUADRO) blocos.push(linhas.slice(i, i + RODADAS_POR_QUADRO));
+    const tab2 = blocos.map((bl, bi) => {
+      const ultimo = bi === blocos.length - 1;
+      const de = nRodada(bl[0].r.n); const ate = nRodada(bl[bl.length - 1].r.n);
+      const titulo = blocos.length > 1 ? `<div class="res-rd-t res-mtz-t">${de === ate ? `RODADA ${de}` : `RODADAS ${de} A ${ate}`}</div>` : '';
+      return `${titulo}<table class="res-tab res-mtz"><thead><tr><th>Perfil · barras (metros cortados)</th>${bl.map(({ r }) => `<th class="c">Rodada ${nRodada(r.n)}</th>`).join('')}${ultimo ? '<th class="c">Total</th>' : ''}</tr></thead>
+      <tbody>${perfis.map((nome) => { const x = perfilDe(nome); const k = contaDoPerfil(x); return `<tr><td><b>${esc(nome)}</b></td>${bl.map((l) => `<td class="c">${cel(l, nome)}</td>`).join('')}${ultimo ? `<td class="c forte">${k.barras}<div class="sec2">${num(k.metros)} m</div></td>` : ''}</tr>`; }).join('')}</tbody>
+      <tfoot><tr><th>Total</th>${bl.map(({ t }) => `<th class="c">${t.barras}<div class="sec2">${num(t.metros)} m</div></th>`).join('')}${ultimo ? `<th class="c">${geral.barras}<div class="sec2">${num(geral.metros)} m</div></th>` : ''}</tr></tfoot></table>`;
+    }).join('');
     return `<h2>Resumo por rodada</h2>${tab1}<h2>Barras de cada perfil em cada rodada</h2>${tab2}`;
+  }
+  // 10/12/2026 — o início da rodada no papel. A folha A4 (com as margens da página) tem ~1.035 px de altura útil a 96 dpi;
+  // as alturas mínimas vêm do CSS (a barra desenhada tem 36 px + 10 de folga = 46 px por linha; título, contas e cabeçalho
+  // das barras, ~85 px) e as máximas supõem o pior caso (cada corte da barra na lista de "cortes curtos", nome do perfil em
+  // várias linhas no resumo). O cabeçalho da RODADA e o RESUMO DA RODADA só vão junto com o 1º perfil quando:
+  //  (a) o 1º perfil é com certeza MAIOR que uma folha — ele vai ser dividido de qualquer jeito, e assim começa logo
+  //      abaixo do resumo, em vez de deixar o cabeçalho e o resumo sozinhos no pé (ou numa folha só para eles); ou
+  //  (b) os três com certeza CABEM numa folha — vão juntos para a folha seguinte quando não cabem no fim desta.
+  // Entre os dois, a folha vira antes do 1º perfil (o resumo pode ficar no pé da folha anterior): nunca no meio de um
+  // perfil que cabe numa folha. Junto, o Chrome trataria os três como um bloco só e poderia dividir o perfil.
+  const FOLHA_UTIL_PX = 1035;
+  function inicioJuntoDoPerfil(contas, barrasDoPrimeiro) {
+    const n = barrasDoPrimeiro.length;
+    if (!n) return false;
+    const minimo = 85 + 46 * n;
+    if (minimo > FOLHA_UTIL_PX * 1.1) return true;
+    const maxPerfil = 150 + barrasDoPrimeiro.reduce((s, b) => s + 46 + 18 * Math.ceil(((b.cortes || []).length * 14) / 90), 0);
+    const maxResumo = 70 + 48 * (contas.length + 1);
+    return 60 + maxResumo + maxPerfil <= FOLHA_UTIL_PX - 35;
   }
   function docPerfis() {
     const d = estado.d;
     if (!d.perfis.length) {
       return `${bloco()}${faixaDoPlano()}${avisos(d.avisos)}${atencao('Este pedido não tem cortes de perfil: as peças não têm Estrutura do Produto no PCP e o plano de corte por peça não veio do Núcleo de Produtos.')}${fim()}`;
     }
+    // 10/12/2026 — os metros e a sobra de cada perfil saem das BARRAS (a soma das sobras impressas em cada barra), em
+    // décimos de cm: o total daqui é o mesmo do Resumo por rodada e da tabela das barras em cada rodada. A sobra do total
+    // é a soma das sobras (antes era "barra − cortado", que com margem de ponta e serra não batia com as linhas).
+    const contaDe = new Map(d.perfis.map((x) => [x, contaDoPerfil(x)]));
+    const geralDoPedido = somaDasContas([...contaDe.values()]);
     const totBarras = d.perfis.reduce((s, x) => s + x.n_barras, 0);
     const totCortes = d.perfis.reduce((s, x) => s + x.cortes, 0);
-    const totMetros = d.perfis.reduce((s, x) => s + x.metros, 0);
+    const totMetros = geralDoPedido.metros;
     const totBarraM = d.perfis.reduce((s, x) => s + x.n_barras * x.barra_m, 0);
-    const uso = (x) => pct(x.metros, x.n_barras * x.barra_m);
+    const uso = (x) => pct(contaDe.get(x).metros, x.n_barras * x.barra_m);
     const detalhado = d.consumo_nivel === 'detalhado';
     const fg = d.folgas || {};
     const pontaBarra = Number(fg.barra_ponta_cm) || 0; const serra = Number(fg.serra_mm) || 0; const sobraMin = Number(fg.sobra_minima_perfil_cm) || 0;
     const temRetalho = d.perfis.some((x) => x.barras.some((b) => b.retalho));
-    const resumo = d.perfis.map((x) => `<tr><td><b>${esc(x.perfil)}</b><div class="sec2">${regraDoPerfil(x)}</div>${deDoPerfil(x) ? `<div class="sec2">${deDoPerfil(x)}</div>` : ''}${papelNaSequencia(x) ? `<div class="sec2">${papelNaSequencia(x)}</div>` : ''}</td><td class="n">${x.cortes}</td><td class="n">${num(x.metros)} m</td><td class="n forte">${x.n_barras} × ${num(x.barra_m)} m</td><td class="n">${num(x.sobra_m)} m</td><td><span class="uso"><span style="width:${uso(x)}%"></span></span>${uso(x)}%</td><td class="so-print"></td>${detalhado ? '<td class="so-print"></td>' : ''}</tr>`).join('');
+    const resumo = d.perfis.map((x) => `<tr><td><b>${esc(x.perfil)}</b><div class="sec2">${regraDoPerfil(x)}</div>${deDoPerfil(x) ? `<div class="sec2">${deDoPerfil(x)}</div>` : ''}${papelNaSequencia(x) ? `<div class="sec2">${papelNaSequencia(x)}</div>` : ''}</td><td class="n">${x.cortes}</td><td class="n">${num(contaDe.get(x).metros)} m</td><td class="n forte">${x.n_barras} × ${num(x.barra_m)} m</td><td class="n">${num(contaDe.get(x).sobra)} m</td><td><span class="uso"><span style="width:${uso(x)}%"></span></span>${uso(x)}%</td><td class="so-print"></td>${detalhado ? '<td class="so-print"></td>' : ''}</tr>`).join('');
     const notaDaBarra = (pontaBarra > 0 || serra > 0)
       ? `<div class="nt instr"><span class="sinal">A BARRA</span><div>${pontaBarra > 0 ? `<b>${cmM(pontaBarra)} cm de ponta não se aproveitam</b> em cada barra (barra de 6,00 m = ${num(6 - pontaBarra / 100)} m úteis) — é a parte escura no fim do desenho.` : ''}${serra > 0 ? ` A serra tira <b>${num(serra, 1)} mm</b> a cada corte — já está na conta.` : ''}${sobraMin > 0 ? ` Sobra de <b>${cm(sobraMin)} cm ou mais</b> volta ao estoque; menor que isso é <b>retalho</b>.` : ''}</div></div>`
       : `<div class="nota no-print">Este plano conta a barra inteira: não há margem de <b>ponta da barra</b> nem de <b>serra</b> cadastrada. Se a fábrica descarta a ponta, cadastre no Motor de cálculo (Regras gerais → Margens de produção) e emita o plano de novo.</div>`;
@@ -1076,15 +1128,22 @@
               <span class="dir">barra(s) ${k.nums} de ${x.n_barras}</span></div>
             ${faixaDaConta(k)}
             ${deDoPerfil('de' in y ? y : x) ? `<div class="sec2" style="margin:-2px 0 4px">${deDoPerfil('de' in y ? y : x)}</div>` : ''}<div class="barras">${cabDasBarras}${barras.map((b) => linhaDaBarra(x, b)).join('')}</div></div>`;
-        }).join('');
+        });
         const resumoDaRodada = `<div class="res-rd"><div class="res-rd-t">RESUMO DA RODADA ${nRodada(r.n)} — por perfil</div>${tabelaDasContas(contas, t, { colBarrasNum: true })}</div>`;
-        return `${cabDaRodada(r, rodadas.indexOf(r), rodadas.length, `${t.barras} barra(s) · ${num(t.metros)} m`, i > 0 && totBarras > 30)}${resumoDaRodada}${porPerfil}${fimDaRodada(r, 'perfis')}`;
+        const cab = cabDaRodada(r, rodadas.indexOf(r), rodadas.length, `${t.barras} barra(s) · ${num(t.metros)} m`, i > 0 && totBarras > 30);
+        // 10/12/2026 — o cabeçalho e o RESUMO DA RODADA vão na folha do 1º perfil (.rd-ini) só quando a conta das alturas no
+        // papel garante que isso não divide um perfil que cabe numa folha (inicioJuntoDoPerfil); senão a folha vira antes do
+        // perfil, como sempre
+        const ini = daRodada.length && inicioJuntoDoPerfil(contas, daRodada[0].barras)
+          ? `<div class="rd-ini">${cab}${resumoDaRodada}${porPerfil[0]}</div>${porPerfil.slice(1).join('')}`
+          : `${cab}${resumoDaRodada}${porPerfil.join('')}`;
+        return `${ini}${fimDaRodada(r, 'perfis')}`;
       }).join('') + notaDasRodadasSem(rodadas, comCorte, 'perfis');
     } else {
       // cada perfil começa numa folha nova só em pedido grande
       const folhaPorPerfil = totBarras > 30;
       blocos = d.perfis.map((x, i) => `<div class="perfil-bl"><div class="sec${i && folhaPorPerfil ? ' quebra' : ''}"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m${regraDoPerfil(x) ? ` · ${regraDoPerfil(x)}` : ''}${papelNaSequencia(x) ? ` · ${papelNaSequencia(x)}` : ''}</span>
-          <span class="dir">${x.n_barras} barra(s) · ${x.cortes} corte(s) · ${num(x.metros)} m · sobra ${num(x.sobra_m)} m</span></div>
+          <span class="dir">${x.n_barras} barra(s) · ${x.cortes} corte(s) · ${num(contaDe.get(x).metros)} m · sobra ${num(contaDe.get(x).sobra)} m</span></div>
         ${deDoPerfil(x) ? `<div class="sec2" style="margin:-2px 0 4px">${deDoPerfil(x)}</div>` : ''}<div class="barras">${cabDasBarras}${x.barras.map((b) => linhaDaBarra(x, b)).join('')}</div></div>`).join('');
     }
     const formulas = (d.itens_por_formula || []).length ? `<h2>Itens por fórmula (sem medida de barra)</h2>
@@ -1115,7 +1174,7 @@
       <div class="nt instr"><span class="sinal">A MEDIDA</span><div>${fonte} A medida de cada corte já é a <b>final</b>, em cm — não é preciso descontar nada; a regra de cada perfil está no resumo abaixo.</div></div>
       <h2>Resumo por perfil</h2>
       <table><thead><tr><th>Perfil · como a medida é calculada</th><th class="n">Cortes</th><th class="n">Metros</th><th class="n">Barras</th><th class="n">Sobra</th><th style="width:132px">Aproveitamento</th><th class="so-print" style="width:${detalhado ? 74 : 110}px">${detalhado ? 'REAL barras usadas' : 'REAL: barras usadas (só se diferente)'}</th>${detalhado ? '<th class="so-print" style="width:74px">REAL sobras guardadas</th>' : ''}</tr></thead><tbody>${resumo}</tbody>
-        <tfoot><tr><th>Total</th><th class="n">${totCortes}</th><th class="n">${num(totMetros)} m</th><th class="n">${totBarras} barra(s)</th><th class="n">${num(totBarraM - totMetros)} m</th><th><span class="uso"><span style="width:${pct(totMetros, totBarraM)}%"></span></span>${pct(totMetros, totBarraM)}%</th><th class="so-print"></th>${detalhado ? '<th class="so-print"></th>' : ''}</tr></tfoot></table>
+        <tfoot><tr><th>Total</th><th class="n">${totCortes}</th><th class="n">${num(totMetros)} m</th><th class="n">${totBarras} barra(s)</th><th class="n">${num(geralDoPedido.sobra)} m</th><th><span class="uso"><span style="width:${pct(totMetros, totBarraM)}%"></span></span>${pct(totMetros, totBarraM)}%</th><th class="so-print"></th>${detalhado ? '<th class="so-print"></th>' : ''}</tr></tfoot></table>
       ${resumoPorRodada(rodadas)}
       ${semCadastro.length ? `<div class="nota">Barra de 6,00 m = padrão geral em ${semCadastro.map((x) => esc(x.perfil)).join(', ')}: o comprimento da barra não está no campo “Barra (m)” do corte na Estrutura do Produto (PCP) nem no cadastro do Núcleo. Se a barra comprada tiver outro tamanho, cadastre e emita o plano de novo.</div>` : ''}
       <div class="legenda"><span class="rot">Desenho</span><span><span class="amostra peca"></span>corte: a medida em cm e, embaixo, a etiqueta da peça</span><span><span class="amostra sobra"></span>sobra da barra${temRetalho ? ' (ou retalho, quando pequena)' : ''}</span>${pontaBarra > 0 ? '<span><span class="amostra pontarolo"></span>ponta da barra (não se aproveita)</span>' : ''}</div>

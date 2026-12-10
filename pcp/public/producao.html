@@ -284,6 +284,13 @@ tr.branco td { height: 27px; }
 .pf-conta { display: flex; flex-wrap: wrap; gap: 2px 16px; border: 1.2px solid var(--preto); border-top: none; padding: 3px 10px 4px; font-size: 11px; background: #fff; break-after: avoid; }
 .pf-conta + .barras, .pf-conta + .sec2 + .barras { border-top: none; }
 .res-rd { margin: 8px 0 4px; break-inside: avoid; }
+/* 10/12/2026 — o início da rodada junto com o 1º perfil (.rd-ini — quem decide é inicioJuntoDoPerfil, no producao.js); o FIM
+   DA RODADA não começa uma folha sozinho (vai junto com o último perfil); a tabela das rodadas em quadros de até 8 rodadas.
+   ⚠ break-after: avoid no resumo FORA do .rd-ini faz o Chrome dividir o 1º perfil em vez de virar a folha antes dele. */
+.rd-ini { break-inside: avoid; }
+.rd-ini > .res-rd { break-after: avoid; }
+.perfil-bl + .fim-rd, .rd-ini + .fim-rd { break-before: avoid; }
+.res-mtz-t { margin-top: 8px; break-after: avoid; }
 .res-rd-t { font-size: 10.5px; font-weight: 800; letter-spacing: .06em; margin-bottom: 3px; }
 table.res-tab { font-size: 11.5px; }
 table.res-tab td, table.res-tab th { padding-top: 3px; padding-bottom: 3px; }

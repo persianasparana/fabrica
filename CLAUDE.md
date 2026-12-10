@@ -339,10 +339,33 @@ folha virava no meio das barras de um perfil, e o único resumo era o do pedido 
   início de cada rodada (com os nºs das barras); no resumo do documento, **Resumo por rodada** (totais e o que cada rodada libera) e
   **Barras de cada perfil em cada rodada** (barras e metros cortados, com os totais) — `resumoPorRodada(rodadas)`.
 - Provado com um lote de 140 peças / 4 partes montado por `montarProducao` (fixture dos testes) e a página no Chromium com a API
-  simulada: PDF A4 de 16 folhas, nenhuma folha começa no meio de um perfil; totais das tabelas = os do Resumo por perfil (157 barras,
-  855,80 m); sem erro no console. `npm test` = 246. `server.js VERSAO = '2026.12.09e'`; `producao.js` e `manual.js` em `?v=20261209e`.
+  simulada: PDF A4 de 16 folhas; uma folha só começa no meio de um perfil quando ele é MAIOR que uma folha (a continuação dele);
+  totais das tabelas = os do Resumo por perfil (157 barras, 855,80 m); sem erro no console. `npm test` = 246. `server.js VERSAO =
+  '2026.12.09e'`; `producao.js` e `manual.js` em `?v=20261209e`.
+- **Revisão (10/12/2026, antes do deploy — a mesma versão 2026.12.09e):**
+  · **totais iguais em todos os quadros:** `contaDasBarras` soma em décimos de cm (inteiros) e os metros/sobra de cada perfil saem
+    das barras (`contaDoPerfil`) — o KPI, o Resumo por perfil (linha e rodapé), o Resumo por rodada, as barras de cada perfil em
+    cada rodada e o resumo de cada rodada dão o mesmo total (antes 0,01–0,02 m de diferença); a Sobra do rodapé do Resumo por
+    perfil passou a ser a soma das sobras (era "barra − cortado", que com ponta e serra não batia com as linhas). Uma linha somada à
+    mão pode diferir do rodapé em 0,01 m (arredondamento de cada linha);
+  · **emenda entre rodadas:** no melhor encaixe o resto de uma emenda pode cair numa barra de rodada anterior à das barras inteiras
+    — essa rodada mostra "+ N parte(s) de emenda (o corte conta na rodada da emenda 1)" (`continua`); a soma dos cortes das rodadas
+    continua = o total do perfil;
+  · **tabela das barras em cada rodada em quadros de até 8 rodadas** (`RODADAS_POR_QUADRO`): com 12 ou mais ela passava da largura
+    do A4 e o Chrome REDUZIA O DOCUMENTO INTEIRO na impressão; o Total do perfil vai no último quadro;
+  · **FIM DA RODADA** não abre uma folha sozinho (`.perfil-bl + .fim-rd, .rd-ini + .fim-rd { break-before: avoid }`);
+  · **o cabeçalho e o RESUMO DA RODADA vão na folha do 1º perfil** (`.rd-ini`, com `break-inside: avoid`) só quando
+    `inicioJuntoDoPerfil` garante pelas alturas mínimas e máximas no papel (a barra desenhada tem 46 px; a folha útil ~1.035 px):
+    o 1º perfil é com certeza maior que uma folha (≥ ~23 barras — ele é dividido de qualquer jeito e começa logo abaixo do resumo)
+    ou os três com certeza cabem numa folha. No meio-termo (o perfil cabe sozinho numa folha mas não com o resumo) a folha vira antes
+    do perfil: o resumo fica no pé da folha anterior ou, na rodada que começa em folha nova, numa folha só com ele.
+  · Provado em 18 lotes (4 a 16 rodadas, emendas, nomes longos, pedido inteiro, pedido pequeno), versão anterior × revisada, com o
+    PDF analisado folha a folha: nenhum perfil que cabe numa folha dividido (nas duas); FIM DA RODADA sozinho no alto de uma folha:
+    8 casos → 0; a tabela larga reduzindo o documento: 4 lotes → 0; o resumo da rodada separado do 1º perfil: 18 casos → 14 (os que
+    sobram são o meio-termo); os totais iguais em todos os quadros em 9 lotes (na versão anterior, 3 divergiam).
 - ⚠ **Para quem for mexer:** um bloco novo dentro do perfil entra DENTRO do `.perfil-bl` (senão a quebra pode cair entre ele e o
-  perfil).
+  perfil). ⚠ `break-after: avoid` no resumo da rodada FORA do `.rd-ini` (ou `break-before: avoid` antes de um perfil) faz o Chrome
+  DIVIDIR o 1º perfil em vez de virar a folha antes dele — provado; a decisão de juntar é do `inicioJuntoDoPerfil`.
 
 ## Estado (09/12/2026, 4ª entrega) — EM PRODUÇÃO desde 09/12/2026 16:17 (`aplicar-perfis-mesma-sequencia.sh`, versão 2026.12.09d): **OS CORTES DA MESMA PEÇA NA MESMA SEQUÊNCIA EM TODOS OS PERFIS**
 Pedido do cliente (09/12), com o PED-2026/0025: *"nas rodadas não está casando os perfis — o corte precisa estar na sequência; base
