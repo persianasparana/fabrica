@@ -28,6 +28,14 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (09/12/2026)
+- **Novo (10/12/2026): RECARREGAR UM PEDIDO JÁ NA FILA** — `server/bin/recarregar-pedido.js --pedido PED-… [--aplicar]`
+  (`src/recarregar-pedido.js`, teste `test/recarregar-pedido.test.mjs`): relê o pedido no Comercial e atualiza NO LUGAR os campos
+  descritivos dos itens (ambiente/cômodo e grupo, atributos, observações, cor do perfil e acionamento quando vierem, a spec da
+  venda) e do pedido (observações, vendedor, modalidade) — pareando pelo `comercial_item_id`; RECUSA (saída 2) se mudou medida,
+  quantidade, produto, coleção ou cor do tecido (`--forcar` grava assim mesmo, sem recalcular a spec). Não mexe em peças,
+  bipagens nem plano emitido: depois, Lote de produção → "Conferir com o plano de agora" → "Reemitir". Par do script do Comercial
+  `backend/scripts/levar-orcamento-ao-pedido.js` (o duplicado de um orçamento levado ao pedido). Sem deploy: roda depois do
+  `git pull` (o `routes/comercial.js` só passou a exportar `atributosDoItemComercial`, a mesma regra da liberação).
 - **Pendente de deploy (10/12/2026): CORTE DO TECIDO — OS ROLOS DO ESTOQUE ESCOLHIDOS À MÃO PARA QUALQUER PEÇA** —
   `deploy/aplicar-divisao-livre.sh` (versão `2026.12.10a`; cumulativo sobre a 5ª entrega abaixo — leva junto se ainda não aplicada;
   o script dela aborta depois do `git pull` e aponta este; sem migration; não muda preço). Seção "Estado (10/12/2026)" abaixo.
