@@ -251,8 +251,9 @@ export const chaveDoComodo = (ambiente) => normalizar(texto(ambiente).replace(/\
 /**
  * A DIVISÃO À MÃO do pedido inteiro (depois de gravar), peça a peça: `linhas` = [{ peca_id, ambiente, colecao, cor,
  * rolo: { codigo, grupo, colecao, cor, largura_m } }] (colecao/cor = o tecido da PEÇA, como a venda cotou).
- * (1) a peça só vai a rolo do tecido dela (409); (2) o mesmo cômodo do mesmo tecido só fica em mais de um rolo se
- * TODOS forem iguais entre si e da mesma largura — também quando as escolhas vieram em gravações diferentes (422).
+ * (1) a peça só vai a rolo do tecido dela (409); (2) o mesmo cômodo do mesmo tecido em rolos que NÃO são iguais
+ * entre si (ou de larguras diferentes) NÃO é recusado (10/12/2026: o PCP encaixa as peças à mão em qualquer rolo) —
+ * vira AVISO, também quando as escolhas vieram em gravações diferentes. Devolve { avisos: [texto] }.
  */
 export function conferirDivisaoDoPedido(linhas) {
   const outroTecido = [];
@@ -271,15 +272,17 @@ export function conferirDivisaoDoPedido(linhas) {
   if (outroTecido.length) {
     throw erroDeCampo(`A peça só pode ir a um rolo do tecido dela: ${outroTecido.slice(0, 5).join(' · ')}${outroTecido.length > 5 ? ` (e mais ${outroTecido.length - 5})` : ''}. Recarregue o lote de produção e escolha de novo.`, 'rolo_id', 409);
   }
+  const avisos = [];
   for (const { comodo, rolos } of porComodo.values()) {
     const lista = [...rolos.values()];
     if (lista.length < 2) continue;
     const grupos = new Set(lista.map((x) => texto(x.grupo).toUpperCase()));
     const larguras = new Set(lista.map((x) => Number(x.largura_m)));
     if (grupos.size > 1 || grupos.has('') || larguras.size > 1) {
-      throw erroDeCampo(`O cômodo «${comodo}» ficaria dividido entre rolos que NÃO são iguais entre si (${lista.map((x) => `${x.codigo}: ${x.grupo ? `iguais ${x.grupo}` : 'sem igual'}`).join(' · ')}) — junto com o que já estava gravado. Escolha só rolos iguais (ou volte as outras peças ao automático).`, 'rolo_id');
+      avisos.push(`O cômodo «${comodo}» ficou dividido entre rolos que NÃO são iguais entre si (${lista.map((x) => `${x.codigo}: ${fmtNum(Number(x.largura_m))} m, ${x.grupo ? `iguais ${x.grupo}` : 'sem igual'}`).join(' · ')}) — confira o tom e a faixa antes de cortar.`);
     }
   }
+  return { avisos };
 }
 
 /**

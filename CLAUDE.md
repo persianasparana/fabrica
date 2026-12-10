@@ -28,6 +28,9 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (09/12/2026)
+- **Pendente de deploy (10/12/2026): CORTE DO TECIDO — OS ROLOS DO ESTOQUE ESCOLHIDOS À MÃO PARA QUALQUER PEÇA** —
+  `deploy/aplicar-divisao-livre.sh` (versão `2026.12.10a`; cumulativo sobre a 5ª entrega abaixo — leva junto se ainda não aplicada;
+  o script dela aborta depois do `git pull` e aponta este; sem migration; não muda preço). Seção "Estado (10/12/2026)" abaixo.
 - **Pendente de deploy (09/12/2026, 5ª entrega): CORTE DOS PERFIS — A QUEBRA DE PÁGINA ENTRE UM PERFIL E OUTRO + RESUMO POR RODADA E POR
   PERFIL** — `deploy/aplicar-perfis-resumo-rodada.sh` (versão `2026.12.09e`; cumulativo sobre a 4ª entrega abaixo, em produção desde
   09/12/2026 16:17 — o script dela aborta depois do `git pull` e aponta este; só a página do lote; sem migration; não muda plano, barras,
@@ -323,6 +326,30 @@ cd server && node bin/install.js         # schema + seed + admin (admin/Senha123
 COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node src/server.js  # :3021 via .env
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
+
+## Estado (10/12/2026) — PENDENTE DE DEPLOY (`aplicar-divisao-livre.sh`, versão 2026.12.10a): **OS ROLOS DO ESTOQUE ESCOLHIDOS À MÃO PARA QUALQUER PEÇA**
+Pedido do cliente (10/12): *"no planejamento de corte de tecido, preciso ter a autonomia de fazer o encaixe dos cortes dentro dos
+rolos livremente (...) os rolos que não são iguais geram um alerta mas não impede a seleção manual (...) hoje só habilita em um
+ambiente, preciso que seja em todos"* — ex.: gastar um rolo de 2 m parado no estoque. **Apurado:** a divisão à mão de 07/12 só
+abria para o cômodo MAIOR que um rolo, os candidatos eram só os rolos da mesma largura e do mesmo grupo de iguais, e o servidor
+recusava o resto com 422 (`gravarDivisao` e `conferirDivisaoDoPedido`). O Núcleo v14.106 já aceitava qualquer `rolo_fixo` (rolo
+não igual = aviso `fixo_nao_iguais`) — **sem deploy no Núcleo**.
+- **Servidor:** `conferirDivisaoDoPedido` devolve `{ avisos }` (o cômodo em rolos não iguais — outro grupo, sem grupo ou outra
+  largura) em vez do 422; `gravarDivisao` não chama mais `conferirMesmoTecido` (exigia a mesma largura) nem o 422 dos iguais e
+  devolve `avisos`; seguem o 409 da peça em rolo de OUTRO tecido e do rolo fora de `disponivel`.
+- **Tela** (`producao-divisao.js`): quadro **ROLOS DO ESTOQUE** em todo tecido com rolos do estoque no plano (`rolos_fisicos &&
+  estoque`), botão por tecido; editor com TODAS as peças do tecido onde o plano as põe hoje, TODOS os rolos `disponivel` do tecido
+  (qualquer largura; "fora do plano" marcado) e a coluna **AUTOMÁTICO** (id 0 → `rolo_id: null`); clique no nome do cômodo marca o
+  cômodo daquele rolo; avisos na tela (cômodo em rolos não iguais, peça mais larga que o rolo, NÃO CABE pela estimativa); barra
+  preta = peça já escolhida à mão (`GET /tecido/divisao`). Modo TECIDO grava só as peças MEXIDAS; modo CÔMODO (tabela "Cômodos
+  maiores que um rolo") grava todas as peças do cômodo, como em 07/12; "Voltar ao automático" apaga só as escolhidas. O texto do
+  aviso `fixo_resto` do Núcleo ("não couberam nos rolos iguais aos escolhidos") é mostrado como "seguem o plano automático".
+- Provado: `npm test` 246 (o teste da divisão do pedido passou a conferir os avisos); a tela num roteiro Node com DOM simulado
+  (scratchpad da sessão): editor do tecido, rolo de outra largura e sem grupo, AUTOMÁTICO, marcar cômodo, aviso, PUT só das mexidas,
+  modo cômodo e voltar ao automático. **Não provado no navegador nem com o Núcleo de verdade.**
+- ⚠ **Para quem for mexer:** só as peças MEXIDAS são fixadas no modo tecido — fixar todas congelaria o plano e, como o Núcleo
+  encaixa as fixadas por cômodo e rolo antes de tudo, pode gastar mais tecido. Aberto (decisão do cliente): um parâmetro "usar
+  este rolo primeiro" (prioridade de rolo no plano automático) pediria mudança no Núcleo (`plano-rolos.js`).
 
 ## Estado (09/12/2026, 5ª entrega) — PENDENTE DE DEPLOY (`aplicar-perfis-resumo-rodada.sh`, versão 2026.12.09e): **CORTE DOS PERFIS — A QUEBRA ENTRE UM PERFIL E OUTRO + RESUMO POR RODADA E POR PERFIL**
 Pedido do cliente (09/12): *"a quebra de página do layout das rodadas do corte de perfil dentro do lote de produção, preciso que

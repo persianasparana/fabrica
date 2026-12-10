@@ -15,7 +15,8 @@
  *   GET    /api/pcp/tecido/colecoes          coleções do Núcleo (larguras, cores, faixa padrão)
  *   GET    /api/pcp/tecido/divisao?pedido=   a divisão À MÃO do pedido: [{ peca_id, rolo_id }]
  *   PUT    /api/pcp/tecido/divisao           { pedido, escolhas: [{ peca_id, rolo_id | null }] } — o rolo de cada peça
- *                                            de um cômodo maior que um rolo (null = volta ao automático)   (CSRF)
+ *                                            (qualquer peça, qualquer rolo do tecido — 10/12/2026; null = volta ao
+ *                                            automático); devolve `avisos` (cômodo em rolos não iguais)   (CSRF)
  *
  * Ler = estoque:ver OU fila:ver · escrever = estoque:editar OU fila:editar. Erro de validação com o campo:
  * `{ error, campo }` (a tela marca o campo).
@@ -101,7 +102,7 @@ r.post('/baixa-pedido', requireCsrf, ESCREVER, ah(async (req, res) => {
   res.json(await baixaPeloPlano(pedido, quem(req)));
 }));
 
-// DIVISÃO À MÃO (07/12/2026): o rolo de cada peça do cômodo maior que um rolo — o plano de corte respeita
+// DIVISÃO À MÃO (07/12/2026; livre em 10/12/2026): o rolo de cada peça, em qualquer rolo do tecido — o plano de corte respeita
 r.get('/divisao', LER, ah(async (req, res) => {
   const pedido = String(req.query.pedido || '').trim();
   if (!pedido) throw new HttpError(400, 'Parâmetro "pedido" obrigatório');

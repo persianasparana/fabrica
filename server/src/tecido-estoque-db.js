@@ -207,11 +207,12 @@ export async function divisaoDoPedido(pedido, exec = q) {
 }
 
 /**
- * Grava o rolo escolhido para cada peça de UM cômodo maior que um rolo (`rolo_id` null = volta ao automático).
- * As peças têm de ser do pedido; os rolos, do estoque, do MESMO tecido e largura e — quando são mais de um —
- * marcados como IGUAIS entre si (o mesmo grupo): rolos diferentes mudam o tom e a faixa.
+ * Grava o rolo escolhido para cada peça (`rolo_id` null = volta ao automático) — de um cômodo ou de qualquer peça do
+ * tecido (10/12/2026: encaixe livre). As peças têm de ser do pedido; os rolos, do estoque, disponíveis e do tecido da
+ * peça (409). Larguras diferentes e rolos que não são iguais entre si são ACEITOS: o cômodo que fica em rolos não
+ * iguais volta em `avisos` (rolos diferentes podem mudar o tom e a faixa).
  * @param escolhas [{ peca_id, rolo_id | null }]
- * @returns { pedido, gravadas, limpas, rolos: [{ id, codigo, grupo }] }
+ * @returns { pedido, gravadas, limpas, rolos: [{ id, codigo, grupo }], avisos: [texto] }
  */
 export async function gravarDivisao(pedido, escolhas, { userId = null, userNome = null, ip = null } = {}) {
   const codigo = String(pedido ?? '').trim();
@@ -240,11 +241,9 @@ export async function gravarDivisao(pedido, escolhas, { userId = null, userNome 
       if (rolos.length !== ids.length) throw new HttpError(409, 'Um dos rolos escolhidos não existe mais no Estoque de tecido — recarregue e escolha de novo.');
       const fora = rolos.filter((x) => x.situacao !== 'disponivel');
       if (fora.length) throw new HttpError(409, `Rolo(s) que não estão disponíveis no estoque: ${fora.map((x) => `${x.codigo} (${x.situacao})`).join(', ')}.`);
-      conferirMesmoTecido(rolos);
-      const grupos = new Set(rolos.map((x) => texto(x.grupo).toUpperCase()));
-      if (rolos.length > 1 && (grupos.size > 1 || grupos.has(''))) {
-        throw erroDeCampo(`Só dá para dividir o cômodo entre rolos marcados como IGUAIS entre si (${rolos.map((x) => `${x.codigo}: ${x.grupo ? `iguais ${x.grupo}` : 'sem igual'}`).join(' · ')}). Marque-os como iguais na aba Estoque de tecido, se não houver diferença de tom nem de faixa.`, 'rolo_id');
-      }
+      // 10/12/2026: rolos de larguras diferentes e que NÃO são iguais entre si são aceitos (o PCP encaixa as peças à mão
+      // em qualquer rolo do tecido) — a conferência do pedido abaixo só recusa a peça num rolo de OUTRO tecido e AVISA o
+      // cômodo que ficou em rolos não iguais
     }
     let gravadas = 0; let limpas = 0;
     for (const [pid, rid] of porPeca) {
@@ -260,7 +259,7 @@ export async function gravarDivisao(pedido, escolhas, { userId = null, userNome 
       }
     }
     // a divisão do PEDIDO inteiro, como ficou (inclui o que outras gravações já tinham escolhido): a peça no rolo do
-    // tecido dela e o cômodo só entre rolos iguais — se não, nada desta gravação fica (a transação desfaz)
+    // tecido dela (se não, nada desta gravação fica — a transação desfaz) e o AVISO do cômodo em rolos não iguais
     const { rows: todas } = await c.query(
       `SELECT d.peca_id, i.ambiente, COALESCE(NULLIF(i.colecao, ''), i.spec_nucleo->>'colecao') AS colecao,
               COALESCE(NULLIF(i.cor_tecido, ''), i.spec_nucleo->>'cor') AS cor,
@@ -268,11 +267,11 @@ export async function gravarDivisao(pedido, escolhas, { userId = null, userNome 
          FROM pcp_tecido_divisao d JOIN pcp_pecas pp ON pp.id = d.peca_id JOIN pcp_itens i ON i.id = pp.item_id
          JOIN pcp_tecido_rolos r ON r.id = d.rolo_id
         WHERE d.pedido = $1`, [codigo]);
-    conferirDivisaoDoPedido(todas.map((x) => ({
+    const { avisos } = conferirDivisaoDoPedido(todas.map((x) => ({
       peca_id: Number(x.peca_id), ambiente: x.ambiente, colecao: x.colecao, cor: x.cor,
       rolo: { codigo: x.codigo, grupo: x.grupo, colecao: x.r_colecao, cor: x.r_cor, largura_m: x.largura_m },
     })));
-    return { pedido: codigo, gravadas, limpas, rolos: rolos.map((x) => ({ id: Number(x.id), codigo: x.codigo, grupo: x.grupo || null })) };
+    return { pedido: codigo, gravadas, limpas, rolos: rolos.map((x) => ({ id: Number(x.id), codigo: x.codigo, grupo: x.grupo || null })), avisos };
   });
   await audit(userId, 'pcp', 'tecido.divisao', { entityType: 'pcp_pedido', entityId: codigo, ip });
   return out;

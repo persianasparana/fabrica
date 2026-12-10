@@ -7,6 +7,18 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 10/12/2026 — corte do tecido: os rolos do estoque escolhidos à mão para qualquer peça (pendente de deploy, `aplicar-divisao-livre.sh`)
+- Pedido do cliente: *"preciso ter a autonomia de fazer o encaixe dos cortes dentro dos rolos livremente (...) os rolos que não são
+  iguais geram um alerta mas não impede a seleção manual (...) hoje só habilita em um ambiente, preciso que seja em todos"* (ex.:
+  gastar um rolo de 2 m parado no estoque desde o começo do ano).
+- Corte do tecido → quadro **ROLOS DO ESTOQUE** → "Escolher à mão o rolo das peças — tecido": todas as peças do tecido (onde o plano
+  as põe hoje), todos os rolos do estoque desse tecido (qualquer largura) e a coluna **Automático**; marcar/arrastar peças (ou o
+  cômodo inteiro de um rolo); grava só as peças mexidas. O quadro "Cômodos maiores que um rolo" abre o mesmo editor só com o cômodo.
+- Rolos não iguais, de outra largura, peça mais larga que o rolo e rolo sem espaço = **aviso**, nunca bloqueio:
+  `conferirDivisaoDoPedido` devolve `{ avisos }` (era 422) e `gravarDivisao` não exige mais o mesmo grupo nem a mesma largura;
+  segue o 409 da peça num rolo de outro tecido. Muda preço? não. Migration: não. Núcleo: sem deploy (v14.106 já aceita).
+- `server.js VERSAO = '2026.12.10a'`; `producao-divisao.js` e `manual.js` em `?v=20261210a`; `npm test` = 246.
+
 ## 09/12/2026 (5ª entrega) — corte dos perfis: a quebra de página entre um perfil e outro + resumo por rodada e por perfil (pendente de deploy, `aplicar-perfis-resumo-rodada.sh`)
 - Pedido do cliente: *"a quebra de página do layout das rodadas do corte de perfil dentro do lote de produção, preciso que esteja
   entre um perfil e outro, fora que seria melhor ter um resumo por rodada e por perfil para as contabilizações de barras, metros e

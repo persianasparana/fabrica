@@ -212,7 +212,7 @@ reservado acima do que tem). Toda escrita em reserva ou metros usa a mesma trava
 | Método | Caminho | Quem pode | CSRF | O que faz | Erros |
 |---|---|---|---|---|---|
 | GET | `/pcp/tecido/divisao?pedido=` | estoque:ver ou fila:ver | não | A divisão À MÃO do pedido: `{ pedido, data: [{ peca_id, rolo_id }] }` (peça sem linha = o plano escolhe) | 400 sem pedido |
-| PUT | `/pcp/tecido/divisao` `{ pedido, escolhas: [{ peca_id, rolo_id \| null }] }` | estoque:editar ou fila:editar | sim | Grava (ou apaga, com `rolo_id: null`) o rolo escolhido para cada peça → `{ pedido, gravadas, limpas, rolos: [{ id, codigo, grupo }] }`. As peças têm de ser do pedido; os rolos, `disponivel` e do mesmo tecido; mais de um rolo só com o MESMO grupo de iguais. Auditado (`tecido.divisao`) | 400 · 409 rolo inexistente / fora de `disponivel` / de outro tecido · 422 peça de outro pedido · 422 rolos não marcados como iguais |
+| PUT | `/pcp/tecido/divisao` `{ pedido, escolhas: [{ peca_id, rolo_id \| null }] }` | estoque:editar ou fila:editar | sim | Grava (ou apaga, com `rolo_id: null`) o rolo escolhido para cada peça → `{ pedido, gravadas, limpas, rolos: [{ id, codigo, grupo }], avisos: [texto] }`. Qualquer peça do pedido, em qualquer rolo `disponivel` do tecido dela, de qualquer largura (10/12/2026); o cômodo que fica em rolos que NÃO são iguais entre si (outro grupo, sem grupo ou outra largura) volta em `avisos` — não é recusado. Auditado (`tecido.divisao`) | 400 · 409 rolo inexistente / fora de `disponivel` / de outro tecido · 422 peça de outro pedido |
 
 - **`GET /pcp/pedido/producao`** (lote): com rolos no estoque, o plano volta por rolo físico — por peça
   `tecido.rolo_codigo` / `rolo_id` / `rolo_a_comprar` / `comodo_plano`; por faixa `passo_cm` / `passos`; por rolo
