@@ -30,6 +30,7 @@ import {
 
 import {
   cortesRestantes, mesclarBarras, incluirTecidoCortado, numerarTecido, recontarLargura, limparMarcasInternas, refazTecido,
+  perfilDeAgoraDasCortadas,
 } from './travas.js';
 
 const r1 = (v) => Math.round(Number(v) * 10) / 10;
@@ -1120,21 +1121,34 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   // 09/12/2026 — AS BARRAS JÁ CORTADAS ficam iguais (com os números delas) e só o que FALTA é planejado: os cortes que não
   // estão numa barra cortada, em barras inteiras novas (a sobra de uma barra cortada não entra — decisão do cliente)
   const travasDosPerfis = (travas && travas.perfis) || new Map();
+  const utilDe = (trv, g) => { const ex = trv.find((b) => Number(b.util_cm) > 0); return ex ? Number(ex.util_cm) : barraMDe(g) * 100 - (Number(folgas.barra_ponta_cm) || 0); };
+  const deAgora = [...porPerfil.entries()].map(([chave, g]) => ({ chave, nome: g.nome, cortes: g.cortes }));
   for (const [k, trv] of travasDosPerfis) {
     if (porPerfil.has(k) || !trv.length) continue;
-    // o perfil das barras cortadas não está mais no plano (o material foi renomeado, ou as peças saíram): elas ficam no
-    // documento como foram cortadas
-    porPerfil.set(k, { nome: trv[0].perfil, material: trv[0].perfil, cores: new Set(), cortes: [], barra_m: Number(trv[0].barra_m) > 0 ? Number(trv[0].barra_m) : null, barras_m: new Set(), regras: new Map(), origens: new Set(['corte_feito']), de: new Map(), dePorPeca: new Map(), sem_plano: true });
-    avisar(`«${trv[0].perfil}»: ${trv.length} barra(s) marcada(s) como cortada(s) de um perfil que não está mais no plano de agora (o material foi renomeado ou as peças saíram do pedido) — elas ficam no documento como foram cortadas; confira com o PCP.`, ['perfis']);
+    // o perfil das barras cortadas não está mais no plano: elas ficam no documento como foram cortadas, com o nome de
+    // antes. O material foi RENOMEADO depois do corte? Os cortes feitos cobrem os do nome de agora (senão seriam
+    // planejados — e cortados — de novo)
+    const refazerK = (travas.refazer && travas.refazer.perfis.get(k)) || new Set();
+    const kAgora = perfilDeAgoraDasCortadas(trv, deAgora, { refazer: refazerK, parecido: nomesParecidos });
+    const agora = kAgora ? porPerfil.get(kAgora) : null;
+    porPerfil.set(k, { nome: trv[0].perfil, material: trv[0].perfil, cores: new Set(), cortes: [], barra_m: Number(trv[0].barra_m) > 0 ? Number(trv[0].barra_m) : null, barras_m: new Set(), regras: new Map(), origens: new Set(['corte_feito']), de: new Map(), dePorPeca: new Map(), sem_plano: true, ...(agora ? { renomeado_para: agora.nome } : {}) });
+    if (agora) {
+      const r = cortesRestantes(agora.cortes, trv, { refazer: refazerK, perfil: trv[0].perfil, utilCm: utilDe(trv, agora) });
+      agora.cortes = r.restantes;
+      for (const a of r.avisos) avisar(a, ['perfis']);
+      avisar(`«${trv[0].perfil}» → «${agora.nome}»: ${trv.length} barra(s) cortada(s) com o nome de antes do material (ele foi renomeado depois do corte) — ficam no documento como foram cortadas; o que falta cortar deste material sai em «${agora.nome}».`, ['perfis']);
+    } else {
+      avisar(`«${trv[0].perfil}»: ${trv.length} barra(s) marcada(s) como cortada(s) de um perfil que não está mais no plano de agora (o material foi renomeado ou as peças saíram do pedido) — elas ficam no documento como foram cortadas; confira com o PCP.`, ['perfis']);
+    }
   }
   for (const [k, g] of porPerfil) {
     const trv = travasDosPerfis.get(k) || [];
     if (!trv.length) { g.restantes = g.cortes; g.travadas = []; continue; }
     const refazer = (travas.refazer && travas.refazer.perfis.get(k)) || new Set();
-    const ex = trv.find((b) => Number(b.util_cm) > 0);
-    const r = cortesRestantes(g.cortes, trv, { refazer, perfil: g.nome, utilCm: ex ? Number(ex.util_cm) : barraMDe(g) * 100 - (Number(folgas.barra_ponta_cm) || 0) });
+    const r = cortesRestantes(g.cortes, trv, { refazer, perfil: g.nome, utilCm: utilDe(trv, g) });
     g.restantes = r.restantes; g.travadas = r.travadas;
-    for (const a of r.avisos) avisar(a, ['perfis']);
+    // (o perfil que saiu do plano já foi avisado acima — os cortes dele não estão "sobrando")
+    if (!g.sem_plano) for (const a of r.avisos) avisar(a, ['perfis']);
   }
   const grupos = [...porPerfil.values()].filter((g) => g.cortes.length || g.travadas.length);
   /** o encaixe com as barras CORTADAS de volta (iguais) e as novas numeradas sem repetir os números delas */

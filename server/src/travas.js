@@ -320,6 +320,39 @@ export function cortesRestantes(cortes, travadas, { refazer = new Set(), utilCm 
 }
 
 /**
+ * O perfil das barras CORTADAS não está mais no plano — o material foi RENOMEADO depois do corte ("Juntar…" em Materiais
+ * das estruturas): de que perfil de AGORA são esses cortes? O que tem mais cortes da MESMA peça com a MESMA medida, desde
+ * que sejam pelo menos a metade dos cortes feitos; empate = o de nome parecido com o de antes (se for um só), senão nenhum
+ * (aí o plano avisa e o PCP confere). Sem isso, o que já foi cortado com o nome de antes seria planejado de novo no nome novo.
+ * @param trv as fotos das barras cortadas (do nome de antes)  @param grupos [{ chave, nome, cortes: [{ id, cm }] }] os de agora
+ * @param opts { refazer: Set(peça) — não contam, parecido(a, b) — os nomes parecem a mesma peça }
+ * @returns a chave do grupo de agora, ou null
+ */
+export function perfilDeAgoraDasCortadas(trv, grupos, { refazer = new Set(), parecido = () => false } = {}) {
+  const feitos = [];
+  for (const b of trv || []) for (const c of b.cortes || []) if (!refazer.has(Number(c.id)) && !c.emenda) feitos.push({ id: Number(c.id), cm: Number(c.cm) });
+  if (!feitos.length) return null;
+  const casados = (grupos || []).map((g) => {
+    const porPeca = new Map();
+    for (const c of g.cortes || []) { const id = Number(c.id); if (!porPeca.has(id)) porPeca.set(id, []); porPeca.get(id).push(Number(c.cm)); }
+    let n = 0;
+    for (const f of feitos) {
+      const l = porPeca.get(f.id);
+      const j = l ? l.findIndex((cm) => Math.abs(cm - f.cm) < 0.05) : -1;
+      if (j >= 0) { l.splice(j, 1); n += 1; }
+    }
+    return { g, n };
+  }).filter((x) => x.n > 0 && x.n * 2 >= feitos.length);
+  if (!casados.length) return null;
+  const max = Math.max(...casados.map((x) => x.n));
+  const melhores = casados.filter((x) => x.n === max);
+  if (melhores.length === 1) return melhores[0].g.chave;
+  const nome = trv[0] && trv[0].perfil;
+  const par = melhores.filter((x) => parecido(nome, x.g.nome));
+  return par.length === 1 ? par[0].g.chave : null;
+}
+
+/**
  * Numera os itens NOVOS com os menores números que nenhum TRAVADO usa, na ordem em que estão (os travados ficam com o
  * seu). @returns Map(item → número)
  */

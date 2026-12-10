@@ -14,6 +14,7 @@ import { retratoDoPlano, usoDoEstoqueNoPlano, diferencasDoPlano } from '../src/p
 import {
   travasParaMarcar, prepararTravas, cortesRestantes, mesclarBarras, numerarLivres, partesDaEmenda, aplicarTravas,
   rolosParaReplanejar, reservasComCortado, chaveDaBarra, chaveDoRolo, chaveDaFaixa, chaveDoRefazer, avisoDoPlanoDoTecido,
+  perfilDeAgoraDasCortadas,
 } from '../src/travas.js';
 
 const SEED = JSON.parse(fs.readFileSync(new URL('../data/estrutura-produtos.json', import.meta.url), 'utf8')).produtos;
@@ -189,6 +190,37 @@ test('PERFIS: a rodada 1 marcada como cortada fica IGUAL no replanejamento e só
   assert.equal(v1lido.cortado.barras.cortadas, r1.length);
   assert.deepEqual(v1lido.cortado.conflitos, []);
   assert.equal('cortado' in retratoDoPlano(v1lido), false, 'o resumo das marcas não vai para o retrato');
+});
+
+test('PERFIS: o material RENOMEADO depois do corte — o cortado com o nome de antes cobre o de agora (nada cortado duas vezes)', () => {
+  const v1 = retratoDoPlano(montarProducao(pedido(DEF, { cfg: { perfis_mesma_sequencia: false } })));
+  const rows = comoDoBanco(travasParaMarcar(v1, { rodada: 1, etapa: 'perfis' }).linhas);
+  const travas = prepararTravas(rows);
+  // um perfil que tem barra cortada e mais cortes no que falta
+  const alvo = v1.perfis.find((x) => x.barras.some((b) => b.rodada === 1) && x.barras.some((b) => b.rodada > 1));
+  assert.ok(alvo, 'há um perfil com barras nas duas situações');
+  const NOVO = `${alvo.perfil} (nome novo)`;
+  // "Juntar…": o material da barra passa a ter outro nome em todas as Estruturas
+  const renomear = (estr) => estr.map((e) => ({ ...e, cortes: (e.cortes || []).map((c) => (String(c.perfil || c.nome || '').trim().toLowerCase() === alvo.perfil.toLowerCase() ? { ...c, perfil: NOVO } : c)) }));
+  const base = pedido(DEF);
+  const v2 = montarProducao({ ...base, estruturas: renomear(base.estruturas), travas });
+  const antigo = v2.perfis.find((x) => x.perfil === alvo.perfil);
+  const novo = v2.perfis.find((x) => x.perfil === NOVO);
+  assert.ok(antigo && novo, 'o nome de antes (as barras cortadas) e o de agora (o que falta)');
+  assert.ok(antigo.barras.length > 0 && antigo.barras.every((b) => b.cortada), 'o nome de antes só com as barras cortadas, iguais');
+  assert.ok(novo.barras.every((b) => !b.cortada));
+  // cada corte do material uma vez só: o de antes (cortado) + o de agora (o que falta) = o plano emitido
+  const juntos = [...cortesDe(v2, alvo.perfil), ...cortesDe(v2, NOVO)].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  assert.deepEqual(juntos, cortesDe(v1, alvo.perfil), 'nenhum corte planejado de novo, nenhum perdido');
+  assert.ok(v2.avisos.some((a) => (a.texto || a).includes(`«${alvo.perfil}» → «${NOVO}»`)), 'o plano diz que o material foi renomeado');
+  assert.ok(!v2.avisos.some((a) => /não tem mais/.test(a.texto || a)), 'sem o aviso de corte de sobra');
+  // dois perfis de agora empatados, sem nome parecido: não adivinha (avisa e não tira nada de nenhum)
+  const r = perfilDeAgoraDasCortadas([{ perfil: 'Xyz', cortes: [{ id: 1, cm: 100 }, { id: 2, cm: 90 }] }],
+    [{ chave: 'a', nome: 'Base Duo', cortes: [{ id: 1, cm: 100 }, { id: 2, cm: 90 }] }, { chave: 'b', nome: 'Tubo 32', cortes: [{ id: 1, cm: 100 }, { id: 2, cm: 90 }] }]);
+  assert.equal(r, null);
+  // menos da metade dos cortes casa: não é o mesmo material
+  assert.equal(perfilDeAgoraDasCortadas([{ perfil: 'Xyz', cortes: [{ id: 1, cm: 100 }, { id: 2, cm: 90 }, { id: 3, cm: 80 }] }],
+    [{ chave: 'a', nome: 'Base Duo', cortes: [{ id: 1, cm: 100 }] }]), null);
 });
 
 test('PERFIS: REFAZER uma peça de uma barra cortada — o corte perdido fica na barra (marcado) e um novo entra no que falta', () => {
