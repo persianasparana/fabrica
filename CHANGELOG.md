@@ -8,6 +8,9 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 `deploy/REGISTRO-DEPLOYS.md`.
 
 ## 11/12/2026 — já cortado (replanejar só o que falta), a sequência pelo perfil de cima e a trava do corte começado (pendente de deploy, `aplicar-perfis-sem-retalho.sh`)
+- **Ordem para a serra:** em cada rodada as peças saem em ordem de medida e todos os perfis cortam nessa ordem — medidas iguais
+  seguidas (o batente muda menos). Vale até 10% de barras a mais (Parâmetros); acima, as mesmas barras reordenadas para a serra.
+  O Corte dos perfis diz as trocas de medida e o custo em barras.
 - **Já cortado:** Visão geral → "Já cortado": marque as rodadas e/ou as peças que já foram cortadas; na reemissão, as barras de perfil e
   as faixas de tecido delas ficam como foram cortadas ("JÁ CORTADA" no papel) e o plano refaz só o resto (o tecido do que falta nos
   rolos com o que sobrou). Coluna `pcp_pedido_info.cortado` (boot). Rota `GET|PUT /api/pcp/pedido/producao/cortado`.

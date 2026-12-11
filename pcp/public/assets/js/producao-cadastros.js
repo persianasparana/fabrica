@@ -203,6 +203,9 @@ async function pcdParametros() {
         ${campo('pc-sobra-perfil', 'Sobra mínima de perfil (cm)', k.sobra_minima.perfil_cm, 'Ponta de barra que vale guardar.')}
         <div class="form-group"><label style="display:flex;gap:8px;align-items:center;text-transform:none"><input type="checkbox" id="pc-sem-retalho" ${c.perfis_evita_retalho !== false ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--red)"> O plano de corte dos perfis EVITA RETALHO</label>
           <div style="font-size:11px;color:var(--text3)">Sem barra a mais, os cortes são arrumados para que cada sobra seja quase zero ou de pelo menos a sobra mínima de perfil (volta ao estoque) — também nos perfis que seguem a sequência. Desmarcado = o encaixe de sempre.</div></div>
+        <div class="form-group"><label style="display:flex;gap:8px;align-items:center;text-transform:none"><input type="checkbox" id="pc-serra" ${c.perfis_serra !== false ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--red)"> ORDEM PARA A SERRA: medidas iguais seguidas</label>
+          <div style="font-size:11px;color:var(--text3)">Em cada rodada as peças saem em ordem de medida e todos os perfis cortam nessa ordem (a mesma sequência): o batente da serra muda menos vezes. Custa barras quando as medidas não fecham a barra — vale até o limite abaixo; acima dele ficam as barras de menor consumo, reordenadas para a serra.</div></div>
+        ${campo('pc-serra-limite', 'Barras a mais aceitas para juntar as medidas (%)', c.perfis_serra_limite_pct != null ? c.perfis_serra_limite_pct : 10, 'Ex.: 10 = aceita até 10% de barras a mais que o plano de menor consumo. 0 = só quando não custa barra.')}
         <div class="form-group"><label style="display:flex;gap:8px;align-items:center;text-transform:none"><input type="checkbox" id="pc-motivo" ${k.exigir_motivo ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--red)"> Exigir o motivo fora da tolerância</label></div>
       </div></div>
     <div style="display:flex;gap:8px;align-items:center"><button class="btn btn-red" onclick="pcdSalvarParametros()">Salvar parâmetros</button><span style="font-size:11px;color:var(--text3)">Valem para os planos emitidos daqui em diante; plano já emitido não muda sozinho (reemita o pedido).</span></div>`;
@@ -235,6 +238,8 @@ async function pcdSalvarParametros() {
       barras_sem_cor_palavras: document.getElementById('pc-sem-cor').value.split(',').map((x) => x.trim()).filter(Boolean),
       perfis_mesma_sequencia: document.getElementById('pc-mesma-seq').checked,
       perfis_evita_retalho: document.getElementById('pc-sem-retalho').checked,
+      perfis_serra: document.getElementById('pc-serra').checked,
+      perfis_serra_limite_pct: n('pc-serra-limite'),
       perfil_guia: document.getElementById('pc-guia').value,
       setores_de_corte: [...document.querySelectorAll('.pc-setor:checked')].map((x) => Number(x.value)),
       instalacao_palavras: document.getElementById('pc-palavras').value.split(',').map((x) => x.trim()).filter(Boolean),

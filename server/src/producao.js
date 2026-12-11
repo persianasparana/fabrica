@@ -1433,18 +1433,85 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   // cortados pela largura pagavam barras a mais; e trocava de guia com poucas peças sem bandô). Empate: o de mais barras,
   // mais cortes, nome. `perfis_mesma_sequencia: false` volta ao melhor encaixe de cada perfil, cada um na sua ordem.
   const materiais = new Set(grupos.map((g) => chaveMaterial(g.material)));
+  // 11/12/2026 — A ORDEM PARA A SERRA (pedido do cliente: "na serra de corte, quanto mais medidas iguais na sequência mais
+  // rápido serão os cortes, por mais que haja um pouco mais de perda"): cada troca de medida é o batente da serra mudando
+  // de lugar. `medidaDoCorte` = a medida que vai ao batente (décimos de cm; a parte da emenda pela medida na barra)
+  const medidaDoCorte = (c) => Math.round(Number(c.emenda ? (c.cm_na_barra != null ? c.cm_na_barra : c.cm) : c.cm) * 10);
+  const trocasDoEncaixe = (e) => { let n = 0; let ant = null; for (const b of e.barras) for (const c of b.cortes) { const k = medidaDoCorte(c); if (k !== ant) { n += 1; ant = k; } } return n; };
+  const trocasDe = (p) => [...p.encaixes.values()].reduce((s, e) => s + trocasDoEncaixe(e), 0);
+  // (a) PELA MEDIDA: em cada rodada as peças em ordem de medida — o nível do perfil de cima (bandô, trilho plus, tubo), da
+  // maior para a menor, e no empate as medidas dos outros perfis — e TODOS os perfis cortam nessa ordem: medidas iguais
+  // seguidas em todos (a mesma sequência de sempre). Custa barras: o perfil de cima deixa de ter o melhor encaixe.
+  const medidasDaPeca = new Map(); // id → Map(material → a maior medida da peça nele)
+  for (const g of grupos) {
+    const k = chaveMaterial(g.material);
+    for (const c of g.cortes) {
+      const id = Number(c.id);
+      if (!medidasDaPeca.has(id)) medidasDaPeca.set(id, new Map());
+      const m = medidasDaPeca.get(id); m.set(k, Math.max(m.get(k) || 0, Number(c.cm) || 0));
+    }
+  }
+  const materiaisEmOrdem = [...materiais].sort();
+  const posDaPeca = new Map(todas.map((p, i) => [Number(p.id), i]));
+  const blocosPelaMedida = (niveis) => {
+    const blocos = (porRodadas ? prioridade.map((_, i) => i + 1) : [null]).map((r) => ({ rodada: r, ids: [] }));
+    const blocoDe = (r) => blocos[porRodadas ? Math.min(Math.max(Number(r) || 1, 1), blocos.length) - 1 : 0];
+    const chave = new Map([...medidasDaPeca].map(([id, m]) => {
+      let i = niveis.findIndex((ch) => ch.some((k) => m.has(k)));
+      if (i < 0) i = niveis.length;
+      const doNivel = i < niveis.length ? niveis[i].filter((k) => m.has(k)).map((k) => m.get(k)) : [...m.values()];
+      return [id, [i, -Math.max(...doNivel), ...materiaisEmOrdem.map((k) => (m.has(k) ? -m.get(k) : 1)), posDaPeca.has(id) ? posDaPeca.get(id) : Infinity, id]];
+    }));
+    const ids = [...chave.keys()].sort((a, b) => { const x = chave.get(a); const y = chave.get(b); for (let j = 0; j < x.length; j += 1) if (x[j] !== y[j]) return x[j] < y[j] ? -1 : 1; return 0; });
+    for (const id of ids) blocoDe(rodadaDaPeca(id)).ids.push(id);
+    return blocos;
+  };
+  const candidatosDaSerra = (gs) => gs.some((g) => g.cortes.length > 1);
+  const naSequenciaDosBlocos = (g, evita, blocos) => {
+    const o = { ...margensDaBarra, blocos };
+    return daRodada(evita ? encaixarNaSequenciaSemRetalho(g.cortes, barraMDe(g) * 100, { ...o, sobraMinimaCm }) : encaixarNaSequencia(g.cortes, barraMDe(g) * 100, o));
+  };
+  // (b) REORDENADA (sem barra a mais): o encaixe pronto, com as barras do mesmo padrão juntas em cada rodada (as de medida
+  // maior primeiro) e, em cada barra, os cortes iguais juntos, começando pela medida em que a barra anterior terminou
+  const paraSerra = (e) => {
+    const padrao = (b) => b.cortes.map(medidaDoCorte).sort((x, y) => y - x);
+    const rd = (b) => (porRodadas ? Number(b.rodada) || 0 : 0);
+    const cmp = (a, b) => {
+      if (rd(a) !== rd(b)) return rd(a) - rd(b);
+      const x = padrao(a); const y = padrao(b);
+      for (let i = 0; i < Math.max(x.length, y.length); i += 1) { const d = (y[i] == null ? -1 : y[i]) - (x[i] == null ? -1 : x[i]); if (d) return d; }
+      return a.n - b.n;
+    };
+    let ant = null;
+    const barras = [...e.barras].sort(cmp).map((b, i) => {
+      const runs = new Map(); for (const c of b.cortes) { const k = medidaDoCorte(c); if (!runs.has(k)) runs.set(k, []); runs.get(k).push(c); }
+      const ks = [...runs.keys()].sort((x, y) => y - x);
+      if (ant != null && runs.has(ant)) { ks.splice(ks.indexOf(ant), 1); ks.unshift(ant); }
+      const cortes = ks.flatMap((k) => runs.get(k));
+      if (cortes.length) ant = medidaDoCorte(cortes[cortes.length - 1]);
+      return { ...b, n: i + 1, cortes };
+    });
+    return { ...e, barras };
+  };
   /**
    * os perfis seguindo a guia `chave`: { encaixes: Map(grupo → encaixe), mais: barras a mais que o melhor encaixe, retalho }
    * `evita` = sem retalho nos que seguem; `guiaArrumada` = a guia com a arrumação sem retalho (as duas são simuladas: a
    * arrumação da guia muda a ordem das peças que os outros seguem)
    */
-  const seguir = (niveis, evita = false, guiaArrumada = false) => {
+  const seguir = (niveis, evita = false, guiaArrumada = false, serra = null) => {
+    if (serra === 'medida') {
+      const blocosM = blocosPelaMedida(niveis);
+      const encsM = new Map(); let maisM = 0;
+      for (const g of grupos) { const e = naSequenciaDosBlocos(g, evita, blocosM); maisM += e.n_barras - (evita ? arrumado : ffd).get(g).n_barras; encsM.set(g, e); }
+      return { encaixes: encsM, mais: maisM, retalho: evita ? retalhoDe(encsM) : 0 };
+    }
+    const comSerra = serra === 'reordenar' ? paraSerra : (x) => x;
     // `niveis` = [[chave do material]] em ordem de prioridade: o 1º fica com o melhor encaixe; cada nível seguinte dá a ordem
     // (pelo melhor encaixe DELE) só das peças sem corte dos níveis de cima, e corta como os outros perfis: na sequência
     const ehDaGuia = (g) => niveis[0].includes(chaveMaterial(g.material));
     const base = evita ? arrumado : ffd;
     const encs = new Map();
-    for (const g of grupos.filter(ehDaGuia)) encs.set(g, daRodada(copia((guiaArrumada ? arrumado : ffd).get(g))));
+    for (const g of grupos.filter(ehDaGuia)) encs.set(g, comSerra(daRodada(copia((guiaArrumada ? arrumado : ffd).get(g)))));
     // a sequência: as peças na ordem das barras da guia (com as cores separadas, uma fila de cada vez), rodada por rodada;
     // a peça sem corte da guia (trilho plus num pedido de bandô…) entra no fim da rodada da parte dela, na ordem dos itens
     const blocos = (porRodadas ? prioridade.map((_, i) => i + 1) : [null]).map((r) => ({ rodada: r, ids: [] }));
@@ -1457,7 +1524,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
         const cortes = g.cortes.filter((c) => !naSequencia.has(Number(c.id)));
         if (!cortes.length) continue;
         const e0 = encaixarBarras(cortes, barraMDe(g) * 100, margensDaBarra);
-        ordem.set(g, daRodada(evita && guiaArrumada ? semRetalhoNasBarras(e0, barraMDe(g) * 100, { ...margensDaBarra, sobraMinimaCm }) : e0));
+        ordem.set(g, comSerra(daRodada(evita && guiaArrumada ? semRetalhoNasBarras(e0, barraMDe(g) * 100, { ...margensDaBarra, sobraMinimaCm }) : e0)));
       }
       const filas = [...ordem.keys()].sort((x, y) => ordem.get(y).n_barras - ordem.get(x).n_barras || x.nome.localeCompare(y.nome, 'pt-BR'));
       for (const g of filas) {
@@ -1471,21 +1538,25 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     let mais = 0;
     for (const g of grupos.filter(ehDaGuia)) mais += encs.get(g).n_barras - base.get(g).n_barras;
     for (const g of grupos.filter((x) => !ehDaGuia(x))) {
-      const o = { ...margensDaBarra, blocos };
-      const e = daRodada(evita ? encaixarNaSequenciaSemRetalho(g.cortes, barraMDe(g) * 100, { ...o, sobraMinimaCm }) : encaixarNaSequencia(g.cortes, barraMDe(g) * 100, o));
+      const e = naSequenciaDosBlocos(g, evita, blocos);
       mais += e.n_barras - base.get(g).n_barras;
       encs.set(g, e);
     }
     return { encaixes: encs, mais, retalho: evita ? retalhoDe(encs) : 0 };
   };
   /** o plano dos perfis: { guia, encaixes, mais } — `evita` = sem retalho (sem barra a mais: o número de barras decide antes) */
-  const planoDosPerfis = (evita) => {
-    if (conf.perfis_mesma_sequencia === false || materiais.size <= 1) {
-      return { guia: null, mais: 0, encaixes: new Map(grupos.map((g) => [g, daRodada(copia((evita ? arrumado : ffd).get(g)))])) };
+  const planoDosPerfis = (evita, serra = null) => {
+    const base = evita ? arrumado : ffd;
+    const candidatos = grupos.filter((g) => g.cortes.length).map((g) => ({ material: g.material, barras: ffd.get(g).n_barras, cortes: g.cortes.length }));
+    if (conf.perfis_mesma_sequencia === false || materiais.size <= 1 || !candidatos.length) {
+      // cada perfil na sua ordem (pela medida: as peças dele, da maior medida para a menor)
+      const um = (g) => (serra === 'medida' ? naSequenciaDosBlocos(g, evita, blocosPelaMedida([[chaveMaterial(g.material)]]))
+        : (serra === 'reordenar' ? paraSerra : (x) => x)(daRodada(copia(base.get(g)))));
+      return { guia: null, mais: 0, encaixes: new Map(grupos.map((g) => [g, um(g)])) };
     }
     const melhorQue = (r, m) => !m || r.mais < m.mais || (r.mais === m.mais && r.retalho < m.retalho);
-    const daGuia = (niveis) => (evita ? [seguir(niveis, true, false), seguir(niveis, true, true)] : [seguir(niveis)]).reduce((m, r) => (melhorQue(r, m) ? r : m), null);
-    const candidatos = grupos.filter((g) => g.cortes.length).map((g) => ({ material: g.material, barras: ffd.get(g).n_barras, cortes: g.cortes.length }));
+    const daGuia = (niveis) => (serra === 'medida' ? [seguir(niveis, evita, false, 'medida')]
+      : (evita ? [seguir(niveis, true, false, serra), seguir(niveis, true, true, serra)] : [seguir(niveis, false, false, serra)])).reduce((m, r) => (melhorQue(r, m) ? r : m), null);
     const porParametro = niveisDaSequencia(candidatos, conf.perfil_guia);
     if (porParametro) return { guia: porParametro, ...daGuia(porParametro.niveis.map((n) => n.chaves)) };
     let melhorGuia = null;
@@ -1495,11 +1566,31 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     }
     return { guia: { niveis: [{ chaves: [melhorGuia.m.chave], materiais: [melhorGuia.m.material] }], origem: 'automatico' }, ...melhorGuia.r };
   };
-  const planoPerfis = planoDosPerfis(evitaRetalho);
+  const somaDasBarras = (encs) => [...encs.values()].reduce((s, e) => s + e.n_barras, 0);
+  const normal = planoDosPerfis(evitaRetalho);
+  // 11/12/2026 — A ORDEM PARA A SERRA (Parâmetros: `perfis_serra`, `perfis_serra_limite_pct`): pela medida quando as barras a
+  // mais ficam dentro do limite; senão o plano de menor consumo REORDENADO para a serra (as mesmas barras), quando ele tem
+  // menos trocas de medida sem barra a mais; senão o de sempre
+  let planoPerfis = normal; let modoSerra = null; let serraDosPerfis = { ligada: false };
+  if (conf.perfis_serra && candidatosDaSerra(grupos)) {
+    const limite = Math.max(0, Number(conf.perfis_serra_limite_pct) || 0);
+    const bN = somaDasBarras(normal.encaixes); const tN = trocasDe(normal);
+    const pelaMedida = planoDosPerfis(evitaRetalho, 'medida');
+    const bM = somaDasBarras(pelaMedida.encaixes);
+    if (bM <= Math.floor(bN * (1 + limite / 100) + 1e-9) && trocasDe(pelaMedida) < tN) { planoPerfis = pelaMedida; modoSerra = 'medida'; } else {
+      const reordenado = planoDosPerfis(evitaRetalho, 'reordenar');
+      if (somaDasBarras(reordenado.encaixes) <= bN && trocasDe(reordenado) < tN) { planoPerfis = reordenado; modoSerra = 'reordenar'; }
+    }
+    serraDosPerfis = {
+      ligada: true, modo: modoSerra || 'sem_ganho', limite_pct: limite,
+      barras: somaDasBarras(planoPerfis.encaixes), barras_sem: bN, barras_pela_medida: bM,
+      trocas: trocasDe(planoPerfis), trocas_sem: tN,
+    };
+  }
   const { guia, encaixes } = planoPerfis;
   const barrasAMais = planoPerfis.mais;
   // o mesmo pedido sem a arrumação, para dizer no documento quanto retalho ela evitou
-  const planoSem = evitaRetalho ? planoDosPerfis(false) : planoPerfis;
+  const planoSem = evitaRetalho ? planoDosPerfis(false, modoSerra) : planoPerfis;
   // 11/12/2026 — o JÁ CORTADO volta a cada perfil: as barras travadas antes das novas da mesma rodada, numeradas de novo
   const comTravadas = (encs) => {
     for (const [g, e] of encs) {
@@ -1512,7 +1603,6 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   };
   comTravadas(planoPerfis.encaixes);
   if (planoSem !== planoPerfis) comTravadas(planoSem.encaixes);
-  const somaDasBarras = (encs) => [...encs.values()].reduce((s, e) => s + e.n_barras, 0);
   const ehGuia = (g) => !!guia && guia.niveis[0].chaves.includes(chaveMaterial(g.material));
   // o nível de baixo dá a ordem das peças sem os de cima (ex.: o tubo, nas peças sem bandô nem trilho plus)
   const nivelDe = (g) => (guia ? guia.niveis.findIndex((n) => n.chaves.includes(chaveMaterial(g.material))) : -1);
@@ -1544,6 +1634,8 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       // 10/12/2026 — o retalho: as sobras abaixo da mínima (o que se perde)
       retalho_m: r2(e.barras.filter((b) => b.retalho).reduce((n, b) => n + b.sobra_cm, 0) / 100),
       barras_na_lista: doNucleo && doNucleo.barras != null ? Number(doNucleo.barras) : null,
+      // 11/12/2026 — quantas vezes o batente da serra muda de medida neste perfil, na ordem do documento
+      trocas_de_medida: trocasDoEncaixe(e),
       barras: e.barras,
       ...(g.barras_m.size > 1 ? { barras_diferentes: [...g.barras_m].sort((a, b) => a - b) } : {}),
       ...(deDoGrupo(g) ? { de: deDoGrupo(g) } : {}),
@@ -1848,6 +1940,8 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       ? { ligada: true, guia: nomeDaGuia, niveis: guia.niveis.map((n) => n.materiais), origem: guia.origem, perfis_que_seguem: perfis.filter((x) => x.segue_sequencia).length, barras_a_mais: barrasAMais }
       : { ligada: conf.perfis_mesma_sequencia !== false, guia: null, origem: null, perfis_que_seguem: 0, barras_a_mais: 0 },
     // 10/12/2026 — a sobra mínima: o retalho deste plano e o do mesmo pedido sem a arrumação (barras e retalho)
+    // 11/12/2026 — a ORDEM PARA A SERRA: o modo que valeu e o que custou (barras) e ganhou (trocas de medida)
+    serra_dos_perfis: serraDosPerfis,
     retalho_dos_perfis: {
       ligado: evitaRetalho, sobra_minima_cm: sobraMinimaCm,
       retalho_m: r2(retalhoDe(encaixes) / 1000), retalho_sem_m: r2(retalhoDe(planoSem.encaixes) / 1000),
