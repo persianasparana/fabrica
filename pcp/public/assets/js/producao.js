@@ -997,7 +997,12 @@
   const seqDosPerfis = () => { const s = estado.d && estado.d.sequencia_dos_perfis; return s && s.guia ? s : null; };
   const porRodadasNaSeq = () => rodadasDoCorte().length > 0;
   const papelNaSequencia = (x) => (x.guia_da_sequencia ? '<b>dá a sequência das peças</b>'
-    : (x.segue_sequencia ? `na sequência de <b>${esc(x.segue_sequencia)}</b>` : ''));
+    : (x.ordena_as_pecas_sem ? `dá a ordem das peças sem <b>${esc(x.ordena_as_pecas_sem)}</b>; nas outras, segue a sequência`
+      : (x.segue_sequencia ? `na sequência de <b>${esc(x.segue_sequencia)}</b>` : '')));
+  // 11/12/2026 — a ordem vem do perfil de CIMA da peça (bandô ou trilho plus) e, sem nenhum, do tubo
+  const ordemDosNiveis = (s) => (s.niveis && s.niveis.length > 1
+    ? `A ordem das peças vem de <b>${esc(s.niveis[0].join(' / '))}</b>${s.niveis.slice(1).map((n, i) => `; na peça sem ${i ? 'nenhum dos de cima' : 'ele'}, de <b>${esc(n.join(' / '))}</b>`).join('')}`
+    : `<b>${esc(s.guia)}</b> dá a ordem das peças`);
   // 09/12/2026 — as CONTAS de um conjunto de barras de um perfil (a rodada, ou o perfil inteiro): barras, cortes (a emenda
   // conta uma vez, na barra da emenda 1), peças, metros cortados (o que vai na barra), metros de barra, sobra (a soma das
   // sobras impressas em cada barra) e aproveitamento — a mesma conta do "Resumo por perfil" (metros cortados ÷ metros de
@@ -1171,7 +1176,7 @@
   ])}
       ${notaDaBarra}
       ${d.retalho_dos_perfis && d.retalho_dos_perfis.ligado ? ((r) => `<div class="nt instr"><span class="sinal">SOBRA MÍNIMA</span><div>O plano arruma os cortes para que cada sobra seja quase zero ou de pelo menos <b>${cm(r.sobra_minima_cm)} cm</b> (volta ao estoque), sem barra a mais. Retalho neste plano: <b>${num(r.retalho_m)} m</b>${r.retalho_sem_m > r.retalho_m ? ` — sem a arrumação seriam ${num(r.retalho_sem_m)} m` : ''}${r.barras < r.barras_sem ? `, e ${r.barras_sem - r.barras} barra(s) a menos` : ''}.</div></div>`)(d.retalho_dos_perfis) : ''}
-      ${seqDosPerfis() ? `<div class="nt instr"><span class="sinal">A SEQUÊNCIA</span><div><b>${esc(seqDosPerfis().guia)}</b> dá a ordem das peças (${seqDosPerfis().origem === 'parametro' ? 'escolhido nos Parâmetros' : 'o que custa menos barras a mais'}); ${seqDosPerfis().perfis_que_seguem} perfil(is) seguem a mesma ordem${porRodadasNaSeq() ? ', rodada por rodada' : ''}. ${seqDosPerfis().barras_a_mais > 0 ? `Seguir a ordem custa <b>${seqDosPerfis().barras_a_mais} barra(s) a mais</b> que o melhor encaixe de cada perfil — já estão nesta conta e na lista de compra.` : 'Neste pedido, seguir a ordem não custou barra a mais.'}</div></div>` : ''}
+      ${seqDosPerfis() ? `<div class="nt instr"><span class="sinal">A SEQUÊNCIA</span><div>${ordemDosNiveis(seqDosPerfis())} (${seqDosPerfis().origem === 'parametro' ? 'escolhido nos Parâmetros' : 'o que custa menos barras a mais'}); ${seqDosPerfis().perfis_que_seguem} perfil(is) seguem a mesma ordem${porRodadasNaSeq() ? ', rodada por rodada' : ''}. ${seqDosPerfis().barras_a_mais > 0 ? `Seguir a ordem custa <b>${seqDosPerfis().barras_a_mais} barra(s) a mais</b> que o melhor encaixe de cada perfil — já estão nesta conta e na lista de compra.` : 'Neste pedido, seguir a ordem não custou barra a mais.'}</div></div>` : ''}
       <div class="nt instr"><span class="sinal">A MEDIDA</span><div>${fonte} A medida de cada corte já é a <b>final</b>, em cm — não é preciso descontar nada; a regra de cada perfil está no resumo abaixo.</div></div>
       <h2>Resumo por perfil</h2>
       <table><thead><tr><th>Perfil · como a medida é calculada</th><th class="n">Cortes</th><th class="n">Metros</th><th class="n">Barras</th><th class="n">Sobra</th><th style="width:132px">Aproveitamento</th><th class="so-print" style="width:${detalhado ? 74 : 110}px">${detalhado ? 'REAL barras usadas' : 'REAL: barras usadas (só se diferente)'}</th>${detalhado ? '<th class="so-print" style="width:74px">REAL sobras guardadas</th>' : ''}</tr></thead><tbody>${resumo}</tbody>

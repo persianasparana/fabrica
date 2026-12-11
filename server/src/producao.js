@@ -421,6 +421,29 @@ export function encaixarNaSequenciaSemRetalho(cortes, barraCm, { serraCm = 0, po
 }
 
 /**
+ * 11/12/2026 — os perfis que DÃO A SEQUÊNCIA, em ordem de prioridade (pedido do cliente: "é o perfil que fica lá em cima que
+ * deve ser seguido: bandô vision ou trilho plus e, caso a peça não tenha nenhum dos dois, a ordem do tubo"). `preferido` = os
+ * nomes separados por vírgula ("Bandô Vision, Trilho Plus, Tubo"), sem acento/caixa; o nome seguido de um número vale também
+ * para os materiais com a medida ("Tubo" = Tubo 32mm, Tubo 40mm… — não o "Tubo Rolete Duo"). Cada nível dá a ordem das peças
+ * que NÃO têm corte dos níveis de cima. Só os que o pedido tem; nenhum = null (o automático).
+ * @param grupos [{ material }]  @returns { niveis: [{ chaves: [chave], materiais: [nome] }], origem: 'parametro' } | null
+ */
+export function niveisDaSequencia(grupos, preferido = '') {
+  const nomes = String(preferido || '').split(/[,;\n]/).map((x) => x.trim()).filter(Boolean);
+  const mats = new Map();
+  for (const g of grupos || []) { const k = chaveMaterial(g && g.material); if (k && !mats.has(k)) mats.set(k, g.material); }
+  const usados = new Set(); const niveis = [];
+  for (const nome of nomes) {
+    const kn = chaveMaterial(nome);
+    const casam = kn ? [...mats.keys()].filter((k) => !usados.has(k) && (k === kn || (k.startsWith(`${kn} `) && /\d/.test(k.charAt(kn.length + 1))))) : [];
+    if (!casam.length) continue;
+    casam.forEach((k) => usados.add(k));
+    niveis.push({ chaves: casam, materiais: casam.map((k) => mats.get(k)) });
+  }
+  return niveis.length ? { niveis, origem: 'parametro' } : null;
+}
+
+/**
  * O perfil que DÁ A SEQUÊNCIA das peças (09/12/2026): o escolhido nos Parâmetros (`perfil_guia`, sem acento/caixa) quando o
  * pedido o tem; senão o 1º na ordem do desempate (mais barras no melhor encaixe, mais cortes, nome) — no lote a guia
  * automática é a que custa MENOS barras a mais (`montarProducao` simula cada candidato e usa esta ordem só no empate).
@@ -1297,8 +1320,10 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
    * `evita` = sem retalho nos que seguem; `guiaArrumada` = a guia com a arrumação sem retalho (as duas são simuladas: a
    * arrumação da guia muda a ordem das peças que os outros seguem)
    */
-  const seguir = (chave, evita = false, guiaArrumada = false) => {
-    const ehDaGuia = (g) => chaveMaterial(g.material) === chave;
+  const seguir = (niveis, evita = false, guiaArrumada = false) => {
+    // `niveis` = [[chave do material]] em ordem de prioridade: o 1º fica com o melhor encaixe; cada nível seguinte dá a ordem
+    // (pelo melhor encaixe DELE) só das peças sem corte dos níveis de cima, e corta como os outros perfis: na sequência
+    const ehDaGuia = (g) => niveis[0].includes(chaveMaterial(g.material));
     const base = evita ? arrumado : ffd;
     const encs = new Map();
     for (const g of grupos.filter(ehDaGuia)) encs.set(g, daRodada(copia((guiaArrumada ? arrumado : ffd).get(g))));
@@ -1307,12 +1332,22 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     const blocos = (porRodadas ? prioridade.map((_, i) => i + 1) : [null]).map((r) => ({ rodada: r, ids: [] }));
     const blocoDe = (r) => blocos[porRodadas ? Math.min(Math.max(Number(r) || 1, 1), blocos.length) - 1 : 0];
     const naSequencia = new Set();
-    const filasDaGuia = grupos.filter(ehDaGuia).sort((x, y) => encs.get(y).n_barras - encs.get(x).n_barras || x.nome.localeCompare(y.nome, 'pt-BR'));
-    for (const g of filasDaGuia) {
-      for (const b of encs.get(g).barras) {
-        for (const c of b.cortes) { const id = Number(c.id); if (!naSequencia.has(id)) { naSequencia.add(id); blocoDe(b.rodada).ids.push(id); } }
+    niveis.forEach((chaves, i) => {
+      const ordem = new Map();
+      for (const g of grupos.filter((x) => chaves.includes(chaveMaterial(x.material)))) {
+        if (i === 0) { ordem.set(g, encs.get(g)); continue; }
+        const cortes = g.cortes.filter((c) => !naSequencia.has(Number(c.id)));
+        if (!cortes.length) continue;
+        const e0 = encaixarBarras(cortes, barraMDe(g) * 100, margensDaBarra);
+        ordem.set(g, daRodada(evita && guiaArrumada ? semRetalhoNasBarras(e0, barraMDe(g) * 100, { ...margensDaBarra, sobraMinimaCm }) : e0));
       }
-    }
+      const filas = [...ordem.keys()].sort((x, y) => ordem.get(y).n_barras - ordem.get(x).n_barras || x.nome.localeCompare(y.nome, 'pt-BR'));
+      for (const g of filas) {
+        for (const b of ordem.get(g).barras) {
+          for (const c of b.cortes) { const id = Number(c.id); if (!naSequencia.has(id)) { naSequencia.add(id); blocoDe(b.rodada).ids.push(id); } }
+        }
+      }
+    });
     const comPerfil = new Set(grupos.flatMap((g) => g.cortes.map((c) => Number(c.id))));
     for (const p of todas) if (comPerfil.has(Number(p.id)) && !naSequencia.has(Number(p.id))) { naSequencia.add(Number(p.id)); blocoDe(rodadaDaPeca(p.id)).ids.push(Number(p.id)); }
     let mais = 0;
@@ -1331,16 +1366,16 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       return { guia: null, mais: 0, encaixes: new Map(grupos.map((g) => [g, daRodada(copia((evita ? arrumado : ffd).get(g)))])) };
     }
     const melhorQue = (r, m) => !m || r.mais < m.mais || (r.mais === m.mais && r.retalho < m.retalho);
-    const daGuia = (chave) => (evita ? [seguir(chave, true, false), seguir(chave, true, true)] : [seguir(chave)]).reduce((m, r) => (melhorQue(r, m) ? r : m), null);
+    const daGuia = (niveis) => (evita ? [seguir(niveis, true, false), seguir(niveis, true, true)] : [seguir(niveis)]).reduce((m, r) => (melhorQue(r, m) ? r : m), null);
     const candidatos = grupos.map((g) => ({ material: g.material, barras: ffd.get(g).n_barras, cortes: g.cortes.length }));
-    const escolhido = escolherPerfilGuia(candidatos, conf.perfil_guia);
-    if (escolhido.origem === 'parametro') return { guia: escolhido, ...daGuia(escolhido.chave) };
+    const porParametro = niveisDaSequencia(candidatos, conf.perfil_guia);
+    if (porParametro) return { guia: porParametro, ...daGuia(porParametro.niveis.map((n) => n.chaves)) };
     let melhorGuia = null;
     for (const m of ordemDosCandidatos(candidatos)) {
-      const r = daGuia(m.chave);
+      const r = daGuia([[m.chave]]);
       if (!melhorGuia || melhorQue(r, melhorGuia.r)) melhorGuia = { m, r };
     }
-    return { guia: { chave: melhorGuia.m.chave, material: melhorGuia.m.material, origem: 'automatico' }, ...melhorGuia.r };
+    return { guia: { niveis: [{ chaves: [melhorGuia.m.chave], materiais: [melhorGuia.m.material] }], origem: 'automatico' }, ...melhorGuia.r };
   };
   const planoPerfis = planoDosPerfis(evitaRetalho);
   const { guia, encaixes } = planoPerfis;
@@ -1348,7 +1383,11 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   // o mesmo pedido sem a arrumação, para dizer no documento quanto retalho ela evitou
   const planoSem = evitaRetalho ? planoDosPerfis(false) : planoPerfis;
   const somaDasBarras = (encs) => [...encs.values()].reduce((s, e) => s + e.n_barras, 0);
-  const ehGuia = (g) => !!guia && chaveMaterial(g.material) === guia.chave;
+  const ehGuia = (g) => !!guia && guia.niveis[0].chaves.includes(chaveMaterial(g.material));
+  // o nível de baixo dá a ordem das peças sem os de cima (ex.: o tubo, nas peças sem bandô nem trilho plus)
+  const nivelDe = (g) => (guia ? guia.niveis.findIndex((n) => n.chaves.includes(chaveMaterial(g.material))) : -1);
+  const nomeDoNivel = (n) => n.materiais.join(' / ');
+  const nomeDaGuia = guia ? guia.niveis.map(nomeDoNivel).join(' › ') : null;
   const perfis = grupos.map((g) => {
     const doNucleo = doNucleoDe(g);
     const barraM = barraMDe(g);
@@ -1379,7 +1418,8 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       ...(deDoGrupo(g) ? { de: deDoGrupo(g) } : {}),
       // 09/12/2026 — a mesma sequência: o perfil que dá a ordem das peças, ou o que a segue (e quantas barras ele
       // levaria no melhor encaixe, cada um na sua ordem)
-      ...(guia ? (ehGuia(g) ? { guia_da_sequencia: true } : { segue_sequencia: guia.material, barras_no_melhor_encaixe: melhor.get(g).n_barras }) : {}),
+      ...(guia ? (ehGuia(g) ? { guia_da_sequencia: true } : { segue_sequencia: nomeDaGuia, barras_no_melhor_encaixe: melhor.get(g).n_barras }) : {}),
+      ...(nivelDe(g) > 0 ? { ordena_as_pecas_sem: guia.niveis.slice(0, nivelDe(g)).map(nomeDoNivel).join(' e ') } : {}),
     };
   }).sort((a, b) => (b.guia_da_sequencia ? 1 : 0) - (a.guia_da_sequencia ? 1 : 0) || b.n_barras - a.n_barras || a.perfil.localeCompare(b.perfil, 'pt-BR'));
   // 08/12/2026 — a barra de um corte é a de OUTRO corte, de nome que não é parecido: foi assim que "Base Duo" (sheer)
@@ -1672,7 +1712,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     perfis,
     // 09/12/2026 — a MESMA SEQUÊNCIA das peças em todos os perfis: o perfil que dá a ordem (guia) e o custo em barras
     sequencia_dos_perfis: guia
-      ? { ligada: true, guia: guia.material, origem: guia.origem, perfis_que_seguem: perfis.filter((x) => x.segue_sequencia).length, barras_a_mais: barrasAMais }
+      ? { ligada: true, guia: nomeDaGuia, niveis: guia.niveis.map((n) => n.materiais), origem: guia.origem, perfis_que_seguem: perfis.filter((x) => x.segue_sequencia).length, barras_a_mais: barrasAMais }
       : { ligada: conf.perfis_mesma_sequencia !== false, guia: null, origem: null, perfis_que_seguem: 0, barras_a_mais: 0 },
     // 10/12/2026 — a sobra mínima: o retalho deste plano e o do mesmo pedido sem a arrumação (barras e retalho)
     retalho_dos_perfis: {

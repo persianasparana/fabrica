@@ -863,7 +863,7 @@ r.put('/producao/cfg', requireAdmin, requireCsrf, ah(async (req, res) => {
   if (d.sequencia_de_corte !== undefined && !['partes', 'pedido'].includes(d.sequencia_de_corte)) throw new HttpError(422, 'sequencia_de_corte deve ser "partes" ou "pedido"');
   if (d.perfis_mesma_sequencia !== undefined && typeof d.perfis_mesma_sequencia !== 'boolean') throw new HttpError(422, 'perfis_mesma_sequencia: envie true (a mesma sequência das peças em todos os perfis) ou false (cada perfil no seu melhor encaixe)');
   if (d.perfis_evita_retalho !== undefined && typeof d.perfis_evita_retalho !== 'boolean') throw new HttpError(422, 'perfis_evita_retalho: envie true (o plano evita retalho — sobra abaixo da sobra mínima — sem barra a mais) ou false (o encaixe de sempre)');
-  if (d.perfil_guia !== undefined && (typeof d.perfil_guia !== 'string' || d.perfil_guia.trim().length > 120)) throw new HttpError(422, 'Perfil que dá a sequência: informe o nome do material da barra (até 120 caracteres) ou deixe vazio (automático: o de mais barras)');
+  if (d.perfil_guia !== undefined && (typeof d.perfil_guia !== 'string' || d.perfil_guia.trim().length > 300)) throw new HttpError(422, 'Perfis que dão a sequência: informe os nomes dos materiais da barra, em ordem de prioridade e separados por vírgula (até 300 caracteres), ou deixe vazio (automático)');
   if (d.consumo && d.consumo.nivel !== undefined && !['pedido', 'detalhado'].includes(d.consumo.nivel)) throw new HttpError(422, 'O nível do planejado × consumido deve ser "pedido" (resumido) ou "detalhado" (rolo a rolo e parte a parte)');
   // número fora da faixa NÃO vira o padrão em silêncio: recusa dizendo o campo
   const faixa = (valor, nome, min, max) => {

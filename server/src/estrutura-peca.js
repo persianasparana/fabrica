@@ -126,7 +126,7 @@ export function producaoCfg(bruto) {
     serra_mm: num(o.serra_mm, p.serra_mm, { min: 0, max: 20 }),
     barras_por_cor: o.barras_por_cor === undefined ? p.barras_por_cor : o.barras_por_cor === true,
     perfis_mesma_sequencia: o.perfis_mesma_sequencia === undefined ? p.perfis_mesma_sequencia : o.perfis_mesma_sequencia === true,
-    perfil_guia: typeof o.perfil_guia === 'string' ? o.perfil_guia.trim().slice(0, 120) : p.perfil_guia,
+    perfil_guia: typeof o.perfil_guia === 'string' ? o.perfil_guia.trim().slice(0, 300) : p.perfil_guia,
     perfis_evita_retalho: o.perfis_evita_retalho === undefined ? p.perfis_evita_retalho : o.perfis_evita_retalho === true,
     barras_sem_cor_palavras: semCor,
     setores_de_corte: Array.isArray(o.setores_de_corte)

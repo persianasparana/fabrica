@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { montarProducao, planoComoAVenda, separacaoDasPecas, andamentoDasPecas, setoresDeCorte, oQueOSetorCorta, oQueAPecaCorta, setoresDasPecas, prioridadeDasPartes, encaixarBarras, encaixarNaSequencia, escolherPerfilGuia, detalhesDaPeca } from '../src/producao.js';
+import { montarProducao, planoComoAVenda, separacaoDasPecas, andamentoDasPecas, setoresDeCorte, oQueOSetorCorta, oQueAPecaCorta, setoresDasPecas, prioridadeDasPartes, encaixarBarras, encaixarNaSequencia, escolherPerfilGuia, niveisDaSequencia, detalhesDaPeca } from '../src/producao.js';
 import { sequenciasDoPlano } from '../src/sequencia-plano.js';
 import { producaoCfg, PRODUCAO_CFG_PADRAO, calcularPecaPelaEstrutura, conferirCortes, QTD_MAX_DO_CORTE } from '../src/estrutura-peca.js';
 import { DE_PARA_VARIANTE, SHEER_ALTURA_DOBRO } from '../src/db.js';
@@ -744,4 +744,49 @@ test('MESMA SEQUÊNCIA no lote: os outros perfis seguem a ordem das peças do pe
   assert.deepEqual([producaoCfg({}).perfis_mesma_sequencia, producaoCfg({}).perfil_guia], [true, '']);
   assert.deepEqual([producaoCfg({ perfis_mesma_sequencia: false, perfil_guia: '  Bandô Vision ' }).perfis_mesma_sequencia, producaoCfg({ perfil_guia: '  Bandô Vision ' }).perfil_guia], [false, 'Bandô Vision']);
   assert.equal(producaoCfg({ perfis_mesma_sequencia: 'sim' }).perfis_mesma_sequencia, false, 'só true liga quando a chave vem');
+});
+
+test('11/12 — a ordem vem do perfil de CIMA da peça (o bandô; sem ele, o trilho plus) e, sem nenhum dos dois, do tubo', () => {
+  // os nomes dos Parâmetros: "Tubo" vale para os tubos com a medida, não para o rolete; nome que o pedido não tem fica de fora
+  const g = (...ms) => ms.map((material) => ({ material }));
+  assert.deepEqual(niveisDaSequencia(g('Bandô Vision', 'Tubo 32mm', 'Tubo 40mm', 'Tubo Rolete Duo', 'Base Duo'), 'bando vision, Trilho Plus, Tubo').niveis,
+    [{ chaves: ['bando vision'], materiais: ['Bandô Vision'] }, { chaves: ['tubo 32mm', 'tubo 40mm'], materiais: ['Tubo 32mm', 'Tubo 40mm'] }]);
+  assert.equal(niveisDaSequencia(g('Base Duo'), 'Bandô Vision, Tubo'), null);
+  assert.equal(niveisDaSequencia(g('Base Duo'), ''), null);
+  NUCLEO.soft_lisa_tubo = [['Tubo 32mm Natural', 'L', -2.8], ['Base Q. Baixa', 'L', -2.2], ['Tecido largura', 'L', -3], ['Tecido altura', 'H', 15]];
+  const VAR = ['soft_sheer_bando', 'soft_sheer_plus', 'soft_lisa_tubo'];
+  const def = [];
+  for (let i = 1; i <= 30; i += 1) def.push({ id: i, item: 300 + i, parte: 'PARTE 1', comodo: `Sala ${i}`, L: 60 + ((i * 37) % 190), A: 150, variante: VAR[i % 3] });
+  const nivel = new Map(def.map((p) => [p.id, VAR.indexOf(p.variante)]));
+  for (const evita of [false, true]) {
+    const d = montarProducao({ ...pedido(def), cfg: producaoCfg({ perfil_guia: 'Bandô Vision, Trilho Plus, Tubo', perfis_evita_retalho: evita }) });
+    const s = d.sequencia_dos_perfis;
+    assert.deepEqual([s.origem, s.niveis], ['parametro', [['Bandô Vision'], ['Trilho Plus'], ['Tubo 32mm Natural']]]);
+    const ordemEm = (nome) => d.perfis.find((x) => x.perfil === nome).barras.flatMap((b) => b.cortes.map((c) => c.id));
+    const tubo = ordemEm('Tubo 32mm Natural');
+    // no tubo: as peças do bandô, depois as do trilho plus, depois as sem nenhum dos dois — cada grupo na ordem do perfil de cima
+    assert.deepEqual(tubo.map((id) => nivel.get(id)), [...tubo.map((id) => nivel.get(id))].sort((a, b) => a - b));
+    assert.deepEqual(tubo.filter((id) => nivel.get(id) === 0), ordemEm('Bandô Vision'));
+    assert.deepEqual(tubo.filter((id) => nivel.get(id) === 1), ordemEm('Trilho Plus'));
+    if (!evita) {
+      const x = d.perfis.find((y) => y.perfil === 'Tubo 32mm Natural');
+      const so = x.barras.flatMap((b) => b.cortes).filter((c) => nivel.get(c.id) === 2);
+      const melhor = encaixarBarras(so, x.barra_m * 100, { serraCm: d.folgas.serra_mm / 10, pontaCm: d.folgas.barra_ponta_cm });
+      assert.deepEqual(tubo.filter((id) => nivel.get(id) === 2), melhor.barras.flatMap((b) => b.cortes.map((c) => c.id)), 'as sem bandô nem trilho: o melhor encaixe do tubo');
+    }
+    // todos os outros perfis na mesma sequência
+    const seq = [...ordemEm('Bandô Vision'), ...tubo.filter((id) => nivel.get(id) > 0)];
+    const pos = new Map(seq.map((id, i) => [id, i]));
+    for (const x of d.perfis.filter((y) => y.perfil !== 'Bandô Vision')) {
+      const o = x.barras.flatMap((b) => b.cortes.map((c) => pos.get(c.id)));
+      assert.deepEqual(o, [...o].sort((a, b) => a - b), `${x.perfil}: na sequência`);
+    }
+    assert.equal(d.perfis[0].perfil, 'Bandô Vision');
+    assert.equal(d.perfis.find((x) => x.perfil === 'Trilho Plus').ordena_as_pecas_sem, 'Bandô Vision');
+    assert.equal(d.perfis.find((x) => x.perfil === 'Tubo 32mm Natural').ordena_as_pecas_sem, 'Bandô Vision e Trilho Plus');
+    // só o bandô nos Parâmetros = como até 10/12: a peça sem bandô no fim, na ordem dos itens
+    const so = montarProducao({ ...pedido(def), cfg: producaoCfg({ perfil_guia: 'Bandô Vision', perfis_evita_retalho: evita }) });
+    assert.deepEqual(so.sequencia_dos_perfis.niveis, [['Bandô Vision']]);
+    assert.equal(so.perfis.some((x) => x.ordena_as_pecas_sem), false);
+  }
 });

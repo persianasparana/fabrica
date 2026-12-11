@@ -774,6 +774,23 @@ export async function migrate() {
       }
     }
   }
+  // 11/12/2026 — a ordem vem do perfil de CIMA da peça (bandô vision ou trilho plus) e, sem nenhum dos dois, do tubo (pedido do
+  // cliente): onde a guia gravada é só o «Bandô Vision», passa a «Bandô Vision, Trilho Plus, Tubo» — UMA vez (a escolha feita
+  // depois na tela fica; `producao.js niveisDaSequencia`)
+  const { rows: marcaTopo } = await q(
+    `INSERT INTO pcp_config (chave, valor) VALUES ('migracao_perfil_guia_topo', $1) ON CONFLICT (chave) DO NOTHING RETURNING chave`,
+    [new Date().toISOString()],
+  );
+  if (marcaTopo.length) {
+    const { rows: cfgTopo } = await q(`SELECT valor FROM pcp_config WHERE chave = 'producao_cfg'`);
+    let cfg = null;
+    try { cfg = cfgTopo[0] ? JSON.parse(cfgTopo[0].valor) : null; } catch { cfg = null; }
+    if (cfg && typeof cfg === 'object' && !Array.isArray(cfg) && typeof cfg.perfil_guia === 'string' && chaveMaterial(cfg.perfil_guia) === 'bando vision') {
+      const novo = `${cfg.perfil_guia.trim()}, Trilho Plus, Tubo`;
+      await q(`UPDATE pcp_config SET valor = $1 WHERE chave = 'producao_cfg'`, [JSON.stringify({ ...cfg, perfil_guia: novo })]);
+      await q(`UPDATE pcp_config SET valor = $1 WHERE chave = 'migracao_perfil_guia_topo'`, [`${new Date().toISOString()} perfil_guia=${novo}`]);
+    }
+  }
   // a ORDEM DE PRIORIDADE das partes do pedido (a ordem de entrega): o corte segue por rodadas nessa ordem.
   // NULL = a ordem natural dos nomes ("PARTE 1", "PARTE 2"…); a liberação não mexe nela.
   await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS ordem_partes JSONB`);
