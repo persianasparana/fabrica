@@ -7,7 +7,13 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 10/12/2026 — corte do tecido: os rolos do estoque escolhidos à mão para qualquer peça (pendente de deploy, `aplicar-divisao-livre.sh`)
+## 11/12/2026 — corte dos perfis: sobra mínima, o plano evita retalho (pendente de deploy, `aplicar-perfis-sem-retalho.sh`)
+- Relato do cliente: *"uma sobra mínima do perfil, tivemos muita perda"*. Sem barra a mais, o plano arruma os cortes para que cada
+  sobra seja quase zero ou de pelo menos a sobra mínima de perfil (Parâmetros, padrão 50 cm); também nos perfis que seguem a sequência
+  (a ordem das peças não muda). Quadro "SOBRA MÍNIMA" no Corte dos perfis; parâmetro `perfis_evita_retalho` (padrão ligado).
+- Muda preço? não. Migration: não. Plano já emitido não muda sozinho.
+
+## 10/12/2026 — corte do tecido: os rolos do estoque escolhidos à mão para qualquer peça (em produção desde 10/12/2026 21:28, `aplicar-divisao-livre.sh`)
 - Pedido do cliente: *"preciso ter a autonomia de fazer o encaixe dos cortes dentro dos rolos livremente (...) os rolos que não são
   iguais geram um alerta mas não impede a seleção manual (...) hoje só habilita em um ambiente, preciso que seja em todos"* (ex.:
   gastar um rolo de 2 m parado no estoque desde o começo do ano).

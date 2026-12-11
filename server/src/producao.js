@@ -189,17 +189,7 @@ export function encaixarNaSequencia(cortes, barraCm, { serraCm = 0, pontaCm = 0,
   const a = ponta > 0 ? r4(bruta - ponta) : bruta;
   const k = Number(serraCm) > 0 ? Number(serraCm) : 0;
   const lista = (cortes || []).filter((c) => Number(c && c.cm) > 0);
-  const daPeca = new Map(); // id da peça → os cortes dela, na ordem em que vieram
-  for (const c of lista) { const id = Number(c.id); if (!daPeca.has(id)) daPeca.set(id, []); daPeca.get(id).push(c); }
-  const ordem = [];
-  const vistos = new Set();
-  for (const bl of blocos || []) {
-    const ids = [];
-    for (const id of (bl && bl.ids) || []) { const n = Number(id); if (daPeca.has(n) && !vistos.has(n)) { vistos.add(n); ids.push(n); } }
-    if (ids.length) ordem.push({ rodada: bl.rodada == null ? null : bl.rodada, ids });
-  }
-  const resto = [...daPeca.keys()].filter((id) => !vistos.has(id));
-  if (resto.length) ordem.push({ rodada: null, ids: resto });
+  const { daPeca, ordem } = ordemDaSequencia(lista, blocos);
   const barras = []; // { sobra, cortes, rodada }
   let atual = null;
   const nova = (rodada) => { atual = { sobra: a, cortes: [], rodada }; barras.push(atual); return atual; };
@@ -234,6 +224,200 @@ export function encaixarNaSequencia(cortes, barraCm, { serraCm = 0, pontaCm = 0,
     util_cm: r1(a),
     ponta_cm: r1(ponta),
   };
+}
+
+/** A ordem dos cortes na sequência: os cortes de cada peça (na ordem em que vieram) e os blocos (rodadas) com as peças. */
+function ordemDaSequencia(lista, blocos) {
+  const daPeca = new Map(); // id da peça → os cortes dela, na ordem em que vieram
+  for (const c of lista) { const id = Number(c.id); if (!daPeca.has(id)) daPeca.set(id, []); daPeca.get(id).push(c); }
+  const ordem = [];
+  const vistos = new Set();
+  for (const bl of blocos || []) {
+    const ids = [];
+    for (const id of (bl && bl.ids) || []) { const n = Number(id); if (daPeca.has(n) && !vistos.has(n)) { vistos.add(n); ids.push(n); } }
+    if (ids.length) ordem.push({ rodada: bl.rodada == null ? null : bl.rodada, ids });
+  }
+  const resto = [...daPeca.keys()].filter((id) => !vistos.has(id));
+  if (resto.length) ordem.push({ rodada: null, ids: resto });
+  return { daPeca, ordem };
+}
+
+/*
+ * 10/12/2026 — SOBRA MÍNIMA NO CORTE DOS PERFIS (relato do cliente: "uma sobra mínima do perfil, tivemos muita perda").
+ * O encaixe de sempre (o maior corte primeiro, na primeira barra em que couber) acha o MENOR número de barras, mas não olha
+ * o que sobra: deixava várias barras com 10, 20, 30 cm — pedaço que não volta ao estoque (RETALHO). Decisão do cliente:
+ * SEM aumentar o número de barras, o plano arruma os cortes para que cada sobra seja quase zero ou de pelo menos a SOBRA
+ * MÍNIMA (Parâmetros → "Sobra mínima de perfil", `consumo.sobra_minima.perfil_cm`), que volta ao estoque. Vale também nos
+ * perfis que seguem a sequência do bandô (a ordem das peças não muda). As contas em inteiros de 0,0001 cm: as medidas têm
+ * 1 casa, a serra e a ponta até 4 — a mesma conta de `encaixarBarras` (cabe se a soma + a serra entre os cortes ≤ útil;
+ * sobra = útil − soma − serra × cortes).
+ */
+const UN = 1e4;
+const emUn = (v) => Math.round(Number(v) * UN);
+/** as margens da barra, exatamente como `encaixarBarras` as lê: o útil (a barra menos a ponta) e a serra, em cm */
+function margensExatas(barraCm, serraCm, pontaCm) {
+  const r4 = (v) => Math.round(v * 1e4) / 1e4;
+  const bruta = Number(barraCm) > 0 ? Number(barraCm) : 600;
+  const ponta = Number(pontaCm) > 0 && Number(pontaCm) < bruta ? Number(pontaCm) : 0;
+  return { a: ponta > 0 ? r4(bruta - ponta) : bruta, k: Number(serraCm) > 0 ? Number(serraCm) : 0 };
+}
+/** o corte maior que a barra: quantas barras inteiras e o resto (a mesma conta de `encaixarBarras`) */
+function partesDaEmenda(cm, a) {
+  const r4 = (v) => Math.round(v * 1e4) / 1e4;
+  let falta = Number(cm); let inteiras = 0;
+  while (falta > a) { inteiras += 1; falta = r4(falta - a); }
+  return { inteiras, falta };
+}
+/** as contas de uma barra com `cnt` cortes que somam `soma` (em inteiros de 0,0001 cm) */
+function contaDaSobra(A, K, S) {
+  const sobra = (soma, cnt) => (cnt ? Math.max(0, A - soma - cnt * K) : 0);
+  // retalho = a sobra que aparece no documento (1 casa) acima de zero e abaixo da mínima — a mesma marca do lote
+  // (em décimos de cm, como sai no papel: as contas comparam o que o documento mostra)
+  const perda = (soma, cnt) => { if (!cnt) return 0; const sc = r1(sobra(soma, cnt) / UN); return sc > 0 && sc < S ? Math.round(sc * 10) : 0; };
+  return { sobra, perda, cabe: (soma, cnt) => cnt === 0 || soma + (cnt - 1) * K <= A };
+}
+/** os cortes de uma barra já encaixada com a medida exata de cada um (a parte inteira da emenda = a barra útil) */
+function itensDaBarra(b, a, A) {
+  return b.cortes.map((c) => {
+    if (!c.emenda) return { c, len: emUn(c.cm) };
+    const { inteiras, falta } = partesDaEmenda(c.cm, a);
+    return c.emenda <= inteiras ? { c, len: A, inteira: true } : { c, len: emUn(falta), resto: true };
+  });
+}
+/** o retalho de um encaixe, nas mesmas contas (para comparar dois encaixes do mesmo perfil) */
+function retalhoDoEncaixe(e, a, A, perda) {
+  return e.barras.reduce((s, b) => { const it = itensDaBarra(b, a, A); return s + perda(it.reduce((t, x) => t + x.len, 0), it.length); }, 0);
+}
+
+/** limite de trabalho da arrumação por perfil (contas de "cabe?"): o resultado não depende do relógio */
+export const LIMITE_SEM_RETALHO = 3000000;
+
+/**
+ * A arrumação SEM RETALHO do melhor encaixe (`encaixarBarras`): troca cortes entre as barras — um corte de uma barra para
+ * outra, um por um, dois por um — enquanto o número de barras não sobe e o retalho (a soma das sobras abaixo da mínima)
+ * desce. A barra inteira de uma emenda fica onde está; o resto da emenda pode mudar de barra. Sem melhora, devolve o
+ * MESMO objeto. Dentro de cada barra os cortes ficam do maior para o menor (os restos de emenda por último), como no
+ * encaixe de sempre.
+ * @returns o mesmo formato de `encaixarBarras`
+ */
+export function semRetalhoNasBarras(enc, barraCm, { serraCm = 0, pontaCm = 0, sobraMinimaCm = 0, limite = LIMITE_SEM_RETALHO } = {}) {
+  const S = Number(sobraMinimaCm) || 0;
+  if (!(S > 0) || !enc || !Array.isArray(enc.barras) || enc.barras.length < 2) return enc;
+  const { a, k } = margensExatas(barraCm, serraCm, pontaCm);
+  const A = emUn(a); const K = emUn(k);
+  const { sobra, perda, cabe } = contaDaSobra(A, K, S);
+  let seq = 0;
+  const bins = enc.barras.map((b) => {
+    const itens = itensDaBarra(b, a, A).map((x) => ({ ...x, seq: seq++ }));
+    return { fixa: itens.some((x) => x.inteira), itens, soma: itens.reduce((s, x) => s + x.len, 0), cnt: itens.length, p: 0 };
+  });
+  const livres = bins.filter((b) => !b.fixa);
+  for (const b of livres) b.p = perda(b.soma, b.cnt);
+  let trabalho = 0;
+  const troca = (x, y, sai, entra) => {
+    x.itens = x.itens.filter((it) => !sai.includes(it)).concat(entra);
+    y.itens = y.itens.filter((it) => !entra.includes(it)).concat(sai);
+    for (const b of [x, y]) { b.soma = b.itens.reduce((s, it) => s + it.len, 0); b.cnt = b.itens.length; b.p = perda(b.soma, b.cnt); }
+    return true;
+  };
+  /** a primeira troca entre as barras x (com retalho) e y que melhora: barra a menos, ou menos retalho nas duas */
+  const tentar = (x, y) => {
+    const X = x.itens; const Y = y.itens; const antes = x.p + y.p;
+    const melhora = (sx, cx, sy, cy) => {
+      trabalho += 1;
+      if (!cabe(sx, cx) || !cabe(sy, cy)) return false;
+      return cx === 0 || cy === 0 || perda(sx, cx) + perda(sy, cy) < antes;
+    };
+    for (const i of X) if (melhora(x.soma - i.len, x.cnt - 1, y.soma + i.len, y.cnt + 1)) return troca(x, y, [i], []);
+    for (const j of Y) if (melhora(x.soma + j.len, x.cnt + 1, y.soma - j.len, y.cnt - 1)) return troca(x, y, [], [j]);
+    for (const i of X) for (const j of Y) if (i.len !== j.len && melhora(x.soma - i.len + j.len, x.cnt, y.soma - j.len + i.len, y.cnt)) return troca(x, y, [i], [j]);
+    for (let u = 0; u < X.length; u += 1) for (let v = u + 1; v < X.length; v += 1) {
+      const d = X[u].len + X[v].len;
+      for (const j of Y) if (melhora(x.soma - d + j.len, x.cnt - 1, y.soma + d - j.len, y.cnt + 1)) return troca(x, y, [X[u], X[v]], [j]);
+    }
+    for (let u = 0; u < Y.length; u += 1) for (let v = u + 1; v < Y.length; v += 1) {
+      const d = Y[u].len + Y[v].len;
+      for (const i of X) if (melhora(x.soma - i.len + d, x.cnt + 1, y.soma - d + i.len, y.cnt - 1)) return troca(x, y, [i], [Y[u], Y[v]]);
+    }
+    return false;
+  };
+  let mudou = false;
+  for (let outra = true; outra && trabalho < limite;) {
+    outra = false;
+    for (const x of livres) {
+      if (trabalho >= limite) break;
+      if (!x.cnt || !x.p) continue;
+      for (const y of livres) {
+        if (y === x || !y.cnt) continue;
+        if (tentar(x, y)) { outra = true; mudou = true; if (!x.cnt || !x.p) break; }
+        if (trabalho >= limite) break;
+      }
+    }
+  }
+  if (!mudou) return enc;
+  const saida = bins.filter((b) => b.itens.length).map((b) => {
+    const normais = b.itens.filter((it) => !it.resto).sort((p, q) => q.len - p.len || p.seq - q.seq);
+    const restos = b.itens.filter((it) => it.resto).sort((p, q) => p.seq - q.seq);
+    return { cortes: [...normais, ...restos].map((it) => it.c), sobra: sobra(b.soma, b.cnt) / UN };
+  });
+  const barras = saida.map((b, i) => ({ n: i + 1, cortes: b.cortes, usado_cm: r1(a - b.sobra), sobra_cm: r1(b.sobra) }));
+  return { ...enc, barras, n_barras: barras.length, sobra_cm: r1(saida.reduce((s, b) => s + b.sobra, 0)) };
+}
+
+/** `encaixarBarras` + a arrumação sem retalho */
+export function encaixarBarrasSemRetalho(cortes, barraCm, o = {}) {
+  return semRetalhoNasBarras(encaixarBarras(cortes, barraCm, o), barraCm, o);
+}
+
+/**
+ * A sequência (`encaixarNaSequencia`) SEM RETALHO: a ordem das peças é a MESMA; muda só ONDE a barra fecha. Para cada
+ * rodada, a conta escolhe os trechos da sequência que vão em cada barra com o menor número de barras e, entre eles, o
+ * menor retalho (o resto de uma emenda só no começo ou no fim do trecho, como na sequência de sempre). Só vale quando sai
+ * MELHOR que a sequência de sempre (barra a menos, ou o mesmo número de barras com menos retalho); senão devolve ela.
+ * @returns o mesmo formato de `encaixarNaSequencia`
+ */
+export function encaixarNaSequenciaSemRetalho(cortes, barraCm, { serraCm = 0, pontaCm = 0, blocos = [], sobraMinimaCm = 0 } = {}) {
+  const base = encaixarNaSequencia(cortes, barraCm, { serraCm, pontaCm, blocos });
+  const S = Number(sobraMinimaCm) || 0;
+  if (!(S > 0) || !base.barras.length) return base;
+  const { a, k } = margensExatas(barraCm, serraCm, pontaCm);
+  const A = emUn(a); const K = emUn(k);
+  const { sobra, perda, cabe } = contaDaSobra(A, K, S);
+  const { daPeca, ordem } = ordemDaSequencia((cortes || []).filter((c) => Number(c && c.cm) > 0), blocos);
+  const novas = []; let nBarras = 0; let retalho = 0;
+  for (const bl of ordem) {
+    const us = []; // as unidades na ordem: o corte, ou a emenda (barras inteiras + o resto)
+    for (const id of bl.ids) for (const c of daPeca.get(id)) {
+      const l = Number(c.cm);
+      if (l > a) { const { inteiras, falta } = partesDaEmenda(l, a); us.push({ c, len: emUn(falta), inteiras, falta }); } else us.push({ c, len: emUn(l), inteiras: 0 });
+    }
+    const m = us.length;
+    const fB = new Array(m + 1).fill(0); const fP = new Array(m + 1).fill(0); const prox = new Array(m + 1).fill(m);
+    for (let i = m - 1; i >= 0; i -= 1) {
+      let bB = Infinity; let bP = Infinity; let bJ = i + 1; let soma = 0; let inteiras = 0;
+      for (let j = i + 1; j <= m; j += 1) {
+        if (j - 2 > i && us[j - 2].inteiras) break; // a emenda no meio do trecho, não
+        const u = us[j - 1]; soma += u.len; inteiras += u.inteiras;
+        if (!cabe(soma, j - i)) break;
+        const nb = 1 + inteiras + fB[j]; const np = perda(soma, j - i) + fP[j];
+        if (nb < bB || (nb === bB && np <= bP)) { bB = nb; bP = np; bJ = j; } // no empate, o trecho mais longo (= a sequência de sempre)
+      }
+      fB[i] = bB; fP[i] = bP; prox[i] = bJ;
+    }
+    nBarras += fB[0]; retalho += fP[0];
+    const inteirasDe = (u) => Array.from({ length: u.inteiras }, (_, t) => ({ cortes: [{ ...u.c, cm_na_barra: a, emenda: t + 1 }], sobra: 0, rodada: bl.rodada }));
+    const corteDe = (u) => (u.inteiras ? { ...u.c, cm_na_barra: r1(u.falta), emenda: u.inteiras + 1 } : u.c);
+    for (let i = 0; i < m; i = prox[i]) {
+      const trecho = us.slice(i, prox[i]);
+      if (trecho[0].inteiras) novas.push(...inteirasDe(trecho[0])); // o resto no começo: as barras inteiras antes
+      novas.push({ cortes: trecho.map(corteDe), sobra: sobra(trecho.reduce((s, u) => s + u.len, 0), trecho.length) / UN, rodada: bl.rodada });
+      if (trecho.length > 1 && trecho[trecho.length - 1].inteiras) novas.push(...inteirasDe(trecho[trecho.length - 1])); // no fim: depois
+    }
+  }
+  const retalhoBase = retalhoDoEncaixe(base, a, A, perda);
+  if (!(nBarras < base.n_barras || (nBarras === base.n_barras && retalho < retalhoBase))) return base;
+  const barras = novas.map((b, i) => ({ n: i + 1, cortes: b.cortes, usado_cm: r1(a - b.sobra), sobra_cm: r1(b.sobra), rodada: b.rodada }));
+  return { ...base, barras, n_barras: barras.length, sobra_cm: r1(novas.reduce((s, b) => s + b.sobra, 0)) };
 }
 
 /**
@@ -1086,9 +1270,19 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     return e;
   };
   // o melhor encaixe de cada perfil (o de sempre: o maior corte primeiro, na primeira barra em que couber)
-  const melhor = new Map(grupos.map((g) => [g, encaixarBarras(g.cortes, barraMDe(g) * 100, margensDaBarra)]));
+  const ffd = new Map(grupos.map((g) => [g, encaixarBarras(g.cortes, barraMDe(g) * 100, margensDaBarra)]));
+  // 10/12/2026 — SOBRA MÍNIMA ("tivemos muita perda"): com a sobra mínima de perfil nos Parâmetros, o plano arruma os
+  // cortes para não deixar RETALHO — sem barra a mais; também nos perfis que seguem a sequência. `perfis_evita_retalho:
+  // false` (ou sobra mínima zero) = o encaixe de sempre.
+  const evitaRetalho = conf.perfis_evita_retalho !== false && sobraMinimaCm > 0;
+  const arrumado = evitaRetalho
+    ? new Map(grupos.map((g) => [g, semRetalhoNasBarras(ffd.get(g), barraMDe(g) * 100, { ...margensDaBarra, sobraMinimaCm })]))
+    : ffd;
+  const melhor = evitaRetalho ? arrumado : ffd;
   // (cópia das barras: a simulação de uma guia não pode mexer no encaixe que outra simulação ainda vai usar)
   const copia = (e) => ({ ...e, barras: e.barras.map((b) => ({ ...b })) });
+  // o retalho de um plano, em décimos de cm (a sobra impressa acima de zero e abaixo da mínima)
+  const retalhoDe = (encs) => [...encs.values()].reduce((s, e) => s + e.barras.reduce((t, b) => t + (b.sobra_cm > 0 && b.sobra_cm < sobraMinimaCm ? Math.round(b.sobra_cm * 10) : 0), 0), 0);
   // 09/12/2026 — A MESMA SEQUÊNCIA EM TODOS OS PERFIS (pedido do cliente: "se são cortes do mesmo produto devem sair juntos
   // na mesma sequência"): o perfil-guia fica com o melhor encaixe e os demais seguem a ORDEM das peças dele, rodada por
   // rodada — a peça da 1ª barra do bandô sai também nas primeiras barras do tubo, da base e do rolete. Custa algumas
@@ -1098,11 +1292,16 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   // cortados pela largura pagavam barras a mais; e trocava de guia com poucas peças sem bandô). Empate: o de mais barras,
   // mais cortes, nome. `perfis_mesma_sequencia: false` volta ao melhor encaixe de cada perfil, cada um na sua ordem.
   const materiais = new Set(grupos.map((g) => chaveMaterial(g.material)));
-  /** os perfis seguindo a guia `chave`: { encaixes: Map(grupo → encaixe), mais: barras a mais que o melhor encaixe } */
-  const seguir = (chave) => {
+  /**
+   * os perfis seguindo a guia `chave`: { encaixes: Map(grupo → encaixe), mais: barras a mais que o melhor encaixe, retalho }
+   * `evita` = sem retalho nos que seguem; `guiaArrumada` = a guia com a arrumação sem retalho (as duas são simuladas: a
+   * arrumação da guia muda a ordem das peças que os outros seguem)
+   */
+  const seguir = (chave, evita = false, guiaArrumada = false) => {
     const ehDaGuia = (g) => chaveMaterial(g.material) === chave;
+    const base = evita ? arrumado : ffd;
     const encs = new Map();
-    for (const g of grupos.filter(ehDaGuia)) encs.set(g, daRodada(copia(melhor.get(g))));
+    for (const g of grupos.filter(ehDaGuia)) encs.set(g, daRodada(copia((guiaArrumada ? arrumado : ffd).get(g))));
     // a sequência: as peças na ordem das barras da guia (com as cores separadas, uma fila de cada vez), rodada por rodada;
     // a peça sem corte da guia (trilho plus num pedido de bandô…) entra no fim da rodada da parte dela, na ordem dos itens
     const blocos = (porRodadas ? prioridade.map((_, i) => i + 1) : [null]).map((r) => ({ rodada: r, ids: [] }));
@@ -1117,34 +1316,38 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     const comPerfil = new Set(grupos.flatMap((g) => g.cortes.map((c) => Number(c.id))));
     for (const p of todas) if (comPerfil.has(Number(p.id)) && !naSequencia.has(Number(p.id))) { naSequencia.add(Number(p.id)); blocoDe(rodadaDaPeca(p.id)).ids.push(Number(p.id)); }
     let mais = 0;
+    for (const g of grupos.filter(ehDaGuia)) mais += encs.get(g).n_barras - base.get(g).n_barras;
     for (const g of grupos.filter((x) => !ehDaGuia(x))) {
-      const e = daRodada(encaixarNaSequencia(g.cortes, barraMDe(g) * 100, { ...margensDaBarra, blocos }));
-      mais += e.n_barras - melhor.get(g).n_barras;
+      const o = { ...margensDaBarra, blocos };
+      const e = daRodada(evita ? encaixarNaSequenciaSemRetalho(g.cortes, barraMDe(g) * 100, { ...o, sobraMinimaCm }) : encaixarNaSequencia(g.cortes, barraMDe(g) * 100, o));
+      mais += e.n_barras - base.get(g).n_barras;
       encs.set(g, e);
     }
-    return { encaixes: encs, mais };
+    return { encaixes: encs, mais, retalho: evita ? retalhoDe(encs) : 0 };
   };
-  let guia = null;
-  let encaixes = null;
-  let barrasAMais = 0;
-  if (conf.perfis_mesma_sequencia !== false && materiais.size > 1) {
-    const candidatos = grupos.map((g) => ({ material: g.material, barras: melhor.get(g).n_barras, cortes: g.cortes.length }));
-    const escolhido = escolherPerfilGuia(candidatos, conf.perfil_guia);
-    if (escolhido.origem === 'parametro') {
-      guia = escolhido;
-      ({ encaixes, mais: barrasAMais } = seguir(guia.chave));
-    } else {
-      let melhorGuia = null;
-      for (const m of ordemDosCandidatos(candidatos)) {
-        const r = seguir(m.chave);
-        if (!melhorGuia || r.mais < melhorGuia.r.mais) melhorGuia = { m, r };
-      }
-      guia = { chave: melhorGuia.m.chave, material: melhorGuia.m.material, origem: 'automatico' };
-      ({ encaixes, mais: barrasAMais } = melhorGuia.r);
+  /** o plano dos perfis: { guia, encaixes, mais } — `evita` = sem retalho (sem barra a mais: o número de barras decide antes) */
+  const planoDosPerfis = (evita) => {
+    if (conf.perfis_mesma_sequencia === false || materiais.size <= 1) {
+      return { guia: null, mais: 0, encaixes: new Map(grupos.map((g) => [g, daRodada(copia((evita ? arrumado : ffd).get(g)))])) };
     }
-  } else {
-    encaixes = new Map(grupos.map((g) => [g, daRodada(melhor.get(g))]));
-  }
+    const melhorQue = (r, m) => !m || r.mais < m.mais || (r.mais === m.mais && r.retalho < m.retalho);
+    const daGuia = (chave) => (evita ? [seguir(chave, true, false), seguir(chave, true, true)] : [seguir(chave)]).reduce((m, r) => (melhorQue(r, m) ? r : m), null);
+    const candidatos = grupos.map((g) => ({ material: g.material, barras: ffd.get(g).n_barras, cortes: g.cortes.length }));
+    const escolhido = escolherPerfilGuia(candidatos, conf.perfil_guia);
+    if (escolhido.origem === 'parametro') return { guia: escolhido, ...daGuia(escolhido.chave) };
+    let melhorGuia = null;
+    for (const m of ordemDosCandidatos(candidatos)) {
+      const r = daGuia(m.chave);
+      if (!melhorGuia || melhorQue(r, melhorGuia.r)) melhorGuia = { m, r };
+    }
+    return { guia: { chave: melhorGuia.m.chave, material: melhorGuia.m.material, origem: 'automatico' }, ...melhorGuia.r };
+  };
+  const planoPerfis = planoDosPerfis(evitaRetalho);
+  const { guia, encaixes } = planoPerfis;
+  const barrasAMais = planoPerfis.mais;
+  // o mesmo pedido sem a arrumação, para dizer no documento quanto retalho ela evitou
+  const planoSem = evitaRetalho ? planoDosPerfis(false) : planoPerfis;
+  const somaDasBarras = (encs) => [...encs.values()].reduce((s, e) => s + e.n_barras, 0);
   const ehGuia = (g) => !!guia && chaveMaterial(g.material) === guia.chave;
   const perfis = grupos.map((g) => {
     const doNucleo = doNucleoDe(g);
@@ -1168,6 +1371,8 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       // o que cabe em cada barra (a barra menos a ponta que não se aproveita) e a sobra que dá para guardar
       barra_util_m: r2(e.util_cm / 100),
       sobra_guardar_m: r2(e.barras.filter((b) => !b.retalho).reduce((n, b) => n + b.sobra_cm, 0) / 100),
+      // 10/12/2026 — o retalho: as sobras abaixo da mínima (o que se perde)
+      retalho_m: r2(e.barras.filter((b) => b.retalho).reduce((n, b) => n + b.sobra_cm, 0) / 100),
       barras_na_lista: doNucleo && doNucleo.barras != null ? Number(doNucleo.barras) : null,
       barras: e.barras,
       ...(g.barras_m.size > 1 ? { barras_diferentes: [...g.barras_m].sort((a, b) => a - b) } : {}),
@@ -1469,6 +1674,12 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     sequencia_dos_perfis: guia
       ? { ligada: true, guia: guia.material, origem: guia.origem, perfis_que_seguem: perfis.filter((x) => x.segue_sequencia).length, barras_a_mais: barrasAMais }
       : { ligada: conf.perfis_mesma_sequencia !== false, guia: null, origem: null, perfis_que_seguem: 0, barras_a_mais: 0 },
+    // 10/12/2026 — a sobra mínima: o retalho deste plano e o do mesmo pedido sem a arrumação (barras e retalho)
+    retalho_dos_perfis: {
+      ligado: evitaRetalho, sobra_minima_cm: sobraMinimaCm,
+      retalho_m: r2(retalhoDe(encaixes) / 1000), retalho_sem_m: r2(retalhoDe(planoSem.encaixes) / 1000),
+      barras: somaDasBarras(encaixes), barras_sem: somaDasBarras(planoSem.encaixes),
+    },
     itens_por_formula: [...porFormula.values()],
     // as margens de produção que entraram neste plano (de onde vieram e quanto)
     folgas,

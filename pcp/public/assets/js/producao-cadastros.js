@@ -201,6 +201,8 @@ async function pcdParametros() {
         ${campo('pc-tol-comp', 'Tolerância dos componentes (%)', k.tolerancia_pct.componente, '0 = qualquer diferença pede o motivo.')}
         ${campo('pc-sobra-tecido', 'Sobra mínima de tecido (m)', k.sobra_minima.tecido_m, 'Menor que isso não volta ao estoque: é perda.')}
         ${campo('pc-sobra-perfil', 'Sobra mínima de perfil (cm)', k.sobra_minima.perfil_cm, 'Ponta de barra que vale guardar.')}
+        <div class="form-group"><label style="display:flex;gap:8px;align-items:center;text-transform:none"><input type="checkbox" id="pc-sem-retalho" ${c.perfis_evita_retalho !== false ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--red)"> O plano de corte dos perfis EVITA RETALHO</label>
+          <div style="font-size:11px;color:var(--text3)">Sem barra a mais, os cortes são arrumados para que cada sobra seja quase zero ou de pelo menos a sobra mínima de perfil (volta ao estoque) — também nos perfis que seguem a sequência. Desmarcado = o encaixe de sempre.</div></div>
         <div class="form-group"><label style="display:flex;gap:8px;align-items:center;text-transform:none"><input type="checkbox" id="pc-motivo" ${k.exigir_motivo ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--red)"> Exigir o motivo fora da tolerância</label></div>
       </div></div>
     <div style="display:flex;gap:8px;align-items:center"><button class="btn btn-red" onclick="pcdSalvarParametros()">Salvar parâmetros</button><span style="font-size:11px;color:var(--text3)">Valem para os planos emitidos daqui em diante; plano já emitido não muda sozinho (reemita o pedido).</span></div>`;
@@ -232,6 +234,7 @@ async function pcdSalvarParametros() {
       barras_por_cor: document.getElementById('pc-cor').checked,
       barras_sem_cor_palavras: document.getElementById('pc-sem-cor').value.split(',').map((x) => x.trim()).filter(Boolean),
       perfis_mesma_sequencia: document.getElementById('pc-mesma-seq').checked,
+      perfis_evita_retalho: document.getElementById('pc-sem-retalho').checked,
       perfil_guia: document.getElementById('pc-guia').value,
       setores_de_corte: [...document.querySelectorAll('.pc-setor:checked')].map((x) => Number(x.value)),
       instalacao_palavras: document.getElementById('pc-palavras').value.split(',').map((x) => x.trim()).filter(Boolean),

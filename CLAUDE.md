@@ -36,10 +36,12 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   bipagens nem plano emitido: depois, Lote de produção → "Conferir com o plano de agora" → "Reemitir". Par do script do Comercial
   `backend/scripts/levar-orcamento-ao-pedido.js` (o duplicado de um orçamento levado ao pedido). Sem deploy: roda depois do
   `git pull` (o `routes/comercial.js` só passou a exportar `atributosDoItemComercial`, a mesma regra da liberação).
-- **Pendente de deploy (10/12/2026): CORTE DO TECIDO — OS ROLOS DO ESTOQUE ESCOLHIDOS À MÃO PARA QUALQUER PEÇA** —
-  `deploy/aplicar-divisao-livre.sh` (versão `2026.12.10a`; cumulativo sobre a 5ª entrega abaixo — leva junto se ainda não aplicada;
-  o script dela aborta depois do `git pull` e aponta este; sem migration; não muda preço). Seção "Estado (10/12/2026)" abaixo.
-- **Pendente de deploy (09/12/2026, 5ª entrega): CORTE DOS PERFIS — A QUEBRA DE PÁGINA ENTRE UM PERFIL E OUTRO + RESUMO POR RODADA E POR
+- **Pendente de deploy (11/12/2026): CORTE DOS PERFIS — SOBRA MÍNIMA: O PLANO EVITA RETALHO, SEM BARRA A MAIS** —
+  `deploy/aplicar-perfis-sem-retalho.sh` (versão `2026.12.11a`; cumulativo sobre os rolos escolhidos à mão abaixo — o script deles
+  aborta depois do `git pull` e aponta este; sem migration; não muda preço). Seção "Estado (11/12/2026)" abaixo.
+- **Em produção desde 10/12/2026 21:28 (commit 8831403): CORTE DO TECIDO — OS ROLOS DO ESTOQUE ESCOLHIDOS À MÃO PARA QUALQUER PEÇA** —
+  `deploy/aplicar-divisao-livre.sh` (versão `2026.12.10a`; levou junto a 5ª entrega abaixo; sem migration; não muda preço). Seção "Estado (10/12/2026)" abaixo.
+- **Em produção desde 10/12/2026 21:28, dentro do deploy dos rolos à mão (09/12/2026, 5ª entrega): CORTE DOS PERFIS — A QUEBRA DE PÁGINA ENTRE UM PERFIL E OUTRO + RESUMO POR RODADA E POR
   PERFIL** — `deploy/aplicar-perfis-resumo-rodada.sh` (versão `2026.12.09e`; cumulativo sobre a 4ª entrega abaixo, em produção desde
   09/12/2026 16:17 — o script dela aborta depois do `git pull` e aponta este; só a página do lote; sem migration; não muda plano, barras,
   etiquetas nem preço). Seção "Estado (09/12/2026, 5ª entrega)" abaixo.
@@ -335,7 +337,32 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (10/12/2026) — PENDENTE DE DEPLOY (`aplicar-divisao-livre.sh`, versão 2026.12.10a): **OS ROLOS DO ESTOQUE ESCOLHIDOS À MÃO PARA QUALQUER PEÇA**
+## Estado (11/12/2026) — PENDENTE DE DEPLOY (`aplicar-perfis-sem-retalho.sh`, versão 2026.12.11a): **CORTE DOS PERFIS — SOBRA MÍNIMA, O PLANO EVITA RETALHO**
+Relato do cliente (10/12): *"preciso ajustar uma coisa no plano de corte de perfil, uma sobra mínima do perfil, tivemos muita perda."*
+Decisão dele: **sem aumentar o número de barras**, o plano arruma os cortes para que cada sobra seja quase zero ou de pelo menos a
+**sobra mínima** (`consumo.sobra_minima.perfil_cm`, padrão 50 cm — a ponta que volta ao estoque); também nos perfis que seguem a
+sequência do bandô. RETALHO = a sobra impressa (1 casa) acima de zero e abaixo da mínima (a mesma marca `b.retalho` de sempre).
+- **`producao.js`** (puro — `test/perfis-sem-retalho.test.mjs`): `semRetalhoNasBarras(enc, barraCm, {serraCm, pontaCm, sobraMinimaCm,
+  limite})` — busca local sobre o melhor encaixe (1 corte de uma barra para outra, troca 1×1, 2×1 e 1×2) aceitando só o que tira
+  barra ou diminui o retalho; a barra inteira da emenda fica; limite de trabalho CONTADO (`LIMITE_SEM_RETALHO`, reproduzível); sem
+  melhora devolve o MESMO objeto; dentro da barra os cortes do maior para o menor (restos de emenda por último).
+  `encaixarNaSequenciaSemRetalho` — a MESMA ordem das peças (`ordemDaSequencia`, compartilhada com `encaixarNaSequencia`); programação
+  dinâmica por rodada escolhe onde cada barra fecha: menos barras, depois menos retalho (resto de emenda só no começo/fim do trecho;
+  empate = o trecho mais longo = a sequência de sempre); só vale se sair MELHOR que a sequência de sempre. O teste confere por força
+  bruta (500 casos) e a busca local (400 casos: nunca barra a mais, os mesmos cortes, a barra respeitada).
+- **Lote**: `perfis_evita_retalho` (padrão ligado) e sobra mínima > 0 = a arrumação; a guia é simulada com e sem ela e fica a de menos
+  barras e, no empate, menos retalho (`planoDosPerfis`). Chaves novas: `perfis[].retalho_m` e `retalho_dos_perfis {ligado,
+  sobra_minima_cm, retalho_m, retalho_sem_m, barras, barras_sem}` (o "sem" = o mesmo pedido sem a arrumação). Parâmetros: checkbox
+  `pc-sem-retalho` (422 se não for booleano); Corte dos perfis: quadro **SOBRA MÍNIMA**.
+- Medido (20 pedidos sintéticos de 350 peças, ponta 5 cm, serra 4 mm, sobra mínima 50): no melhor encaixe o retalho cai de 21,4 m para
+  0,8 m por pedido (4 perfis, as mesmas barras); nos perfis que SEGUEM a sequência, só ~4–9% — a ordem é fixa: cada barra repete as
+  peças da barra do bandô, cada corte alguns cm menor (o tubo L − 3,2…), e a barra cheia do bandô deixa 10–16 cm no outro perfil.
+  Deixar as peças da MESMA barra do bandô em qualquer ordem nos outros perfis tiraria mais ~29% (protótipo, não entregue: muda a regra
+  da sequência — decisão do cliente).
+- ⚠ Plano JÁ EMITIDO não muda sozinho (Conferir → "as mesmas barras, com os cortes em outra ordem"); não reemitir pedido cujos perfis
+  já foram cortados. `npm test` = 251.
+
+## Estado (10/12/2026) — EM PRODUÇÃO desde 10/12/2026 21:28 (commit 8831403, `aplicar-divisao-livre.sh`, versão 2026.12.10a): **OS ROLOS DO ESTOQUE ESCOLHIDOS À MÃO PARA QUALQUER PEÇA**
 Pedido do cliente (10/12): *"no planejamento de corte de tecido, preciso ter a autonomia de fazer o encaixe dos cortes dentro dos
 rolos livremente (...) os rolos que não são iguais geram um alerta mas não impede a seleção manual (...) hoje só habilita em um
 ambiente, preciso que seja em todos"* — ex.: gastar um rolo de 2 m parado no estoque. **Apurado:** a divisão à mão de 07/12 só
@@ -359,7 +386,7 @@ não igual = aviso `fixo_nao_iguais`) — **sem deploy no Núcleo**.
   encaixa as fixadas por cômodo e rolo antes de tudo, pode gastar mais tecido. Aberto (decisão do cliente): um parâmetro "usar
   este rolo primeiro" (prioridade de rolo no plano automático) pediria mudança no Núcleo (`plano-rolos.js`).
 
-## Estado (09/12/2026, 5ª entrega) — PENDENTE DE DEPLOY (`aplicar-perfis-resumo-rodada.sh`, versão 2026.12.09e): **CORTE DOS PERFIS — A QUEBRA ENTRE UM PERFIL E OUTRO + RESUMO POR RODADA E POR PERFIL**
+## Estado (09/12/2026, 5ª entrega) — EM PRODUÇÃO desde 10/12/2026 21:28, dentro do `aplicar-divisao-livre.sh` (versão 2026.12.09e): **CORTE DOS PERFIS — A QUEBRA ENTRE UM PERFIL E OUTRO + RESUMO POR RODADA E POR PERFIL**
 Pedido do cliente (09/12): *"a quebra de página do layout das rodadas do corte de perfil dentro do lote de produção, preciso que
 esteja entre um perfil e outro, fora que seria melhor ter um resumo por rodada e por perfil para as contabilizações de barras, metros
 e etc."* **Apurado:** nas rodadas, só o cabeçalho da RODADA tinha `.quebra` (folha nova em pedido com mais de 30 barras); dentro dela a
