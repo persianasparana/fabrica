@@ -1,8 +1,13 @@
 /** Erro HTTP com status e mensagem JSON. */
 export class HttpError extends Error {
-  constructor(status, message) {
+  /** `extra` (opcional): `{ codigo, dados }` — saem na resposta ao lado de `error` (a tela decide pelo código) */
+  constructor(status, message, extra) {
     super(message);
     this.status = status;
+    if (extra && typeof extra === 'object') {
+      if (extra.codigo) this.codigo = String(extra.codigo);
+      if (extra.dados !== undefined) this.dados = extra.dados;
+    }
   }
 }
 

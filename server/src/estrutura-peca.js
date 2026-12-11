@@ -410,24 +410,53 @@ export function conferirCortes(cortes, linhas, { tolCm = PRODUCAO_CFG_PADRAO.tol
     for (const k of lista.sort(ordem)) {
       if (k.p.par || k.n.usado) continue;
       if (pular && pular(k)) continue;
-      k.p.par = { n: k.n, delta: k.n.cm - k.p.c.cm }; k.n.usado = true;
+      k.p.par = { n: k.n, delta: k.n.cm - k.p.c.cm }; k.n.usado = true; k.n.dono = k.p;
     }
   };
-  // 0º o MESMO nome (ou o mesmo papel de tecido), com a medida igual ou NÃO: "Base Duo" do PCP é a "Base Duo" do
-  //    Núcleo mesmo quando a medida diverge — senão outro corte de nome só parecido e medida coincidente levava
-  //    a linha, e a divergência de verdade sumia em "só no PCP" + "só no Núcleo".
-  casar(candidatos.filter((x) => x.sem >= 0.999));
-  casar(candidatos.filter((x) => x.igual && x.sem >= PARECIDO));
-  // 2º nome parecido com medida DIFERENTE — menos quando os DOIS lados ainda têm, livre, um par de medida IGUAL: aí são
-  //    dois cortes iguais com outro nome, não uma divergência (07/12/2026, "Soft Sheer Mini — Bandô Vision": o "Rolete
-  //    da Base Duo" L − 3,2 do PCP levava a "Base Duo" L − 2,8 do Núcleo — nomes parecidos — e sobravam o "Tubo rolete"
-  //    L − 3,2 do Núcleo e a "Base Sheer (Duo)" L − 2,8 do PCP: alarme falso de duas regras no papel da bancada)
-  const igualLivreNosDoisLados = (k) => candidatos.some((y) => y.igual && y.p === k.p && y.n !== k.n && !y.n.usado)
-    && candidatos.some((y) => y.igual && y.n === k.n && y.p !== k.p && !y.p.par);
-  casar(candidatos.filter((x) => !x.igual && x.sem >= PARECIDO), igualLivreNosDoisLados);
-  casar(candidatos.filter((x) => x.igual && x.sem < PARECIDO));
-  // o que sobrou de nome parecido com medida diferente (o par de medida igual não se confirmou): é divergência
-  casar(candidatos.filter((x) => !x.igual && x.sem >= PARECIDO));
+  // 2º (abaixo) nome parecido com medida DIFERENTE — ADIADO quando os DOIS lados ainda têm, livre, um par de medida IGUAL:
+  //    aí são dois cortes iguais com outro nome, não uma divergência (07/12/2026, "Soft Sheer Mini — Bandô Vision": o
+  //    "Rolete da Base Duo" L − 3,2 do PCP levava a "Base Duo" L − 2,8 do Núcleo — nomes parecidos — e sobravam o "Tubo
+  //    rolete" L − 3,2 do Núcleo e a "Base Sheer (Duo)" L − 2,8 do PCP: alarme falso de duas regras no papel da bancada).
+  //    Revisão de 07/12 — o adiamento NUNCA esconde divergência:
+  //      · TROCA: se os dois parceiros de medida igual também formam entre si um par de nome parecido com medida
+  //        diferente ("Perfil superior" L − 1 / "Perfil inferior" L − 2 no PCP × o contrário no Núcleo), as medidas
+  //        estão TROCADAS entre dois cortes — não se adia, as duas divergências aparecem;
+  //      · CONFIRMAÇÃO: depois de todos os passos, cada par adiado tem de ter ficado com os DOIS lados casados com uma
+  //        medida igual; se um deles ficou sem par (outro corte de nome mais parecido levou o parceiro), refaz-se a
+  //        comparação sem adiar aquele par — a divergência volta ao papel.
+  const naoAdiar = new Set();
+  const chaveDoPar = (k) => `${k.p.i}|${k.n.i}`;
+  //      · AFINIDADE: o parceiro de medida igual tem de dividir ao menos uma palavra com o corte ("Rolete da Base Duo" ×
+  //        "Tubo rolete"; "Base Sheer (Duo)" × "Base Duo") — medida igual entre nomes sem nada em comum ("Perfil lateral"
+  //        × "Tampa") é coincidência, e a divergência do par de nome parecido continua no papel;
+  const livreIgual = (k) => {
+    const doP = candidatos.filter((y) => y.igual && y.p === k.p && y.n !== k.n && !y.n.usado && y.sem > 0);
+    const doN = candidatos.filter((y) => y.igual && y.n === k.n && y.p !== k.p && !y.p.par && y.sem > 0);
+    const troca = (b, a) => candidatos.some((c) => c.p === b.p && c.n === a.n && !c.igual && c.sem >= PARECIDO);
+    return doP.some((a) => doN.some((b) => !troca(b, a)));
+  };
+  for (let volta = 0; volta <= candidatos.length; volta += 1) {
+    for (const p of P) p.par = null;
+    for (const n of N) { n.usado = false; n.dono = null; }
+    const adiados = [];
+    // 0º o MESMO nome (ou o mesmo papel de tecido), com a medida igual ou NÃO: "Base Duo" do PCP é a "Base Duo" do
+    //    Núcleo mesmo quando a medida diverge — senão outro corte de nome só parecido e medida coincidente levava
+    //    a linha, e a divergência de verdade sumia em "só no PCP" + "só no Núcleo".
+    casar(candidatos.filter((x) => x.sem >= 0.999));
+    casar(candidatos.filter((x) => x.igual && x.sem >= PARECIDO));
+    casar(candidatos.filter((x) => !x.igual && x.sem >= PARECIDO), (k) => {
+      if (naoAdiar.has(chaveDoPar(k)) || !livreIgual(k)) return false;
+      adiados.push(k);
+      return true;
+    });
+    casar(candidatos.filter((x) => x.igual && x.sem < PARECIDO));
+    // o que sobrou de nome parecido com medida diferente: é divergência
+    casar(candidatos.filter((x) => !x.igual && x.sem >= PARECIDO));
+    const casadoIgual = (p) => !!(p && p.par && Math.abs(p.par.delta) <= tolCm + 1e-9);
+    const falhos = adiados.filter((k) => !casadoIgual(k.p) || !casadoIgual(k.n.dono));
+    if (!falhos.length) break;
+    for (const k of falhos) naoAdiar.add(chaveDoPar(k));
+  }
   // linha do Núcleo só em TEXTO (fórmula): casa pelo papel ou pelo nome com o corte que ficou sem par
   for (const p of P) {
     if (p.par) continue;

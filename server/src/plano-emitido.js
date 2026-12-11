@@ -18,7 +18,7 @@
  */
 import crypto from 'node:crypto';
 import { chaveMaterial, PRODUCAO_CFG_PADRAO } from './estrutura-peca.js';
-import { andamentoDasPecas, oQueAPecaCorta, setoresDasPecas } from './producao.js';
+import { andamentoDasPecas, oQueAPecaCorta, oQueOSetorCorta, setoresDasPecas, setoresDeCorte } from './producao.js';
 
 const r2 = (v) => Math.round(Number(v) * 100) / 100;
 const r3 = (v) => Math.round(Number(v) * 1000) / 1000;
@@ -128,6 +128,74 @@ const etq = (p) => p.etiqueta || `item ${p.item_seq != null ? p.item_seq : '?'} 
  * O que mudou entre o plano EMITIDO e o plano calculado AGORA, em frases para o PCP decidir se reemite.
  * @returns { iguais, resumo: { ... contagens }, itens: [texto] }
  */
+/** a peça está no PLANO DE ROLOS do tecido (tem rolo e faixa; a peça "fora do plano" corta o tecido à parte) */
+export const pecaNoPlanoDeRolos = (p) => !!(p && p.tecido && !p.tecido.fora_do_plano && p.tecido.rolo_n != null);
+
+/**
+ * 07/12/2026 — A TRAVA DO CORTE COMEÇADO (pedido do cliente: "o que já foi cortado fica travado"). O plano DO TECIDO
+ * mudaria entre o emitido e o de agora? Conta só o que muda o corte do tecido: as peças do plano de rolos, o lugar de
+ * cada uma (rolo, faixa, deitada, o rolo do estoque ou a comprar), o corte de cada uma e os metros/rolos por largura.
+ * O aviso da conferência, os perfis, as partes e a especificação NÃO contam — reemitir por eles não mexe nos rolos.
+ * @returns { mudou, itens: [texto] }
+ */
+export function tecidoDoPlanoMudou(emitido, agora) {
+  const doPlano = (d) => new Map(((d && d.pecas) || []).filter(pecaNoPlanoDeRolos).map((p) => [Number(p.id), p]));
+  const A = doPlano(emitido); const B = doPlano(agora);
+  const entram = [...B.keys()].filter((id) => !A.has(id));
+  const saem = [...A.keys()].filter((id) => !B.has(id));
+  const comuns = [...A.keys()].filter((id) => B.has(id));
+  const deLugar = comuns.filter((id) => lugarDe(A.get(id)) !== lugarDe(B.get(id)));
+  const deCorte = comuns.filter((id) => tecidoDe(A.get(id)) !== tecidoDe(B.get(id)));
+  const itens = [];
+  if (entram.length) itens.push(`${entram.length} peça(s) entrariam no plano dos rolos`);
+  if (saem.length) itens.push(`${saem.length} peça(s) sairiam do plano dos rolos`);
+  if (deLugar.length) itens.push(`${deLugar.length} peça(s) mudariam de rolo ou de faixa`);
+  if (deCorte.length) itens.push(`${deCorte.length} peça(s) teriam o corte do tecido diferente`);
+  const larguras = (d) => new Map(((d && d.tecido) || []).flatMap((t) => (t.larguras || [])
+    .map((l) => [`${t.colecao || ''} · ${t.cor || ''} · ${nBR(l.largura_rolo)} m`, `${r2(Number(l.metros) || 0)}|${Number(l.n_rolos) || 0}`])));
+  const LA = larguras(emitido); const LB = larguras(agora);
+  const deLargura = [...new Set([...LA.keys(), ...LB.keys()])].filter((k) => LA.get(k) !== LB.get(k));
+  if (deLargura.length) itens.push(`os metros de tecido mudariam em ${deLargura.length} largura(s) de rolo (${deLargura.slice(0, 3).join('; ')})`);
+  return { mudou: itens.length > 0, itens };
+}
+
+/**
+ * 07/12/2026 — o CORTE DO TECIDO deste pedido já começou? (a trava da reemissão)
+ *   · alguma peça do plano de rolos do plano EMITIDO já foi bipada (início ou fim) num setor que não é só de perfis
+ *     (o corte do tecido, uma célula, a montagem… — quem passou do corte já teve o tecido cortado);
+ *   · algum rolo do estoque que o plano emitido usa perdeu a reserva deste pedido (baixa pelo plano, sobra lançada).
+ * @param o { pecaIds, etapas: [{ peca_id, setor_id, inicio, fim }], setores: [{ id, nome, ordem_corte }],
+ *            setoresCorteIds (parâmetro da produção), usos: [{ rolo_id, codigo, metros }], reservas: [{ rolo_id, metros }] }
+ * @returns { comecou, pecas_bipadas, setores: [nome], rolos_sem_reserva: [código] }
+ */
+export function corteDoTecidoComecou(o) {
+  const setores = (o && o.setores) || [];
+  const corte = setoresDeCorte(setores, o && o.setoresCorteIds);
+  const soPerfis = new Set(setores.filter((s) => corte.ids.includes(Number(s.id)) && oQueOSetorCorta(s.nome) === 'perfis').map((s) => Number(s.id)));
+  const nomes = new Map(setores.map((s) => [Number(s.id), txt(s.nome)]));
+  const ids = new Set(((o && o.pecaIds) || []).map(Number));
+  const bipadas = new Set(); const onde = new Set();
+  for (const e of (o && o.etapas) || []) {
+    const pid = Number(e.peca_id); const sid = Number(e.setor_id);
+    if (!ids.has(pid) || soPerfis.has(sid) || (!e.inicio && !e.fim)) continue;
+    bipadas.add(pid);
+    onde.add(nomes.get(sid) || `setor ${sid}`);
+  }
+  const reservado = new Map(((o && o.reservas) || []).map((x) => [Number(x.rolo_id), Number(x.metros) || 0]));
+  const semReserva = ((o && o.usos) || []).filter((u) => (reservado.get(Number(u.rolo_id)) || 0) < (Number(u.metros) || 0) - 0.01)
+    .map((u) => txt(u.codigo) || `rolo ${u.rolo_id}`);
+  return { comecou: bipadas.size > 0 || semReserva.length > 0, pecas_bipadas: bipadas.size, setores: [...onde], rolos_sem_reserva: semReserva };
+}
+
+/** a frase da trava (a recusa da reemissão e o aviso da tela dizem o mesmo) */
+export function fraseDaTrava(sc, mt) {
+  const porque = [];
+  if (sc && sc.pecas_bipadas) porque.push(`${sc.pecas_bipadas} peça(s) do plano dos rolos já bipada(s)${sc.setores && sc.setores.length ? ` (${sc.setores.slice(0, 3).join(', ')})` : ''}`);
+  if (sc && sc.rolos_sem_reserva && sc.rolos_sem_reserva.length) porque.push(`rolo(s) ${sc.rolos_sem_reserva.slice(0, 6).join(', ')} com baixa ou sobra lançada`);
+  return `O CORTE DO TECIDO deste pedido JÁ COMEÇOU (${porque.join('; ')}) e reemitir mudaria o plano dos rolos (${((mt && mt.itens) || []).join('; ')}). `
+    + 'O que já foi cortado fica travado: a reemissão foi recusada. Siga o papel emitido; só o administrador pode reemitir mesmo assim.';
+}
+
 export function diferencasDoPlano(emitido, agora) {
   const A = new Map(((emitido && emitido.pecas) || []).map((p) => [Number(p.id), p]));
   const B = new Map(((agora && agora.pecas) || []).map((p) => [Number(p.id), p]));
@@ -224,13 +292,23 @@ export function diferencasDoPlano(emitido, agora) {
   if (linhasDeParte) itens.push(`Materiais POR PARTE: ${linhasDeParte} linha(s) de componente ou de material de instalação com quantidade diferente (a separação e o planejado × consumido de cada parte mudam).`);
   // a CONFERÊNCIA DOS CORTES (Estrutura do PCP × Núcleo) sai no papel como aviso: se as regras divergentes mudaram (o
   // cadastro foi acertado, ou a conferência foi corrigida — 07/12/2026), o documento emitido diz outra coisa que o de agora
-  const conferenciaGrave = (d) => (d && d.conferencia && Array.isArray(d.conferencia.divergencias)
-    ? new Set(d.conferencia.divergencias.filter((x) => ['medida', 'quantidade', 'corte_so_nucleo'].includes(x.tipo))
-      .map((x) => `${txt(x.estrutura)}|${txt(x.linha)}|${x.tipo}|${x.delta_cm == null ? '' : x.delta_cm}`))
-    : null);
+  // a chave é a MESMA com que o lote separa as divergências (estrutura, VARIANTE, linha, tipo, delta, o lado do Núcleo):
+  // uma Estrutura vale para várias variantes do Núcleo, e duas regras de variantes diferentes não podem virar uma só
+  // (revisão de 07/12) — contadas como multiconjunto
+  const conferenciaGrave = (d) => {
+    if (!(d && d.conferencia && Array.isArray(d.conferencia.divergencias))) return null;
+    const m = new Map();
+    for (const x of d.conferencia.divergencias) {
+      if (!['medida', 'quantidade', 'corte_so_nucleo'].includes(x.tipo)) continue;
+      const k = `${txt(x.estrutura)}|${txt(x.variante)}|${txt(x.linha)}|${x.tipo}|${x.delta_cm == null ? '' : Number(x.delta_cm)}|${txt(x.nucleo)}`;
+      m.set(k, (m.get(k) || 0) + 1);
+    }
+    return m;
+  };
   const CA = conferenciaGrave(emitido); const CB = conferenciaGrave(agora);
-  if (CA && CB && (CA.size !== CB.size || [...CA].some((k) => !CB.has(k)))) {
-    itens.push(`A conferência dos cortes mudou: ${CA.size} → ${CB.size} regra(s) de corte diferente(s) entre a Estrutura do PCP e o Núcleo (o aviso dos documentos muda; reemita para o papel acompanhar).`);
+  const nRegras = (m) => [...m.values()].reduce((s, v) => s + v, 0);
+  if (CA && CB && (CA.size !== CB.size || [...CA].some(([k, v]) => CB.get(k) !== v))) {
+    itens.push(`A conferência dos cortes mudou: ${nRegras(CA)} → ${nRegras(CB)} regra(s) de corte diferente(s) entre a Estrutura do PCP e o Núcleo (o aviso dos documentos muda; reemita para o papel acompanhar).`);
   }
   // o aviso do MATERIAL DA BARRA (um corte saindo das barras de outro de nome não parecido — 08/12/2026) sai no papel: se
   // ele aparece ou some (o cadastro foi acertado, ou o plano foi emitido antes do aviso existir), reemitir acompanha

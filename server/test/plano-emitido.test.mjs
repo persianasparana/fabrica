@@ -7,11 +7,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { montarProducao } from '../src/producao.js';
-import { producaoCfg } from '../src/estrutura-peca.js';
+import { producaoCfg, conferirCortes, calcularPecaPelaEstrutura } from '../src/estrutura-peca.js';
 import { DE_PARA_VARIANTE } from '../src/db.js';
 import {
   ETAPAS, retratoDoPlano, assinaturaDaFila, aplicarAndamento, diferencasDoPlano, linhasPlanejadas, compararLinha,
   compararConsumo, validarApontamento, resumoDoPlano, numero,
+  tecidoDoPlanoMudou, corteDoTecidoComecou, pecaNoPlanoDeRolos, fraseDaTrava,
 } from '../src/plano-emitido.js';
 import { relatorioDeConsumoCsv } from '../src/producao-emissao.js';
 
@@ -385,4 +386,83 @@ test('diferencasDoPlano — a CONFERÊNCIA DOS CORTES que mudou pede reemissão 
   // as mesmas regras graves (a não grave não conta) = nada a reemitir; plano sem a conferência não acusa
   assert.equal(diferencasDoPlano(agora, { ...agora, conferencia: { divergencias: [...agora.conferencia.divergencias, div('X', 'so_nucleo', null)] } }).iguais, true);
   assert.equal(diferencasDoPlano(base, agora).iguais, true);
+  // revisão de 07/12: a mesma Estrutura em DUAS variantes do Núcleo — acertar uma delas muda o papel (2 → 1)
+  const dv = (variante) => ({ estrutura: 'Motorizada Sheer 47', variante, linha: 'Base Duo', tipo: 'medida', delta_cm: 0.2, nucleo: 'Base Duo' });
+  const duas = { ...base, conferencia: { divergencias: [dv('mot_sheer_plus_47'), dv('mot_sheer_plus_47_b')] } };
+  const uma = { ...base, conferencia: { divergencias: [dv('mot_sheer_plus_47')] } };
+  const d2 = diferencasDoPlano(duas, uma);
+  assert.equal(d2.iguais, false);
+  assert.ok(d2.itens.some((t) => /conferência dos cortes mudou: 2 → 1/.test(t)), d2.itens.join(' | '));
+  // a ordem e o delta escrito de outro jeito (0.2 × "0.2") não mudam nada
+  assert.equal(diferencasDoPlano(duas, { ...base, conferencia: { divergencias: [{ ...dv('mot_sheer_plus_47_b'), delta_cm: '0.2' }, dv('mot_sheer_plus_47')] } }).iguais, true);
+});
+
+test('conferirCortes — o adiamento do par de nome parecido nunca esconde divergência (revisão de 07/12)', () => {
+  const L = 134;
+  const pcp = (arr) => calcularPecaPelaEstrutura({ unidade: 'cm', cortes: arr.map(([nome, d]) => ({ dim: 'L', nome, barra: 6, formula: `L - ${d}` })) }, { largura: L, altura: 200 }).cortes;
+  const nuc = (arr) => arr.map(([comp, d]) => ({ comp, base: 'L', delta: -d, medida: Math.round((L - d) * 10) / 10 }));
+  const graves = (r) => r.cortes.filter((c) => ['difere', 'qtd_difere'].includes(c.conf.situacao)).length + r.so_nucleo.filter((n) => n.cm != null).length;
+  // o caso real (07/12): o mesmo corte com outro nome — nada a acusar
+  assert.equal(graves(conferirCortes(pcp([['Base Sheer (Duo)', 2.8], ['Rolete da Base Duo', 3.2]]), nuc([['Base Duo', 2.8], ['Tubo rolete', 3.2]]))), 0);
+  // TROCA: as medidas do superior e do inferior trocadas entre o PCP e o Núcleo — as duas acusam
+  const troca = conferirCortes(pcp([['Perfil Superior Trilho', 1], ['Perfil Inferior Trilho', 2]]), nuc([['Perfil superior', 2], ['Perfil inferior', 1]]));
+  assert.equal(graves(troca), 2, JSON.stringify(troca.cortes.map((c) => [c.nome, c.conf.situacao])));
+  // COINCIDÊNCIA: medida igual entre nomes sem nenhuma palavra em comum não explica a divergência do lateral
+  assert.equal(graves(conferirCortes(pcp([['Perfil lateral X', 1], ['Tampa', 2]]), nuc([['Perfil lateral', 2], ['Cantoneira', 1]]))), 2);
+  // CONFIRMAÇÃO: o par de medida igual vai para outro corte de nome mais parecido — a divergência volta
+  const conf = conferirCortes(pcp([['Perfil lateral X', 1], ['Tampa', 2], ['Cantoneira de aluminio fixacao', 1]]), nuc([['Perfil lateral', 2], ['Cantoneira', 1]]));
+  assert.equal(conf.cortes.find((c) => c.nome === 'Perfil lateral X').conf.situacao, 'difere');
+});
+
+test('TRAVA DO CORTE COMEÇADO — o plano DO TECIDO mudaria? Só rolo, faixa, corte e metros por largura contam', () => {
+  const A = retratoDoPlano(doc());
+  const noPlano = A.pecas.filter(pecaNoPlanoDeRolos);
+  assert.equal(noPlano.length, 4, 'as 4 peças do pedido estão no plano dos rolos');
+  assert.equal(tecidoDoPlanoMudou(A, retratoDoPlano(doc())).mudou, false, 'o mesmo plano não muda');
+  // só a conferência (o aviso do papel) ou a especificação mudou: o tecido não muda — reemitir pode
+  const soConferencia = { ...retratoDoPlano(doc()), conferencia: { divergencias: [{ estrutura: 'X', linha: 'Y', tipo: 'medida', delta_cm: 1 }] } };
+  assert.equal(tecidoDoPlanoMudou(A, soConferencia).mudou, false);
+  const outraEspec = retratoDoPlano(doc()); outraEspec.pecas[0].cor_perfil = 'Preto';
+  assert.equal(tecidoDoPlanoMudou(A, outraEspec).mudou, false);
+  // a peça mudou de faixa / de rolo do estoque / o corte dela mudou / os metros da largura mudaram
+  const deFaixa = retratoDoPlano(doc()); deFaixa.pecas[0].tecido.faixa_n = 9;
+  const t1 = tecidoDoPlanoMudou(A, deFaixa);
+  assert.equal(t1.mudou, true); assert.ok(t1.itens.some((x) => /1 peça\(s\) mudariam de rolo ou de faixa/.test(x)), t1.itens.join(' | '));
+  const deRolo = retratoDoPlano(doc()); deRolo.pecas[1].tecido.rolo_codigo = 'R-0019';
+  assert.equal(tecidoDoPlanoMudou(A, deRolo).mudou, true);
+  const deCorte = retratoDoPlano(doc()); deCorte.pecas[2].tecido.corte_altura_cm += 1;
+  assert.ok(tecidoDoPlanoMudou(A, deCorte).itens.some((x) => /corte do tecido diferente/.test(x)));
+  const deMetros = retratoDoPlano(doc()); deMetros.tecido[0].larguras[0].metros = Number(deMetros.tecido[0].larguras[0].metros) + 0.5;
+  assert.ok(tecidoDoPlanoMudou(A, deMetros).itens.some((x) => /metros de tecido mudariam em 1 largura/.test(x)));
+  // peça que sai do plano dos rolos (vai cortar à parte) e peça nova no plano
+  const fora = retratoDoPlano(doc()); fora.pecas[3].tecido.fora_do_plano = true;
+  assert.ok(tecidoDoPlanoMudou(A, fora).itens.some((x) => /1 peça\(s\) sairiam do plano dos rolos/.test(x)));
+});
+
+test('TRAVA DO CORTE COMEÇADO — começou? bipagem fora do corte de perfis ou rolo do estoque sem a reserva do pedido', () => {
+  const setores = [{ id: 1, nome: 'Corte Perfil', ordem_corte: true }, { id: 2, nome: 'Corte Tecido RL', ordem_corte: true }, { id: 3, nome: 'Montagem' }, { id: 4, nome: 'Cortina', ordem_corte: true }];
+  const base = { pecaIds: [1, 2, 3], setores, setoresCorteIds: [], usos: [], reservas: [] };
+  const et = (peca_id, setor_id, inicio, fim = null) => ({ peca_id, setor_id, inicio, fim });
+  assert.equal(corteDoTecidoComecou(base).comecou, false, 'nada bipado, sem estoque: não começou');
+  // só o corte dos PERFIS: o tecido ainda não foi cortado
+  assert.equal(corteDoTecidoComecou({ ...base, etapas: [et(1, 1, 'x', 'y'), et(2, 1, 'x')] }).comecou, false);
+  // o corte do tecido (início basta), uma célula, a montagem — e peça de fora do plano não conta
+  const c1 = corteDoTecidoComecou({ ...base, etapas: [et(1, 2, 'x'), et(9, 3, 'x', 'y')] });
+  assert.deepEqual([c1.comecou, c1.pecas_bipadas, c1.setores], [true, 1, ['Corte Tecido RL']]);
+  assert.equal(corteDoTecidoComecou({ ...base, etapas: [et(3, 3, null, 'y')] }).comecou, true, 'passou da montagem = o tecido foi cortado');
+  assert.equal(corteDoTecidoComecou({ ...base, etapas: [et(3, 4, 'x')] }).comecou, true, 'célula de corte que corta tudo');
+  assert.equal(corteDoTecidoComecou({ ...base, etapas: [et(9, 2, 'x')] }).comecou, false, 'peça fora do plano dos rolos');
+  assert.equal(corteDoTecidoComecou({ ...base, etapas: [et(1, 2, null, null)] }).comecou, false, 'etapa sem início nem fim');
+  // o parâmetro "setores de corte" manda: com ele, o Corte Perfil marcado no cadastro não é mais setor de corte
+  assert.equal(corteDoTecidoComecou({ ...base, setoresCorteIds: [2], etapas: [et(1, 1, 'x')] }).comecou, true);
+  // os rolos do estoque: reserva inteira = não começou; sem reserva (baixa/sobra) ou menor = começou
+  const usos = [{ rolo_id: 5, codigo: 'R-0005', metros: 10 }, { rolo_id: 6, codigo: 'R-0006', metros: 4.2 }];
+  assert.equal(corteDoTecidoComecou({ ...base, usos, reservas: [{ rolo_id: 5, metros: 10 }, { rolo_id: 6, metros: 4.2 }] }).comecou, false);
+  const c2 = corteDoTecidoComecou({ ...base, usos, reservas: [{ rolo_id: 5, metros: 10 }] });
+  assert.deepEqual([c2.comecou, c2.rolos_sem_reserva], [true, ['R-0006']]);
+  assert.deepEqual(corteDoTecidoComecou({ ...base, usos, reservas: [{ rolo_id: 5, metros: 3 }, { rolo_id: 6, metros: 4.2 }] }).rolos_sem_reserva, ['R-0005']);
+  // a frase diz por que e o que mudaria
+  const frase = fraseDaTrava({ pecas_bipadas: 2, setores: ['Corte Tecido RL'], rolos_sem_reserva: ['R-0006'] }, { itens: ['3 peça(s) mudariam de rolo ou de faixa'] });
+  assert.ok(/JÁ COMEÇOU \(2 peça\(s\) do plano dos rolos já bipada\(s\) \(Corte Tecido RL\); rolo\(s\) R-0006 com baixa ou sobra lançada\)/.test(frase), frase);
+  assert.ok(/3 peça\(s\) mudariam de rolo ou de faixa/.test(frase) && /só o administrador/.test(frase), frase);
 });

@@ -112,9 +112,28 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   "Rolete da Base Duo" L − 3,2 do PCP era casado com a "Base Duo" L − 2,8 do Núcleo, de nome parecido, e sobravam o "Tubo
   rolete" L − 3,2 do Núcleo e a "Base Sheer (Duo)" do PCP; o padrão de corte de produção chama a base de "Base Duo", a
   réplica de "Base Sheer"). Agora o par "nome parecido, medida diferente" fica para depois quando os DOIS lados ainda têm
-  um par de medida igual livre; o aviso diz "os perfis saem pelas medidas da Estrutura do PCP; o tecido, pelo plano do
+  um par de medida igual livre (revisão adversarial de 07/12 — o adiamento NUNCA esconde divergência: não adia quando os
+  dois parceiros de medida igual formam entre si outro par de nome parecido com medida diferente — medidas TROCADAS entre
+  dois cortes —, nem quando o parceiro de medida igual não divide nenhuma palavra com o corte — coincidência —, e cada
+  adiamento é CONFIRMADO no fim: se um lado ficou sem par de medida igual, a comparação é refeita sem adiar; 20 mil
+  combinações sorteadas: nunca menos divergências graves que a versão de produção; `diferencasDoPlano` compara a
+  conferência pela chave do lote — com a VARIANTE e o lado do Núcleo — como multiconjunto); o aviso diz "os perfis saem pelas medidas da Estrutura do PCP; o tecido, pelo plano do
   Núcleo"; "Conferir com o plano de agora" acusa a conferência que mudou (o aviso fica GRAVADO no plano emitido — reemitir
-  o PED-2026/0025 depois do deploy; nenhum rolo, corte ou faixa muda). ⚠ **Fica a divergência REAL (cadastro, decisão do cliente):** a Tecido (Altura) dessa Estrutura é
+  o PED-2026/0025 depois do deploy SÓ se a única diferença for a conferência; nenhum rolo, corte ou faixa muda).
+  **JUNTO — A TRAVA DO CORTE COMEÇADO** (pedido do cliente, 07/12: "o que já foi cortado fica travado"): reemitir depois que
+  o corte do tecido começou replanejava o pedido inteiro — inclusive as mantas cortadas — quando o estoque tinha mudado
+  (sobra lançada, baixa). Agora `emitirPlano` recusa (**409 `corte_iniciado`**, `codigo`/`dados` na resposta — o handler de
+  erro passou a devolver os dois quando o `HttpError` os traz) a reemissão que mudaria o plano DOS ROLOS
+  (`plano-emitido.js tecidoDoPlanoMudou`: peças do plano de rolos, lugar — rolo, faixa, deitada, rolo do estoque ou a
+  comprar —, corte de cada uma, metros/rolos por largura) quando o corte do tecido COMEÇOU (`corteDoTecidoComecou`: peça do
+  plano de rolos do plano EMITIDO com etapa — início ou fim — num setor que não é só de perfis, ou rolo do estoque do plano
+  emitido com a reserva do pedido abaixo do que o plano usa); a decisão é tomada dentro da trava da emissão
+  (`travaDoCorte`). `POST /pcp/pedido/producao/emitir {forcar_corte_iniciado: true}` = só o **administrador** (403 aos
+  outros), e o motivo da versão leva "[reemitido pelo administrador com o corte do tecido já começado: …]". "Conferir com o
+  plano de agora" mostra a trava antes do clique (`emissao.trava_corte {comecou, pecas_bipadas, setores, rolos_sem_reserva,
+  tecido[], frase}`; o botão Reemitir some — para o administrador vira "Reemitir mesmo assim"). Reemitir o que NÃO mexe nos
+  rolos (conferência, perfil, especificação) continua livre. Testes 166 (+ `scratchpad/trava/e2e-trava.mjs` contra o banco
+  da réplica — o SQL da trava, 8 casos — não versionado). ⚠ **Fica a divergência REAL (cadastro, decisão do cliente):** a Tecido (Altura) dessa Estrutura é
   `(A+20)*2` em produção (editada em 01/12 19:53; a irmã "Soft Sheer Mini — Trilho Plus" segue `2*A + 15`) e o Núcleo
   corta 2 × altura + 15 (folga do tubo 32, decisão de 27/11) — 25 cm a mais por peça no PCP; o documento corta o tecido
   pelo Núcleo (o mesmo número do plano de rolos). Testes 163.

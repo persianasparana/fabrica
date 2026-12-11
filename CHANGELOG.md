@@ -223,13 +223,21 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
   o plano do Núcleo (Rolete da Base Duo; Tecido (Altura); Tubo rolete — Soft Sheer Mini — Bandô Vision)"*.
 - Duas eram **alarme falso**: a conferência casava o "Rolete da Base Duo" (largura − 3,2) do PCP com a "Base Duo" do Núcleo
   (largura − 2,8, nome parecido) em vez do "Tubo rolete" (largura − 3,2). Agora o par de medida igual vence quando os dois
-  lados o têm; a divergência de verdade com nome parecido continua aparecendo (teste com o cadastro de produção).
+  lados o têm; a divergência de verdade com nome parecido continua aparecendo (teste com o cadastro de produção). A revisão
+  adversarial (07/12) apertou o adiamento: medidas TROCADAS entre dois cortes, coincidência de medida entre nomes sem
+  palavra em comum e o par de medida igual que não se confirma voltam a acusar; duas variantes da mesma Estrutura não viram
+  uma regra só na comparação do plano emitido.
 - O aviso diz de onde sai cada medida: os perfis pela Estrutura do PCP; o tecido pelo plano do Núcleo (o dos rolos).
 - O aviso fica gravado no plano emitido: "Conferir com o plano de agora" passa a acusar a conferência que mudou
   ("3 → 1 regra(s)") e a reemissão atualiza o papel (nenhum rolo, corte ou faixa muda).
 - Fica a divergência **real** da altura do tecido dessa Estrutura: PCP `(A+20)*2` (editada em 01/12) × Núcleo 2 × altura
   + 15 (folga do tubo 32). Cadastro — decisão do cliente.
-- Nenhum corte, plano, rolo, preço ou consumo muda. Sem migration. Testes: 163. Deploy:
+- **Trava do corte começado** (pedido do cliente: "o que já foi cortado fica travado"): com peça do plano dos rolos já bipada
+  fora do corte de perfis, ou rolo do estoque do plano sem a reserva do pedido (baixa, sobra lançada), a reemissão que
+  mudaria o plano dos rolos é recusada (409 `corte_iniciado`); a tela do lote avisa antes; só o administrador reemite mesmo
+  assim, com motivo. Reemitir o que não mexe nos rolos continua livre. Antes, a reemissão replanejava o pedido inteiro —
+  inclusive as mantas já cortadas.
+- Nenhum corte, plano, rolo, preço ou consumo muda. Sem migration. Testes: 166. Deploy:
   `deploy/aplicar-conferencia-dos-cortes.sh` (cumulativo; versão `2026.12.07b`).
 
 ## 07/12/2026 — estoque de tecido do PCP + plano de corte por rolo físico (em produção desde 07/12/2026 14:10, commit 4c3aadc; Núcleo v14.106 antes)
