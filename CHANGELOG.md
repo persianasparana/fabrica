@@ -7,6 +7,14 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 11/12/2026 — já cortado (replanejar só o que falta), a sequência pelo perfil de cima e a trava do corte começado (pendente de deploy, `aplicar-perfis-sem-retalho.sh`)
+- **Já cortado:** Visão geral → "Já cortado": marque as rodadas e/ou as peças que já foram cortadas; na reemissão, as barras de perfil e
+  as faixas de tecido delas ficam como foram cortadas ("JÁ CORTADA" no papel) e o plano refaz só o resto (o tecido do que falta nos
+  rolos com o que sobrou). Coluna `pcp_pedido_info.cortado` (boot). Rota `GET|PUT /api/pcp/pedido/producao/cortado`.
+- **Sequência dos perfis:** "Bandô Vision, Trilho Plus, Tubo" — o perfil de cima de cada peça dá a ordem; sem nenhum dos dois, o tubo.
+- **Trava do corte começado:** reemitir com o corte do tecido começado e o plano dos rolos mudando = 409 (o administrador força).
+- Muda preço? não.
+
 ## 11/12/2026 — corte dos perfis: sobra mínima, o plano evita retalho (pendente de deploy, `aplicar-perfis-sem-retalho.sh`)
 - Relato do cliente: *"uma sobra mínima do perfil, tivemos muita perda"*. Sem barra a mais, o plano arruma os cortes para que cada
   sobra seja quase zero ou de pelo menos a sobra mínima de perfil (Parâmetros, padrão 50 cm); também nos perfis que seguem a sequência

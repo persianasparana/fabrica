@@ -1,5 +1,18 @@
 #!/usr/bin/env bash
-# Deploy — CORTE DOS PERFIS: SOBRA MÍNIMA — O PLANO EVITA RETALHO, SEM BARRA A MAIS (11/12/2026, versão 2026.12.11a).
+# Deploy — CORTE DOS PERFIS: SOBRA MÍNIMA (sem retalho) + A SEQUÊNCIA PELO PERFIL DE CIMA + TRAVA DO CORTE COMEÇADO +
+#   JÁ CORTADO: REPLANEJAR SÓ O QUE FALTA (11/12/2026, versão 2026.12.11a).
+#   (1) SEQUÊNCIA (pedido do cliente 11/12: "é o perfil que fica lá em cima que deve ser seguido: bandô vision ou trilho plus
+#   e, caso a peça não tenha nenhum dos dois, a ordem do tubo"): o parâmetro "Perfis que dão a sequência" aceita uma LISTA em
+#   ordem de prioridade (`niveisDaSequencia`); o boot converte uma vez «Bandô Vision» → «Bandô Vision, Trilho Plus, Tubo»
+#   (marca `migracao_perfil_guia_topo`). (2) TRAVA DO CORTE COMEÇADO (trazida da conversa de 08/12): reemitir com o corte do
+#   tecido começado e o plano dos rolos mudando = 409 `corte_iniciado` (o administrador força). (3) JÁ CORTADO (pedido do
+#   cliente 11/12: "se no meio de uma rodada tiver um problema, preciso marcar as peças que já foram cortadas, e a rodada ser
+#   recalculada sem alterar as peças que já foram cortadas"): Visão geral → "Já cortado" (rodadas e peças pelo código da
+#   etiqueta; `PUT /api/pcp/pedido/producao/cortado`; coluna `pcp_pedido_info.cortado`, criada no boot); na reemissão as
+#   barras de perfil e as faixas de tecido dessas peças ficam como foram cortadas (`travadoDoPlano`) e o Núcleo replaneja só o
+#   tecido do que falta, nos rolos com o que sobrou deles. A peça já cortada não conta para a trava.
+# ── e a sobra mínima: ──
+#   CORTE DOS PERFIS: SOBRA MÍNIMA — O PLANO EVITA RETALHO, SEM BARRA A MAIS.
 #   Relato do cliente (10/12): "preciso ajustar uma coisa no plano de corte de perfil, uma sobra mínima do perfil, tivemos
 #   muita perda." Decisão dele: SEM aumentar o número de barras, o plano arruma os cortes para que cada sobra seja quase
 #   zero ou de pelo menos a SOBRA MÍNIMA (um pedaço que volta ao estoque) — também nos perfis que seguem a sequência do bandô.
@@ -593,6 +606,14 @@ grep -qF "retalho_dos_perfis: {" server/src/producao.js && grep -qF "const evita
   || { echo "ERRO: producao.js (lote) sem a sobra minima nos perfis — rode git pull antes"; exit 1; }
 grep -qF "perfis_evita_retalho: true," server/src/estrutura-peca.js && grep -qF "d.perfis_evita_retalho !== undefined" server/src/routes/pcp.js \
   || { echo "ERRO: o parametro perfis_evita_retalho (cadastro/rota) nao esta no checkout — rode git pull antes"; exit 1; }
+grep -q "export function niveisDaSequencia" server/src/producao.js && grep -qF "migracao_perfil_guia_topo" server/src/db.js \
+  || { echo "ERRO: a sequencia pelo perfil de CIMA (niveis) nao esta no checkout — rode git pull antes"; exit 1; }
+grep -q "export async function travaDoCorte" server/src/producao-emissao.js && grep -qF "corte_iniciado" server/src/producao-emissao.js \
+  || { echo "ERRO: a trava do corte comecado nao esta no checkout — rode git pull antes"; exit 1; }
+grep -q "export function travadoDoPlano" server/src/producao.js && grep -qF "ADD COLUMN IF NOT EXISTS cortado JSONB" server/src/db.js \
+  && grep -qF "'/pedido/producao/cortado'" server/src/routes/pcp.js && grep -q "async function tecidoDoQueFalta" server/src/producao-pedido.js \
+  && grep -qF "'jc-gravar'" pcp/public/assets/js/producao.js \
+  || { echo "ERRO: o JA CORTADO (replanejar so o que falta) nao esta no checkout — rode git pull antes"; exit 1; }
 grep -qF 'id="pc-sem-retalho"' pcp/public/assets/js/producao-cadastros.js && grep -qF '<span class="sinal">SOBRA MÍNIMA</span>' pcp/public/assets/js/producao.js \
   || { echo "ERRO: as telas (Parametros / Corte dos perfis) sem a sobra minima — rode git pull antes"; exit 1; }
 [ -f server/test/perfis-sem-retalho.test.mjs ] && grep -q "perfis-sem-retalho.test.mjs" server/package.json \
@@ -638,8 +659,8 @@ grep -qF "'migracao_perfil_guia_bando'" server/src/db.js && grep -qF "chaveMater
   || { echo "ERRO: db.js sem a migracao do perfil-guia (Bando Vision) — rode git pull antes"; exit 1; }
 grep -qF "sequencia_de_corte: 'pedido', perfis_mesma_sequencia: false }" server/src/producao-pedido.js \
   || { echo "ERRO: producao-pedido.js: o modo compativel ainda segue a guia — rode git pull antes"; exit 1; }
-grep -qF "pcdChave(c.perfil_guia) === pcdChave(m.material)" pcp/public/assets/js/producao-cadastros.js \
-  || { echo "ERRO: tela dos Parametros compara o perfil-guia com acento — rode git pull antes"; exit 1; }
+grep -qF "pc-guia-lista" pcp/public/assets/js/producao-cadastros.js \
+  || { echo "ERRO: tela dos Parametros sem a lista dos perfis da sequencia — rode git pull antes"; exit 1; }
 grep -qF "com EMENDAS (cortes maiores que a barra): o MENOR nº de barras para a ordem fixa" server/test/producao-estrutura.test.mjs \
   || { echo "ERRO: npm test nao cobre a emenda na sequencia"; exit 1; }
 # ── o filtro por RODADA do corte dos perfis nas etiquetas (09/12/2026, 2026.12.09c)
@@ -729,7 +750,7 @@ grep -qF "extras.rota === 'relatorio-orcamento'" server/src/produtos-client.js &
 grep -q "test/custo-real.test.mjs" server/package.json \
   || { echo "ERRO: npm test nao cobre o custo real"; exit 1; }
 # ── conferencia dos cortes (07/12): o par de medida igual vence o nome parecido; o aviso diz de onde sai cada medida
-grep -q "igualLivreNosDoisLados" server/src/estrutura-peca.js \
+grep -qF "const naoAdiar = new Set();" server/src/estrutura-peca.js \
   || { echo "ERRO: estrutura-peca.js sem a correcao da conferencia dos cortes (o rolete seria comparado com a Base Duo)"; exit 1; }
 grep -q "Os perfis saem pelas medidas da Estrutura do PCP; o tecido, pelo plano do Núcleo" server/src/producao.js \
   || { echo "ERRO: producao.js sem o aviso novo da conferencia dos cortes"; exit 1; }
@@ -1404,4 +1425,9 @@ echo " separacao, desenho do modelo, estoque de tecido, data de entrega, margens
 echo " ★ SOBRA MINIMA no corte dos perfis: Planejado x consumido -> Parametros -> 'Sobra minima de perfil (cm)' (padrao 50) e"
 echo "    'O plano de corte dos perfis EVITA RETALHO' (ligado). Vale para os planos emitidos daqui em diante. NAO reemita pedido"
 echo "    cujos perfis ja foram cortados (PED-2026/0025, PED-2026/0026) so' por isso."
-registrar_deploy "perfis sem retalho" "CORTE DOS PERFIS: SOBRA MINIMA (relato do cliente 10/12: muita perda): sem barra a mais, o plano arruma os cortes para que cada sobra seja quase zero ou de pelo menos a sobra minima (Parametros); tambem nos perfis que seguem a sequencia; quadro SOBRA MINIMA no Corte dos perfis; parametro perfis_evita_retalho (padrao ligado); nao muda preco" "fabrica-server"
+echo " ★ SEQUENCIA dos perfis: Parametros -> 'Perfis que dao a sequencia' = 'Bando Vision, Trilho Plus, Tubo' (o boot ja"
+echo "    converteu quem estava com 'Bando Vision'). Confira na tela."
+echo " ★ JA CORTADO: deu problema no meio do corte? Lote de producao -> Visao geral -> 'Ja cortado': marque as rodadas e/ou as"
+echo "    pecas cortadas (codigo da etiqueta) -> 'Gravar e conferir' -> escreva o motivo -> 'Reemitir'. O que foi cortado fica"
+echo "    como esta (JA CORTADA no papel); o plano refaz so o resto. Barra e faixa vao inteiras."
+registrar_deploy "perfis sem retalho + ja cortado" "SEQUENCIA pelo perfil de cima (bando vision, trilho plus, tubo); TRAVA do corte comecado (409, admin forca); JA CORTADO: marcar rodadas/pecas cortadas, a reemissao mantem o cortado e replaneja so o resto; CORTE DOS PERFIS: SOBRA MINIMA (relato do cliente 10/12: muita perda): sem barra a mais, o plano arruma os cortes para que cada sobra seja quase zero ou de pelo menos a sobra minima (Parametros); tambem nos perfis que seguem a sequencia; quadro SOBRA MINIMA no Corte dos perfis; parametro perfis_evita_retalho (padrao ligado); nao muda preco" "fabrica-server"

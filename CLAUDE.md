@@ -36,9 +36,10 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   bipagens nem plano emitido: depois, Lote de produção → "Conferir com o plano de agora" → "Reemitir". Par do script do Comercial
   `backend/scripts/levar-orcamento-ao-pedido.js` (o duplicado de um orçamento levado ao pedido). Sem deploy: roda depois do
   `git pull` (o `routes/comercial.js` só passou a exportar `atributosDoItemComercial`, a mesma regra da liberação).
-- **Pendente de deploy (11/12/2026): CORTE DOS PERFIS — SOBRA MÍNIMA: O PLANO EVITA RETALHO, SEM BARRA A MAIS** —
-  `deploy/aplicar-perfis-sem-retalho.sh` (versão `2026.12.11a`; cumulativo sobre os rolos escolhidos à mão abaixo — o script deles
-  aborta depois do `git pull` e aponta este; sem migration; não muda preço). Seção "Estado (11/12/2026)" abaixo.
+- **Pendente de deploy (11/12/2026): SOBRA MÍNIMA NOS PERFIS + A SEQUÊNCIA PELO PERFIL DE CIMA + TRAVA DO CORTE COMEÇADO + JÁ CORTADO
+  (REPLANEJAR SÓ O QUE FALTA)** — `deploy/aplicar-perfis-sem-retalho.sh` (versão `2026.12.11a`; cumulativo sobre os rolos escolhidos à
+  mão abaixo — o script deles aborta depois do `git pull` e aponta este; coluna `pcp_pedido_info.cortado` e a conversão única do
+  `perfil_guia` no boot; não muda preço). Seção "Estado (11/12/2026)" abaixo.
 - **Em produção desde 10/12/2026 21:28 (commit 8831403): CORTE DO TECIDO — OS ROLOS DO ESTOQUE ESCOLHIDOS À MÃO PARA QUALQUER PEÇA** —
   `deploy/aplicar-divisao-livre.sh` (versão `2026.12.10a`; levou junto a 5ª entrega abaixo; sem migration; não muda preço). Seção "Estado (10/12/2026)" abaixo.
 - **Em produção desde 10/12/2026 21:28, dentro do deploy dos rolos à mão (09/12/2026, 5ª entrega): CORTE DOS PERFIS — A QUEBRA DE PÁGINA ENTRE UM PERFIL E OUTRO + RESUMO POR RODADA E POR
@@ -357,6 +358,33 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 ```
 
 ## Estado (11/12/2026) — PENDENTE DE DEPLOY (`aplicar-perfis-sem-retalho.sh`, versão 2026.12.11a): **CORTE DOS PERFIS — SOBRA MÍNIMA, O PLANO EVITA RETALHO**
+**JUNTO, no mesmo script (11/12/2026):**
+- **A SEQUÊNCIA PELO PERFIL DE CIMA** (pedido do cliente: *"não é só o bandô, o trilho plus também, é o perfil que fica lá em cima que
+  deve ser seguido: bandô vision ou trilho plus e, caso a peça não tenha nenhum dos dois, a ordem do tubo"*): `perfil_guia` aceita uma
+  LISTA em ordem de prioridade (`producao.js niveisDaSequencia`: o nome casa com o material pela chave, ou chave + " " + número —
+  "Tubo" → "Tubo 32mm", não "Tubo Rolete Duo"); o 1º nível fica com o melhor encaixe, cada nível seguinte ordena só as peças que os
+  de cima não ordenaram, e todos os outros perfis seguem a sequência. Boot (uma vez, marca `migracao_perfil_guia_topo`): «Bandô
+  Vision» → «Bandô Vision, Trilho Plus, Tubo». Parâmetros: campo com lista (`pc-guia` + `pc-guia-lista`). Lote:
+  `sequencia_dos_perfis.niveis`, `perfis[].ordena_as_pecas_sem`.
+- **A TRAVA DO CORTE COMEÇADO** (commit 31aaa66 da conversa de 08/12, trazido para o código atual): ver a 2ª entrega de 07/12 abaixo.
+- **JÁ CORTADO — REPLANEJAR SÓ O QUE FALTA** (pedido do cliente: *"se no meio de uma rodada tiver um problema, preciso marcar as peças
+  que já foram cortadas, e a rodada ser recalculada sem alterar as peças que já foram cortadas"*): Visão geral → "Já cortado"
+  (rodadas e peças pelo código da etiqueta; `GET|PUT /api/pcp/pedido/producao/cortado {pedido, pecas, rodadas, liberar_pecas,
+  liberar_rodadas}` — 409 sem plano emitido, 422 peça de outro pedido; `pcp_pedido_info.cortado = {versao, marcas}`). Na reemissão:
+  `producao.js travadoDoPlano(retrato, marcas)` = a barra de perfil e a faixa de tecido já travadas no plano emitido + as que têm
+  peça marcada ou são da rodada marcada − as liberadas (barra e faixa INTEIRAS; a emenda com todas as partes); `montarProducao({
+  travado })` tira os cortes das barras travadas das filas, planeja o resto e põe as travadas de volta (`travada: true`, antes das
+  novas da mesma rodada); o tecido do que falta sai de uma 2ª chamada ao Núcleo (`producao-pedido.js tecidoDoQueFalta`: só as
+  peças sem faixa travada, nos rolos com o que sobrou — o rolo menos as faixas cortadas —, e a peça de um cômodo já começado num
+  rolo do estoque vai para esse rolo, `rolo_fixo`) e as faixas travadas voltam ao rolo em que foram cortadas (`juntarTecidoTravado`).
+  A emissão limpa as marcas que entraram no plano (`marcasAplicadas`; marca gravada depois do cálculo fica). A peça com faixa
+  travada não conta para a trava do corte começado; "Conferir com o plano de agora" acusa "O JÁ CORTADO mudou". Papel: "JÁ CORTADA"
+  na barra e na faixa. Provado: testes (`producao.test.mjs`, 2 casos) e as gravações num banco de teste local.
+  ⚠ **Limites:** (1) se o PCP já lançou baixa/sobra do rolo, os metros das faixas travadas saem duas vezes do rolo no replanejamento
+  (confira o rolo na aba Estoque de tecido); (2) a faixa travada de um rolo A COMPRAR (fora do estoque) volta como rolo à parte e a
+  sobra física desse rolo não entra no plano — cadastre o rolo no estoque para aproveitá-la; (3) a ponta do rolo é descontada de novo
+  no que sobrou de um rolo já aberto.
+
 Relato do cliente (10/12): *"preciso ajustar uma coisa no plano de corte de perfil, uma sobra mínima do perfil, tivemos muita perda."*
 Decisão dele: **sem aumentar o número de barras**, o plano arruma os cortes para que cada sobra seja quase zero ou de pelo menos a
 **sobra mínima** (`consumo.sobra_minima.perfil_cm`, padrão 50 cm — a ponta que volta ao estoque); também nos perfis que seguem a

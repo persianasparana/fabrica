@@ -317,6 +317,13 @@ export function diferencasDoPlano(emitido, agora) {
   if (BA.size !== BB.size || [...BA].some((t) => !BB.has(t))) {
     itens.push(`O aviso do MATERIAL DA BARRA mudou (${BA.size} → ${BB.size}): ${BB.size ? 'o plano de agora avisa que um corte sai das barras de outro de nome diferente' : 'o papel emitido traz um aviso que não vale mais'} — reemita para o papel acompanhar.`);
   }
+  // 11/12/2026 — o JÁ CORTADO: barras e faixas que passaram a (ou deixaram de ser) TRAVADAS
+  const travados = (d) => ({
+    b: ((d && d.perfis) || []).reduce((s, x) => s + (x.barras || []).filter((y) => y.travada).length, 0),
+    f: ((d && d.tecido) || []).reduce((s, t) => s + (t.larguras || []).reduce((u, l) => u + (l.rolos || []).reduce((v, r) => v + (r.faixas || []).filter((y) => y.travada).length, 0), 0), 0),
+  });
+  const TA = travados(emitido); const TB = travados(agora);
+  if (TA.b !== TB.b || TA.f !== TB.f) itens.push(`O JÁ CORTADO mudou: ${TA.b} → ${TB.b} barra(s) de perfil e ${TA.f} → ${TB.f} faixa(s) de tecido travadas (ficam como foram cortadas; o plano refaz só o resto).`);
   const resumo = {
     pecas_novas: novas.length, pecas_tiradas: tiradas.length, com_medida: comMedida.length, com_corte: comCorte.length,
     com_tecido: comTecido.length, de_rolo_ou_faixa: deLugar.length, materiais,

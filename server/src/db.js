@@ -794,6 +794,8 @@ export async function migrate() {
   // a ORDEM DE PRIORIDADE das partes do pedido (a ordem de entrega): o corte segue por rodadas nessa ordem.
   // NULL = a ordem natural dos nomes ("PARTE 1", "PARTE 2"…); a liberação não mexe nela.
   await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS ordem_partes JSONB`);
+  // 11/12/2026 — o JÁ CORTADO: as marcas do PCP (peças e rodadas cortadas) até a próxima emissão e a versão que travou
+  await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS cortado JSONB`);
   // a SEQUÊNCIA DO CORTE escolhida para este pedido: 'partes' (rodadas por parte) | 'pedido' (inteiro, uma
   // largura de rolo / um perfil por vez); NULL = o padrão da fábrica (`producao_cfg.sequencia_de_corte`)
   await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS sequencia_corte VARCHAR(10)`);

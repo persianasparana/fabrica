@@ -36,7 +36,7 @@ import { listaMateriaisDosPedidos } from '../lista-materiais.js';
 import { registrarImpressaoDoDocumento, definirPorPartes, definirOrdemDasPartes, definirSequenciaDoCorte, estruturasDoPcp, carregarProducaoCfg, barrasConfirmadas } from '../producao-pedido.js';
 // 29/11/2026 — plano EMITIDO (o retrato do plano de produção) e planejado × consumido
 import {
-  producaoDoPedidoEmitida, emitirPlano, emissaoAtual, emissoesDoPedido, consumoDoPedido, apontarConsumo, desfazerApontamento,
+  producaoDoPedidoEmitida, emitirPlano, marcasDoCorte, gravarMarcasDoCorte, emissaoAtual, emissoesDoPedido, consumoDoPedido, apontarConsumo, desfazerApontamento,
   motivosDeDesvio, relatorioDeConsumo, relatorioDeConsumoCsv, situacaoDoPlanoEmitido,
 } from '../producao-emissao.js';
 import { custoRealDoPedido, registroDeCusto } from '../custo-real-db.js';
@@ -649,7 +649,7 @@ r.get(
     // recalcula e diz o que mudou em relação ao emitido. Pedido não emitido: o cálculo de agora.
     const doc = await producaoDoPedidoEmitida(pedido, { aoVivo: String(req.query.ao_vivo || '') === '1' });
     // as ETIQUETAS do pedido: em que sequência cada setor imprimiu e se essa ordem ainda é a deste plano
-    res.json({ ...doc, etiquetas: await etiquetasImpressas(pedido, doc).catch(() => null) });
+    res.json({ ...doc, etiquetas: await etiquetasImpressas(pedido, doc).catch(() => null), cortado: await marcasDoCorte(pedido).catch(() => null) });
   })
 );
 
@@ -670,6 +670,25 @@ r.post(
     });
     if (out.emitido) await audit(req.session.user.id, 'pcp', `producao.emitir.v${out.versao}${forcar ? '.forcado' : ''}`, { entityType: 'pcp_pedido', entityId: pedido });
     res.json({ ok: true, ...out, emissoes: await emissoesDoPedido(pedido) });
+  })
+);
+// 11/12/2026 — O JÁ CORTADO: o PCP marca as peças e as rodadas que já foram cortadas (e libera o que marcou errado); a
+// próxima emissão as mantém como foram cortadas e refaz só o resto
+r.get('/pedido/producao/cortado', requirePerm('fila', 'ver'), ah(async (req, res) => {
+  const pedido = String(req.query.pedido || '').trim();
+  if (!pedido) throw new HttpError(400, 'Parâmetro "pedido" obrigatório');
+  res.json(await marcasDoCorte(pedido));
+}));
+r.put(
+  '/pedido/producao/cortado',
+  requireCsrf,
+  requirePerm('fila', 'editar'),
+  ah(async (req, res) => {
+    const pedido = String(req.body?.pedido || '').trim();
+    if (!pedido) throw new HttpError(400, 'Envie { pedido, pecas?: [ids], rodadas?: [n], liberar_pecas?: [ids], liberar_rodadas?: [n] }');
+    const out = await gravarMarcasDoCorte(pedido, req.body, { userNome: req.session.user.full_name });
+    await audit(req.session.user.id, 'pcp', `producao.cortado${out.marcas ? `.${out.marcas.pecas.length}p.${out.marcas.rodadas.length}r` : '.limpo'}`, { entityType: 'pcp_pedido', entityId: pedido });
+    res.json({ ok: true, ...out });
   })
 );
 r.get('/pedido/producao/emissoes', requirePerm('fila', 'ver'), ah(async (req, res) => {

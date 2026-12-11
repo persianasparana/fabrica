@@ -288,6 +288,25 @@
       <div class="pn-a no-print">${botao('ver-agora', 'Conferir com o plano de agora')}</div></div>`;
   }
 
+  // 11/12/2026 — O JÁ CORTADO: deu problema no meio do corte? marque o que já foi cortado; a reemissão mantém e refaz o resto
+  function painelJaCortado() {
+    const d = estado.d;
+    if (!d.emissao) return '';
+    const marcas = (d.cortado && d.cortado.marcas) || null;
+    const etq = (ids) => (ids || []).map((id) => (estado.porId.get(Number(id)) || {}).etiqueta || `#${id}`).join(' ');
+    const t = d.travado;
+    const rods = estado.rodadas.map((r, i) => `<label style="margin-right:10px;white-space:nowrap"><input type="checkbox" class="jc-rod" value="${r.n}"${marcas && (marcas.rodadas || []).includes(r.n) ? ' checked' : ''}> Rodada ${i + 1} — ${esc(r.parte)}</label>`).join('');
+    const campo = (id, ph, v) => `<input id="${id}" type="text" value="${esc(v)}" placeholder="${esc(ph)}" style="flex:1;min-width:260px;font-family:inherit;font-size:12px;padding:5px 8px;border:1px solid var(--linha);border-radius:4px">`;
+    const botao = (acao, texto, classe) => `<button class="btn${classe ? ` ${classe}` : ''}" data-acao="${acao}" style="padding:5px 12px;font-size:11.5px">${esc(texto)}</button>`;
+    return `<div class="painel no-print"><div class="pn-t">Já cortado — replanejar só o que falta</div>
+      <div class="pn-c">Deu problema no meio do corte? Marque o que <b>já foi cortado</b>: rodadas inteiras e/ou as peças (código da etiqueta). Na reemissão, as barras de perfil e as faixas de tecido dessas peças ficam <b>como foram cortadas</b> e o plano refaz só o resto. Barra e faixa vão inteiras: as outras peças da mesma barra (ou faixa) também ficam.
+        ${t ? `<div class="sec2" style="margin-top:4px"><b>Neste plano:</b> ${t.barras} barra(s) de perfil e ${t.faixas} faixa(s) de tecido JÁ CORTADAS (${t.pecas} peça(s)) — marcadas “JÁ CORTADA” nos documentos.</div>` : ''}
+        ${marcas ? `<div class="nota"><b>Marcado para a próxima emissão</b>${marcas.por ? ` por ${esc(marcas.por)}` : ''}: confira com o plano de agora e reemita.</div>` : ''}
+        ${rods ? `<div style="margin-top:6px">${rods}</div>` : ''}
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${campo('jc-pecas', 'Peças cortadas: PP12-1 PP13-2 …', etq(marcas && marcas.pecas))}${campo('jc-liberar', 'Liberar (marcou errado): PP14-1 …', etq(marcas && marcas.liberar_pecas))}</div></div>
+      <div class="pn-a">${botao('jc-gravar', 'Gravar e conferir com o plano de agora', 'btn-red')}${marcas ? botao('jc-limpar', 'Apagar as marcas') : ''}</div></div>`;
+  }
+
   function painelDaConferencia() {
     const c = estado.d.conferencia;
     if (!c || !c.pecas) return '';
@@ -470,7 +489,7 @@
     ? kpi('Partes prontas', `${d.resumo.partes_prontas}<small> / ${d.resumo.partes}</small>`, 'pronta = todas as peças embaladas')
     : kpi('Situação do pedido', unica && unica.na_expedicao ? 'Na expedição' : (unica && unica.pronta ? 'Pronto' : (unica && iniciou(unica) ? 'Em produção' : 'Aguardando')), 'pronto = todas as peças embaladas')}
       </div>
-      ${painelDoPlano()}
+      ${painelDoPlano()}${painelJaCortado()}
       ${chaves}
       <h2>${temPartes() ? 'Sincronismo por parte — na ordem de entrega' : 'Andamento do pedido'}</h2>
       <table class="andamento${setores.length > 6 ? ' muitos' : ''}">
@@ -700,7 +719,7 @@
       const cf = (t && t.conf) || {};
       const difere = (situacao, v) => (situacao && situacao !== 'igual' && v != null ? `<div class="difere">PCP: ${cm(v)}</div>` : '');
       return `<tr>
-        ${i === 0 ? `<td class="fx" rowspan="${n}">${f.n}</td><td class="px" rowspan="${n}">${num(f.comprimento_m)} m${f.corte_m != null ? `<div class="px2" title="corte da faixa + margem (corte entre mantas${f.faixas_cm ? ' + bater as faixas' : ''})">corte ${num(f.corte_m)} + ${num(f.comprimento_m - f.corte_m)}</div>` : ''}${f.passo_cm && f.passos ? `<div class="px2 passo" title="a manta termina na faixa de TELA: o comprimento é múltiplo do padrão das faixas">${f.passos} × ${cmM(f.passo_cm)} cm</div>` : ''}${f.sem_esquadro_largura ? '<div class="px2 semesq">SEM esquadro<br>na largura</div>' : ''}</td>` : ''}
+        ${i === 0 ? `<td class="fx" rowspan="${n}">${f.n}</td><td class="px" rowspan="${n}">${num(f.comprimento_m)} m${f.corte_m != null ? `<div class="px2" title="corte da faixa + margem (corte entre mantas${f.faixas_cm ? ' + bater as faixas' : ''})">corte ${num(f.corte_m)} + ${num(f.comprimento_m - f.corte_m)}</div>` : ''}${f.passo_cm && f.passos ? `<div class="px2 passo" title="a manta termina na faixa de TELA: o comprimento é múltiplo do padrão das faixas">${f.passos} × ${cmM(f.passo_cm)} cm</div>` : ''}${f.sem_esquadro_largura ? '<div class="px2 semesq">SEM esquadro<br>na largura</div>' : ''}${f.travada ? '<div class="px2 jc">JÁ CORTADA</div>' : ''}</td>` : ''}
         <td>${p ? idDaPeca(p) : `<span class="etq">peça ${esc(ref.id)}</span>`}</td>
         <td class="n forte">${cm(larg)}${difere(cf.largura, cf.pcp_largura_cm)}</td>
         <td class="n forte">${cm(alt)}${difere(cf.altura, cf.pcp_altura_cm)}</td>
@@ -990,7 +1009,7 @@
     const pontaCm = Number(x.barra_util_m) > 0 ? Math.max(0, barraCm - Number(x.barra_util_m) * 100) : 0;
     const segPonta = pontaCm > 0 ? `<div class="seg ponta" style="width:${Math.max(0.5, (pontaCm / barraCm) * 100).toFixed(3)}%" title="ponta que não se aproveita"></div>` : '';
     return `<div class="b-lin">
-      <div class="bn">${b.n}</div>
+      <div class="bn">${b.n}${b.travada ? '<div class="jc">JÁ CORTADA</div>' : ''}</div>
       <div class="bd"><div class="bar">${segs}${segSobra}${segPonta}</div>${curtos.length ? `<div class="b-obs">cortes curtos, na ordem: ${curtos.join(' &nbsp;·&nbsp; ')}</div>` : ''}</div>
       <div class="bs">${cm(b.sobra_cm)}${b.retalho ? '<span class="ret">retalho</span>' : ''}</div>
       <div class="bx"><span class="cx"></span></div>
@@ -1701,6 +1720,23 @@
       await carregar(); render(); window.scrollTo(0, 0); avisoDaReserva(r);
     }),
     'ver-agora': () => comErro(async () => { await carregar({ aoVivo: true }); render(); }),
+    'jc-gravar': () => umaVez(async () => {
+      const porEtq = new Map((estado.d.pecas || []).filter((p) => p.etiqueta).map((p) => [String(p.etiqueta).toUpperCase(), Number(p.id)]));
+      const ler = (id) => {
+        const cods = String(($(id) || {}).value || '').toUpperCase().split(/[\s,;]+/).filter(Boolean);
+        const falta = cods.filter((c) => !porEtq.has(c));
+        if (falta.length) throw new Error(`Peça(s) que não são deste pedido: ${falta.join(', ')}`);
+        return cods.map((c) => porEtq.get(c));
+      };
+      const body = { pedido: estado.pedido, pecas: ler('#jc-pecas'), liberar_pecas: ler('#jc-liberar'), rodadas: [...document.querySelectorAll('.jc-rod:checked')].map((x) => Number(x.value)) };
+      await api('pcp/pedido/producao/cortado', { method: 'PUT', body });
+      await carregar({ aoVivo: true }); render(); window.scrollTo(0, 0);
+    }),
+    'jc-limpar': () => umaVez(async () => {
+      if (!window.confirm('Apagar as marcas do “já cortado” que ainda não foram emitidas?')) return;
+      await api('pcp/pedido/producao/cortado', { method: 'PUT', body: { pedido: estado.pedido } });
+      await carregar(); render();
+    }),
     'ver-emitido': () => comErro(async () => { await carregar(); render(); }),
     // 09/12/2026: os itens do grupo passam à Estrutura que a venda pede (só os que ainda estão com a de antes)
     'estr-venda': (el) => comErro(async () => {

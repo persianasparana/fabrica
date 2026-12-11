@@ -11,8 +11,9 @@ import { producaoCfg } from '../src/estrutura-peca.js';
 import {
   ordenarNomes, SEM_PARTE, PEDIDO_INTEIRO, parteDoItem, comodoDoItem, pedidoPorPartes, resumoDasPartes,
   nomeEVezes, encaixarBarras, compraEmRolos, montarProducao,
-  folgasDoLote,
+  folgasDoLote, travadoDoPlano,
 } from '../src/producao.js';
+import { retratoDoPlano, diferencasDoPlano } from '../src/plano-emitido.js';
 
 // ── fixtures ───────────────────────────────────────────────────────────────────
 const SETORES = [{ id: 1, nome: 'Corte', ordem: 10 }, { id: 2, nome: 'Montagem', ordem: 20 }, { id: 4, nome: 'Embalagem', ordem: 40 }];
@@ -654,4 +655,68 @@ test('regra do tecido sheer com a folga nas duas camadas: "(altura + 15 cm) × 2
     const folga = /\+\s*(\d+)/.exec(nova29)[1];
     assert.equal(linha[2], `(A + ${folga}) * 2`, chave);
   }
+});
+
+test('11/12 — JÁ CORTADO: a peça marcada fica como foi cortada (barra e faixa inteiras) e o plano refaz só o resto', () => {
+  const emitido = retratoDoPlano(montar({ lista: lista(true) }));
+  assert.equal(travadoDoPlano(emitido, null), null, 'sem marca e sem nada travado = nada muda');
+  const t = travadoDoPlano(emitido, { pecas: [100] });
+  assert.ok(t.pecas.has(100) && t.tecidoPecas.has(100) && !t.tecidoPecas.has(101));
+  assert.equal(t.faixas.length, 1);
+  // o Núcleo replaneja SEM a peça 100 (o rolo dela já foi cortado)
+  const l2 = lista(true);
+  const r22 = l2.data.plano_tecido[0].rolos.find((r) => r.largura_rolo === 2.2);
+  r22.shelves = r22.shelves.filter((sh) => !sh.pecas.some((x) => x.ref === '10:100')).map((sh) => ({ ...sh, bobina: 1 }));
+  r22.bobinas = [r22.bobinas[1]].map((b) => ({ ...b, n: 1 })); r22.comprimento = 2.15;
+  const agora = montar({ lista: l2, travado: t });
+  const p100 = agora.pecas.find((p) => p.id === 100);
+  assert.equal(p100.tecido.travado, true); assert.equal(p100.tecido.rolo_m, 2.2);
+  const l = agora.tecido[0].larguras.find((x) => x.largura_rolo === 2.2);
+  const faixas = l.rolos.flatMap((r) => r.faixas);
+  assert.equal(faixas.length, 2); assert.deepEqual(faixas.map((f) => f.n), [1, 2]);
+  assert.ok(faixas.some((f) => f.travada && f.pecas[0].id === 100) && faixas.some((f) => !f.travada && f.pecas[0].id === 101));
+  assert.ok(l.rolos.some((r) => r.travado), 'o rolo (sem estoque) da faixa travada volta como rolo à parte');
+  // perfis: as barras com a peça 100 voltam iguais; nenhum corte some nem se repete
+  const ids = (doc) => doc.perfis.map((x) => [x.perfil, x.cortes, x.barras.flatMap((b) => b.cortes.filter((c) => !(c.emenda > 1)).map((c) => `${c.id}|${c.cm}`)).sort().join(',')]);
+  assert.deepEqual(ids(agora), ids(emitido));
+  for (const x of agora.perfis) {
+    const antes = emitido.perfis.find((y) => y.perfil === x.perfil).barras.filter((b) => b.cortes.some((c) => c.id === 100));
+    const trav = x.barras.filter((b) => b.travada);
+    assert.deepEqual(trav.map((b) => b.cortes.map((c) => `${c.id}|${c.cm}`)), antes.map((b) => b.cortes.map((c) => `${c.id}|${c.cm}`)), x.perfil);
+    assert.deepEqual(x.barras.map((b) => b.n), x.barras.map((_, i) => i + 1));
+  }
+  assert.equal(agora.travado.pecas >= 1 && agora.travado.faixas, 1);
+  // reemitir mostra a diferença; e o emitido com travas continua travado sem marca nova — até liberar
+  assert.ok(diferencasDoPlano(emitido, retratoDoPlano(agora)).itens.some((x) => /JÁ CORTADO mudou/.test(x)));
+  const v2 = retratoDoPlano(agora);
+  assert.ok(travadoDoPlano(v2, null).tecidoPecas.has(100));
+  assert.equal(travadoDoPlano(v2, { liberar_pecas: [...travadoDoPlano(v2, null).pecas] }), null);
+  // a RODADA marcada trava as barras e as faixas dela
+  const k = emitido.perfis[0].barras[0].rodada;
+  const r1 = travadoDoPlano(emitido, { rodadas: [k] });
+  const daRodada = emitido.perfis.flatMap((x) => x.barras.filter((b) => b.rodada === k)).length;
+  assert.equal([...r1.barras.values()].reduce((n, x) => n + x.barras.length, 0), daRodada);
+});
+
+test('11/12 — JÁ CORTADO no rolo do ESTOQUE: a faixa cortada volta ao MESMO rolo, antes das novas, e o rolo conta o que tinha livre', () => {
+  const comEstoque = () => {
+    const l = lista(true);
+    const r = l.data.plano_tecido[0].rolos.find((x) => x.largura_rolo === 2.2);
+    r.bobinas = r.bobinas.map((b) => ({ ...b, estoque: { id: 6 + b.n, codigo: `R-000${6 + b.n}` }, metros_rolo: 3 }));
+    return l;
+  };
+  const emitido = retratoDoPlano(montar({ lista: comEstoque() }));
+  const t = travadoDoPlano(emitido, { pecas: [100] });
+  assert.deepEqual([...t.uso], [[7, 2.15]]);
+  // o Núcleo replaneja a peça 101 no que sobrou do R-0007 (0,85 m não cabe: vai para o R-0008)
+  const l2 = comEstoque();
+  const r22 = l2.data.plano_tecido[0].rolos.find((x) => x.largura_rolo === 2.2);
+  r22.shelves = r22.shelves.filter((sh) => sh.pecas[0].ref === '10:101');
+  r22.bobinas = r22.bobinas.filter((b) => b.n === 2);
+  const agora = montar({ lista: l2, travado: t });
+  const rolos = agora.tecido[0].larguras.find((x) => x.largura_rolo === 2.2).rolos;
+  const r7 = rolos.find((r) => r.estoque && r.estoque.id === 7);
+  assert.ok(r7 && r7.faixas[0].travada && r7.faixas[0].pecas[0].id === 100 && r7.usado_m === 2.15);
+  assert.ok(rolos.find((r) => r.estoque && r.estoque.id === 8).faixas.some((f) => f.pecas[0].id === 101));
+  assert.equal(agora.pecas.find((p) => p.id === 100).tecido.rolo_codigo, 'R-0007');
 });
