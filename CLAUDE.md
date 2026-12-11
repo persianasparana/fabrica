@@ -28,10 +28,15 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (09/12/2026)
-- **Pendente de deploy (09/12/2026, 4ª entrega): CORTE DOS PERFIS — OS CORTES DA MESMA PEÇA NA MESMA SEQUÊNCIA EM TODOS OS PERFIS** —
-  `deploy/aplicar-perfis-mesma-sequencia.sh` (versão `2026.12.09d`; cumulativo sobre as etiquetas por rodada abaixo, em produção desde
-  09/12/2026 13:56 — o script delas aborta depois do `git pull` e aponta este; migração única no boot: `perfil_guia` = «Bandô Vision»
-  onde a chave não existe; não muda preço nem o tecido). Seção "Estado (09/12/2026, 4ª entrega)" abaixo.
+- **Pendente de deploy (09/12/2026, 5ª entrega): O QUE JÁ FOI CORTADO NÃO MUDA — A TRAVA E O REPLANEJAMENTO DO QUE FALTA** —
+  `deploy/aplicar-trava-do-cortado.sh` (versão `2026.12.09e`; cumulativo sobre os perfis na mesma sequência abaixo, em produção desde
+  09/12/2026 16:17 — o script deles aborta depois do `git pull` e aponta este; tabela `pcp_producao_cortado` no boot; migração única:
+  o perfil-guia volta ao AUTOMÁTICO onde ainda é o «Bandô Vision» de 16:17; não muda preço nem o consumo de tecido). Seção "Estado
+  (09/12/2026, 5ª entrega)" abaixo. ⚠ **PED-2026/0025: NÃO reemitir antes do deploy** — a rodada 1 do plano v10 já foi cortada; depois
+  do deploy: marcar a rodada 1 → "Replanejar o que falta" → reemitir.
+- **Em produção desde 09/12/2026 16:17 (commit 92ddb93; 4ª entrega): CORTE DOS PERFIS — OS CORTES DA MESMA PEÇA NA MESMA SEQUÊNCIA EM TODOS OS PERFIS** —
+  `deploy/aplicar-perfis-mesma-sequencia.sh` (versão `2026.12.09d`; cumulativo sobre as etiquetas por rodada abaixo; migração única no
+  boot: `perfil_guia` = «Bandô Vision» onde a chave não existe; não muda preço nem o tecido). Seção "Estado (09/12/2026, 4ª entrega)" abaixo.
 - **Em produção desde 09/12/2026 13:56 (commit b2e2db3; 3ª entrega): ETIQUETAS — FILTRO POR RODADA DO CORTE DOS PERFIS** — `deploy/aplicar-etiquetas-rodada.sh`
   (versão `2026.12.09c`; cumulativo sobre a 2ª entrega abaixo, já em produção; sem migration; não muda preço, plano nem numeração). Pedido do
   cliente: o "Imprimir só uma parte" das Etiquetas não filtrava pelas rodadas do Corte dos perfis, como já filtrava pelo rolo do
@@ -320,7 +325,68 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (09/12/2026, 4ª entrega) — PENDENTE DE DEPLOY (`aplicar-perfis-mesma-sequencia.sh`, versão 2026.12.09d): **OS CORTES DA MESMA PEÇA NA MESMA SEQUÊNCIA EM TODOS OS PERFIS**
+## Estado (09/12/2026, 5ª entrega) — PENDENTE DE DEPLOY (`aplicar-trava-do-cortado.sh`, versão 2026.12.09e): **O QUE JÁ FOI CORTADO NÃO MUDA — A TRAVA E O REPLANEJAMENTO DO QUE FALTA**
+Pedido do cliente (09/12), com o Corte dos perfis do PED-2026/0025 (plano v10, 296 barras): *"verifiquei nesse plano de corte que tem
+varias sobras, nao da para aproveitar melhor essas sobras com as medidas que cabem nela?"* e, em seguida: *"desse pedido eu já imprimi
+a rodada 1 para corte preciso ter onde marcar isso para nao alterar, e aplicar o replanejamento somente no que ainda nao foi cortado,
+isso vale para os tecidos também pois caso alguma manta de errado durante os cortes, preciso ter como replanejar a partir dos que ainda
+nao foram cortados. ou seja seria a trava ou na rodada ou por peca"*. **Apurado (sobras):** o mínimo teórico das 296 barras do v10 é 291
+(as sobras vêm das próprias medidas, 122–131 cm, que fecham mal os 595 cm úteis); 60,8 m de sobra têm 50 cm ou mais (voltam ao
+estoque) e 22,7 m são retalho; o total "Sobra" do documento estava errado (103,88 m = barras − cortes, com pontas e serra; são 83,51
+m — corrigido: soma das sobras). **Decisões dele (09/12):** a trava por RODADA, por BARRA/ROLO/FAIXA e por PEÇA (refazer); nos perfis "a
+mesma sequência, melhorada" (o perfil-guia AUTOMÁTICO dá a ordem — no 0025, a base — e a barra aberta segue na rodada seguinte); a sobra
+de barra já cortada **não** volta ao plano (só barras inteiras novas).
+- **A regra** (`server/src/travas.js`, puro — `test/travas.test.mjs`): o PCP marca no plano EMITIDO e o que foi marcado vira uma FOTO
+  (`fotoDaBarra` / `fotoDoRolo` / `fotoDaFaixa`; chaves `b|perfil|n`, `r|coleção|cor|largura|e<id do estoque>|n<nº>`,
+  `f|…|nº da faixa`, refazer `t|peça` / `p|peça|perfil`). Todo recálculo (`montarProducao(..., travas)`) põe as fotos de volta IGUAIS
+  (mesmos números, cortes, rodada) e planeja só o resto:
+  · PERFIS — `cortesRestantes`: cada corte da peça numa barra cortada cobre um corte dela (a medida que mudou depois do corte fica
+    valendo, com aviso; emenda só conta com todas as partes cortadas); o resto vai para barras INTEIRAS novas, numeradas com os
+    números livres (`numerarLivres`/`mesclarBarras`); a guia da sequência leva as barras cortadas dela na frente; material RENOMEADO
+    depois do corte ("Juntar…") = o cortado com o nome de antes cobre o de agora (`perfilDeAgoraDasCortadas`: a mesma peça com a mesma
+    medida em ≥ metade dos cortes; empate só com nome parecido) — nunca cortado duas vezes;
+  · TECIDO — `incluirTecidoCortado`: o rolo cortado inteiro volta igual e sai do replanejamento; o cortado em parte continua aberto com
+    as faixas cortadas na frente; `producao-pedido.js replanejarOTecido` faz a 2ª chamada ao Núcleo só com as peças que faltam
+    (`pecaIds`) e os rolos do estoque sem os fechados — o aberto com o que sobrou nele, enquanto a reserva do pedido existir
+    (`rolosParaReplanejar`); a emissão reserva o cortado + o novo de cada rolo (`reservasComCortado`);
+  · REFAZER — numa barra/faixa cortada, a peça marcada: o corte perdido fica na foto (marcado, hachurado em vermelho) e um novo entra no
+    que falta; só se refaz o que está em algo cortado (422).
+  · `encaixarNaSequencia(..., { fecharNaRodada: false })` (padrão novo, `producao_cfg.perfis_fechar_na_rodada`): a barra aberta segue na
+    rodada seguinte, sempre na ordem das peças (a barra é da rodada em que foi aberta); `true` = cada rodada fecha as suas.
+- **Banco (boot, `db.js`)**: `pcp_producao_cortado` (pedido, etapa perfis|tecido, tipo barra|rolo|faixa|refazer, chave ÚNICA por
+  pedido+etapa+tipo, versão, rodada, descrição, `conteudo` = a foto, por/por_nome) e a migração única `migracao_perfil_guia_auto` (o
+  `perfil_guia` volta a '' onde ainda é «Bandô Vision»). Excluir o pedido apaga as marcas (`apagarCortadoDoPedido`).
+- **Rotas** (`routes/pcp.js`): `GET /api/pcp/pedido/producao/cortado?pedido=` (fila:ver ou consumo:ver) · `PUT /api/pcp/pedido/producao/cortado
+  {pedido, versao, acao: marcar|desmarcar|refazer|desfazer_refazer, rodada?, etapa?, barras?[{perfil,n}], rolos?[chave], faixas?[chave],
+  pecas?[{peca_id, etapa, perfil?}], motivo?}` (CSRF; fila:editar ou consumo:editar; `versao` ≠ a emitida = 409; advisory lock por
+  pedido; auditado `producao.cortado.<acao>`) · `POST /pedido/producao/emitir` aceita `origem: 'replanejamento'` (exige motivo quando o
+  plano muda). O lote (`GET /pedido/producao`) traz `cortado {tem, barras, rolos, faixas, rodadas[], refazer[], replanejar, conflitos}`,
+  `barras[].cortada {em, por}`, `rolos[].cortado: 'rolo'|'parte'`, `faixas[].cortada`, `chave_trava`, `perfis[].barras_cortadas` (o
+  retrato do plano não guarda nada disso — `retratoDoPlano` tira).
+- **Tela** (`pcp/public/assets/js/producao-cortado.js`, `window.PCPCortado`, carregado ANTES de `producao.js`): Visão geral → quadro
+  **"O que já foi cortado"** (por rodada: N de M barras/faixas, marcar/desmarcar a rodada inteira, peças a refazer, conflitos, botão
+  **"Replanejar o que falta"** — carrega o plano de agora; a reemissão já vem com o motivo); Corte dos perfis: ✓/↺ na coluna Feito, o
+  carimbo **CORTADA** com quem e quando (também no papel), "refazer um corte desta barra" (só na tela); Corte do tecido: "rolo cortado",
+  ✓ na faixa, "refazer" na peça; cabeçalho da rodada com "marcar a rodada como cortada (perfis|tecido)"; **"mostrar e imprimir só o que
+  falta cortar"**. Parâmetros → Cortes: "Cada RODADA fecha as barras dela".
+- Testes sem banco: `npm test` = **257**. `server.js VERSAO = '2026.12.09e'`; `producao.html` com `producao-cortado.js` e `producao.js`
+  em `?v=20261209e`; `index.html` com `producao-cadastros.js` e `manual.js` em `?v=20261209e`.
+- **Provado na réplica** (PED-2026/0025 liberado de um Comercial simulado a partir do retrato de produção do orçamento 1453; Núcleo
+  v14.107): v1 emitida como a v10 (melhor encaixe; 299 barras na réplica — o cadastro é o de 04/12); rodada 1 marcada → as **67 barras e
+  58 faixas voltam IGUAIS** (perfil, nº, cortes, sobra; rolo, faixa, peças, metros), cada peça com os mesmos cortes, toda peça uma vez no
+  tecido; o resto pela sequência melhorada: 239 barras (o melhor encaixe do resto: 232); v2 (replanejamento) com motivo obrigatório; barra
+  e faixa avulsas; refazer de perfil (o corte novo numa barra não cortada) e de tecido (a manta nova numa faixa que falta); desmarcar tira
+  a marca e o refazer dela; com os 20 rolos do estoque: rolo fechado sem faixa nova, rolo aberto usando 50,72 de 52 m, nenhum rolo além
+  dos metros, reservas da v2 = o uso do plano. Navegador: 20 + 8 (quadro, carimbo, ✓/↺, só o que falta, papel sem botões, replanejar e
+  emitir pela tela, 0 erro). Deploy ensaiado no `/var/www` simulado a partir de 940b282 (produção): o script antigo aborta e aponta este;
+  este rc=0 (381 guardas, 256 testes, a tabela criada, o guia migrado); reexecução = REAPLICADO. Roteiros no scratchpad da sessão.
+- ⚠ **Para quem for mexer:** (a) a foto da barra/rolo/faixa é CONTRATO com a bancada — o recálculo nunca muda o que está marcado; quem
+  mexer no encaixe ou na numeração passa as barras/faixas travadas por `mesclarBarras`/`numerarTecido`; (b) chave nova numa foto entra no
+  `retratoDoPlano` só se fizer parte do plano (as marcas — `cortado`, `chave_trava` — ficam fora); (c) toda reserva de rolo de pedido com
+  tecido cortado passa por `reservasComCortado` (senão o cortado deixa de estar reservado); (d) material de barra RENOMEADO tem de ser
+  coberto por `perfilDeAgoraDasCortadas` — mudou a regra do agrupamento por material, confira o teste do renomeado.
+
+## Estado (09/12/2026, 4ª entrega) — EM PRODUÇÃO desde 09/12/2026 16:17 (commit 92ddb93, `aplicar-perfis-mesma-sequencia.sh`, versão 2026.12.09d): **OS CORTES DA MESMA PEÇA NA MESMA SEQUÊNCIA EM TODOS OS PERFIS**
 Pedido do cliente (09/12), com o PED-2026/0025: *"nas rodadas não está casando os perfis — o corte precisa estar na sequência; base
 duo e rolete da base duo da mesma peça devem estar na sequência quando forem cortadas, senão não casa no corte de perfil (...)
 quando cortar o bandô da peça PP89-1, quando for cortar o tubo, a base duo e o rolete devem estar na mesma sequência do bandô, pois

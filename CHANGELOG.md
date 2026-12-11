@@ -7,7 +7,25 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 09/12/2026 (4ª entrega) — corte dos perfis: os cortes da MESMA PEÇA na MESMA SEQUÊNCIA em todos os perfis (pendente de deploy, `aplicar-perfis-mesma-sequencia.sh`)
+## 09/12/2026 (5ª entrega) — o que já foi CORTADO não muda: a trava e o replanejamento do que falta (pendente de deploy, `aplicar-trava-do-cortado.sh`)
+- Pedido do cliente, com o Corte dos perfis do PED-2026/0025 (v10, rodada 1 já impressa e cortada): *"preciso ter onde marcar isso
+  para nao alterar, e aplicar o replanejamento somente no que ainda nao foi cortado, isso vale para os tecidos também (...) ou seja seria
+  a trava ou na rodada ou por peca"*. Antes ele perguntou se dava para aproveitar melhor as sobras: o mínimo das 296 barras é 291; as
+  sobras vêm das próprias medidas; o total "Sobra" do documento estava errado (103,88 m → 83,51 m, a soma das sobras — corrigido).
+- Lote de produção, no plano EMITIDO: marcar como **cortado** a rodada (um clique), a barra, o rolo ou a faixa (carimbo **CORTADA** com
+  quem e quando, também no papel) e a peça a **refazer**; **"Replanejar o que falta"** = o cortado volta IGUAL (mesmos números) e só o
+  resto é planejado de novo — perfis em barras inteiras (a sobra de barra cortada não entra), tecido pelos rolos que não foram cortados
+  (o rolo cortado em parte com o que sobrou nele); a reemissão (origem `replanejamento`) reserva o cortado + o novo de cada rolo;
+  **"mostrar e imprimir só o que falta cortar"**. Material de barra renomeado depois do corte: o cortado com o nome de antes cobre o de
+  agora (nada cortado duas vezes).
+- Perfis na mesma sequência, melhorada (decisão do cliente): a barra aberta no fim de uma rodada **segue na rodada seguinte**
+  (`producao_cfg.perfis_fechar_na_rodada`, padrão `false`); o perfil-guia volta ao **automático** (migração única onde ainda era o
+  «Bandô Vision» de 16:17). Na réplica, o resto do 0025 depois da rodada 1: 239 barras (melhor encaixe: 232).
+- `server/src/travas.js` (puro) + `producao-travas-db.js`; tabela `pcp_producao_cortado` no boot; rotas `GET|PUT
+  /api/pcp/pedido/producao/cortado`; tela `pcp/public/assets/js/producao-cortado.js`. Não muda preço nem o consumo de tecido. Versão
+  `2026.12.09e`; `npm test` 257. Cumulativo sobre os perfis na mesma sequência (em produção desde 09/12/2026 16:17).
+
+## 09/12/2026 (4ª entrega) — corte dos perfis: os cortes da MESMA PEÇA na MESMA SEQUÊNCIA em todos os perfis (em produção desde 09/12/2026 16:17, `aplicar-perfis-mesma-sequencia.sh`)
 - Pedido do cliente, com o PED-2026/0025: *"nas rodadas não está casando os perfis (...) base duo e rolete da base duo da mesma peça
   devem estar na sequência quando forem cortadas, senão não casa no corte de perfil (...) quando cortar o bandô da peça PP89-1, o
   tubo, a base duo e o rolete devem estar na mesma sequência do bandô, pois compõe a mesma peça (...) em resumo, se são cortes do
