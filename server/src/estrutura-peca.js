@@ -55,6 +55,10 @@ export const PRODUCAO_CFG_PADRAO = Object.freeze({
   // barras a mais no pedido (cada perfil é simulado como guia). Pedido que não tem o perfil escolhido usa o automático.
   // O boot grava UMA vez «Bandô Vision» onde os parâmetros ainda não têm a chave (db.js, migracao_perfil_guia_bando)
   perfil_guia: '',
+  // 10/12/2026 — SOBRA MÍNIMA no corte dos perfis ("tivemos muita perda"): sem barra a mais, o plano arruma os cortes para
+  // que cada sobra seja quase zero ou de pelo menos a sobra mínima (`consumo.sobra_minima.perfil_cm`), que volta ao
+  // estoque — também nos perfis que seguem a sequência. false = o encaixe de sempre (`producao.js semRetalhoNasBarras`)
+  perfis_evita_retalho: true,
   // …menos os perfis SEM COR (o tubo de alumínio natural serve a qualquer cor): o perfil cujo nome traz uma
   // destas palavras não é separado por cor — senão o plano pede barras a mais e o consumido nunca fecha
   barras_sem_cor_palavras: ['natural'],
@@ -123,6 +127,7 @@ export function producaoCfg(bruto) {
     barras_por_cor: o.barras_por_cor === undefined ? p.barras_por_cor : o.barras_por_cor === true,
     perfis_mesma_sequencia: o.perfis_mesma_sequencia === undefined ? p.perfis_mesma_sequencia : o.perfis_mesma_sequencia === true,
     perfil_guia: typeof o.perfil_guia === 'string' ? o.perfil_guia.trim().slice(0, 120) : p.perfil_guia,
+    perfis_evita_retalho: o.perfis_evita_retalho === undefined ? p.perfis_evita_retalho : o.perfis_evita_retalho === true,
     barras_sem_cor_palavras: semCor,
     setores_de_corte: Array.isArray(o.setores_de_corte)
       ? [...new Set(o.setores_de_corte.map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 30)

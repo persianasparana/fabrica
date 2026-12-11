@@ -7,6 +7,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { producaoCfg } from '../src/estrutura-peca.js';
 import {
   ordenarNomes, SEM_PARTE, PEDIDO_INTEIRO, parteDoItem, comodoDoItem, pedidoPorPartes, resumoDasPartes,
   nomeEVezes, encaixarBarras, compraEmRolos, montarProducao,
@@ -373,7 +374,14 @@ test('corte dos perfis: pedido inteiro, por perfil, com o plano de barras e a pe
   const lateral = d.perfis.find((x) => x.perfil === 'Perfil lateral');
   assert.equal(lateral.cortes, 6);
   assert.equal(lateral.n_barras, 2);
-  assert.deepEqual(lateral.barras.map((b) => b.cortes.map((c) => c.cm)), [[145, 145, 95, 95, 95], [95]]);
+  // 10/12/2026 — sobra mínima (padrão 50 cm): o encaixe de sempre deixava 25 cm na 1ª barra (retalho); arrumado, as
+  // duas barras sobram 170 e 360 cm — as mesmas 2 barras, nenhum retalho
+  assert.deepEqual(lateral.barras.map((b) => b.cortes.map((c) => c.cm)), [[145, 95, 95, 95], [145, 95]]);
+  assert.equal(lateral.retalho_m, 0);
+  assert.deepEqual(d.retalho_dos_perfis, { ligado: true, sobra_minima_cm: 50, retalho_m: 0, retalho_sem_m: 0.25, barras: 3, barras_sem: 3 });
+  const sem = montar({ cfg: producaoCfg({ perfis_evita_retalho: false }) }).perfis.find((x) => x.perfil === 'Perfil lateral');
+  assert.deepEqual(sem.barras.map((b) => b.cortes.map((c) => c.cm)), [[145, 145, 95, 95, 95], [95]], 'sem a regra, o encaixe de sempre');
+  assert.equal(sem.retalho_m, 0.25);
   // o tecido não é perfil; item por fórmula fica à parte
   assert.equal(d.perfis.some((x) => /tecido/i.test(x.perfil)), false);
   assert.deepEqual(d.itens_por_formula, [{ perfil: 'Corrente', formula: '2*H', pecas: 3 }]);

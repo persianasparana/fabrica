@@ -684,6 +684,8 @@ test('MESMA SEQUÊNCIA no lote: os outros perfis seguem a ordem das peças do pe
       for (const p of d.pecas) if (comPerfil.has(p.id) && !naGuia.has(p.id) && !seq.includes(p.id) && (k == null || rodadaDaParte.get(p.parte) === k)) seq.push(p.id);
     }
     const pos = new Map(seq.map((id, i) => [id, i]));
+    // 10/12/2026 — a sobra mínima: nunca barra a mais que o plano sem a arrumação; com as mesmas barras, nunca mais retalho
+    { const r = d.retalho_dos_perfis; assert.ok(r.barras < r.barras_sem || (r.barras === r.barras_sem && r.retalho_m <= r.retalho_sem_m), JSON.stringify(r)); }
     for (const x of d.perfis.slice(1)) {
       assert.equal(x.segue_sequencia, guia.perfil);
       const ordem = x.barras.flatMap((b) => b.cortes.map((y) => pos.get(y.id)));
