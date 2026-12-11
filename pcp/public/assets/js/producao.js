@@ -1061,15 +1061,18 @@
     let continua = 0;
     for (const e of emendas.values()) continua += Math.max(0, Math.max(0, ...e.porParte.values()) - e.n1);
     const barraM = Number(x.barra_m) || 6;
-    return { barras: barras.length, cortes, continua, pecas: pecas.size, metros: cortadoD / 1000, barra_m: barras.length * barraM, sobra: sobraD / 1000, retalhos };
+    // 11/12/2026 — quantas vezes o batente da serra muda de medida nestas barras, na ordem do documento
+    let trocas = 0; let ant = null;
+    for (const b of barras) for (const c of b.cortes || []) { const m = decimos(c.emenda ? (c.cm_na_barra != null ? c.cm_na_barra : c.cm) : c.cm); if (m !== ant) { trocas += 1; ant = m; } }
+    return { barras: barras.length, cortes, continua, pecas: pecas.size, metros: cortadoD / 1000, barra_m: barras.length * barraM, sobra: sobraD / 1000, retalhos, trocas };
   }
-  const somaDasContas = (contas) => contas.reduce((t, k) => ({ barras: t.barras + k.barras, cortes: t.cortes + k.cortes, continua: t.continua + (k.continua || 0), pecas: t.pecas + k.pecas, metros: (decimos(t.metros * 100) + decimos(k.metros * 100)) / 1000, barra_m: t.barra_m + k.barra_m, sobra: (decimos(t.sobra * 100) + decimos(k.sobra * 100)) / 1000, retalhos: t.retalhos + k.retalhos }), { barras: 0, cortes: 0, continua: 0, pecas: 0, metros: 0, barra_m: 0, sobra: 0, retalhos: 0 });
+  const somaDasContas = (contas) => contas.reduce((t, k) => ({ barras: t.barras + k.barras, cortes: t.cortes + k.cortes, continua: t.continua + (k.continua || 0), pecas: t.pecas + k.pecas, metros: (decimos(t.metros * 100) + decimos(k.metros * 100)) / 1000, barra_m: t.barra_m + k.barra_m, sobra: (decimos(t.sobra * 100) + decimos(k.sobra * 100)) / 1000, retalhos: t.retalhos + k.retalhos, trocas: (t.trocas || 0) + (k.trocas || 0) }), { barras: 0, cortes: 0, continua: 0, pecas: 0, metros: 0, barra_m: 0, sobra: 0, retalhos: 0 });
   /** as contas do perfil INTEIRO (todas as barras) — os totais do documento saem daqui, para baterem com os das rodadas */
   const contaDoPerfil = (x) => contaDasBarras(x, x.barras || []);
   const usoDe = (k) => pct(k.metros, k.barra_m);
   const barraUso = (k) => `<span class="uso"><span style="width:${usoDe(k)}%"></span></span>${usoDe(k)}%`;
   /** a faixa de contas embaixo do nome do perfil, na rodada */
-  const faixaDaConta = (k) => `<div class="pf-conta"><span><b>${k.barras}</b> barra(s)</span><span><b>${k.cortes}</b> corte(s)${k.continua ? ` + ${k.continua} parte(s) de emenda (o corte conta na rodada da emenda 1)` : ''} · ${k.pecas} peça(s)</span><span><b>${num(k.metros)} m</b> cortados de ${num(k.barra_m)} m de barra</span><span>sobra <b>${num(k.sobra)} m</b>${k.retalhos ? ` (${k.retalhos} retalho(s))` : ''}</span><span>aproveitamento <b>${usoDe(k)}%</b></span></div>`;
+  const faixaDaConta = (k) => `<div class="pf-conta"><span><b>${k.barras}</b> barra(s)</span><span><b>${k.cortes}</b> corte(s)${k.continua ? ` + ${k.continua} parte(s) de emenda (o corte conta na rodada da emenda 1)` : ''} · ${k.pecas} peça(s)</span><span><b>${num(k.metros)} m</b> cortados de ${num(k.barra_m)} m de barra</span><span>sobra <b>${num(k.sobra)} m</b>${k.retalhos ? ` (${k.retalhos} retalho(s))` : ''}</span><span>aproveitamento <b>${usoDe(k)}%</b></span>${k.trocas != null ? `<span><b>${k.trocas}</b> troca(s) de medida</span>` : ''}</div>`;
   /** a célula "Cortes": a emenda que continua de outra rodada aparece embaixo (ela não soma no total de cortes) */
   const celCortes = (k) => `${k.cortes}${k.continua ? `<div class="sec2">+ ${k.continua} parte(s) de emenda</div>` : ''}`;
   /** a tabela das contas por perfil (o resumo da rodada) */
@@ -1207,6 +1210,11 @@
   ])}
       ${notaDaBarra}
       ${d.retalho_dos_perfis && d.retalho_dos_perfis.ligado ? ((r) => `<div class="nt instr"><span class="sinal">SOBRA MÍNIMA</span><div>O plano arruma os cortes para que cada sobra seja quase zero ou de pelo menos <b>${cm(r.sobra_minima_cm)} cm</b> (volta ao estoque), sem barra a mais. Retalho neste plano: <b>${num(r.retalho_m)} m</b>${r.retalho_sem_m > r.retalho_m ? ` — sem a arrumação seriam ${num(r.retalho_sem_m)} m` : ''}${r.barras < r.barras_sem ? `, e ${r.barras_sem - r.barras} barra(s) a menos` : ''}.</div></div>`)(d.retalho_dos_perfis) : ''}
+      ${d.serra_dos_perfis && d.serra_dos_perfis.ligada ? ((sr) => { const acima = sr.barras_pela_medida > Math.floor(sr.barras_sem * (1 + sr.limite_pct / 100) + 1e-9); return `<div class="nt instr"><span class="sinal">ORDEM PARA A SERRA</span><div>${sr.modo === 'medida'
+        ? `Em cada rodada as peças saem <b>em ordem de medida</b> e todos os perfis cortam nessa ordem: as medidas iguais ficam seguidas e o batente da serra muda <b>${sr.trocas}</b> vez(es) neste plano (no plano de menor consumo seriam ${sr.trocas_sem}). ${sr.barras > sr.barras_sem ? `Custou <b>${sr.barras - sr.barras_sem} barra(s) a mais</b> (limite dos Parâmetros: ${sr.limite_pct}%) — já estão nesta conta e na lista de compra.` : 'Não custou barra a mais.'}`
+        : (sr.modo === 'reordenar'
+          ? `${acima ? `Juntar as medidas custaria ${sr.barras_pela_medida - sr.barras_sem} barra(s) a mais (acima do limite de ${sr.limite_pct}% dos Parâmetros)` : 'Em ordem de medida as trocas não diminuíam'}: ficaram as barras de menor consumo, <b>ordenadas para a serra</b> — as barras iguais juntas e cada barra começando na medida em que a anterior terminou. O batente muda <b>${sr.trocas}</b> vez(es) (seriam ${sr.trocas_sem}).`
+          : `Neste pedido nenhuma ordem diminuiu as trocas de medida${acima ? ` dentro do limite de ${sr.limite_pct}% de barras a mais (em ordem de medida seriam ${sr.barras_pela_medida - sr.barras_sem} barra(s) a mais)` : ''}: ficou o plano de sempre (${sr.trocas} trocas de medida).`)}</div></div>`; })(d.serra_dos_perfis) : ''}
       ${seqDosPerfis() ? `<div class="nt instr"><span class="sinal">A SEQUÊNCIA</span><div>${ordemDosNiveis(seqDosPerfis())} (${seqDosPerfis().origem === 'parametro' ? 'escolhido nos Parâmetros' : 'o que custa menos barras a mais'}); ${seqDosPerfis().perfis_que_seguem} perfil(is) seguem a mesma ordem${porRodadasNaSeq() ? ', rodada por rodada' : ''}. ${seqDosPerfis().barras_a_mais > 0 ? `Seguir a ordem custa <b>${seqDosPerfis().barras_a_mais} barra(s) a mais</b> que o melhor encaixe de cada perfil — já estão nesta conta e na lista de compra.` : 'Neste pedido, seguir a ordem não custou barra a mais.'}</div></div>` : ''}
       <div class="nt instr"><span class="sinal">A MEDIDA</span><div>${fonte} A medida de cada corte já é a <b>final</b>, em cm — não é preciso descontar nada; a regra de cada perfil está no resumo abaixo.</div></div>
       <h2>Resumo por perfil</h2>

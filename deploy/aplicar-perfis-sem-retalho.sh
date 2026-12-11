@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deploy — CORTE DOS PERFIS: SOBRA MÍNIMA (sem retalho) + A SEQUÊNCIA PELO PERFIL DE CIMA + TRAVA DO CORTE COMEÇADO +
-#   JÁ CORTADO: REPLANEJAR SÓ O QUE FALTA (11/12/2026, versão 2026.12.11a).
+#   JÁ CORTADO: REPLANEJAR SÓ O QUE FALTA (11/12/2026, versão 2026.12.11b).
 #   (1) SEQUÊNCIA (pedido do cliente 11/12: "é o perfil que fica lá em cima que deve ser seguido: bandô vision ou trilho plus
 #   e, caso a peça não tenha nenhum dos dois, a ordem do tubo"): o parâmetro "Perfis que dão a sequência" aceita uma LISTA em
 #   ordem de prioridade (`niveisDaSequencia`); o boot converte uma vez «Bandô Vision» → «Bandô Vision, Trilho Plus, Tubo»
@@ -11,6 +11,12 @@
 #   etiqueta; `PUT /api/pcp/pedido/producao/cortado`; coluna `pcp_pedido_info.cortado`, criada no boot); na reemissão as
 #   barras de perfil e as faixas de tecido dessas peças ficam como foram cortadas (`travadoDoPlano`) e o Núcleo replaneja só o
 #   tecido do que falta, nos rolos com o que sobrou deles. A peça já cortada não conta para a trava.
+#   (4) ORDEM PARA A SERRA (pedido do cliente 11/12: "na serra de corte, quanto mais medidas iguais na sequência mais rápido
+#   serão os cortes, por mais que haja um pouco mais de perda"): em cada rodada as peças saem em ordem de medida e todos os
+#   perfis cortam nessa ordem — medidas iguais seguidas (a mesma sequência das peças continua). Vale quando as barras a mais
+#   ficam até o limite dos Parâmetros (`perfis_serra_limite_pct`, padrão 10%); acima dele, as MESMAS barras do plano de menor
+#   consumo reordenadas para a serra. Medido (350 peças): prédio com medidas repetidas ~800 → ~400 trocas de medida (+8% de
+#   barras); obra com 6 medidas ~900 → ~150 (+10%); casa sem repetição +17% (acima do limite: fica o reordenado).
 # ── e a sobra mínima: ──
 #   CORTE DOS PERFIS: SOBRA MÍNIMA — O PLANO EVITA RETALHO, SEM BARRA A MAIS.
 #   Relato do cliente (10/12): "preciso ajustar uma coisa no plano de corte de perfil, uma sobra mínima do perfil, tivemos
@@ -597,15 +603,19 @@ grep -q "regra === 'sheer_folga_dobrada'" server/src/producao.js && grep -q "son
   || { echo "ERRO: producao.js / conferir-lista-materiais.js sem a regra do sheer (Nucleo v14.107)"; exit 1; }
 grep -q "a migração única das Estruturas" server/test/producao.test.mjs \
   || { echo "ERRO: npm test nao cobre a regra do sheer"; exit 1; }
-grep -q "export const VERSAO = '2026.12.11a';" server/src/server.js \
-  || { echo "ERRO: server.js nao esta na versao 2026.12.11a no /healthz — rode git pull antes"; exit 1; }
-# ── a sobra mínima no corte dos perfis (11/12/2026, 2026.12.11a)
+grep -q "export const VERSAO = '2026.12.11b';" server/src/server.js \
+  || { echo "ERRO: server.js nao esta na versao 2026.12.11b no /healthz — rode git pull antes"; exit 1; }
+# ── a sobra mínima no corte dos perfis (11/12/2026, 2026.12.11b)
 grep -q "export function semRetalhoNasBarras" server/src/producao.js && grep -q "export function encaixarNaSequenciaSemRetalho" server/src/producao.js \
   || { echo "ERRO: producao.js sem a arrumacao sem retalho — rode git pull antes"; exit 1; }
 grep -qF "retalho_dos_perfis: {" server/src/producao.js && grep -qF "const evitaRetalho = conf.perfis_evita_retalho !== false && sobraMinimaCm > 0;" server/src/producao.js \
   || { echo "ERRO: producao.js (lote) sem a sobra minima nos perfis — rode git pull antes"; exit 1; }
 grep -qF "perfis_evita_retalho: true," server/src/estrutura-peca.js && grep -qF "d.perfis_evita_retalho !== undefined" server/src/routes/pcp.js \
   || { echo "ERRO: o parametro perfis_evita_retalho (cadastro/rota) nao esta no checkout — rode git pull antes"; exit 1; }
+grep -qF "const blocosPelaMedida = (niveis) => {" server/src/producao.js && grep -qF "serra_dos_perfis: serraDosPerfis," server/src/producao.js \
+  && grep -qF "perfis_serra_limite_pct: 10," server/src/estrutura-peca.js && grep -qF "'pc-serra-limite'" pcp/public/assets/js/producao-cadastros.js \
+  && grep -qF "ORDEM PARA A SERRA" pcp/public/assets/js/producao.js \
+  || { echo "ERRO: a ordem para a serra nao esta no checkout — rode git pull antes"; exit 1; }
 grep -q "export function niveisDaSequencia" server/src/producao.js && grep -qF "migracao_perfil_guia_topo" server/src/db.js \
   || { echo "ERRO: a sequencia pelo perfil de CIMA (niveis) nao esta no checkout — rode git pull antes"; exit 1; }
 grep -q "export async function travaDoCorte" server/src/producao-emissao.js && grep -qF "corte_iniciado" server/src/producao-emissao.js \
@@ -632,7 +642,7 @@ grep -qF "o cômodo em rolos não iguais AVISA (10/12)" server/test/tecido-estoq
 # ── a quebra entre um perfil e outro + resumo por rodada e por perfil (09/12/2026, 2026.12.09e)
 grep -qF "function contaDasBarras(x, barras)" pcp/public/assets/js/producao.js && grep -qF "function resumoPorRodada(rodadas)" pcp/public/assets/js/producao.js && grep -qF 'RESUMO DA RODADA ${nRodada(r.n)} — por perfil' pcp/public/assets/js/producao.js \
   || { echo "ERRO: producao.js (pagina) sem o resumo por rodada e por perfil — rode git pull antes"; exit 1; }
-grep -qF '.perfil-bl { break-inside: avoid; }' pcp/public/producao.html && grep -qF 'assets/js/producao.js?v=20261211a' pcp/public/producao.html \
+grep -qF '.perfil-bl { break-inside: avoid; }' pcp/public/producao.html && grep -qF 'assets/js/producao.js?v=20261211b' pcp/public/producao.html \
   || { echo "ERRO: producao.html sem a quebra entre os perfis / a versao nova do producao.js — rode git pull antes"; exit 1; }
 # ── os cortes da mesma peça na MESMA SEQUÊNCIA em todos os perfis (09/12/2026, 2026.12.09d)
 grep -qF "export function encaixarNaSequencia(cortes, barraCm" server/src/producao.js && grep -qF "export function escolherPerfilGuia(grupos" server/src/producao.js \
@@ -679,7 +689,7 @@ grep -qF "venda_estrutura: daVenda.estrutura ?" server/src/producao.js && grep -
   || { echo "ERRO: producao.js sem os itens e a Estrutura da venda na conferencia — rode git pull antes"; exit 1; }
 grep -qF "'/pedido/producao/estrutura-da-venda'," server/src/routes/pcp.js \
   || { echo "ERRO: routes/pcp.js sem a rota PUT /pedido/producao/estrutura-da-venda — rode git pull antes"; exit 1; }
-grep -qF "'estr-venda': (el) => comErro(" pcp/public/assets/js/producao.js && grep -qF 'assets/js/producao.js?v=20261211a' pcp/public/producao.html \
+grep -qF "'estr-venda': (el) => comErro(" pcp/public/assets/js/producao.js && grep -qF 'assets/js/producao.js?v=20261211b' pcp/public/producao.html \
   || { echo "ERRO: producao.js (pagina) sem o quadro da Estrutura da venda — rode git pull antes"; exit 1; }
 grep -qF "function casaBuscaDaFila(item, q)" pcp/public/assets/js/app.js && grep -qF "get('item'));" pcp/public/assets/js/app.js && grep -qF 'assets/js/app.js?v=20261209b' pcp/public/index.html \
   || { echo "ERRO: app.js sem a busca pela etiqueta / o ?item= — rode git pull antes"; exit 1; }
@@ -779,7 +789,7 @@ grep -q 'data-campo="delta"' pcp/public/assets/js/producao.js \
   || { echo "ERRO: o previsto x usado nao tem o campo da diferenca (a mais / a menos)"; exit 1; }
 grep -q 'id="pc-margens"' pcp/public/assets/js/producao-cadastros.js && grep -q 'id="pc-nivel"' pcp/public/assets/js/producao-cadastros.js \
   || { echo "ERRO: a tela de Parametros do PCP nao mostra as margens de producao / o nivel do quadro"; exit 1; }
-grep -q "producao.js?v=20261211a" pcp/public/producao.html && grep -q "producao-cadastros.js?v=20261211a" pcp/public/index.html \
+grep -q "producao.js?v=20261211b" pcp/public/producao.html && grep -q "producao-cadastros.js?v=20261211b" pcp/public/index.html \
   || { echo "ERRO: as paginas nao versionam producao.js em 20261208b / producao-cadastros.js em 20261130b (o navegador ficaria com o script antigo)"; exit 1; }
 # ── 3a parte: etiquetas na sequencia do plano
 [ -f server/src/sequencia-plano.js ] || { echo "ERRO: server/src/sequencia-plano.js ausente — rode git pull antes"; exit 1; }
@@ -999,7 +1009,7 @@ grep -q "test/tecido-estoque.test.mjs" server/package.json && grep -q "test/rolo
   || { echo "ERRO: npm test nao cobre o estoque de tecido / os rolos fisicos"; exit 1; }
 grep -q "function quadroDosRolosFisicos(" pcp/public/assets/js/producao.js && grep -qF "window.PCPDivisao.painel()" pcp/public/assets/js/producao.js \
   || { echo "ERRO: producao.js (pagina) sem o quadro dos rolos fisicos / a divisao a mao"; exit 1; }
-grep -q "producao.js?v=20261211a" pcp/public/producao.html && grep -q "producao-divisao.js?v=20261210a" pcp/public/producao.html \
+grep -q "producao.js?v=20261211b" pcp/public/producao.html && grep -q "producao-divisao.js?v=20261210a" pcp/public/producao.html \
   || { echo "ERRO: producao.html nao versiona producao.js em 20261209e / producao-divisao.js em 20261210a"; exit 1; }
 grep -q "tecido-estoque.js?v=20261209a" pcp/public/index.html && grep -q 'id="sec-estoque"' pcp/public/index.html \
   || { echo "ERRO: index.html sem a aba Estoque de tecido (ou sem a versao 20261207a do script)"; exit 1; }
@@ -1078,7 +1088,7 @@ grep -q "export function roloDaPeca(x)" server/src/sequencia-plano.js && grep -q
 grep -q "function etqAtualizarOpcoes()" pcp/public/assets/js/etiquetas.js && grep -q 'id="etq-filtro"' pcp/public/assets/js/etiquetas.js \
   && grep -qF "w.addEventListener('load', () => setTimeout(imprimirJanela, 250), { once: true });" pcp/public/assets/js/etiquetas.js \
   || { echo "ERRO: a aba Etiquetas sem o quadro 'Imprimir so uma parte' / a impressao que abre sozinha"; exit 1; }
-grep -q "etiquetas-selecao.js?v=20261209c" pcp/public/index.html && grep -q "producao.js?v=20261211a" pcp/public/producao.html \
+grep -q "etiquetas-selecao.js?v=20261209c" pcp/public/index.html && grep -q "producao.js?v=20261211b" pcp/public/producao.html \
   || { echo "ERRO: index.html / producao.html nao versionam os scripts em 20261208b (o navegador ficaria com o antigo)"; exit 1; }
 grep -q "test/etiquetas-selecao.test.mjs" server/package.json \
   || { echo "ERRO: npm test nao cobre a impressao de uma selecao"; exit 1; }
@@ -1261,8 +1271,8 @@ echo "== health OK =="
 #    responde 401 sem sessao, exista ou nao, entao rota nova nao serve de sonda)
 NO_AR="$(curl -s http://127.0.0.1:3020/healthz || true)"
 case "$NO_AR" in
-  *'"versao":"2026.12.11a"'*) echo "== processo no ar e o desta entrega (healthz: versao 2026.12.11a) ==" ;;
-  *) echo "ERRO: o /healthz nao diz a versao 2026.12.11a (respondeu: ${NO_AR:-nada}) — o processo no ar e o ANTIGO."
+  *'"versao":"2026.12.11b"'*) echo "== processo no ar e o desta entrega (healthz: versao 2026.12.11b) ==" ;;
+  *) echo "ERRO: o /healthz nao diz a versao 2026.12.11b (respondeu: ${NO_AR:-nada}) — o processo no ar e o ANTIGO."
      echo "      Tente: pm2 delete fabrica-server && cd /var/www/fabrica/server && pm2 start src/server.js --name fabrica-server && pm2 save"
      exit 1 ;;
 esac
@@ -1427,7 +1437,9 @@ echo "    'O plano de corte dos perfis EVITA RETALHO' (ligado). Vale para os pla
 echo "    cujos perfis ja foram cortados (PED-2026/0025, PED-2026/0026) so' por isso."
 echo " ★ SEQUENCIA dos perfis: Parametros -> 'Perfis que dao a sequencia' = 'Bando Vision, Trilho Plus, Tubo' (o boot ja"
 echo "    converteu quem estava com 'Bando Vision'). Confira na tela."
+echo " ★ ORDEM PARA A SERRA (medidas iguais seguidas): Parametros -> 'ORDEM PARA A SERRA' (ligada) e 'Barras a mais aceitas'"
+echo "    (padrao 10%). O Corte dos perfis diz quantas trocas de medida o batente faz e quantas barras custou."
 echo " ★ JA CORTADO: deu problema no meio do corte? Lote de producao -> Visao geral -> 'Ja cortado': marque as rodadas e/ou as"
 echo "    pecas cortadas (codigo da etiqueta) -> 'Gravar e conferir' -> escreva o motivo -> 'Reemitir'. O que foi cortado fica"
 echo "    como esta (JA CORTADA no papel); o plano refaz so o resto. Barra e faixa vao inteiras."
-registrar_deploy "perfis sem retalho + ja cortado" "SEQUENCIA pelo perfil de cima (bando vision, trilho plus, tubo); TRAVA do corte comecado (409, admin forca); JA CORTADO: marcar rodadas/pecas cortadas, a reemissao mantem o cortado e replaneja so o resto; CORTE DOS PERFIS: SOBRA MINIMA (relato do cliente 10/12: muita perda): sem barra a mais, o plano arruma os cortes para que cada sobra seja quase zero ou de pelo menos a sobra minima (Parametros); tambem nos perfis que seguem a sequencia; quadro SOBRA MINIMA no Corte dos perfis; parametro perfis_evita_retalho (padrao ligado); nao muda preco" "fabrica-server"
+registrar_deploy "perfis sem retalho + ja cortado + serra" "ORDEM PARA A SERRA: medidas iguais seguidas em todos os perfis (ate 10% de barras a mais; acima, as mesmas barras reordenadas); SEQUENCIA pelo perfil de cima (bando vision, trilho plus, tubo); TRAVA do corte comecado (409, admin forca); JA CORTADO: marcar rodadas/pecas cortadas, a reemissao mantem o cortado e replaneja so o resto; CORTE DOS PERFIS: SOBRA MINIMA (relato do cliente 10/12: muita perda): sem barra a mais, o plano arruma os cortes para que cada sobra seja quase zero ou de pelo menos a sobra minima (Parametros); tambem nos perfis que seguem a sequencia; quadro SOBRA MINIMA no Corte dos perfis; parametro perfis_evita_retalho (padrao ligado); nao muda preco" "fabrica-server"

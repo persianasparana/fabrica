@@ -790,3 +790,39 @@ test('11/12 — a ordem vem do perfil de CIMA da peça (o bandô; sem ele, o tri
     assert.equal(so.perfis.some((x) => x.ordena_as_pecas_sem), false);
   }
 });
+
+test('11/12 — a ORDEM PARA A SERRA: pela medida, as medidas iguais seguidas em TODOS os perfis e a mesma sequência das peças', () => {
+  const def = [];
+  for (let i = 1; i <= 36; i += 1) def.push({ id: i, item: 400 + i, parte: 'PARTE 1', comodo: `Sala ${i}`, L: [121, 134, 96][i % 3], A: 150, variante: 'soft_sheer_bando' });
+  const montarCom = (extra) => montarProducao({ ...pedido(def), cfg: producaoCfg({ perfil_guia: 'Bandô Vision', ...extra }) });
+  const d = montarCom({ perfis_serra: true, perfis_serra_limite_pct: 100 });
+  const s = d.serra_dos_perfis;
+  assert.equal(s.modo, 'medida');
+  assert.ok(s.trocas < s.trocas_sem && s.barras >= s.barras_sem && s.barras === s.barras_pela_medida, JSON.stringify(s));
+  const ordem = (x) => x.barras.flatMap((b) => b.cortes.filter((c) => !(c.emenda > 1)).map((c) => c.id));
+  const pos = new Map(ordem(d.perfis.find((x) => x.perfil === 'Bandô Vision')).map((id, i) => [id, i]));
+  for (const x of d.perfis) {
+    const o = ordem(x).map((id) => pos.get(id));
+    assert.deepEqual(o, [...o].sort((a, b) => a - b), `${x.perfil}: a mesma sequência das peças`);
+    const medidas = x.barras.flatMap((b) => b.cortes.map((c) => c.cm));
+    assert.equal(x.trocas_de_medida, new Set(medidas).size, `${x.perfil}: cada medida uma vez só no batente`);
+  }
+  // medidas muito repetidas: pela medida não custou barra — vale até com o limite zero
+  assert.ok(montarCom({ perfis_serra: true, perfis_serra_limite_pct: 0 }).serra_dos_perfis.barras <= s.barras_sem);
+  // 2 peças de 210 + 2 de 90 fecham a barra; pela medida (as de 210 juntas, depois as de 90) sobra a ponta de cada barra
+  // de 210: barras a mais acima do limite = fica o de menor consumo (reordenado quando ganha trocas), sem barra a mais
+  const def2 = def.map((p, i) => ({ ...p, L: i % 2 ? 210 : 90 }));
+  const com = (lim) => montarProducao({ ...pedido(def2), cfg: producaoCfg({ perfil_guia: 'Bandô Vision', perfis_serra: true, perfis_serra_limite_pct: lim }) }).serra_dos_perfis;
+  const z = com(10);
+  assert.notEqual(z.modo, 'medida');
+  assert.ok(z.barras_pela_medida > z.barras_sem * 1.1, JSON.stringify(z));
+  assert.equal(z.barras, z.barras_sem);
+  assert.ok(z.trocas <= z.trocas_sem);
+  const cem = com(100);
+  assert.deepEqual([cem.modo, cem.barras], ['medida', z.barras_pela_medida]);
+  assert.ok(cem.trocas < z.trocas_sem);
+  // desligado = o de sempre
+  const off = montarCom({ perfis_serra: false });
+  assert.deepEqual(off.serra_dos_perfis, { ligada: false });
+  assert.equal(off.perfis.reduce((n, x) => n + x.n_barras, 0), s.barras_sem);
+});

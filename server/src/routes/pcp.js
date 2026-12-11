@@ -884,6 +884,7 @@ r.put('/producao/cfg', requireAdmin, requireCsrf, ah(async (req, res) => {
   if (d.fonte_cortes !== undefined && !['estrutura', 'nucleo'].includes(d.fonte_cortes)) throw new HttpError(422, 'fonte_cortes deve ser "estrutura" ou "nucleo"');
   if (d.sequencia_de_corte !== undefined && !['partes', 'pedido'].includes(d.sequencia_de_corte)) throw new HttpError(422, 'sequencia_de_corte deve ser "partes" ou "pedido"');
   if (d.perfis_mesma_sequencia !== undefined && typeof d.perfis_mesma_sequencia !== 'boolean') throw new HttpError(422, 'perfis_mesma_sequencia: envie true (a mesma sequência das peças em todos os perfis) ou false (cada perfil no seu melhor encaixe)');
+  if (d.perfis_serra !== undefined && typeof d.perfis_serra !== 'boolean') throw new HttpError(422, 'perfis_serra: envie true (as medidas iguais seguidas na serra) ou false (a ordem de sempre)');
   if (d.perfis_evita_retalho !== undefined && typeof d.perfis_evita_retalho !== 'boolean') throw new HttpError(422, 'perfis_evita_retalho: envie true (o plano evita retalho — sobra abaixo da sobra mínima — sem barra a mais) ou false (o encaixe de sempre)');
   if (d.perfil_guia !== undefined && (typeof d.perfil_guia !== 'string' || d.perfil_guia.trim().length > 300)) throw new HttpError(422, 'Perfis que dão a sequência: informe os nomes dos materiais da barra, em ordem de prioridade e separados por vírgula (até 300 caracteres), ou deixe vazio (automático)');
   if (d.consumo && d.consumo.nivel !== undefined && !['pedido', 'detalhado'].includes(d.consumo.nivel)) throw new HttpError(422, 'O nível do planejado × consumido deve ser "pedido" (resumido) ou "detalhado" (rolo a rolo e parte a parte)');
@@ -903,6 +904,7 @@ r.put('/producao/cfg', requireAdmin, requireCsrf, ah(async (req, res) => {
   faixa(dt.componente, 'Tolerância dos componentes (%)', 0, 100);
   faixa(ds.tecido_m, 'Sobra mínima do tecido (m)', 0, 50);
   faixa(ds.perfil_cm, 'Sobra mínima do perfil (cm)', 0, 600);
+  faixa(d.perfis_serra_limite_pct, 'Barras a mais aceitas para juntar as medidas na serra (%)', 0, 100);
   const novo = producaoCfg(junto);
   await q(`INSERT INTO pcp_config (chave, valor) VALUES ('producao_cfg', $1) ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor`, [JSON.stringify(novo)]);
   await audit(req.session.user.id, 'pcp', 'producao.cfg', { entityType: 'pcp_config', entityId: 0 });

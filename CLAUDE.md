@@ -37,7 +37,7 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `backend/scripts/levar-orcamento-ao-pedido.js` (o duplicado de um orçamento levado ao pedido). Sem deploy: roda depois do
   `git pull` (o `routes/comercial.js` só passou a exportar `atributosDoItemComercial`, a mesma regra da liberação).
 - **Pendente de deploy (11/12/2026): SOBRA MÍNIMA NOS PERFIS + A SEQUÊNCIA PELO PERFIL DE CIMA + TRAVA DO CORTE COMEÇADO + JÁ CORTADO
-  (REPLANEJAR SÓ O QUE FALTA)** — `deploy/aplicar-perfis-sem-retalho.sh` (versão `2026.12.11a`; cumulativo sobre os rolos escolhidos à
+  (REPLANEJAR SÓ O QUE FALTA) + ORDEM PARA A SERRA** — `deploy/aplicar-perfis-sem-retalho.sh` (versão `2026.12.11b`; cumulativo sobre os rolos escolhidos à
   mão abaixo — o script deles aborta depois do `git pull` e aponta este; coluna `pcp_pedido_info.cortado` e a conversão única do
   `perfil_guia` no boot; não muda preço). Seção "Estado (11/12/2026)" abaixo.
 - **Em produção desde 10/12/2026 21:28 (commit 8831403): CORTE DO TECIDO — OS ROLOS DO ESTOQUE ESCOLHIDOS À MÃO PARA QUALQUER PEÇA** —
@@ -357,8 +357,24 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (11/12/2026) — PENDENTE DE DEPLOY (`aplicar-perfis-sem-retalho.sh`, versão 2026.12.11a): **CORTE DOS PERFIS — SOBRA MÍNIMA, O PLANO EVITA RETALHO**
+## Estado (11/12/2026) — PENDENTE DE DEPLOY (`aplicar-perfis-sem-retalho.sh`, versão 2026.12.11b): **CORTE DOS PERFIS — SOBRA MÍNIMA, O PLANO EVITA RETALHO**
 **JUNTO, no mesmo script (11/12/2026):**
+- **A ORDEM PARA A SERRA** (pedido do cliente: *"na serra de corte, quanto mais medidas iguais na sequência mais rápido serão os
+  cortes, por mais que haja um pouco mais de perda"*): cada mudança de medida é o batente da serra mudando de lugar. `producao.js`:
+  (a) **pela medida** (`blocosPelaMedida`): em cada rodada as peças em ordem de medida — o nível do perfil de cima, da maior para a
+  menor, e no empate as medidas dos outros perfis — e TODOS os perfis cortam nessa ordem com o encaixe na sequência (com a sobra
+  mínima): medidas iguais seguidas em todos, a mesma sequência das peças continua; (b) **reordenada** (`paraSerra`, sem barra a
+  mais): o plano de menor consumo com as barras do mesmo padrão juntas e cada barra começando na medida em que a anterior terminou.
+  Vale (a) quando as barras a mais ficam até `perfis_serra_limite_pct` (padrão 10%) do plano de sempre e as trocas diminuem; senão
+  (b) se diminui as trocas sem barra a mais; senão o de sempre. Parâmetros `perfis_serra` (padrão ligado) e
+  `perfis_serra_limite_pct` (0–100; 422 fora); tela Parâmetros (`pc-serra`, `pc-serra-limite`). Lote: `serra_dos_perfis {ligada,
+  modo: medida|reordenar|sem_ganho, limite_pct, barras, barras_sem, barras_pela_medida, trocas, trocas_sem}` e
+  `perfis[].trocas_de_medida`; Corte dos perfis: aviso ORDEM PARA A SERRA e "N troca(s) de medida" na conta de cada perfil. Medido
+  (20 pedidos sintéticos de 350 peças, ponta 5 cm, serra 4 mm, sobra mínima 50): prédio (60% em 4 medidas) 795 → 408 trocas com +8%
+  de barras; obra (90% em 6 medidas) 899 → 148 com +10%; casa sem repetição 1.111 → 643 com +17% (acima do limite: o reordenado,
+  sem barra a mais, ganha pouco). As barras a mais viram sobra que volta ao estoque (≥ sobra mínima), pouco retalho. Testes: `npm
+  test` 258. ⚠ Quem mexer: (1) a ordem das peças de um perfil é CONTRATO com a bancada (a mesma sequência em todos os perfis) — a
+  ordem pela medida é UMA para todos; (2) as trocas contam a medida que vai ao batente (a parte da emenda pela medida na barra).
 - **A SEQUÊNCIA PELO PERFIL DE CIMA** (pedido do cliente: *"não é só o bandô, o trilho plus também, é o perfil que fica lá em cima que
   deve ser seguido: bandô vision ou trilho plus e, caso a peça não tenha nenhum dos dois, a ordem do tubo"*): `perfil_guia` aceita uma
   LISTA em ordem de prioridade (`producao.js niveisDaSequencia`: o nome casa com o material pela chave, ou chave + " " + número —
