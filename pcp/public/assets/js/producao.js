@@ -289,22 +289,52 @@
   }
 
   // 11/12/2026 — O JÁ CORTADO: deu problema no meio do corte? marque o que já foi cortado; a reemissão mantém e refaz o resto
+  // 11/12/2026 — JÁ CORTADO: a BAIXA DO CORTE em separado no TECIDO e nos PERFIS (setores diferentes) — rodadas inteiras e/ou
+  // peças (código da etiqueta). Gravar registra a etapa no setor de corte de cada peça (como a bipagem): a montagem da parte
+  // libera quando o tecido e os perfis dela têm baixa; na reemissão o que foi cortado fica como está e o plano refaz só o resto.
   function painelJaCortado() {
     const d = estado.d;
     if (!d.emissao) return '';
-    const marcas = (d.cortado && d.cortado.marcas) || null;
+    const cf = d.corte_feito || null;
+    const legado = (d.cortado && d.cortado.marcas) || null;
     const etq = (ids) => (ids || []).map((id) => (estado.porId.get(Number(id)) || {}).etiqueta || `#${id}`).join(' ');
     const t = d.travado;
-    const rods = estado.rodadas.map((r, i) => `<label style="margin-right:10px;white-space:nowrap"><input type="checkbox" class="jc-rod" value="${r.n}"${marcas && (marcas.rodadas || []).includes(r.n) ? ' checked' : ''}> Rodada ${i + 1} — ${esc(r.parte)}</label>`).join('');
-    const campo = (id, ph, v) => `<input id="${id}" type="text" value="${esc(v)}" placeholder="${esc(ph)}" style="flex:1;min-width:260px;font-family:inherit;font-size:12px;padding:5px 8px;border:1px solid var(--linha);border-radius:4px">`;
+    const campo = (id, ph, v) => `<input id="${id}" type="text" value="${esc(v)}" placeholder="${esc(ph)}" style="width:100%;font-family:inherit;font-size:12px;padding:5px 8px;border:1px solid var(--linha);border-radius:4px;margin-top:6px">`;
     const botao = (acao, texto, classe) => `<button class="btn${classe ? ` ${classe}` : ''}" data-acao="${acao}" style="padding:5px 12px;font-size:11.5px">${esc(texto)}</button>`;
-    return `<div class="painel no-print"><div class="pn-t">Já cortado — replanejar só o que falta</div>
-      <div class="pn-c">Deu problema no meio do corte? Marque o que <b>já foi cortado</b>: rodadas inteiras e/ou as peças (código da etiqueta). Na reemissão, as barras de perfil e as faixas de tecido dessas peças ficam <b>como foram cortadas</b> e o plano refaz só o resto. Barra e faixa vão inteiras: as outras peças da mesma barra (ou faixa) também ficam.
+    const daRodada = new Map(((cf && cf.rodadas) || []).map((r) => [Number(r.n), r]));
+    // as rodadas da tela (pedido por partes) ou, no pedido inteiro, as do servidor numa caixa só ("todo o corte")
+    const bloco = (coisa, titulo) => {
+      const mk = (cf && cf.marcas && cf.marcas[coisa]) || { rodadas: [], pecas: [] };
+      const tot = cf && cf.total ? cf.total[coisa] : null;
+      const setores = (cf && cf.setores && cf.setores[coisa]) || [];
+      const marcada = (n) => mk.rodadas.map(Number).includes(Number(n));
+      const conta = (s) => (s ? ` <span class="sec2">${s.com_baixa}/${s.pecas}${s.pecas && s.com_baixa >= s.pecas ? ' ✓' : ''}</span>` : '');
+      let rods;
+      if (porRodadas()) {
+        rods = rodadasDoCorte().map((r, i) => {
+          const s = daRodada.get(Number(r.n)) ? daRodada.get(Number(r.n))[coisa] : null;
+          if (!s || !s.pecas) return '';
+          return `<label style="margin-right:12px;white-space:nowrap;display:inline-block"><input type="checkbox" class="cf-rod" data-coisa="${coisa}" value="${r.n}"${marcada(r.n) ? ' checked' : ''}> Rodada ${i + 1} — ${esc(r.parte)}${conta(s)}</label>`;
+        }).join('');
+      } else {
+        const ns = [...daRodada.values()].filter((r) => r[coisa] && r[coisa].pecas).map((r) => Number(r.n));
+        const s = ns.length ? { pecas: tot ? tot.pecas : 0, com_baixa: tot ? tot.com_baixa : 0 } : null;
+        rods = ns.length ? `<label style="white-space:nowrap"><input type="checkbox" class="cf-rod" data-coisa="${coisa}" value="${ns.join(',')}"${ns.every(marcada) ? ' checked' : ''}> Todo o corte ${coisa === 'tecido' ? 'do tecido' : 'dos perfis'} do pedido${conta(s)}</label>` : '';
+      }
+      return `<div style="flex:1;min-width:320px;border:1px solid var(--linha);border-radius:4px;padding:8px 10px">
+        <div style="font-weight:800;font-size:12px;letter-spacing:.3px">${esc(titulo)}</div>
+        <div class="sec2" style="margin-bottom:4px">${setores.length ? `baixa em: <b>${esc(setores.join(', '))}</b>` : '<b>nenhum setor de corte</b> para isto (Parâmetros → setores de corte)'}${tot ? ` · <b>${tot.com_baixa}</b> de ${tot.pecas} peça(s) com baixa` : ''}</div>
+        ${rods || '<div class="sec2">Nenhuma peça deste pedido tem este corte.</div>'}
+        ${campo(`cf-pecas-${coisa}`, `Peças cortadas (fora das rodadas marcadas): PP12-1 PP13-2 …`, etq(mk.pecas))}</div>`;
+    };
+    return `<div class="painel no-print"><div class="pn-t">Já cortado — dar baixa no corte</div>
+      <div class="pn-c">Marque o que <b>já foi cortado</b>, em separado no <b>tecido</b> e nos <b>perfis</b>: rodadas inteiras e/ou as peças (código da etiqueta). <b>Gravar</b> registra a baixa no setor de corte de cada peça (como a bipagem): a montagem da parte <b>libera</b> quando o tecido e os perfis dela têm baixa. Na reemissão, o que foi cortado fica <b>como foi cortado</b> e o plano refaz só o resto (barra e faixa vão inteiras). Desmarcar desfaz só a baixa feita aqui — a bipada no setor fica.
         ${t ? `<div class="sec2" style="margin-top:4px"><b>Neste plano:</b> ${t.barras} barra(s) de perfil e ${t.faixas} faixa(s) de tecido JÁ CORTADAS (${t.pecas} peça(s)) — marcadas “JÁ CORTADA” nos documentos.</div>` : ''}
-        ${marcas ? `<div class="nota"><b>Marcado para a próxima emissão</b>${marcas.por ? ` por ${esc(marcas.por)}` : ''}: confira com o plano de agora e reemita.</div>` : ''}
-        ${rods ? `<div style="margin-top:6px">${rods}</div>` : ''}
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${campo('jc-pecas', 'Peças cortadas: PP12-1 PP13-2 …', etq(marcas && marcas.pecas))}${campo('jc-liberar', 'Liberar (marcou errado): PP14-1 …', etq(marcas && marcas.liberar_pecas))}</div></div>
-      <div class="pn-a">${botao('jc-gravar', 'Gravar e conferir com o plano de agora', 'btn-red')}${marcas ? botao('jc-limpar', 'Apagar as marcas') : ''}</div></div>`;
+        ${cf && cf.pendentes ? `<div class="nota"><b>${cf.pendentes} baixa(s) marcada(s) ainda sem registro</b> (peça que entrou depois?) — Gravar acerta.</div>` : ''}
+        ${legado ? `<div class="nota"><b>Marcas antigas</b> (antes de separar tecido e perfis)${legado.por ? ` por ${esc(legado.por)}` : ''}: ${(legado.rodadas || []).length} rodada(s) e ${(legado.pecas || []).length} peça(s) — valem para os dois na próxima reemissão e <b>não</b> dão baixa. ${botao('jc-limpar', 'Apagar as marcas antigas')}</div>` : ''}
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px">${bloco('tecido', '1 · CORTE DO TECIDO')}${bloco('perfis', '2 · CORTE DOS PERFIS')}</div>
+        ${cf && cf.em ? `<div class="sec2" style="margin-top:4px">Última gravação${cf.por ? ` por ${esc(cf.por)}` : ''} em ${esc(new Date(cf.em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))} (plano versão ${cf.versao}).</div>` : ''}
+      <div class="pn-a">${botao('cf-gravar', 'Gravar a baixa do corte', 'btn-red')}${botao('ver-agora', 'Conferir com o plano de agora (replanejar o que falta)')}</div></div>`;
   }
 
   function painelDaConferencia() {
@@ -1296,8 +1326,8 @@
       const c = parte.corte || {};
       // o pré-requisito: a montagem da parte só começa com TODO o tecido e TODOS os perfis dela cortados
       const rodada = rodadas.length ? `a <b>rodada ${nRodada(parte.cortada_na_rodada)}</b> do corte do tecido e dos perfis concluída` : 'o corte do tecido e dos perfis concluído';
-      const liberada = a.pode_montar === true ? `${sit('pronta', 'Corte concluído')} todas as ${parte.pecas} peças cortadas na bipagem`
-        : (a.pode_montar === false ? `${sit('andando', 'Aguarda o corte')} ${a.cortadas} de ${parte.pecas} peças cortadas na bipagem` : '');
+      const liberada = a.pode_montar === true ? `${sit('pronta', 'Corte concluído')} todas as ${parte.pecas} peças com baixa no corte`
+        : (a.pode_montar === false ? `${sit('andando', 'Aguarda o corte')} ${a.cortadas} de ${parte.pecas} peças com baixa no corte (bipagem nos setores de corte ou «Já cortado» na Visão geral)` : '');
       const gate = `<div class="gate"><b>Só comece com ${rodada}</b> <span class="sec2">(${c.rolos || 0} rolo(s) e ${c.barras || 0} barra(s) têm peça desta parte)</span>${liberada ? `<div class="agora">Agora, na emissão deste documento: ${liberada}</div>` : ''}</div>`;
       return `<div class="sec${i && d.resumo.pecas > 40 ? ' quebra' : ''}"><span class="g">${esc(String(parte.parte).toUpperCase())}</span><span class="d">${temPartes() ? `${parte.rodada}ª a entregar · ` : ''}${parte.pecas} peça(s)${nComodos ? ` · ${nComodos} ${rotComodo().toLowerCase()}(s)` : ''}</span>
           <span class="dir">embaladas ${a.embaladas} / ${parte.pecas}</span></div>
@@ -1728,7 +1758,7 @@
       await carregar(); render(); window.scrollTo(0, 0); avisoDaReserva(r);
     }),
     'ver-agora': () => comErro(async () => { await carregar({ aoVivo: true }); render(); }),
-    'jc-gravar': () => umaVez(async () => {
+    'cf-gravar': () => umaVez(async () => {
       const porEtq = new Map((estado.d.pecas || []).filter((p) => p.etiqueta).map((p) => [String(p.etiqueta).toUpperCase(), Number(p.id)]));
       const ler = (id) => {
         const cods = String(($(id) || {}).value || '').toUpperCase().split(/[\s,;]+/).filter(Boolean);
@@ -1736,9 +1766,16 @@
         if (falta.length) throw new Error(`Peça(s) que não são deste pedido: ${falta.join(', ')}`);
         return cods.map((c) => porEtq.get(c));
       };
-      const body = { pedido: estado.pedido, pecas: ler('#jc-pecas'), liberar_pecas: ler('#jc-liberar'), rodadas: [...document.querySelectorAll('.jc-rod:checked')].map((x) => Number(x.value)) };
-      await api('pcp/pedido/producao/cortado', { method: 'PUT', body });
-      await carregar({ aoVivo: true }); render(); window.scrollTo(0, 0);
+      const rods = (coisa) => [...document.querySelectorAll(`.cf-rod[data-coisa="${coisa}"]:checked`)].flatMap((x) => String(x.value).split(',').map(Number));
+      const body = { pedido: estado.pedido, tecido: { rodadas: rods('tecido'), pecas: ler('#cf-pecas-tecido') }, perfis: { rodadas: rods('perfis'), pecas: ler('#cf-pecas-perfis') } };
+      const prev = await api('pcp/pedido/producao/corte-feito', { method: 'PUT', body: { ...body, simular: true } });
+      if (prev.desfeitas && !window.confirm(`Isto DESFAZ a baixa de ${prev.desfeitas} etapa(s) de corte (${prev.por_setor.filter((x) => x.desfeitas).map((x) => `${x.setor}: ${x.desfeitas}`).join(' · ')}) — as peças voltam a "aguarda o corte". Continuar?`)) return;
+      const r = await api('pcp/pedido/producao/corte-feito', { method: 'PUT', body });
+      await carregar(); render(); window.scrollTo(0, 0);
+      const partes = r.por_setor.map((x) => `${x.setor}: ${x.registradas} baixa(s)${x.desfeitas ? `, ${x.desfeitas} desfeita(s)` : ''}`);
+      estado.recadoSinal = 'JÁ CORTADO';
+      estado.recadoOk = `Baixa do corte gravada — ${partes.length ? partes.join(' · ') : 'nada mudou'}.${r.recusas.length ? ` ${r.recusas.length} peça(s) ficaram de fora: ${r.recusas.slice(0, 4).map((x) => `${(estado.porId.get(Number(x.peca)) || {}).etiqueta || `#${x.peca}`} (${x.motivo})`).join('; ')}${r.recusas.length > 4 ? '…' : ''}` : ''}`;
+      render();
     }),
     'jc-limpar': () => umaVez(async () => {
       if (!window.confirm('Apagar as marcas do “já cortado” que ainda não foram emitidas?')) return;

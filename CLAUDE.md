@@ -36,10 +36,14 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   bipagens nem plano emitido: depois, Lote de produção → "Conferir com o plano de agora" → "Reemitir". Par do script do Comercial
   `backend/scripts/levar-orcamento-ao-pedido.js` (o duplicado de um orçamento levado ao pedido). Sem deploy: roda depois do
   `git pull` (o `routes/comercial.js` só passou a exportar `atributosDoItemComercial`, a mesma regra da liberação).
-- **Pendente de deploy (11/12/2026): SOBRA MÍNIMA NOS PERFIS + A SEQUÊNCIA PELO PERFIL DE CIMA + TRAVA DO CORTE COMEÇADO + JÁ CORTADO
-  (REPLANEJAR SÓ O QUE FALTA) + ORDEM PARA A SERRA** — `deploy/aplicar-perfis-sem-retalho.sh` (versão `2026.12.11b`; cumulativo sobre os rolos escolhidos à
-  mão abaixo — o script deles aborta depois do `git pull` e aponta este; coluna `pcp_pedido_info.cortado` e a conversão única do
-  `perfil_guia` no boot; não muda preço). Seção "Estado (11/12/2026)" abaixo.
+- **Pendente de deploy (11/12/2026, 2ª entrega): JÁ CORTADO — A BAIXA DO CORTE NO TECIDO E NOS PERFIS** — `deploy/aplicar-baixa-do-corte.sh`
+  (versão `2026.12.11c`; cumulativo sobre os perfis sem retalho abaixo — o script deles aborta depois do `git pull` e aponta este;
+  colunas `pcp_pedido_info.corte_feito` e `pcp_peca_etapas.inicio_manual/fim_manual` no boot; não muda preço). Seção "Estado
+  (11/12/2026, 2ª entrega)" abaixo.
+- **Em produção desde 11/12/2026 14:58 (commit efc6f7c): SOBRA MÍNIMA NOS PERFIS + A SEQUÊNCIA PELO PERFIL DE CIMA + TRAVA DO CORTE
+  COMEÇADO + JÁ CORTADO (REPLANEJAR SÓ O QUE FALTA) + ORDEM PARA A SERRA** — `deploy/aplicar-perfis-sem-retalho.sh` (versão
+  `2026.12.11b`; coluna `pcp_pedido_info.cortado` e a conversão única do `perfil_guia` no boot; não muda preço). Seção "Estado
+  (11/12/2026)" abaixo.
 - **Em produção desde 10/12/2026 21:28 (commit 8831403): CORTE DO TECIDO — OS ROLOS DO ESTOQUE ESCOLHIDOS À MÃO PARA QUALQUER PEÇA** —
   `deploy/aplicar-divisao-livre.sh` (versão `2026.12.10a`; levou junto a 5ª entrega abaixo; sem migration; não muda preço). Seção "Estado (10/12/2026)" abaixo.
 - **Em produção desde 10/12/2026 21:28, dentro do deploy dos rolos à mão (09/12/2026, 5ª entrega): CORTE DOS PERFIS — A QUEBRA DE PÁGINA ENTRE UM PERFIL E OUTRO + RESUMO POR RODADA E POR
@@ -357,7 +361,40 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (11/12/2026) — PENDENTE DE DEPLOY (`aplicar-perfis-sem-retalho.sh`, versão 2026.12.11b): **CORTE DOS PERFIS — SOBRA MÍNIMA, O PLANO EVITA RETALHO**
+## Estado (11/12/2026, 2ª entrega) — PENDENTE DE DEPLOY (`aplicar-baixa-do-corte.sh`, versão 2026.12.11c): **JÁ CORTADO — A BAIXA DO CORTE NO TECIDO E NOS PERFIS**
+Relato do cliente (11/12), depois do deploy dos perfis sem retalho: *"o já cortado está aparecendo de todos, mas tem corte de tecido
+e tem corte de perfil, preciso fazer isso em cada um, pois são setores diferentes; além do mais, na parte da montagem fica aparecendo
+«aguarda o corte» — como vou dar baixa no corte do tecido e do perfil se não aparece aqui?"*. **Apurado:** o "Já cortado" da 1ª
+entrega só servia ao replanejamento (não registrava etapa nenhuma) e a montagem da parte só libera pela etapa terminada nos setores de
+corte (`andamentoDasPecas`). E no cadastro de produção (retrato de 04/12) o roteiro de 26 Estruturas de rolô/romana/painel tem
+**«Corte Perfil depende de Corte Tecido RL» e o inverso** — a bipagem dos dois cortes é SEMPRE recusada (409 "Aguardando concluir
+antes") — e não tem Montagem/Fechamento/Embalagem (a bipagem desses setores é recusada: "Este setor não faz parte do roteiro").
+- **`server/src/corte-feito.js`** (puro; testes "BAIXA DO CORTE" em `test/producao.test.mjs`): `setoresDaBaixa` (o setor de corte de
+  cada coisa: com roteiro, todos os de corte do roteiro que cortam aquilo; sem roteiro, o que corta exatamente aquilo, ou a célula);
+  `baixaDoCorte({retrato, marcas, pecas, setores, setoresCorte})` → o que registrar / desfazer / recusar, por rodada e no total
+  (tecido: a rodada da faixa; perfis: TODAS as barras da peça nas rodadas marcadas ou travadas; célula 'tudo' só com os dois
+  cortados; o que foi BIPADO conta como cortado e nunca é desfeito; peça que já seguiu adiante não volta); `marcasDaBaixa` (só as da
+  versão em vigor do plano); `cortadasPelasEtapas` (a reemissão trava a peça com o corte registrado no setor).
+- **`server/src/corte-feito-db.js`**: `situacaoDaBaixa`, `gravarBaixaDoCorte` (transação com trava por pedido; início e fim de uma vez
+  com `inicio_manual`/`fim_manual`; status do item como a bipagem, sem voltar quem já seguiu; desfazer só o manual; `simular`).
+  Rotas `GET|PUT /api/pcp/pedido/producao/corte-feito` (PUT: `fila:editar` ou `bipagem:editar`); a 1ª etapa da peça baixa os
+  materiais no Compras e passa o pedido do Comercial a EM_PRODUCAO, como a 1ª bipagem. `GET /pedido/producao` → `corte_feito`.
+- **`travadoDoPlano(retrato, marcas, porCoisa)`**: o tecido trava só faixas e os perfis só barras; `producaoDoPedido` passa as marcas
+  da versão em vigor + as peças com o corte registrado (bipagem ou baixa) — o "Já cortado" antigo (as duas coisas juntas) segue.
+- **Tela** (`producao.js`, `?v=20261211c`): Visão geral → "Já cortado — dar baixa no corte", blocos 1 CORTE DO TECIDO e 2 CORTE DOS
+  PERFIS (rodadas com "peças com baixa / peças", campo das peças); Gravar simula antes e pede confirmação se for DESFAZER; a Montagem
+  diz "N de M peças com baixa no corte (bipagem nos setores de corte ou «Já cortado» na Visão geral)".
+- Provado: `npm test` 264; banco descartável 18 (registrar, simular, desfazer, a bipada que fica, peça que seguiu, 409, 422);
+  navegador 13 (o quadro com os dois blocos, gravar, a Montagem da parte com "Corte concluído", desfazer com confirmação, código de
+  fora; console sem erro). Deploy: 409 guardas; o script lista (só leitura) as Estruturas com os cortes dependendo um do outro e sem
+  Montagem.
+- ⚠ **Para quem for mexer:** (a) a baixa NÃO segue `depende_de` (registra o que aconteceu) — a bipagem segue; (b) só a etapa com
+  `*_manual` se desfaz pela tela (a bipagem nunca é apagada por ela); (c) marca nova de baixa vale só na versão em vigor do plano —
+  na reemissão o que tinha baixa já fica travado.
+- ⚠ **Pendente (cadastro, decisão do cliente):** acertar o roteiro das Estruturas (os dois cortes sem dependência entre si; Montagem
+  depois dos dois; Fechamento; Embalagem) — sem isso a bipagem dos cortes e da Montagem segue recusada.
+
+## Estado (11/12/2026) — EM PRODUÇÃO desde 11/12/2026 14:58 (commit efc6f7c, `aplicar-perfis-sem-retalho.sh`, versão 2026.12.11b): **CORTE DOS PERFIS — SOBRA MÍNIMA, O PLANO EVITA RETALHO**
 **JUNTO, no mesmo script (11/12/2026):**
 - **A ORDEM PARA A SERRA** (pedido do cliente: *"na serra de corte, quanto mais medidas iguais na sequência mais rápido serão os
   cortes, por mais que haja um pouco mais de perda"*): cada mudança de medida é o batente da serra mudando de lugar. `producao.js`:

@@ -885,20 +885,26 @@ function deDaRodada(g, barras) {
  * vai com todas as partes. `fixar` = a peça que falta cortar de um cômodo já começado num rolo do estoque vai para esse rolo
  * (a tonalidade). null = nada travado.
  */
-export function travadoDoPlano(retrato, marcas) {
+export function travadoDoPlano(retrato, marcas, porCoisa = null) {
   if (!retrato || typeof retrato !== 'object') return null;
   const m = marcas && typeof marcas === 'object' ? marcas : {};
   const ids = (x) => new Set((Array.isArray(x) ? x : []).map(Number).filter((n) => Number.isInteger(n) && n > 0));
   const marcadas = ids(m.pecas); const rodadas = ids(m.rodadas); const soltas = ids(m.liberar_pecas); const rodadasSoltas = ids(m.liberar_rodadas);
-  const travar = (ja, idsDoEl, rodada) => {
+  // 11/12/2026 — a BAIXA DO CORTE por coisa (`corte-feito.js`): o TECIDO trava só faixas e os PERFIS só barras — pelas
+  // rodadas e peças marcadas e pelas peças com o corte registrado no setor (bipagem ou baixa à mão)
+  const pc = porCoisa && typeof porCoisa === 'object' ? porCoisa : {};
+  const daCoisa = (c) => ({ rodadas: ids(pc[c] && pc[c].rodadas), pecas: ids(pc[c] && pc[c].pecas) });
+  const coisa = { tecido: daCoisa('tecido'), perfis: daCoisa('perfis') };
+  const travar = (ja, idsDoEl, rodada, qual) => {
     if (idsDoEl.some((id) => soltas.has(id)) || rodadasSoltas.has(Number(rodada))) return false;
-    return ja === true || idsDoEl.some((id) => marcadas.has(id)) || rodadas.has(Number(rodada));
+    const c = coisa[qual];
+    return ja === true || idsDoEl.some((id) => marcadas.has(id) || c.pecas.has(id)) || rodadas.has(Number(rodada)) || c.rodadas.has(Number(rodada));
   };
   const out = { pecas: new Set(), barras: new Map(), faixas: [], tecidoPecas: new Set(), tecidoDaPeca: new Map(), uso: new Map(), fixar: new Map() };
   const idsDe = (cortes) => (cortes || []).map((c) => Number(c.id)).filter(Boolean);
   for (const x of retrato.perfis || []) {
     const barras = Array.isArray(x.barras) ? x.barras : [];
-    const sim = new Set(barras.filter((b) => travar(b.travada, idsDe(b.cortes), b.rodada)));
+    const sim = new Set(barras.filter((b) => travar(b.travada, idsDe(b.cortes), b.rodada, 'perfis')));
     const emendas = new Set(); for (const b of sim) for (const c of b.cortes || []) if (c.emenda) emendas.add(`${c.id}|${c.cm}`);
     if (emendas.size) for (const b of barras) if ((b.cortes || []).some((c) => c.emenda && emendas.has(`${c.id}|${c.cm}`))) sim.add(b);
     if (!sim.size) continue;
@@ -911,7 +917,7 @@ export function travadoDoPlano(retrato, marcas) {
   const comodoNoRolo = new Map();
   for (const t of retrato.tecido || []) for (const l of t.larguras || []) for (const r of l.rolos || []) for (const f of r.faixas || []) {
     const idsF = idsDe(f.pecas);
-    if (!travar(f.travada, idsF, l.rolo_a_rolo ? r.rodada : f.rodada)) continue;
+    if (!travar(f.travada, idsF, l.rolo_a_rolo ? r.rodada : f.rodada, 'tecido')) continue;
     out.faixas.push({ colecao: t.colecao || null, cor: t.cor || null, largura_rolo: Number(l.largura_rolo), rolo: r, faixa: { ...f, pecas: (f.pecas || []).map((y) => ({ ...y })), travada: true } });
     const est = r.estoque && r.estoque.id != null ? Number(r.estoque.id) : null;
     if (est != null) out.uso.set(est, r2((out.uso.get(est) || 0) + (Number(f.comprimento_m) || 0)));

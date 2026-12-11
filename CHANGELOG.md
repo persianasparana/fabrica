@@ -7,7 +7,20 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 11/12/2026 — já cortado (replanejar só o que falta), a sequência pelo perfil de cima e a trava do corte começado (pendente de deploy, `aplicar-perfis-sem-retalho.sh`)
+## 11/12/2026 (2ª entrega) — já cortado: a BAIXA DO CORTE no tecido e nos perfis (pendente de deploy, `aplicar-baixa-do-corte.sh`)
+- **Pedido do cliente:** *"tem corte de tecido e tem corte de perfil, preciso fazer isso em cada um, pois são setores diferentes;
+  na montagem fica aparecendo «aguarda o corte» — como vou dar baixa no corte?"*. Visão geral → **"Já cortado — dar baixa no
+  corte"**: dois blocos (**1 Corte do tecido**, **2 Corte dos perfis**), cada um com as rodadas (peças com baixa / peças da
+  rodada) e o campo das peças. **Gravar** registra a etapa (início e fim) no setor de corte de cada peça, como a bipagem — sem a
+  dependência do roteiro — e a Montagem da parte passa a "Corte concluído" quando o tecido e os perfis dela têm baixa.
+  Desmarcar desfaz só a baixa feita ali (a bipada fica; peça que já seguiu adiante não volta).
+- **Replanejar:** o tecido com baixa trava só as faixas e os perfis só as barras; peça com o corte registrado no setor (bipagem
+  ou baixa) também trava na reemissão.
+- **Achado no cadastro de produção (04/12):** o roteiro das Estruturas de rolô/romana/painel tem «Corte Perfil depende de Corte
+  Tecido RL» e o inverso — a bipagem dos dois cortes é sempre recusada — e não tem Montagem/Fechamento/Embalagem. O deploy lista.
+- Banco (boot): `pcp_pedido_info.corte_feito`, `pcp_peca_etapas.inicio_manual/fim_manual`. Não muda preço nem plano emitido.
+
+## 11/12/2026 — já cortado (replanejar só o que falta), a sequência pelo perfil de cima e a trava do corte começado (em produção desde 11/12/2026, `aplicar-perfis-sem-retalho.sh`)
 - **Ordem para a serra:** em cada rodada as peças saem em ordem de medida e todos os perfis cortam nessa ordem — medidas iguais
   seguidas (o batente muda menos). Vale até 10% de barras a mais (Parâmetros); acima, as mesmas barras reordenadas para a serra.
   O Corte dos perfis diz as trocas de medida e o custo em barras.

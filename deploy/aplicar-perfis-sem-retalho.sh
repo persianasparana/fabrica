@@ -604,7 +604,7 @@ grep -q "regra === 'sheer_folga_dobrada'" server/src/producao.js && grep -q "son
 grep -q "a migração única das Estruturas" server/test/producao.test.mjs \
   || { echo "ERRO: npm test nao cobre a regra do sheer"; exit 1; }
 grep -q "export const VERSAO = '2026.12.11b';" server/src/server.js \
-  || { echo "ERRO: server.js nao esta na versao 2026.12.11b no /healthz — rode git pull antes"; exit 1; }
+  || { echo "ERRO: server.js nao esta na versao 2026.12.11b no /healthz — se o git pull trouxe uma versao mais nova, rode deploy/aplicar-baixa-do-corte.sh (cumulativo); senao, rode git pull antes"; exit 1; }
 # ── a sobra mínima no corte dos perfis (11/12/2026, 2026.12.11b)
 grep -q "export function semRetalhoNasBarras" server/src/producao.js && grep -q "export function encaixarNaSequenciaSemRetalho" server/src/producao.js \
   || { echo "ERRO: producao.js sem a arrumacao sem retalho — rode git pull antes"; exit 1; }
