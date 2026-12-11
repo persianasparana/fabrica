@@ -36,7 +36,7 @@ import { listaMateriaisDosPedidos } from '../lista-materiais.js';
 import { registrarImpressaoDoDocumento, definirPorPartes, definirOrdemDasPartes, definirSequenciaDoCorte, estruturasDoPcp, carregarProducaoCfg, barrasConfirmadas } from '../producao-pedido.js';
 // 29/11/2026 — plano EMITIDO (o retrato do plano de produção) e planejado × consumido
 import {
-  producaoDoPedidoEmitida, emitirPlano, emissaoAtual, emissoesDoPedido, consumoDoPedido, apontarConsumo, desfazerApontamento,
+  producaoDoPedidoEmitida, emitirPlano, marcasDoCorte, gravarMarcasDoCorte, emissaoAtual, emissoesDoPedido, consumoDoPedido, apontarConsumo, desfazerApontamento,
   motivosDeDesvio, relatorioDeConsumo, relatorioDeConsumoCsv, situacaoDoPlanoEmitido,
 } from '../producao-emissao.js';
 import { custoRealDoPedido, registroDeCusto } from '../custo-real-db.js';
@@ -649,7 +649,7 @@ r.get(
     // recalcula e diz o que mudou em relação ao emitido. Pedido não emitido: o cálculo de agora.
     const doc = await producaoDoPedidoEmitida(pedido, { aoVivo: String(req.query.ao_vivo || '') === '1' });
     // as ETIQUETAS do pedido: em que sequência cada setor imprimiu e se essa ordem ainda é a deste plano
-    res.json({ ...doc, etiquetas: await etiquetasImpressas(pedido, doc).catch(() => null) });
+    res.json({ ...doc, etiquetas: await etiquetasImpressas(pedido, doc).catch(() => null), cortado: await marcasDoCorte(pedido).catch(() => null) });
   })
 );
 
@@ -660,13 +660,35 @@ r.post(
   requirePerm('fila', 'editar'),
   ah(async (req, res) => {
     const pedido = String(req.body?.pedido || '').trim();
-    if (!pedido) throw new HttpError(400, 'Envie { pedido, motivo? }');
+    if (!pedido) throw new HttpError(400, 'Envie { pedido, motivo?, forcar_corte_iniciado? }');
+    // 07/12/2026 — reemitir com o corte do tecido já começado (o plano dos rolos mudaria): só o administrador
+    const forcar = req.body?.forcar_corte_iniciado === true;
+    if (forcar && req.session.user.role !== 'admin') throw new HttpError(403, 'Só o administrador pode reemitir o plano com o corte do tecido já começado.');
     const out = await emitirPlano(pedido, {
       motivo: req.body?.motivo || null, origem: 'emissao', seIgual: req.body?.mesmo_igual === true ? 'emitir' : 'pular',
-      userId: req.session.user.id, userNome: req.session.user.full_name,
+      userId: req.session.user.id, userNome: req.session.user.full_name, forcarCorteIniciado: forcar,
     });
-    if (out.emitido) await audit(req.session.user.id, 'pcp', `producao.emitir.v${out.versao}`, { entityType: 'pcp_pedido', entityId: pedido });
+    if (out.emitido) await audit(req.session.user.id, 'pcp', `producao.emitir.v${out.versao}${forcar ? '.forcado' : ''}`, { entityType: 'pcp_pedido', entityId: pedido });
     res.json({ ok: true, ...out, emissoes: await emissoesDoPedido(pedido) });
+  })
+);
+// 11/12/2026 — O JÁ CORTADO: o PCP marca as peças e as rodadas que já foram cortadas (e libera o que marcou errado); a
+// próxima emissão as mantém como foram cortadas e refaz só o resto
+r.get('/pedido/producao/cortado', requirePerm('fila', 'ver'), ah(async (req, res) => {
+  const pedido = String(req.query.pedido || '').trim();
+  if (!pedido) throw new HttpError(400, 'Parâmetro "pedido" obrigatório');
+  res.json(await marcasDoCorte(pedido));
+}));
+r.put(
+  '/pedido/producao/cortado',
+  requireCsrf,
+  requirePerm('fila', 'editar'),
+  ah(async (req, res) => {
+    const pedido = String(req.body?.pedido || '').trim();
+    if (!pedido) throw new HttpError(400, 'Envie { pedido, pecas?: [ids], rodadas?: [n], liberar_pecas?: [ids], liberar_rodadas?: [n] }');
+    const out = await gravarMarcasDoCorte(pedido, req.body, { userNome: req.session.user.full_name });
+    await audit(req.session.user.id, 'pcp', `producao.cortado${out.marcas ? `.${out.marcas.pecas.length}p.${out.marcas.rodadas.length}r` : '.limpo'}`, { entityType: 'pcp_pedido', entityId: pedido });
+    res.json({ ok: true, ...out });
   })
 );
 r.get('/pedido/producao/emissoes', requirePerm('fila', 'ver'), ah(async (req, res) => {
@@ -863,7 +885,7 @@ r.put('/producao/cfg', requireAdmin, requireCsrf, ah(async (req, res) => {
   if (d.sequencia_de_corte !== undefined && !['partes', 'pedido'].includes(d.sequencia_de_corte)) throw new HttpError(422, 'sequencia_de_corte deve ser "partes" ou "pedido"');
   if (d.perfis_mesma_sequencia !== undefined && typeof d.perfis_mesma_sequencia !== 'boolean') throw new HttpError(422, 'perfis_mesma_sequencia: envie true (a mesma sequência das peças em todos os perfis) ou false (cada perfil no seu melhor encaixe)');
   if (d.perfis_evita_retalho !== undefined && typeof d.perfis_evita_retalho !== 'boolean') throw new HttpError(422, 'perfis_evita_retalho: envie true (o plano evita retalho — sobra abaixo da sobra mínima — sem barra a mais) ou false (o encaixe de sempre)');
-  if (d.perfil_guia !== undefined && (typeof d.perfil_guia !== 'string' || d.perfil_guia.trim().length > 120)) throw new HttpError(422, 'Perfil que dá a sequência: informe o nome do material da barra (até 120 caracteres) ou deixe vazio (automático: o de mais barras)');
+  if (d.perfil_guia !== undefined && (typeof d.perfil_guia !== 'string' || d.perfil_guia.trim().length > 300)) throw new HttpError(422, 'Perfis que dão a sequência: informe os nomes dos materiais da barra, em ordem de prioridade e separados por vírgula (até 300 caracteres), ou deixe vazio (automático)');
   if (d.consumo && d.consumo.nivel !== undefined && !['pedido', 'detalhado'].includes(d.consumo.nivel)) throw new HttpError(422, 'O nível do planejado × consumido deve ser "pedido" (resumido) ou "detalhado" (rolo a rolo e parte a parte)');
   // número fora da faixa NÃO vira o padrão em silêncio: recusa dizendo o campo
   const faixa = (valor, nome, min, max) => {
