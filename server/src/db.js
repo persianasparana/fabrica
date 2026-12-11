@@ -796,6 +796,11 @@ export async function migrate() {
   await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS ordem_partes JSONB`);
   // 11/12/2026 — o JÁ CORTADO: as marcas do PCP (peças e rodadas cortadas) até a próxima emissão e a versão que travou
   await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS cortado JSONB`);
+  // 11/12/2026 — a BAIXA DO CORTE pelo Lote de produção (`corte-feito-db.js`): as marcas por coisa (tecido · perfis) da versão
+  // em vigor do plano e, na etapa, o que foi registrado à mão (só isso se desfaz por lá — a bipagem fica)
+  await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS corte_feito JSONB`);
+  await q(`ALTER TABLE pcp_peca_etapas ADD COLUMN IF NOT EXISTS inicio_manual BOOLEAN NOT NULL DEFAULT false`);
+  await q(`ALTER TABLE pcp_peca_etapas ADD COLUMN IF NOT EXISTS fim_manual BOOLEAN NOT NULL DEFAULT false`);
   // a SEQUÊNCIA DO CORTE escolhida para este pedido: 'partes' (rodadas por parte) | 'pedido' (inteiro, uma
   // largura de rolo / um perfil por vez); NULL = o padrão da fábrica (`producao_cfg.sequencia_de_corte`)
   await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS sequencia_corte VARCHAR(10)`);

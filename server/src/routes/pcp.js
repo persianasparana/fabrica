@@ -40,6 +40,7 @@ import {
   motivosDeDesvio, relatorioDeConsumo, relatorioDeConsumoCsv, situacaoDoPlanoEmitido,
 } from '../producao-emissao.js';
 import { custoRealDoPedido, registroDeCusto } from '../custo-real-db.js';
+import { situacaoDaBaixa, gravarBaixaDoCorte } from '../corte-feito-db.js';
 import {
   PRODUCAO_CFG_PADRAO, producaoCfg, materiaisDasEstruturas,
   ORDENS_DAS_ETIQUETAS, DOCUMENTOS_DO_SETOR, chaveMaterial, papelDoCorte,
@@ -649,7 +650,11 @@ r.get(
     // recalcula e diz o que mudou em relação ao emitido. Pedido não emitido: o cálculo de agora.
     const doc = await producaoDoPedidoEmitida(pedido, { aoVivo: String(req.query.ao_vivo || '') === '1' });
     // as ETIQUETAS do pedido: em que sequência cada setor imprimiu e se essa ordem ainda é a deste plano
-    res.json({ ...doc, etiquetas: await etiquetasImpressas(pedido, doc).catch(() => null), cortado: await marcasDoCorte(pedido).catch(() => null) });
+    res.json({
+      ...doc, etiquetas: await etiquetasImpressas(pedido, doc).catch(() => null), cortado: await marcasDoCorte(pedido).catch(() => null),
+      // 11/12/2026 — a BAIXA DO CORTE (tecido · perfis): marcas, setores, por rodada e total
+      corte_feito: await situacaoDaBaixa(pedido).catch(() => null),
+    });
   })
 );
 
@@ -689,6 +694,35 @@ r.put(
     const out = await gravarMarcasDoCorte(pedido, req.body, { userNome: req.session.user.full_name });
     await audit(req.session.user.id, 'pcp', `producao.cortado${out.marcas ? `.${out.marcas.pecas.length}p.${out.marcas.rodadas.length}r` : '.limpo'}`, { entityType: 'pcp_pedido', entityId: pedido });
     res.json({ ok: true, ...out });
+  })
+);
+// 11/12/2026 — A BAIXA DO CORTE pelo Lote de produção: o PCP marca o que JÁ FOI CORTADO, em separado no tecido e nos perfis
+// (rodadas e peças); a etapa vai para o setor de corte de cada peça (como a bipagem) e a montagem da parte libera
+r.get('/pedido/producao/corte-feito', requirePerm('fila', 'ver'), ah(async (req, res) => {
+  const pedido = String(req.query.pedido || '').trim();
+  if (!pedido) throw new HttpError(400, 'Parâmetro "pedido" obrigatório');
+  res.json(await situacaoDaBaixa(pedido));
+}));
+r.put(
+  '/pedido/producao/corte-feito',
+  requireCsrf,
+  requireUmaDe(['fila', 'editar'], ['bipagem', 'editar']),
+  ah(async (req, res) => {
+    const pedido = String(req.body?.pedido || '').trim();
+    if (!pedido) throw new HttpError(400, 'Envie { pedido, tecido: { rodadas: [n], pecas: [ids] }, perfis: { rodadas: [n], pecas: [ids] }, simular? }');
+    const simular = req.body?.simular === true;
+    const out = await gravarBaixaDoCorte(pedido, req.body, { userId: req.session.user.id, userNome: req.session.user.full_name, simular });
+    if (!simular) {
+      await audit(req.session.user.id, 'pcp', `producao.corte_feito.${out.registradas}r.${out.desfeitas}d`, { entityType: 'pcp_pedido', entityId: pedido });
+      // como a 1ª BIPAGEM: a peça que começou agora baixa os materiais no Compras (em fila, sem atrasar a resposta) e o
+      // pedido do Comercial passa a EM_PRODUCAO
+      if (out.primeiras.length && comprasHabilitado()) {
+        const quem = `${req.session.user.full_name} (baixa do corte)`;
+        out.primeiras.reduce((p, id) => p.then(() => baixarMateriaisDaPeca(id, quem).catch((e) => console.warn(`[compras] baixa da peça ${id} falhou: ${e.message}`))), Promise.resolve());
+      }
+      if (out.registradas && ehPedidoComercial(pedido)) avancarPedidoSilencioso(pedido, 'EM_PRODUCAO', req.session.user.full_name);
+    }
+    res.json({ ok: true, ...out, situacao: simular ? null : await situacaoDaBaixa(pedido).catch(() => null) });
   })
 );
 r.get('/pedido/producao/emissoes', requirePerm('fila', 'ver'), ah(async (req, res) => {
