@@ -72,6 +72,13 @@ export const PRODUCAO_CFG_PADRAO = Object.freeze({
   // ligado a ordem para a serra não se aplica. false = as rodadas por parte de antes (`producao.js sequenciaCasada`)
   perfis_casados_com_tecido: true,
   perfis_casados_janela: 3,
+  // 12/12/2026 — OS LIMITES POR PERFIL (decisão do cliente: "um limite de sobra por perfil (...) a sobra mínima de cada um além da
+  // porcentagem de perda tolerável"): chave = o material da barra (`chaveMaterial`) → { nome, sobra_minima_cm, perda_max_pct }.
+  // `sobra_minima_cm` vazio (null) = a sobra mínima geral (`consumo.sobra_minima.perfil_cm`); `perda_max_pct` vazio = sem teto. A
+  // perda tolerável é o TETO da perda do perfil — retalho, serra e ponta (o que NÃO volta ao estoque) sobre o comprimento das barras
+  // dele: a arrumação especial (casar com o tecido, a ordem para a serra, a mesma sequência pelo perfil-guia) só vale para o perfil
+  // enquanto ele fica dentro do teto; acima, aquele perfil volta ao encaixe de MENOR PERDA (`producao.js`). Vazio = o plano de sempre.
+  perfis_limites: {},
   // …menos os perfis SEM COR (o tubo de alumínio natural serve a qualquer cor): o perfil cujo nome traz uma
   // destas palavras não é separado por cor — senão o plano pede barras a mais e o consumido nunca fecha
   barras_sem_cor_palavras: ['natural'],
@@ -145,6 +152,7 @@ export function producaoCfg(bruto) {
     perfis_serra_limite_pct: num(o.perfis_serra_limite_pct, p.perfis_serra_limite_pct, { min: 0, max: 100 }),
     perfis_casados_com_tecido: o.perfis_casados_com_tecido === undefined ? p.perfis_casados_com_tecido : o.perfis_casados_com_tecido === true,
     perfis_casados_janela: Math.round(num(o.perfis_casados_janela, p.perfis_casados_janela, { min: 0, max: 10 })),
+    perfis_limites: limitesDosPerfis(o.perfis_limites),
     barras_sem_cor_palavras: semCor,
     setores_de_corte: Array.isArray(o.setores_de_corte)
       ? [...new Set(o.setores_de_corte.map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 30)
@@ -164,6 +172,79 @@ export function producaoCfg(bruto) {
       nivel: NIVEIS_DO_CONSUMO.includes(c.nivel) ? c.nivel : p.consumo.nivel,
     },
   };
+}
+
+// ── OS LIMITES POR PERFIL (12/12/2026) ─────────────────────────────────────────────────────────
+/** quantos perfis podem ter limite próprio, e as faixas dos dois campos (as mesmas da sobra mínima geral e de um %) */
+export const PERFIS_LIMITES_MAX = 200;
+export const FAIXA_SOBRA_DO_PERFIL_CM = [0, 600];
+export const FAIXA_PERDA_DO_PERFIL_PCT = [0, 100];
+const vazioOuNumero = (v, [min, max]) => {
+  if (v == null || (typeof v === 'string' && v.trim() === '')) return { vazio: true };
+  const n = typeof v === 'number' ? v : (typeof v === 'string' ? Number(v.trim().replace(',', '.')) : NaN);
+  return Number.isFinite(n) && n >= min && n <= max ? { valor: n } : { invalido: true };
+};
+/** a chave de um perfil nos limites: o material da barra sem acento/caixa (a mesma `chaveMaterial` do plano) */
+const chaveDoLimite = (k, v) => chaveMaterial(k) || chaveMaterial(v && v.nome);
+
+/**
+ * Os LIMITES POR PERFIL gravados, saneados: `{ chave: { nome, sobra_minima_cm, perda_max_pct } }` — `null` = vazio (a sobra
+ * mínima geral / sem teto). Entrada sem nenhum dos dois, ou com valor fora da faixa, sai (o PUT já recusou o que estava fora).
+ */
+export function limitesDosPerfis(bruto) {
+  const out = {};
+  if (!bruto || typeof bruto !== 'object' || Array.isArray(bruto)) return out;
+  for (const [k, v] of Object.entries(bruto)) {
+    if (Object.keys(out).length >= PERFIS_LIMITES_MAX) break;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+    const chave = chaveDoLimite(k, v);
+    if (!chave) continue;
+    const s = vazioOuNumero(v.sobra_minima_cm, FAIXA_SOBRA_DO_PERFIL_CM);
+    const t = vazioOuNumero(v.perda_max_pct, FAIXA_PERDA_DO_PERFIL_PCT);
+    const sobra = s.valor != null ? s.valor : null;
+    const teto = t.valor != null ? t.valor : null;
+    if (sobra == null && teto == null) continue;
+    out[chave] = { nome: (txt(v.nome) || txt(k)).slice(0, 120), sobra_minima_cm: sobra, perda_max_pct: teto };
+  }
+  return out;
+}
+
+/**
+ * Confere o que a tela mandou para os limites dos perfis (`{ chave: { nome?, sobra_minima_cm, perda_max_pct } | null }`): o 1º
+ * campo fora da faixa → `{ campo, mensagem }` (a rota responde 422 dizendo o campo); tudo certo → null. Vazio vale (= a sobra
+ * mínima geral / sem teto); `null` no lugar do perfil = tirar os limites dele.
+ */
+export function conferirLimitesDosPerfis(novos) {
+  if (!novos || typeof novos !== 'object' || Array.isArray(novos)) return { campo: 'perfis_limites', mensagem: 'Limites dos perfis: envie { material: { sobra_minima_cm, perda_max_pct } } (null tira os limites do perfil)' };
+  if (Object.keys(novos).length > PERFIS_LIMITES_MAX) return { campo: 'perfis_limites', mensagem: `Limites dos perfis: no máximo ${PERFIS_LIMITES_MAX} perfis` };
+  const br = (n) => String(n).replace('.', ',');
+  for (const [k, v] of Object.entries(novos)) {
+    if (v === null) continue;
+    const nome = txt(v && v.nome) || txt(k);
+    if (!v || typeof v !== 'object' || Array.isArray(v) || !chaveDoLimite(k, v)) return { campo: `perfis_limites.${k}`, mensagem: `Limites do perfil «${nome || k}»: envie { sobra_minima_cm, perda_max_pct }` };
+    if (vazioOuNumero(v.sobra_minima_cm, FAIXA_SOBRA_DO_PERFIL_CM).invalido) {
+      return { campo: `perfis_limites.${chaveDoLimite(k, v)}.sobra_minima_cm`, mensagem: `Sobra mínima do perfil «${nome}» (cm): informe um número de ${br(FAIXA_SOBRA_DO_PERFIL_CM[0])} a ${br(FAIXA_SOBRA_DO_PERFIL_CM[1])}, ou deixe vazio (vale a sobra mínima geral)` };
+    }
+    if (vazioOuNumero(v.perda_max_pct, FAIXA_PERDA_DO_PERFIL_PCT).invalido) {
+      return { campo: `perfis_limites.${chaveDoLimite(k, v)}.perda_max_pct`, mensagem: `Perda tolerável do perfil «${nome}» (%): informe um número de ${br(FAIXA_PERDA_DO_PERFIL_PCT[0])} a ${br(FAIXA_PERDA_DO_PERFIL_PCT[1])}, ou deixe vazio (sem teto)` };
+    }
+  }
+  return null;
+}
+
+/** Os limites gravados + os que a tela mandou (só os perfis mexidos): `null` (ou os dois campos vazios) tira o perfil. */
+export function juntarLimitesDosPerfis(atuais, novos) {
+  const out = { ...limitesDosPerfis(atuais) };
+  if (!novos || typeof novos !== 'object' || Array.isArray(novos)) return out;
+  for (const [k, v] of Object.entries(novos)) {
+    const chave = chaveDoLimite(k, v);
+    if (!chave) continue;
+    if (v === null) { delete out[chave]; continue; }
+    if (typeof v !== 'object' || Array.isArray(v)) continue;
+    const um = limitesDosPerfis({ [chave]: { nome: (v && v.nome) || (out[chave] && out[chave].nome) || k, sobra_minima_cm: v.sobra_minima_cm, perda_max_pct: v.perda_max_pct } });
+    if (um[chave]) out[chave] = um[chave]; else delete out[chave];
+  }
+  return out;
 }
 
 // ── COMPONENTES: produção × instalação ─────────────────────────────────────────────────────────

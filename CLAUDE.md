@@ -28,6 +28,11 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (09/12/2026)
+- **Em preparação (12/12/2026): 2026.12.12c — SOBRA MÍNIMA E PERDA TOLERÁVEL POR PERFIL** (por cima da 12b; ainda sem versão nem
+  script de deploy — `VERSAO` e os `?v=` sobem na etapa da publicação; sem migration; não muda preço, tecido nem o plano emitido;
+  sem nenhum limite cadastrado o plano sai byte a byte o da 12b). Parâmetros → cartão "Perfis — sobra mínima e perda tolerável":
+  cada perfil com a sua sobra mínima e o teto da perda; acima do teto o perfil sai no encaixe de menor perda e o Corte dos perfis
+  diz por quê. Seção "Estado (12/12/2026) — 2026.12.12c (em preparação)" abaixo.
 - **Novo (10/12/2026): RECARREGAR UM PEDIDO JÁ NA FILA** — `server/bin/recarregar-pedido.js --pedido PED-… [--aplicar]`
   (`src/recarregar-pedido.js`, teste `test/recarregar-pedido.test.mjs`): relê o pedido no Comercial e atualiza NO LUGAR os campos
   descritivos dos itens (ambiente/cômodo e grupo, atributos, observações, cor do perfil e acionamento quando vierem, a spec da
@@ -367,6 +372,65 @@ cd server && node bin/install.js         # schema + seed + admin (admin/Senha123
 COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node src/server.js  # :3021 via .env
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
+
+## Estado (12/12/2026) — 2026.12.12c (em preparação): **SOBRA MÍNIMA E PERDA TOLERÁVEL POR PERFIL**
+Decisão do cliente (12/12), revisando o lote do PED-2026/0025: *"sim quero um limite de sobra por perfil, preciso dessa lista dos
+perfis nos parâmetros para definir a sobra mínima de cada um além da porcentagem de perda tolerável."* A **perda tolerável** é o
+TETO da perda do perfil — a ponta da barra, a serra e os retalhos (o que NÃO volta ao estoque) — em % do comprimento das barras
+dele. A arrumação especial dos perfis (casar com o tecido, a ordem para a serra, a mesma sequência pelo perfil-guia) só vale para
+o perfil enquanto ele fica dentro do teto. Ainda sem versão e sem script de deploy (etapa da publicação); sem migration; não muda
+preço, tecido nem o plano emitido; **sem nenhum limite cadastrado o plano sai byte a byte o da 12b**.
+- **Cadastro** (`estrutura-peca.js`): `producao_cfg.perfis_limites` = `{ <chave do material da barra, chaveMaterial>: { nome,
+  sobra_minima_cm (0–600; null = a geral, consumo.sobra_minima.perfil_cm), perda_max_pct (0–100; null = sem teto) } }` —
+  `limitesDosPerfis` saneia (até 200 perfis; os dois vazios = o perfil sai), `conferirLimitesDosPerfis` diz o campo errado e
+  `juntarLimitesDosPerfis` junta só os perfis enviados (`null` tira). `PUT /api/pcp/producao/cfg {perfis_limites}`: fora da faixa
+  = 422 `{codigo: 'parametro_invalido', dados: {campo: 'perfis_limites.<chave>.sobra_minima_cm' | '….perda_max_pct'}}`; sem a
+  chave no corpo os limites gravados ficam. `GET` devolve `perfis_limites[]` (`producao.js perfisParaOsLimites`): os materiais
+  de barra das Estruturas ativas (com o comprimento da barra do cadastro), os dos planos emitidos recentes (a última versão de
+  cada pedido, os 20 mais novos; o perfil separado por cor conta no material dele) e os que já têm limite —
+  `{chave, material, origem: estrutura|plano|parametro, estruturas, barra_m, barras_m[], limite, ultimo_plano {pedido, versao,
+  quando, barras, perda_pct, perda_m, menor_perda?}}`; falha ao ler os planos = a lista sai sem a perda.
+- **O plano** (`montarProducao`, puro): a **sobra mínima do perfil** vale no lugar da geral em tudo (a arrumação sem retalho —
+  que passa a valer também quando só algum perfil tem sobra mínima —, o retalho no papel, o que volta ao estoque, o custo real).
+  O **teto** entra depois da escolha entre casado / ordem para a serra / sequência (`comTeto`): a perda das barras A CORTAR
+  (`perdaDasBarras` — a MESMA conta do papel, `contaDasBarras` da página, comparada com 1 casa) acima do teto → o perfil volta ao
+  **encaixe de menor perda** (o melhor encaixe ou ele sem retalho, o que perder menos — `menorPerdaDe`), sem ordem imposta; o
+  **perfil-guia** da mesma sequência acima do teto → a sequência é REFEITA a partir do encaixe de menor perda dele e os outros
+  seguem nesse encaixe (`guia_refeita`); só troca quando o de menor perda perde MENOS; se nem ele cabe no teto, fica o de menor
+  perda e o documento avisa. As barras já cortadas (travadas) não mudam e não entram na conta. A conta "o que casar custou"
+  (`barras_sem_casar`) compara planos com o mesmo teto.
+- **Lote** (chaves aditivas, só com limite): `perfis[].limites {sobra_minima_cm, sobra_minima_origem: perfil|geral, teto, perda,
+  perda_m, barras_a_cortar, arrumacao: casado|serra|sequencia|melhor_encaixe|menor_perda, arrumacao_especial?, perda_especial?,
+  guia_refeita?, acima_do_teto, motivo}`; `sequencia_dos_perfis.fora_pela_perda[]`; `retalho_dos_perfis.por_perfil[]`; aviso
+  "PERDA DO PERFIL «X»: …" (Visão geral e Corte dos perfis; também a Montagem quando o perfil deixou a ordem dos rolos ou a
+  sequência). `linhasPlanejadas`: sobra mínima e teto no detalhe da linha do perfil. `custoDoPedido`: o retalho pela sobra do
+  perfil (e `parametros.sobra_minima_por_perfil`). `diferencasDoPlano`: "Os limites do perfil X mudaram: sobra mínima a → b cm ·
+  perda tolerável x → y% (agora no encaixe de menor perda | agora de volta à arrumação do plano)" — só quando o plano DAQUELE
+  perfil muda (cortes, ordem, retalho ou arrumação).
+- **Telas**: Planejado × consumido → **Parâmetros** → cartão **"Perfis — sobra mínima e perda tolerável"** (`#pc-perfis-limites`,
+  `producao-cadastros.js`): a lista, o comprimento da barra, os dois campos (o padrão no placeholder: "50 (geral)", "sem teto") e a
+  perda no último plano emitido; **"Salvar os limites dos perfis"** manda só as linhas mexidas (o "Salvar parâmetros" geral não
+  mexe nelas). **Corte dos perfis** (`producao.js` da página): coluna Perda (com o teto) no Resumo por perfil, quadro **PERDA
+  TOLERÁVEL**, a exceção nos quadros CASADOS COM O TECIDO / A SEQUÊNCIA / ORDEM PARA A SERRA / SOBRA MÍNIMA e no COMO FAZER, a
+  sobra do perfil no cabeçalho dele. **Visão geral**: tabela "Perfis do pedido — sobra mínima e perda". **Custo real**: a sobra de
+  cada perfil na explicação.
+- Provado: `npm test` 289 (`test/perfis-limites.test.mjs`, 13 casos — 11 falham no código da 12b com as exportações novas
+  simuladas); identidade byte a byte com a 12b (add3038) em 420 combinações sintéticas (14 pedidos × 11 conjuntos de parâmetros ×
+  por partes / pedido inteiro, com e sem barras travadas: o lote, o retrato, as linhas planejadas, o custo e a comparação) e no
+  PED-2026/0025 (réplica de 04/12 + Núcleo v14.107: o lote inteiro igual, 1.020.879 bytes); e2e na réplica 16/16 — 35 perfis na
+  lista, 422 com o campo, teto de 1% no Bandô Vision: casado 1,7% → encaixe de menor perda 1,1% (ainda acima: avisado), 78 → 74
+  barras, os outros 7 perfis iguais; emitir → teto 50% → "Os limites do perfil Bandô Vision mudaram"; Playwright 25/25 (cartão,
+  número inválido recusado na tela, PUT só da linha mexida, Corte dos perfis com o aviso e os quadros, Visão geral, Montagem,
+  impressão, 0 erros no console). Roteiros no scratchpad da sessão (não versionados).
+- ⚠ **Para quem for mexer:** (a) a chave do limite é o MATERIAL da barra sem a cor (`chaveMaterial`): com as barras separadas por
+  cor, "Bandô Vision — Branco" usa o limite do "Bandô Vision"; (b) a perda é a conta do PAPEL — mudou `contaDasBarras` da
+  página, muda `perdaDasBarras` (o teste "perda = papel" compara); (c) arrumação nova dos perfis entra ANTES do `comTeto` (senão
+  ela escapa do teto); (d) sem limite, nada pode mudar no lote: confira a identidade byte a byte contra a versão anterior.
+- ⚠ **Pendências (decisão do cliente):** os VALORES (nenhum perfil nasce com limite); plano já emitido não muda sozinho (conferir
+  e reemitir); renomear o material em "Materiais das estruturas" não leva o limite — ele aparece na lista como "limite gravado — o
+  perfil não está mais nas Estruturas" (o mesmo acontece hoje com o perfil-guia); com o teto de 1% o Bandô Vision do PED-2026/0025
+  não cabe nem no encaixe de menor perda (1,1%). Versão: na publicação, `VERSAO` → 2026.12.12c e os `?v=` de `producao.js`
+  (producao.html), `producao-cadastros.js` e `manual.js` (index.html) e `custo-real.js` (custo-real.html).
 
 ## Estado (12/12/2026) — EM PRODUÇÃO desde 12/12/2026 12:01 (commit dccdcda, `aplicar-perfis-casados.sh`, versão 2026.12.12a; a revisão 2026.12.12b — `aplicar-perfis-casados-revisao.sh` — pendente de deploy, no fim desta seção): **OS PERFIS CASADOS COM O TECIDO + BAIXA POR ROLO E POR BARRA + REPLANEJAR SÓ OS PERFIS**
 Relato do cliente (12/12), com o PED-2026/0025 (fotos das fichas e o PDF do Corte do tecido v12): *"tivemos uma falta de

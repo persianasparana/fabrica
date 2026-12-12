@@ -7,6 +7,24 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 12/12/2026 — 2026.12.12c — em preparação: SOBRA MÍNIMA E PERDA TOLERÁVEL POR PERFIL (ainda sem versão e sem script de deploy)
+- **Decisão do cliente:** *"sim quero um limite de sobra por perfil, preciso dessa lista dos perfis nos parâmetros para definir a
+  sobra mínima de cada um além da porcentagem de perda tolerável."* Planejado × consumido → **Parâmetros** → cartão **"Perfis —
+  sobra mínima e perda tolerável"**: a lista dos perfis (os materiais de barra das Estruturas e dos planos emitidos), com a barra
+  e a perda no último plano emitido; cada um com a sua **sobra mínima** (vazio = a geral) e a **perda tolerável** (vazio = sem
+  teto). Grava só as linhas mexidas.
+- **A perda tolerável é o TETO** da perda do perfil — a ponta da barra, a serra e os retalhos (o que não volta ao estoque), em %
+  do comprimento das barras dele (a mesma conta do papel). Acima do teto, aquele perfil sai no **encaixe de menor perda**: deixa a
+  ordem dos rolos do tecido, a ordem para a serra ou a sequência dos outros perfis (o perfil-guia acima do teto refaz a sequência
+  a partir do encaixe de menor perda dele). Se nem o encaixe de menor perda cabe no teto, fica ele e o documento avisa. As barras
+  já cortadas não mudam. A sobra mínima do perfil vale no lugar da geral (o que volta ao estoque, o retalho, o custo real).
+- **Documentos:** o Corte dos perfis diz a perda de cada perfil (coluna Perda, com o teto), o quadro PERDA TOLERÁVEL e o perfil que
+  saiu da arrumação e por quê (também na Montagem, quando ele deixou a ordem dos rolos ou a sequência); a Visão geral tem a tabela
+  "Perfis do pedido — sobra mínima e perda"; "Conferir com o plano de agora" diz "Os limites do perfil X mudaram" quando isso muda
+  o plano daquele perfil.
+- Sem limite nenhum cadastrado (como nasce), o plano sai byte a byte o da 12b. Sem migration; não muda preço, tecido nem o plano
+  emitido (conferir e reemitir). `npm test` 289 (`test/perfis-limites.test.mjs`).
+
 ## 12/12/2026 (revisão) — os perfis casados: a rodada do tecido já cortado, as barras cortadas no "pedido inteiro" e a ordem das partes (pendente de deploy, `aplicar-perfis-casados-revisao.sh`, versão 2026.12.12b)
 - **Revisão adversarial da 12a** (baterias com o ciclo do cliente e e2e no banco). No modo por partes (o do PED-2026/0025) a
   sequência e as barras cortadas estavam certas. Corrigido: (a) com **todos os rolos de uma rodada cortados**, as barras das peças

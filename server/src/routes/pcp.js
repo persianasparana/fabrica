@@ -46,6 +46,7 @@ import {
   ORDENS_DAS_ETIQUETAS, DOCUMENTOS_DO_SETOR, chaveMaterial, papelDoCorte,
   gruposDeNomesParecidos, chaveDoParDistinto, textoDaMudanca, planoDoDesfazer, validarMudancasEmMassa, previaDoConjunto,
   mudancasPosteriores, deParaDosRenomes, deParaDoDesfazer, marcadosParaJuntar,
+  conferirLimitesDosPerfis, juntarLimitesDosPerfis, PERFIS_LIMITES_MAX,
 } from '../estrutura-peca.js';
 import { chaveRenomeada } from '../plano-emitido.js';
 import { createHash } from 'node:crypto';
@@ -53,7 +54,7 @@ import { chaveDoMapa } from '../custo-real.js';
 import { keyDe } from '../corte.js';
 // 29/11/2026 — as etiquetas saem na sequência do plano de produção (o documento que cada setor segue)
 import { sequenciaDoSetor } from '../sequencia-plano.js';
-import { setoresDeCorte, oQueOSetorCorta, nomeEVezes } from '../producao.js';
+import { setoresDeCorte, oQueOSetorCorta, nomeEVezes, perfisParaOsLimites } from '../producao.js';
 import { etiquetasImpressas, OPCOES_DE_SEQUENCIA } from '../etiquetas-sequencia.js';
 import { buscarVariantesCorte, buscarMargensProducao } from '../produtos-client.js';
 import { linhaDoSku, semEstruturaLocal, LINHAS_SEM_ESTRUTURA_LOCAL } from '../nucleo-spec.js';
@@ -830,6 +831,26 @@ r.put('/producao/motivos', requireAdmin, requireCsrf, ah(async (req, res) => {
   res.json({ ok: true, data: await motivosDeDesvio({ soAtivos: false }) });
 }));
 
+// 12/12/2026 — a lista dos perfis para os LIMITES (Parâmetros → "Perfis — sobra mínima e perda tolerável"): os materiais de barra
+// das Estruturas, os dos planos emitidos recentes (a última versão de cada pedido, os 20 mais novos) e os que já têm limite. A perda
+// "no último plano" é a do plano emitido mais novo em que o perfil aparece (a mesma conta do papel). Falha ao ler os planos = a
+// lista sai sem a perda (nunca derruba os Parâmetros).
+async function listaDosPerfisDosLimites(cfg, materiaisDeBarra, barrasDoMaterial) {
+  let planos = [];
+  try {
+    const { rows } = await q(`
+      SELECT e.pedido, e.versao, e.created_at, e.plano->'perfis' AS perfis
+        FROM pcp_producao_emissoes e
+        JOIN (SELECT DISTINCT ON (pedido) id FROM pcp_producao_emissoes ORDER BY pedido, versao DESC) u ON u.id = e.id
+       ORDER BY e.created_at DESC
+       LIMIT 20`);
+    planos = rows.map((r) => ({ pedido: r.pedido, versao: Number(r.versao), quando: r.created_at, perfis: Array.isArray(r.perfis) ? r.perfis : [] }));
+  } catch (e) {
+    console.error('[pcp] limites dos perfis: falha ao ler os planos emitidos', e.message);
+  }
+  return perfisParaOsLimites({ materiais: [...materiaisDeBarra.values()], barras: barrasDoMaterial, planos, limites: cfg.perfis_limites });
+}
+
 // PARÂMETROS da produção (fonte dos cortes, tolerâncias, palavras do material de instalação)
 // `folgas_nucleo` = as margens de produção em vigor no Núcleo de Produtos (somente leitura aqui; null = Núcleo
 // fora do ar ou anterior à v14.104) — a tela de Parâmetros mostra junto, para ficar tudo à vista num lugar
@@ -852,6 +873,7 @@ r.get('/producao/cfg', ah(async (req, res) => {
   ]);
   // 09/12/2026 — os MATERIAIS DE BARRA das Estruturas ativas (o "perfil que dá a sequência" é escolhido entre eles)
   const materiaisDeBarra = new Map();
+  const barrasDoMaterial = new Map(); // chave → Map(comprimento da barra em m → quantos cortes) — o da lista de limites
   for (const e of cortesDasEstruturas) {
     for (const c of (Array.isArray(e.cortes) ? e.cortes : [])) {
       if (papelDoCorte(c) !== 'barra') continue;
@@ -860,6 +882,10 @@ r.get('/producao/cfg', ah(async (req, res) => {
       const k = chaveMaterial(m);
       if (!materiaisDeBarra.has(k)) materiaisDeBarra.set(k, { material: m, estruturas: 0 });
       materiaisDeBarra.get(k).estruturas += 1;
+      if (Number(c.barra) > 0) {
+        if (!barrasDoMaterial.has(k)) barrasDoMaterial.set(k, new Map());
+        barrasDoMaterial.get(k).set(Number(c.barra), (barrasDoMaterial.get(k).get(Number(c.barra)) || 0) + 1);
+      }
     }
   }
   res.json({
@@ -868,6 +894,10 @@ r.get('/producao/cfg', ah(async (req, res) => {
     setores_o_que: setores.map((s) => ({ id: Number(s.id), nome: s.nome, corta: oQueOSetorCorta(s.nome) })),
     roteiros: { estruturas: Number(estruturas.total) || 0, com_roteiro: Number(estruturas.com_roteiro) || 0, linhas },
     materiais_de_barra: [...materiaisDeBarra.values()].sort((a, b) => b.estruturas - a.estruturas || a.material.localeCompare(b.material, 'pt-BR')),
+    // 12/12/2026 — a LISTA DOS PERFIS para os limites (sobra mínima e perda tolerável de cada um): os materiais de barra das
+    // Estruturas ativas, os que aparecem nos planos emitidos recentes e os que já têm limite gravado — com o comprimento da
+    // barra e a perda no último plano emitido em que o perfil aparece
+    perfis_limites: await listaDosPerfisDosLimites(cfg, materiaisDeBarra, barrasDoMaterial),
     sequencias: OPCOES_DE_SEQUENCIA,
     etiquetas_setores: setores.map((s) => ({
       id: Number(s.id), nome: s.nome,
@@ -945,6 +975,14 @@ r.put('/producao/cfg', requireAdmin, requireCsrf, ah(async (req, res) => {
   faixa(d.perfis_serra_limite_pct, 'Barras a mais aceitas para juntar as medidas na serra (%)', 0, 100);
   faixa(d.perfis_casados_janela, 'Rolos à frente que podem completar a barra (perfis casados com o tecido)', 0, 10);
   if (d.perfis_casados_janela !== undefined && !Number.isInteger(Number(String(d.perfis_casados_janela).replace(',', '.')))) throw new HttpError(422, 'Rolos à frente que podem completar a barra: informe um número inteiro de 0 a 10');
+  // 12/12/2026 — os LIMITES POR PERFIL: só os perfis enviados mudam (null tira os limites do perfil; os dois campos vazios
+  // também); valor fora da faixa = 422 dizendo o perfil e o campo
+  if (d.perfis_limites !== undefined) {
+    const erro = conferirLimitesDosPerfis(d.perfis_limites);
+    if (erro) throw new HttpError(422, erro.mensagem, { codigo: 'parametro_invalido', dados: { campo: erro.campo } });
+    junto.perfis_limites = juntarLimitesDosPerfis(atual.perfis_limites, d.perfis_limites);
+    if (Object.keys(junto.perfis_limites).length > PERFIS_LIMITES_MAX) throw new HttpError(422, `Limites dos perfis: no máximo ${PERFIS_LIMITES_MAX} perfis com limite próprio`, { codigo: 'parametro_invalido', dados: { campo: 'perfis_limites' } });
+  } else junto.perfis_limites = atual.perfis_limites;
   const novo = producaoCfg(junto);
   await q(`INSERT INTO pcp_config (chave, valor) VALUES ('producao_cfg', $1) ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor`, [JSON.stringify(novo)]);
   await audit(req.session.user.id, 'pcp', 'producao.cfg', { entityType: 'pcp_config', entityId: 0 });

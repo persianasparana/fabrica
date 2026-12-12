@@ -157,6 +157,31 @@ async function pcdParametros() {
         <thead><tr><th style="text-align:left;padding:3px 16px 3px 0">Setor de corte em vigor</th><th style="text-align:left;padding:3px 0">O que ele corta</th></tr></thead>
         <tbody>${emVigor.map((x) => `<tr><td style="padding:3px 16px 3px 0;font-weight:700">${esc(x.nome)}</td><td style="padding:3px 0">${esc(NOME_DO_CORTE[x.corta] || x.corta)}${x.corta === 'tudo' ? ' <span style="color:var(--text3)">(célula de um produto, ou corte geral)</span>' : ''}</td></tr>`).join('')}</tbody></table>` : '';
   const automatico = SETORES.filter((s) => s.ordem_corte).length ? SETORES.filter((s) => s.ordem_corte).map((s) => s.nome) : SETORES.filter((s) => /(^|[^a-z])cort/.test(String(s.nome).toLowerCase())).map((s) => s.nome);
+  // 12/12/2026 — OS LIMITES POR PERFIL (decisão do cliente: "um limite de sobra por perfil (...) a sobra mínima de cada um além da
+  // porcentagem de perda tolerável"): a lista dos perfis (os materiais de barra das Estruturas, os dos planos emitidos recentes e os
+  // que já têm limite), cada um com a sobra mínima própria (vazio = a geral) e o teto da perda (vazio = sem teto). Só as linhas
+  // MEXIDAS vão ao servidor (pcdSalvarLimitesPerfis) — o "Salvar parâmetros" geral não mexe nelas.
+  const geralCm = k.sobra_minima.perfil_cm;
+  const valorBR = (v) => (v == null || v === '' ? '' : String(v).replace('.', ','));
+  const ORIGEM_DO_PERFIL = { estrutura: '', plano: 'só nos planos emitidos (sem Estrutura do PCP)', parametro: 'limite gravado — o perfil não está mais nas Estruturas nem nos planos recentes' };
+  const listaLimites = r.perfis_limites || [];
+  const cartaoPerfis = `<div class="card" id="pc-perfis-limites"><h3 style="font-size:13px;margin-bottom:4px">Perfis — sobra mínima e perda tolerável</h3>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:8px">Cada perfil pode ter a sua <b>sobra mínima</b> (a sobra a partir dela volta ao estoque; menor é retalho — vazio = a geral, ${esc(valorBR(geralCm))} cm) e a <b>perda tolerável</b>: o teto, em % do comprimento das barras, para a perda do perfil — a ponta da barra, a serra e os retalhos (o que <b>não volta ao estoque</b>). Acima do teto, o plano corta o perfil no <b>encaixe de menor perda</b>: ele deixa a arrumação do plano (casado com o tecido, a ordem para a serra, a mesma sequência dos outros perfis) e o Corte dos perfis diz por quê. As barras já cortadas não mudam. Vale para os planos emitidos daqui em diante; plano já emitido não muda sozinho.</div>
+      <table style="border-collapse:collapse;font-size:12px;width:100%;max-width:980px">
+        <thead><tr><th style="text-align:left;padding:4px 10px 4px 0">Perfil (material da barra)</th><th style="text-align:right;padding:4px 10px;width:70px">Barra</th><th style="text-align:left;padding:4px 10px;width:120px">Sobra mínima (cm)</th><th style="text-align:left;padding:4px 10px;width:130px">Perda tolerável (%)</th><th style="text-align:left;padding:4px 0">No último plano emitido</th></tr></thead>
+        <tbody>${listaLimites.map((x) => {
+          const l = x.limite || {}; const s = valorBR(l.sobra_minima_cm); const t = valorBR(l.perda_max_pct);
+          const u = x.ultimo_plano;
+          const origem = x.origem === 'estrutura' ? `${x.estruturas} Estrutura${x.estruturas === 1 ? '' : 's'}${(x.barras_m || []).length > 1 ? ` · barras de ${x.barras_m.map((v) => `${valorBR(v)} m`).join(' e ')}` : ''}` : ORIGEM_DO_PERFIL[x.origem];
+          return `<tr data-chave="${esc(x.chave)}" data-nome="${esc(x.material)}"><td style="padding:4px 10px 4px 0"><b>${esc(x.material)}</b><div style="font-size:10px;color:var(--text3)">${esc(origem)}</div></td>
+            <td style="padding:4px 10px;text-align:right;white-space:nowrap">${x.barra_m != null ? `${esc(valorBR(x.barra_m))} m` : '—'}</td>
+            <td style="padding:4px 10px"><input type="text" class="pc-pl-sobra" inputmode="decimal" data-original="${esc(s)}" value="${esc(s)}" placeholder="${esc(valorBR(geralCm))} (geral)" style="width:100%;font-size:12px" autocomplete="off"></td>
+            <td style="padding:4px 10px"><input type="text" class="pc-pl-teto" inputmode="decimal" data-original="${esc(t)}" value="${esc(t)}" placeholder="sem teto" style="width:100%;font-size:12px" autocomplete="off"></td>
+            <td style="padding:4px 0;font-size:11px">${u ? `perda <b>${esc(valorBR(u.perda_pct))}%</b> (${esc(valorBR(u.perda_m))} m em ${u.barras} barra(s))<div style="font-size:10px;color:var(--text3)">${esc(u.pedido || '')}${u.versao != null ? ` · versão ${u.versao}` : ''}${u.menor_perda ? ' · saiu no encaixe de menor perda' : ''}</div>` : '<span style="color:var(--text3)">nenhum plano emitido com este perfil</span>'}</td></tr>`;
+        }).join('') || '<tr><td colspan="5" style="color:var(--text3);padding:6px 0">Nenhum perfil nas Estruturas do Produto nem nos planos emitidos.</td></tr>'}</tbody>
+      </table>
+      <div style="font-size:10px;color:var(--text3);margin-top:6px">A perda do último plano é a do plano emitido mais novo em que o perfil aparece (a mesma conta do papel: barras × barra − o cortado − as sobras que voltam ao estoque). Os dois campos vazios = o perfil sem limite próprio.</div>
+      <div style="margin-top:8px"><button class="btn" id="pc-perfis-salvar" onclick="pcdSalvarLimitesPerfis()">Salvar os limites dos perfis</button></div></div>`;
   el.innerHTML = `
     ${cartaoMargens}
     <div class="card"><h3 style="font-size:13px;margin-bottom:4px">Cortes</h3>
@@ -211,7 +236,40 @@ async function pcdParametros() {
         ${campo('pc-serra-limite', 'Barras a mais aceitas para juntar as medidas (%)', c.perfis_serra_limite_pct != null ? c.perfis_serra_limite_pct : 10, 'Ex.: 10 = aceita até 10% de barras a mais que o plano de menor consumo. 0 = só quando não custa barra.')}
         <div class="form-group"><label style="display:flex;gap:8px;align-items:center;text-transform:none"><input type="checkbox" id="pc-motivo" ${k.exigir_motivo ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--red)"> Exigir o motivo fora da tolerância</label></div>
       </div></div>
-    <div style="display:flex;gap:8px;align-items:center"><button class="btn btn-red" onclick="pcdSalvarParametros()">Salvar parâmetros</button><span style="font-size:11px;color:var(--text3)">Valem para os planos emitidos daqui em diante; plano já emitido não muda sozinho (reemita o pedido).</span></div>`;
+    <div style="display:flex;gap:8px;align-items:center"><button class="btn btn-red" onclick="pcdSalvarParametros()">Salvar parâmetros</button><span style="font-size:11px;color:var(--text3)">Valem para os planos emitidos daqui em diante; plano já emitido não muda sozinho (reemita o pedido).</span></div>
+    ${cartaoPerfis}`;
+}
+// 12/12/2026 — os LIMITES POR PERFIL: só vai ao servidor a linha MEXIDA (o valor ≠ o que veio). Os dois campos vazios = o perfil
+// sem limite próprio. Número inválido = a tela não manda nada e diz o perfil e o campo (o servidor também recusa com 422).
+async function pcdSalvarLimitesPerfis() {
+  const lido = (el, nome, campo, min, max) => {
+    const t = el.value.trim();
+    if (t === '') return null;
+    const v = Number(t.replace(',', '.'));
+    if (!Number.isFinite(v) || v < min || v > max) throw new Error(`${campo} do perfil «${nome}»: informe um número de ${min} a ${max}, ou deixe vazio`);
+    return v;
+  };
+  const perfis = {};
+  try {
+    for (const tr of document.querySelectorAll('#pc-perfis-limites tr[data-chave]')) {
+      const s = tr.querySelector('.pc-pl-sobra'); const t = tr.querySelector('.pc-pl-teto');
+      if (s.value.trim() === (s.dataset.original || '').trim() && t.value.trim() === (t.dataset.original || '').trim()) continue;
+      const nome = tr.dataset.nome;
+      const sobra = lido(s, nome, 'Sobra mínima (cm)', 0, 600);
+      const teto = lido(t, nome, 'Perda tolerável (%)', 0, 100);
+      perfis[tr.dataset.chave] = sobra == null && teto == null ? null : { nome, sobra_minima_cm: sobra, perda_max_pct: teto };
+    }
+  } catch (e) { toast(e.message); return; }
+  if (!Object.keys(perfis).length) { toast('Nenhum limite de perfil foi alterado.'); return; }
+  const botao = document.getElementById('pc-perfis-salvar');
+  if (botao) botao.disabled = true;
+  try {
+    await api('pcp/producao/cfg', { method: 'PUT', body: { perfis_limites: perfis } });
+    toast('Limites dos perfis salvos — valem para os planos emitidos daqui em diante.');
+    await pcdParametros();
+    const card = document.getElementById('pc-perfis-limites');
+    if (card) card.scrollIntoView({ block: 'nearest' });
+  } catch (e) { toast('Erro ao salvar os limites: ' + e.message); if (botao) botao.disabled = false; }
 }
 // O caminho das linhas sem Estrutura: só vai ao servidor a linha que foi MEXIDA (texto ≠ o que veio)
 async function pcdSalvarLinhas() {

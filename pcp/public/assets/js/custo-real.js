@@ -76,7 +76,7 @@
     $('#conteudo').innerHTML = `
       <div class="nt"><b class="s">COMO É A CONTA</b><ul>
         <li><b>Tecido</b>: (metros usados + perda) × R$/m do Núcleo na cor e na largura do rolo. Perda = as pontas de rolo menores que ${n(P.sobra_minima_tecido_m)} m (não voltam ao estoque)${P.ponta_rolo_cm ? ` + o começo de cada rolo aberto para o pedido (${n(P.ponta_rolo_cm, 1)} cm)` : ''}.</li>
-        <li><b>Perfis</b>: (barras usadas × barra − sobra que voltou ao estoque) × R$/m. Só volta a sobra de ${n(P.sobra_minima_perfil_cm, 0)} cm ou mais; ponta da barra, serra e retalhos são perda.</li>
+        <li><b>Perfis</b>: (barras usadas × barra − sobra que voltou ao estoque) × R$/m. Só volta a sobra de ${n(P.sobra_minima_perfil_cm, 0)} cm ou mais${(P.sobra_minima_por_perfil || []).length ? ` (com sobra mínima própria: ${P.sobra_minima_por_perfil.map((x) => `${esc(x.perfil)} ${n(x.sobra_minima_cm, 0)} cm`).join('; ')})` : ''}; ponta da barra, serra e retalhos são perda.</li>
         <li><b>Componentes e instalação</b>: quantidade usada × custo unitário. <b>Usado</b> = o apontado no Planejado × consumido (sem apontamento, o planejado).</li>
         <li>Campo em branco = vale o calculado (o número cinza). Digite para corrigir a perda, a sobra ou o custo unitário (ex.: o preço da nota).</li></ul></div>
       ${avisos.length ? `<div class="nt atencao"><b class="s">ATENÇÃO</b><ul>${avisos.map((a) => `<li>${a}</li>`).join('')}</ul></div>` : ''}

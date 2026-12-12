@@ -201,6 +201,8 @@ export function custoDoPedido({ etapas, plano, precos, cfg, ajustes = new Map(),
           const metros = Number(d.metros) || 0;
           const pl = ((plano && plano.perfis) || []).find((x) => chaveMaterial(x.perfil) === chaveMaterial(d.perfil)) || {};
           const guardarPlano = pl.sobra_guardar_m != null ? Number(pl.sobra_guardar_m) : 0;
+          // 12/12/2026 — a sobra mínima do PERFIL (Parâmetros → Perfis), a que o plano usou; sem ela, a geral
+          const sobraDoPerfilM = pl.limites && pl.limites.sobra_minima_cm != null ? Number(pl.limites.sobra_minima_cm) / 100 : sobraBarraM;
           o.un_custo = 'm';
           o.sobra_volta = r3(aj.sobra_volta != null ? aj.sobra_volta : (l.sobra != null ? Number(l.sobra) : guardarPlano));
           o.perda_origem = aj.sobra_volta != null ? 'informado' : (l.sobra != null ? 'apontado' : 'plano');
@@ -208,7 +210,7 @@ export function custoDoPedido({ etapas, plano, precos, cfg, ajustes = new Map(),
           o.qtd_real = r3(Math.max(0, usado * barraM - o.sobra_volta));
           o.perda_planejada = r3(Math.max(0, o.qtd_planejada - metros));
           o.perda = r3(Math.max(0, o.qtd_real - metros));
-          o.perda_explica = `${nBR(usado, 0)} barra(s) × ${nBR(barraM)} m − sobra que voltou ao estoque ${nBR(o.sobra_volta)} m = ${nBR(o.qtd_real)} m; cortes ${nBR(metros)} m → perda ${nBR(o.perda)} m (ponta da barra, serra e retalhos menores que ${nBR(sobraBarraM)} m)`;
+          o.perda_explica = `${nBR(usado, 0)} barra(s) × ${nBR(barraM)} m − sobra que voltou ao estoque ${nBR(o.sobra_volta)} m = ${nBR(o.qtd_real)} m; cortes ${nBR(metros)} m → perda ${nBR(o.perda)} m (ponta da barra, serra e retalhos menores que ${nBR(sobraDoPerfilM)} m${pl.limites && pl.limites.sobra_minima_origem === 'perfil' ? ', a sobra mínima deste perfil' : ''})`;
           if (mat && !/^m$/i.test(String(mat.un || '').trim())) o.aviso = `o material do Núcleo (${mat.nome}) não é cobrado por metro (${mat.un}) — confira o código`;
         } else if (mat && String(mat.un || '').trim() && chaveMaterial(mat.un) !== chaveMaterial(l.unidade)) {
           o.aviso = `unidade diferente: o PCP conta em ${l.unidade}, o Núcleo em ${mat.un} — confira`;
@@ -229,7 +231,13 @@ export function custoDoPedido({ etapas, plano, precos, cfg, ajustes = new Map(),
     etapas: saida,
     totais: somar(todas),
     sem_custo: todas.filter((l) => l.custo_real == null).map((l) => ({ etapa: l.etapa, chave: l.chave, descricao: l.descricao })),
-    parametros: { sobra_minima_tecido_m: sobraMinimaM, sobra_minima_perfil_cm: r2(sobraBarraM * 100), ponta_rolo_cm: r2(pontaRoloM * 100) },
+    parametros: {
+      sobra_minima_tecido_m: sobraMinimaM, sobra_minima_perfil_cm: r2(sobraBarraM * 100), ponta_rolo_cm: r2(pontaRoloM * 100),
+      // 12/12/2026 — os perfis com sobra mínima própria no plano (Parâmetros → Perfis)
+      ...(((plano && plano.perfis) || []).some((x) => x.limites && x.limites.sobra_minima_origem === 'perfil')
+        ? { sobra_minima_por_perfil: ((plano && plano.perfis) || []).filter((x) => x.limites && x.limites.sobra_minima_origem === 'perfil').map((x) => ({ perfil: x.perfil, sobra_minima_cm: Number(x.limites.sobra_minima_cm) })) }
+        : {}),
+    },
   };
 }
 

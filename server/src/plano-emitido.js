@@ -310,12 +310,30 @@ export function diferencasDoPlano(emitido, agora) {
   // perfis
   const perfis = (d) => new Map(((d && d.perfis) || []).map((x) => [x.perfil, x]));
   const PA = perfis(emitido); const PB = perfis(agora);
+  // 12/12/2026 — os LIMITES do perfil (Parâmetros → Perfis: a sobra mínima e a perda tolerável): sem limite próprio vale a sobra
+  // mínima geral do plano e não há teto. Como as margens, a mudança só é dita quando muda o plano DAQUELE perfil (barras, ordem dos
+  // cortes, o que é retalho ou a arrumação) — limite mexido que não muda nada no papel não pede reemissão
+  const sobraGeral = (d) => Number(((d && d.folgas) || {}).sobra_minima_perfil_cm) || 0;
+  const limitesDe = (x, d) => ({ sobra: x && x.limites ? Number(x.limites.sobra_minima_cm) || 0 : sobraGeral(d), teto: x && x.limites && x.limites.teto != null ? Number(x.limites.teto) : null });
+  const ordemDosCortes = (x) => JSON.stringify(x.barras.map((y) => y.cortes.map((c) => [c.cm, c.id])));
+  const retalhosDe = (x) => JSON.stringify(x.barras.map((y) => !!y.retalho));
   for (const k of new Set([...PA.keys(), ...PB.keys()])) {
     const a = PA.get(k); const b = PB.get(k);
     const ta = a ? `${a.n_barras} barra(s), ${a.cortes} corte(s)` : 'não tinha';
     const tb = b ? `${b.n_barras} barra(s), ${b.cortes} corte(s)` : 'não tem mais';
+    const outraOrdem = !!(a && b && ta === tb && ordemDosCortes(a) !== ordemDosCortes(b));
     if (ta !== tb) itens.push(`Perfil ${k}: ${ta} → ${tb}.`);
-    else if (a && b && JSON.stringify(a.barras.map((x) => x.cortes.map((c) => [c.cm, c.id]))) !== JSON.stringify(b.barras.map((x) => x.cortes.map((c) => [c.cm, c.id])))) itens.push(`Perfil ${k}: as mesmas barras, com os cortes em outra ordem.`);
+    else if (outraOrdem) itens.push(`Perfil ${k}: as mesmas barras, com os cortes em outra ordem.`);
+    if (a && b && (a.limites || b.limites)) {
+      const la = limitesDe(a, emitido); const lb = limitesDe(b, agora);
+      // (a arrumação: o encaixe de menor perda — o perfil passou do teto — ou a do plano; sem limite = a do plano)
+      const menorDe = (x) => !!(x.limites && x.limites.arrumacao === 'menor_perda');
+      const mudouOPlano = ta !== tb || outraOrdem || retalhosDe(a) !== retalhosDe(b) || menorDe(a) !== menorDe(b);
+      const partes = [];
+      if (la.sobra !== lb.sobra) partes.push(`sobra mínima ${cmBR(la.sobra)} → ${cmBR(lb.sobra)} cm`);
+      if (la.teto !== lb.teto) partes.push(`perda tolerável ${la.teto == null ? 'sem teto' : `${cmBR(la.teto)}%`} → ${lb.teto == null ? 'sem teto' : `${cmBR(lb.teto)}%`}`);
+      if (mudouOPlano && partes.length) itens.push(`Os limites do perfil ${k} mudaram: ${partes.join(' · ')}${menorDe(a) !== menorDe(b) ? ` (agora ${menorDe(b) ? 'no encaixe de menor perda' : 'de volta à arrumação do plano'})` : ''}.`);
+    }
   }
   // materiais
   let materiais = 0;
@@ -462,7 +480,11 @@ export function linhasPlanejadas(doc, { nivel = 'detalhado' } = {}) {
     out.push({
       etapa: 'perfis', chave: `perfil|${chaveMaterial(x.perfil)}`, grupo: 'Perfis e tubos (barras)',
       descricao: `${x.perfil} — barra de ${nBR(x.barra_m)} m`, unidade: 'barra', planejado: Number(x.n_barras),
-      detalhe: { perfil: x.perfil, barra_m: Number(x.barra_m), metros: r2(x.metros), cortes: Number(x.cortes), sobra_m: r2(x.sobra_m) },
+      detalhe: {
+        perfil: x.perfil, barra_m: Number(x.barra_m), metros: r2(x.metros), cortes: Number(x.cortes), sobra_m: r2(x.sobra_m),
+        // 12/12/2026 — a sobra mínima do perfil (o que volta ao estoque) e o teto da perda, quando ele tem limite próprio
+        ...(x.limites ? { sobra_minima_cm: Number(x.limites.sobra_minima_cm) || 0, sobra_guardar_m: r2(x.sobra_guardar_m), teto_perda_pct: x.limites.teto != null ? Number(x.limites.teto) : null } : {}),
+      },
     });
   }
   for (const parte of d.partes || []) {

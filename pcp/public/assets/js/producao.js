@@ -557,7 +557,29 @@
       ${t.length ? `<h2>Tecido do pedido</h2>
       <table><thead><tr><th>Coleção</th><th>Cor</th><th class="n">Largura do rolo</th><th class="n">Metros no plano</th><th class="n">Rolos</th><th class="n">Peças</th></tr></thead>
       <tbody>${t.map((x) => x.larguras.map((l) => `<tr><td><b>${esc(x.colecao)}</b></td><td>${esc(x.cor || '—')}</td><td class="n forte">${num(l.largura_rolo)} m</td><td class="n">${num(l.metros)} m</td><td class="n forte">${l.n_rolos != null ? `${l.n_rolos} × ${num(l.metros_rolo, 0)} m` : '—'}</td><td class="n">${l.pecas}</td></tr>`).join('')).join('')}</tbody></table>` : ''}
+      ${perfisDoLote()}
       ${fim()}`;
+  }
+  // 12/12/2026 — o resumo do lote, por PERFIL: as barras, a sobra mínima que valeu (a do perfil, quando ele tem a sua), a perda (a
+  // ponta, a serra e os retalhos) e o teto dos Parâmetros — e se o perfil saiu da arrumação do plano pela perda
+  function perfisDoLote() {
+    const d = estado.d;
+    if (!(d.perfis || []).length) return '';
+    const geral = Number((d.folgas || {}).sobra_minima_perfil_cm) || 0;
+    const situacao = (l) => {
+      if (!l || l.teto == null) return '<span class="sec2">sem teto</span>';
+      if (l.acima_do_teto) return `<b>ACIMA DO TETO</b>${l.arrumacao === 'menor_perda' ? '<div class="sec2">no encaixe de menor perda</div>' : ''}`;
+      if (l.arrumacao === 'menor_perda') return `<b>encaixe de menor perda</b><div class="sec2">${l.guia_refeita ? 'a sequência segue este encaixe' : 'fora da ordem dos outros perfis'}</div>`;
+      return 'dentro do teto';
+    };
+    const linhas = d.perfis.map((x) => {
+      const k = contaDoPerfil(x); const l = x.limites || null;
+      const sobra = l && l.sobra_minima_origem === 'perfil' ? `<b>${cm(l.sobra_minima_cm)} cm</b><div class="sec2">do perfil</div>` : (geral > 0 ? `${cm(geral)} cm` : '<span class="sec2">—</span>');
+      return `<tr><td><b>${esc(x.perfil)}</b></td><td class="n forte">${x.n_barras} × ${num(x.barra_m)} m</td><td class="n">${sobra}</td><td class="n">${num(k.perda)} m<div class="sec2">${pctBR(perdaPct(k))}%</div></td><td class="n">${l && l.teto != null ? `${pctBR(l.teto)}%` : '—'}</td><td>${situacao(l)}</td></tr>`;
+    }).join('');
+    return `<h2>Perfis do pedido — sobra mínima e perda</h2>
+      <table><thead><tr><th>Perfil</th><th class="n">Barras</th><th class="n">Sobra mínima</th><th class="n">Perda</th><th class="n">Teto da perda</th><th>Situação</th></tr></thead><tbody>${linhas}</tbody></table>
+      <div class="nota">Perda = a ponta da barra, a serra e os retalhos (o que <b>não volta ao estoque</b>), sobre o comprimento das barras. A sobra mínima e o teto de cada perfil ficam em PCP → Planejado × consumido → Parâmetros → Perfis.</div>`;
   }
 
   // ── o que é comum aos documentos de corte ────────────────────────────────────────────────────
@@ -1085,9 +1107,36 @@
   // 09/12/2026 — a MESMA SEQUÊNCIA de peças em todos os perfis: o perfil-guia dá a ordem e os outros a seguem
   const seqDosPerfis = () => { const s = estado.d && estado.d.sequencia_dos_perfis; return s && s.guia ? s : null; };
   const porRodadasNaSeq = () => rodadasDoCorte().length > 0;
-  const papelNaSequencia = (x) => (x.guia_da_sequencia ? '<b>dá a sequência das peças</b>'
-    : (x.ordena_as_pecas_sem ? `dá a ordem das peças sem <b>${esc(x.ordena_as_pecas_sem)}</b>; nas outras, segue a sequência`
-      : (x.segue_sequencia ? `na sequência de <b>${esc(x.segue_sequencia)}</b>` : '')));
+  // 12/12/2026 — o perfil que passou do TETO da perda (Parâmetros → Perfis) voltou ao encaixe de menor perda: sai da arrumação
+  // especial (casado com o tecido, a sequência, a ordem para a serra) — o papel diz, para a montagem não procurar a peça na ordem
+  const saiuPelaPerda = (x) => !!(x && x.limites && x.limites.arrumacao === 'menor_perda' && !x.limites.guia_refeita);
+  const papelNaSequencia = (x) => (saiuPelaPerda(x) ? '<b>encaixe de menor perda</b> — fora da ordem dos outros perfis (perda acima do teto)'
+    : (x.guia_da_sequencia ? `<b>dá a sequência das peças</b>${x.limites && x.limites.guia_refeita ? ' (no encaixe de menor perda)' : ''}`
+      : (x.ordena_as_pecas_sem ? `dá a ordem das peças sem <b>${esc(x.ordena_as_pecas_sem)}</b>; nas outras, segue a sequência`
+        : (x.segue_sequencia ? `na sequência de <b>${esc(x.segue_sequencia)}</b>` : ''))));
+  /** os perfis que saíram de uma arrumação pela perda (`especial` = 'casado' | 'serra' | 'sequencia'; vazio = qualquer uma) */
+  const foraPelaPerda = (especial) => (estado.d.perfis || []).filter((x) => saiuPelaPerda(x) && (!especial || x.limites.arrumacao_especial === especial));
+  const nomesDosPerfis = (xs) => emLista(xs.map((x) => `«${x.perfil}»`));
+  /**
+   * a SOBRA MÍNIMA em palavras: a geral e a de cada perfil que tem a sua (Parâmetros → Perfis). `geral` em cm.
+   * "Sobra de 50 cm ou mais volta ao estoque (com sobra mínima própria: Bandô Vision 80 cm; Tubo 32mm 30 cm); menor é retalho."
+   */
+  const sobrasDosPerfis = () => (estado.d.perfis || []).filter((x) => x.limites && x.limites.sobra_minima_origem === 'perfil');
+  const textoDaSobra = (geral) => {
+    const proprias = sobrasDosPerfis();
+    const lista = proprias.map((x) => `${esc(x.perfil)} <b>${cm(x.limites.sobra_minima_cm)} cm</b>`).join('; ');
+    if (proprias.length && proprias.length === (estado.d.perfis || []).length) return `Volta ao estoque a sobra de pelo menos a sobra mínima do perfil (${lista}); menor é <b>retalho</b>.`;
+    if (geral > 0) return `Sobra de <b>${cm(geral)} cm ou mais</b> volta ao estoque${lista ? ` (com sobra mínima própria: ${lista})` : ''}; menor é <b>retalho</b>.`;
+    return lista ? `Nos perfis com sobra mínima própria (${lista}), a sobra a partir dela volta ao estoque e a menor é <b>retalho</b>; nos outros, toda sobra volta.` : '';
+  };
+  /** no cabeçalho do perfil: a sobra mínima dele, quando é a própria */
+  const sobraNoCabecalho = (x) => (x.limites && x.limites.sobra_minima_origem === 'perfil' ? ` · sobra mínima ${cm(x.limites.sobra_minima_cm)} cm` : '');
+  /** a exceção nos quadros: "Menos «Bandô Vision»: a perda passava do teto — sai no encaixe de menor perda, fora da ordem dos rolos…" */
+  const excecaoDaPerda = (especial, fora) => {
+    const xs = foraPelaPerda(especial);
+    if (!xs.length) return '';
+    return ` <b>Menos ${nomesDosPerfis(xs)}</b>: a perda passava do teto dos Parâmetros — ${xs.length > 1 ? 'saem' : 'sai'} no <b>encaixe de menor perda</b>, ${fora} (o motivo está no resumo); junte os cortes pela etiqueta.`;
+  };
   // 11/12/2026 — a ordem vem do perfil de CIMA da peça (bandô ou trilho plus) e, sem nenhum, do tubo
   const ordemDosNiveis = (s) => (s.niveis && s.niveis.length > 1
     ? `A ordem das peças vem de <b>${esc(s.niveis[0].join(' / '))}</b>${s.niveis.slice(1).map((n, i) => `; na peça sem ${i ? 'nenhum dos de cima' : 'ele'}, de <b>${esc(n.join(' / '))}</b>`).join('')}`
@@ -1100,10 +1149,10 @@
   // "melhor encaixe" o resto de uma emenda pode cair numa barra de rodada anterior à das barras inteiras.
   const decimos = (v) => Math.round((Number(v) || 0) * 10);
   function contaDasBarras(x, barras) {
-    const pecas = new Set(); let cortes = 0; let cortadoD = 0; let sobraD = 0; let retalhos = 0;
+    const pecas = new Set(); let cortes = 0; let cortadoD = 0; let sobraD = 0; let retalhos = 0; let retalhoD = 0;
     const emendas = new Map(); // chave do corte (peça + medida) → { n1, porParte: Map(parte → quantas) }
     for (const b of barras) {
-      sobraD += decimos(b.sobra_cm); if (b.retalho) retalhos += 1;
+      sobraD += decimos(b.sobra_cm); if (b.retalho) { retalhos += 1; retalhoD += decimos(b.sobra_cm); }
       for (const c of b.cortes || []) {
         cortadoD += decimos(c.cm_na_barra != null ? c.cm_na_barra : c.cm);
         const parte = Number(c.emenda) || 0;
@@ -1122,9 +1171,16 @@
     // 11/12/2026 — quantas vezes o batente da serra muda de medida nestas barras, na ordem do documento
     let trocas = 0; let ant = null;
     for (const b of barras) for (const c of b.cortes || []) { const m = decimos(c.emenda ? (c.cm_na_barra != null ? c.cm_na_barra : c.cm) : c.cm); if (m !== ant) { trocas += 1; ant = m; } }
-    return { barras: barras.length, cortes, continua, pecas: pecas.size, metros: cortadoD / 1000, barra_m: barras.length * barraM, sobra: sobraD / 1000, retalhos, trocas };
+    // 12/12/2026 — a PERDA (o que NÃO volta ao estoque: a ponta, a serra e os retalhos) = barras × barra − o cortado − as sobras que
+    // voltam ao estoque, em décimos de cm (a mesma conta do servidor, `perdaDasBarras`, que decide o teto do perfil)
+    const totalD = barras.length * Math.round(barraM * 1000);
+    const perdaD = Math.max(0, totalD - cortadoD - (sobraD - retalhoD));
+    return { barras: barras.length, cortes, continua, pecas: pecas.size, metros: cortadoD / 1000, barra_m: barras.length * barraM, sobra: sobraD / 1000, retalhos, trocas, perda: perdaD / 1000, perda_d: perdaD, total_d: totalD };
   }
-  const somaDasContas = (contas) => contas.reduce((t, k) => ({ barras: t.barras + k.barras, cortes: t.cortes + k.cortes, continua: t.continua + (k.continua || 0), pecas: t.pecas + k.pecas, metros: (decimos(t.metros * 100) + decimos(k.metros * 100)) / 1000, barra_m: t.barra_m + k.barra_m, sobra: (decimos(t.sobra * 100) + decimos(k.sobra * 100)) / 1000, retalhos: t.retalhos + k.retalhos, trocas: (t.trocas || 0) + (k.trocas || 0) }), { barras: 0, cortes: 0, continua: 0, pecas: 0, metros: 0, barra_m: 0, sobra: 0, retalhos: 0 });
+  const somaDasContas = (contas) => contas.reduce((t, k) => ({ barras: t.barras + k.barras, cortes: t.cortes + k.cortes, continua: t.continua + (k.continua || 0), pecas: t.pecas + k.pecas, metros: (decimos(t.metros * 100) + decimos(k.metros * 100)) / 1000, barra_m: t.barra_m + k.barra_m, sobra: (decimos(t.sobra * 100) + decimos(k.sobra * 100)) / 1000, retalhos: t.retalhos + k.retalhos, trocas: (t.trocas || 0) + (k.trocas || 0), perda: ((t.perda_d || 0) + (k.perda_d || 0)) / 1000, perda_d: (t.perda_d || 0) + (k.perda_d || 0), total_d: (t.total_d || 0) + (k.total_d || 0) }), { barras: 0, cortes: 0, continua: 0, pecas: 0, metros: 0, barra_m: 0, sobra: 0, retalhos: 0, perda: 0, perda_d: 0, total_d: 0 });
+  /** a perda em % da barra (1 casa — o que se compara com o teto do perfil) */
+  const perdaPct = (k) => (k.total_d > 0 ? Math.round((k.perda_d / k.total_d) * 1000) / 10 : 0);
+  const pctBR = (v) => String(Math.round(Number(v) * 10) / 10).replace('.', ',');
   /** as contas do perfil INTEIRO (todas as barras) — os totais do documento saem daqui, para baterem com os das rodadas */
   const contaDoPerfil = (x) => contaDasBarras(x, x.barras || []);
   const usoDe = (k) => pct(k.metros, k.barra_m);
@@ -1204,10 +1260,28 @@
     const fg = d.folgas || {};
     const pontaBarra = Number(fg.barra_ponta_cm) || 0; const serra = Number(fg.serra_mm) || 0; const sobraMin = Number(fg.sobra_minima_perfil_cm) || 0;
     const temRetalho = d.perfis.some((x) => x.barras.some((b) => b.retalho));
-    const resumo = d.perfis.map((x) => `<tr><td><b>${esc(x.perfil)}</b><div class="sec2">${regraDoPerfil(x)}</div>${deDoPerfil(x) ? `<div class="sec2">${deDoPerfil(x)}</div>` : ''}${papelNaSequencia(x) ? `<div class="sec2">${papelNaSequencia(x)}</div>` : ''}</td><td class="n">${x.cortes}</td><td class="n">${num(contaDe.get(x).metros)} m</td><td class="n forte">${x.n_barras} × ${num(x.barra_m)} m</td><td class="n">${num(contaDe.get(x).sobra)} m</td><td><span class="uso"><span style="width:${uso(x)}%"></span></span>${uso(x)}%</td><td class="so-print"></td>${detalhado ? '<td class="so-print"></td>' : ''}</tr>`).join('');
+    // 12/12/2026 — os LIMITES do perfil (Parâmetros → Perfis): a sobra mínima dele, o teto da perda e — quando passou do teto — o
+    // motivo; a perda do perfil (a ponta, a serra e os retalhos) sai para todos
+    const limitesNoPapel = (x) => {
+      const l = x.limites;
+      if (!l) return '';
+      const partes = [];
+      if (l.sobra_minima_origem === 'perfil') partes.push(`sobra mínima <b>${cm(l.sobra_minima_cm)} cm</b> (do perfil)`);
+      if (l.teto != null) partes.push(`perda tolerável <b>${pctBR(l.teto)}%</b>${x.barras_travadas ? ` (nas ${l.barras_a_cortar} barra(s) a cortar: ${pctBR(l.perda)}%)` : ''}`);
+      return `${partes.length ? `<div class="sec2">${partes.join(' · ')}</div>` : ''}${l.motivo ? `<div class="sec2"><b>${l.acima_do_teto ? 'ACIMA DO TETO' : 'ENCAIXE DE MENOR PERDA'}:</b> ${esc(l.motivo)}</div>` : ''}`;
+    };
+    const celPerda = (k, x) => `${num(k.perda)} m<div class="sec2">${pctBR(perdaPct(k))}%${x && x.limites && x.limites.teto != null ? ` · teto ${pctBR(x.limites.teto)}%` : ''}</div>`;
+    const resumo = d.perfis.map((x) => `<tr><td><b>${esc(x.perfil)}</b><div class="sec2">${regraDoPerfil(x)}</div>${deDoPerfil(x) ? `<div class="sec2">${deDoPerfil(x)}</div>` : ''}${papelNaSequencia(x) ? `<div class="sec2">${papelNaSequencia(x)}</div>` : ''}${limitesNoPapel(x)}</td><td class="n">${x.cortes}</td><td class="n">${num(contaDe.get(x).metros)} m</td><td class="n forte">${x.n_barras} × ${num(x.barra_m)} m</td><td class="n">${num(contaDe.get(x).sobra)} m</td><td class="n">${celPerda(contaDe.get(x), x)}</td><td><span class="uso"><span style="width:${uso(x)}%"></span></span>${uso(x)}%</td><td class="so-print"></td>${detalhado ? '<td class="so-print"></td>' : ''}</tr>`).join('');
+    // (sem sobra mínima própria em nenhum perfil, o texto de sempre)
+    const textoDaSobraNoPapel = sobrasDosPerfis().length ? textoDaSobra(sobraMin) : (sobraMin > 0 ? `Sobra de <b>${cm(sobraMin)} cm ou mais</b> volta ao estoque; menor que isso é <b>retalho</b>.` : '');
     const notaDaBarra = (pontaBarra > 0 || serra > 0)
-      ? `<div class="nt instr"><span class="sinal">A BARRA</span><div>${pontaBarra > 0 ? `<b>${cmM(pontaBarra)} cm de ponta não se aproveitam</b> em cada barra (barra de 6,00 m = ${num(6 - pontaBarra / 100)} m úteis) — é a parte escura no fim do desenho.` : ''}${serra > 0 ? ` A serra tira <b>${num(serra, 1)} mm</b> a cada corte — já está na conta.` : ''}${sobraMin > 0 ? ` Sobra de <b>${cm(sobraMin)} cm ou mais</b> volta ao estoque; menor que isso é <b>retalho</b>.` : ''}</div></div>`
+      ? `<div class="nt instr"><span class="sinal">A BARRA</span><div>${pontaBarra > 0 ? `<b>${cmM(pontaBarra)} cm de ponta não se aproveitam</b> em cada barra (barra de 6,00 m = ${num(6 - pontaBarra / 100)} m úteis) — é a parte escura no fim do desenho.` : ''}${serra > 0 ? ` A serra tira <b>${num(serra, 1)} mm</b> a cada corte — já está na conta.` : ''}${textoDaSobraNoPapel ? ` ${textoDaSobraNoPapel}` : ''}</div></div>`
       : `<div class="nota no-print">Este plano conta a barra inteira: não há margem de <b>ponta da barra</b> nem de <b>serra</b> cadastrada. Se a fábrica descarta a ponta, cadastre no Motor de cálculo (Regras gerais → Margens de produção) e emita o plano de novo.</div>`;
+    // 12/12/2026 — a PERDA TOLERÁVEL: o teto de cada perfil que tem o seu, e o que ficou acima dele
+    const comTeto = d.perfis.filter((x) => x.limites && x.limites.teto != null);
+    const notaDaPerda = comTeto.length
+      ? `<div class="nt instr"><span class="sinal">PERDA TOLERÁVEL</span><div>A perda de um perfil — a ponta, a serra e os retalhos (o que <b>não volta ao estoque</b>), sobre o comprimento das barras — pode ser no máximo o teto dos Parâmetros: ${comTeto.map((x) => `${esc(x.perfil)} <b>${pctBR(x.limites.teto)}%</b> (${x.barras_travadas ? 'nas barras a cortar ' : ''}${pctBR(x.limites.perda)}%)`).join('; ')}. Acima do teto o perfil sai no <b>encaixe de menor perda</b>, fora da ordem dos outros perfis${foraPelaPerda().length ? ` — neste plano: ${nomesDosPerfis(foraPelaPerda())}` : ''}${comTeto.some((x) => x.limites.acima_do_teto) ? `; ${nomesDosPerfis(comTeto.filter((x) => x.limites.acima_do_teto))} ${comTeto.filter((x) => x.limites.acima_do_teto).length > 1 ? 'passam' : 'passa'} do teto mesmo assim (o motivo está no resumo)` : ''}.</div></div>`
+      : '';
     const cabDasBarras = `<div class="b-cab"><div>Barra</div><div>Cortes na ordem, em cm · etiqueta${temPartes() ? ' · parte' : ''}</div><div style="text-align:right">Sobra (cm)</div><div style="text-align:center">Feito</div></div>`;
     const rodadas = rodadasDoCorte();
     let blocos;
@@ -1221,7 +1295,7 @@
         // perfil e outro; o perfil maior que uma folha começa numa folha nova
         const porPerfil = daRodada.map(({ y, x, barras }, j) => {
           const k = contas[j];
-          return `<div class="perfil-bl"><div class="sub"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m${regraDoPerfil(x) ? ` · ${regraDoPerfil(x)}` : ''}${papelNaSequencia(x) ? ` · ${papelNaSequencia(x)}` : ''}</span>
+          return `<div class="perfil-bl"><div class="sub"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m${regraDoPerfil(x) ? ` · ${regraDoPerfil(x)}` : ''}${sobraNoCabecalho(x)}${papelNaSequencia(x) ? ` · ${papelNaSequencia(x)}` : ''}</span>
               <span class="dir">barra(s) ${k.nums} de ${x.n_barras}</span></div>
             ${faixaDaConta(k)}
             ${deDoPerfil('de' in y ? y : x) ? `<div class="sec2" style="margin:-2px 0 4px">${deDoPerfil('de' in y ? y : x)}</div>` : ''}<div class="barras">${cabDasBarras}${linhasDasBarras(x, barras)}</div></div>`;
@@ -1239,7 +1313,7 @@
     } else {
       // cada perfil começa numa folha nova só em pedido grande
       const folhaPorPerfil = totBarras > 30;
-      blocos = d.perfis.map((x, i) => `<div class="perfil-bl"><div class="sec${i && folhaPorPerfil ? ' quebra' : ''}"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m${regraDoPerfil(x) ? ` · ${regraDoPerfil(x)}` : ''}${papelNaSequencia(x) ? ` · ${papelNaSequencia(x)}` : ''}</span>
+      blocos = d.perfis.map((x, i) => `<div class="perfil-bl"><div class="sec${i && folhaPorPerfil ? ' quebra' : ''}"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m${regraDoPerfil(x) ? ` · ${regraDoPerfil(x)}` : ''}${sobraNoCabecalho(x)}${papelNaSequencia(x) ? ` · ${papelNaSequencia(x)}` : ''}</span>
           <span class="dir">${x.n_barras} barra(s) · ${x.cortes} corte(s) · ${num(contaDe.get(x).metros)} m · sobra ${num(contaDe.get(x).sobra)} m</span></div>
         ${deDoPerfil(x) ? `<div class="sec2" style="margin:-2px 0 4px">${deDoPerfil(x)}</div>` : ''}<div class="barras">${cabDasBarras}${linhasDasBarras(x, x.barras)}</div></div>`).join('');
     }
@@ -1261,26 +1335,27 @@
       ${comoFazer([
     rodadas.length ? `<b>Siga as rodadas na ordem</b>, junto com o corte do tecido: cada rodada tem as barras que liberam uma parte. Dentro dela, <b>um perfil por vez</b>${seqDosPerfis() ? `, começando por <b>${esc(seqDosPerfis().guia)}</b>` : ''}.` : (seqDosPerfis() ? `<b>Um perfil por vez</b>, começando por <b>${esc(seqDosPerfis().guia)}</b>.` : '<b>Um perfil por vez.</b> Cada linha é uma barra: corte da esquerda para a direita, do maior para o menor.'),
     ...(d.perfis_casados && d.perfis_casados.ligado && d.perfis_casados.barras != null
-      ? ['<b>Casados com o tecido:</b> todos os perfis saem na <b>ordem do corte do tecido</b> — a divisória “peças do rolo N” marca onde começa cada rolo. Corte cada perfil até a mesma divisória: as peças daquele rolo ficam com todos os perfis para a montagem. Junte os cortes da mesma etiqueta.']
-      : (seqDosPerfis() ? [`<b>A mesma sequência de peças em todos os perfis:</b> os outros perfis saem na ordem das peças de <b>${esc(seqDosPerfis().guia)}</b> — a peça das primeiras barras dele está nas primeiras barras de cada perfil. Junte os cortes da mesma etiqueta para a montagem.`] : [])),
+      ? [`<b>Casados com o tecido:</b> todos os perfis saem na <b>ordem do corte do tecido</b> — a divisória “peças do rolo N” marca onde começa cada rolo. Corte cada perfil até a mesma divisória: as peças daquele rolo ficam com todos os perfis para a montagem. Junte os cortes da mesma etiqueta.${excecaoDaPerda('casado', 'fora da ordem dos rolos')}`]
+      : (seqDosPerfis() ? [`<b>A mesma sequência de peças em todos os perfis:</b> os outros perfis saem na ordem das peças de <b>${esc(seqDosPerfis().guia)}</b> — a peça das primeiras barras dele está nas primeiras barras de cada perfil. Junte os cortes da mesma etiqueta para a montagem.${excecaoDaPerda(null, 'fora da sequência')}`] : [])),
     `Cada linha é uma <b>barra</b>: corte da esquerda para a direita. <b>Marque a etiqueta</b> da peça no corte${temPartes() ? ' e separe pela <b>parte</b> (o número no quadro), junto com o tecido' : ''}.`,
-    `Marque “feito” na barra. ${sobraMin > 0 ? `Sobra de <b>${cm(sobraMin)} cm ou mais</b> volta ao estoque; menor é retalho.` : 'A <b>sobra</b> hachurada volta ao estoque.'}`,
+    `Marque “feito” na barra. ${sobrasDosPerfis().length ? textoDaSobra(sobraMin) : (sobraMin > 0 ? `Sobra de <b>${cm(sobraMin)} cm ou mais</b> volta ao estoque; menor é retalho.` : 'A <b>sobra</b> hachurada volta ao estoque.')}`,
     detalhado ? 'No fim, anote o <b>REAL</b> de cada perfil no resumo: as barras que saíram do estoque e as sobras guardadas.'
       : 'Usou barra <b>a mais (ou a menos)</b> que o plano? Anote o <b>REAL</b> na linha do perfil, no resumo, e avise o PCP. Igual ao plano: não precisa anotar.',
   ])}
       ${notaDaBarra}
-      ${d.retalho_dos_perfis && d.retalho_dos_perfis.ligado ? ((r) => `<div class="nt instr"><span class="sinal">SOBRA MÍNIMA</span><div>O plano arruma os cortes para que cada sobra seja quase zero ou de pelo menos <b>${cm(r.sobra_minima_cm)} cm</b> (volta ao estoque), sem barra a mais. Retalho neste plano: <b>${num(r.retalho_m)} m</b>${r.retalho_sem_m > r.retalho_m ? ` — sem a arrumação seriam ${num(r.retalho_sem_m)} m` : ''}${r.barras < r.barras_sem ? `, e ${r.barras_sem - r.barras} barra(s) a menos` : ''}.</div></div>`)(d.retalho_dos_perfis) : ''}
-      ${d.perfis_casados && d.perfis_casados.ligado && d.perfis_casados.barras != null ? ((pc) => `<div class="nt instr"><span class="sinal">CASADOS COM O TECIDO</span><div>As barras seguem a <b>ordem do corte do tecido</b>, rolo a rolo (a divisória em cada perfil diz o rolo): cortadas as barras de um rolo, as peças dele têm <b>todos os perfis</b> e a montagem pode começar. ${pc.tecido_cortado ? `Primeiro as <b>${pc.tecido_cortado} peça(s) com o tecido JÁ CORTADO</b>. ` : ''}A sobra de uma barra pode levar peças de até ${pc.janela} rolo(s) à frente${pc.puxadas ? ` (${pc.puxadas} peça(s) adiantadas assim)` : ''} — nunca deixa peça para depois do rolo dela. ${pc.barras > pc.barras_sem_casar ? `Casar custa <b>${pc.barras - pc.barras_sem_casar} barra(s) a mais</b> que a sequência pelo perfil de cima — já estão nesta conta e na lista de compra.` : 'Neste pedido, casar com o tecido não custou barra a mais.'}${d.tecido_mantido ? ` <b>O corte do tecido é o da versão ${d.tecido_mantido.versao}</b>, como estava — só os perfis foram replanejados.` : ''}</div></div>`)(d.perfis_casados) : ''}
+      ${notaDaPerda}
+      ${d.retalho_dos_perfis && d.retalho_dos_perfis.ligado ? ((r) => `<div class="nt instr"><span class="sinal">SOBRA MÍNIMA</span><div>O plano arruma os cortes para que cada sobra seja quase zero ou de pelo menos ${(r.por_perfil || []).length ? `a sobra mínima${Number(r.sobra_minima_cm) > 0 ? ` (<b>${cm(r.sobra_minima_cm)} cm</b>; ` : ' ('}do perfil: ${r.por_perfil.map((y) => `${esc(y.perfil)} <b>${cm(y.sobra_minima_cm)} cm</b>`).join(', ')})` : `<b>${cm(r.sobra_minima_cm)} cm</b>`} (volta ao estoque), sem barra a mais. Retalho neste plano: <b>${num(r.retalho_m)} m</b>${r.retalho_sem_m > r.retalho_m ? ` — sem a arrumação seriam ${num(r.retalho_sem_m)} m` : ''}${r.barras < r.barras_sem ? `, e ${r.barras_sem - r.barras} barra(s) a menos` : ''}.</div></div>`)(d.retalho_dos_perfis) : ''}
+      ${d.perfis_casados && d.perfis_casados.ligado && d.perfis_casados.barras != null ? ((pc) => `<div class="nt instr"><span class="sinal">CASADOS COM O TECIDO</span><div>As barras seguem a <b>ordem do corte do tecido</b>, rolo a rolo (a divisória em cada perfil diz o rolo): cortadas as barras de um rolo, as peças dele têm <b>todos os perfis</b> e a montagem pode começar. ${pc.tecido_cortado ? `Primeiro as <b>${pc.tecido_cortado} peça(s) com o tecido JÁ CORTADO</b>. ` : ''}A sobra de uma barra pode levar peças de até ${pc.janela} rolo(s) à frente${pc.puxadas ? ` (${pc.puxadas} peça(s) adiantadas assim)` : ''} — nunca deixa peça para depois do rolo dela. ${pc.barras > pc.barras_sem_casar ? `Casar custa <b>${pc.barras - pc.barras_sem_casar} barra(s) a mais</b> que a sequência pelo perfil de cima — já estão nesta conta e na lista de compra.` : 'Neste pedido, casar com o tecido não custou barra a mais.'}${excecaoDaPerda('casado', 'fora da ordem dos rolos')}${d.tecido_mantido ? ` <b>O corte do tecido é o da versão ${d.tecido_mantido.versao}</b>, como estava — só os perfis foram replanejados.` : ''}</div></div>`)(d.perfis_casados) : ''}
       ${d.serra_dos_perfis && d.serra_dos_perfis.ligada ? ((sr) => { const acima = sr.barras_pela_medida > Math.floor(sr.barras_sem * (1 + sr.limite_pct / 100) + 1e-9); return `<div class="nt instr"><span class="sinal">ORDEM PARA A SERRA</span><div>${sr.modo === 'medida'
-        ? `Em cada rodada as peças saem <b>em ordem de medida</b> e todos os perfis cortam nessa ordem: as medidas iguais ficam seguidas e o batente da serra muda <b>${sr.trocas}</b> vez(es) neste plano (no plano de menor consumo seriam ${sr.trocas_sem}). ${sr.barras > sr.barras_sem ? `Custou <b>${sr.barras - sr.barras_sem} barra(s) a mais</b> (limite dos Parâmetros: ${sr.limite_pct}%) — já estão nesta conta e na lista de compra.` : 'Não custou barra a mais.'}`
+        ? `Em cada rodada as peças saem <b>em ordem de medida</b> e todos os perfis cortam nessa ordem: as medidas iguais ficam seguidas e o batente da serra muda <b>${sr.trocas}</b> vez(es) neste plano (no plano de menor consumo seriam ${sr.trocas_sem}). ${sr.barras > sr.barras_sem ? `Custou <b>${sr.barras - sr.barras_sem} barra(s) a mais</b> (limite dos Parâmetros: ${sr.limite_pct}%) — já estão nesta conta e na lista de compra.` : 'Não custou barra a mais.'}${excecaoDaPerda('serra', 'fora da ordem de medida')}`
         : (sr.modo === 'reordenar'
           ? `${acima ? `Juntar as medidas custaria ${sr.barras_pela_medida - sr.barras_sem} barra(s) a mais (acima do limite de ${sr.limite_pct}% dos Parâmetros)` : 'Em ordem de medida as trocas não diminuíam'}: ficaram as barras de menor consumo, <b>ordenadas para a serra</b> — as barras iguais juntas e cada barra começando na medida em que a anterior terminou. O batente muda <b>${sr.trocas}</b> vez(es) (seriam ${sr.trocas_sem}).`
           : `Neste pedido nenhuma ordem diminuiu as trocas de medida${acima ? ` dentro do limite de ${sr.limite_pct}% de barras a mais (em ordem de medida seriam ${sr.barras_pela_medida - sr.barras_sem} barra(s) a mais)` : ''}: ficou o plano de sempre (${sr.trocas} trocas de medida).`)}</div></div>`; })(d.serra_dos_perfis) : ''}
-      ${seqDosPerfis() ? `<div class="nt instr"><span class="sinal">A SEQUÊNCIA</span><div>${ordemDosNiveis(seqDosPerfis())} (${seqDosPerfis().origem === 'parametro' ? 'escolhido nos Parâmetros' : 'o que custa menos barras a mais'}); ${seqDosPerfis().perfis_que_seguem} perfil(is) seguem a mesma ordem${porRodadasNaSeq() ? ', rodada por rodada' : ''}. ${seqDosPerfis().barras_a_mais > 0 ? `Seguir a ordem custa <b>${seqDosPerfis().barras_a_mais} barra(s) a mais</b> que o melhor encaixe de cada perfil — já estão nesta conta e na lista de compra.` : 'Neste pedido, seguir a ordem não custou barra a mais.'}</div></div>` : ''}
+      ${seqDosPerfis() ? `<div class="nt instr"><span class="sinal">A SEQUÊNCIA</span><div>${ordemDosNiveis(seqDosPerfis())} (${seqDosPerfis().origem === 'parametro' ? 'escolhido nos Parâmetros' : 'o que custa menos barras a mais'}); ${seqDosPerfis().perfis_que_seguem} perfil(is) seguem a mesma ordem${porRodadasNaSeq() ? ', rodada por rodada' : ''}. ${seqDosPerfis().barras_a_mais > 0 ? `Seguir a ordem custa <b>${seqDosPerfis().barras_a_mais} barra(s) a mais</b> que o melhor encaixe de cada perfil — já estão nesta conta e na lista de compra.` : 'Neste pedido, seguir a ordem não custou barra a mais.'}${d.perfis.some((x) => x.guia_da_sequencia && x.limites && x.limites.guia_refeita) ? ' A perda do perfil que dá a sequência passava do teto: ele saiu no <b>encaixe de menor perda</b> e os outros seguem a ordem das peças nesse encaixe.' : ''}${excecaoDaPerda(null, 'fora da sequência')}</div></div>` : ''}
       <div class="nt instr"><span class="sinal">A MEDIDA</span><div>${fonte} A medida de cada corte já é a <b>final</b>, em cm — não é preciso descontar nada; a regra de cada perfil está no resumo abaixo.</div></div>
       <h2>Resumo por perfil</h2>
-      <table><thead><tr><th>Perfil · como a medida é calculada</th><th class="n">Cortes</th><th class="n">Metros</th><th class="n">Barras</th><th class="n">Sobra</th><th style="width:132px">Aproveitamento</th><th class="so-print" style="width:${detalhado ? 74 : 110}px">${detalhado ? 'REAL barras usadas' : 'REAL: barras usadas (só se diferente)'}</th>${detalhado ? '<th class="so-print" style="width:74px">REAL sobras guardadas</th>' : ''}</tr></thead><tbody>${resumo}</tbody>
-        <tfoot><tr><th>Total</th><th class="n">${totCortes}</th><th class="n">${num(totMetros)} m</th><th class="n">${totBarras} barra(s)</th><th class="n">${num(geralDoPedido.sobra)} m</th><th><span class="uso"><span style="width:${pct(totMetros, totBarraM)}%"></span></span>${pct(totMetros, totBarraM)}%</th><th class="so-print"></th>${detalhado ? '<th class="so-print"></th>' : ''}</tr></tfoot></table>
+      <table><thead><tr><th>Perfil · como a medida é calculada</th><th class="n">Cortes</th><th class="n">Metros</th><th class="n">Barras</th><th class="n">Sobra</th><th class="n">Perda</th><th style="width:116px">Aproveitamento</th><th class="so-print" style="width:${detalhado ? 74 : 110}px">${detalhado ? 'REAL barras usadas' : 'REAL: barras usadas (só se diferente)'}</th>${detalhado ? '<th class="so-print" style="width:74px">REAL sobras guardadas</th>' : ''}</tr></thead><tbody>${resumo}</tbody>
+        <tfoot><tr><th>Total</th><th class="n">${totCortes}</th><th class="n">${num(totMetros)} m</th><th class="n">${totBarras} barra(s)</th><th class="n">${num(geralDoPedido.sobra)} m</th><th class="n">${celPerda(geralDoPedido, null)}</th><th><span class="uso"><span style="width:${pct(totMetros, totBarraM)}%"></span></span>${pct(totMetros, totBarraM)}%</th><th class="so-print"></th>${detalhado ? '<th class="so-print"></th>' : ''}</tr></tfoot></table>
       ${resumoPorRodada(rodadas)}
       ${semCadastro.length ? `<div class="nota">Barra de 6,00 m = padrão geral em ${semCadastro.map((x) => esc(x.perfil)).join(', ')}: o comprimento da barra não está no campo “Barra (m)” do corte na Estrutura do Produto (PCP) nem no cadastro do Núcleo. Se a barra comprada tiver outro tamanho, cadastre e emita o plano de novo.</div>` : ''}
       <div class="legenda"><span class="rot">Desenho</span><span><span class="amostra peca"></span>corte: a medida em cm e, embaixo, a etiqueta da peça</span><span><span class="amostra sobra"></span>sobra da barra${temRetalho ? ' (ou retalho, quando pequena)' : ''}</span>${pontaBarra > 0 ? '<span><span class="amostra pontarolo"></span>ponta da barra (não se aproveita)</span>' : ''}</div>
@@ -1476,7 +1551,7 @@
     const resumido = consumoResumido();
     const detalhe = l.etapa === 'tecido' ? (dt.rolo != null ? `${dt.faixas} faixa(s) · ${dt.pecas} peça(s) · sobra prevista no rolo ${num(dt.ponta_m)} m`
       : (dt.faixas != null ? `${dt.rolos != null ? `${dt.rolos} rolo(s)${dt.metros_rolo ? ` de ${num(dt.metros_rolo, 0)} m` : ''} · ` : ''}${dt.faixas} faixa(s) · ${dt.pecas} peça(s)` : `${dt.pecas != null ? `${dt.pecas} peça(s) fora do plano` : ''}`))
-      : (l.etapa === 'perfis' ? (resumido ? `${dt.cortes} corte(s) · ${num(dt.metros)} m` : `${dt.cortes} corte(s) · ${num(dt.metros)} m cortados · sobra prevista ${num(dt.sobra_m)} m`) : `${dt.pecas != null ? `${dt.pecas} peça(s)` : ''}${dt.linhas_juntas > 1 ? ` · em ${dt.linhas_juntas} partes` : ''}${dt.origem === 'nucleo' ? ' · pela receita do Núcleo' : ''}`);
+      : (l.etapa === 'perfis' ? `${resumido ? `${dt.cortes} corte(s) · ${num(dt.metros)} m` : `${dt.cortes} corte(s) · ${num(dt.metros)} m cortados · sobra prevista ${num(dt.sobra_m)} m`}${dt.sobra_minima_cm != null ? ` · volta ao estoque a sobra de ${cm(dt.sobra_minima_cm)} cm ou mais (${num(dt.sobra_guardar_m)} m no plano)` : ''}` : `${dt.pecas != null ? `${dt.pecas} peça(s)` : ''}${dt.linhas_juntas > 1 ? ` · em ${dt.linhas_juntas} partes` : ''}${dt.origem === 'nucleo' ? ' · pela receita do Núcleo' : ''}`);
     const dv = desvioDaLinha(l, valorDoCampo(l, 'consumido'), valorDoCampo(l, 'motivo_id'));
     const m = valorDoCampo(l, 'motivo_id');
     const campo = (nome, largura) => `<input type="text" inputmode="decimal" data-campo="${nome}" value="${esc(valorDoCampo(l, nome))}" style="width:${largura}px" autocomplete="off">`;
