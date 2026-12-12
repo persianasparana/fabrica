@@ -656,7 +656,7 @@ grep -q "regra === 'sheer_folga_dobrada'" server/src/producao.js && grep -q "son
 grep -q "a migração única das Estruturas" server/test/producao.test.mjs \
   || { echo "ERRO: npm test nao cobre a regra do sheer"; exit 1; }
 grep -q "export const VERSAO = '2026.12.12a';" server/src/server.js \
-  || { echo "ERRO: server.js nao esta na versao 2026.12.12a no /healthz — rode git pull antes"; exit 1; }
+  || { echo "ERRO: server.js nao esta na versao 2026.12.12a no /healthz — se o git pull trouxe uma versao mais nova, rode deploy/aplicar-perfis-casados-revisao.sh (cumulativo); senao, rode git pull antes"; exit 1; }
 # ── os perfis casados com o tecido, a baixa por rolo e por barra e o replanejar só os perfis (12/12/2026, 2026.12.12a)
 grep -q "export function sequenciaCasada" server/src/producao.js && grep -q "export function chaveDoRolo" server/src/producao.js \
   && grep -qF "perfis_casados: perfisCasados," server/src/producao.js && grep -qF "tecido_mantido:" server/src/producao.js \

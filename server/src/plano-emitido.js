@@ -166,6 +166,17 @@ export function tecidoEmitidoServe(plano, itens, pecas) {
   return { ok: frases.length === 0, itens: frases, entram, saem, mudaram };
 }
 
+/**
+ * 12/12/2026 (revisão) — a ORDEM do corte de um plano: a sequência ('partes' | 'pedido') e a rodada (prioridade) de cada parte.
+ * O "só os perfis" só mantém o tecido emitido quando ela é a mesma da emissão — o Corte do tecido impresso segue as rodadas
+ * de lá; com a ordem mudada, os rolos seriam renumerados (e a trava do corte começado recusaria com um recado confuso).
+ */
+export function ordemDoCorte(plano) {
+  const partes = ((plano && plano.partes) || []).map((p) => [txt(p.parte), p.rodada == null ? null : Number(p.rodada)])
+    .sort((a, b) => a[0].localeCompare(b[0], 'pt-BR'));
+  return JSON.stringify([(plano && plano.sequencia) || null, partes]);
+}
+
 export const pecaNoPlanoDeRolos = (p) => !!(p && p.tecido && !p.tecido.fora_do_plano && p.tecido.rolo_n != null);
 
 /**

@@ -7,7 +7,17 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 12/12/2026 — os PERFIS CASADOS COM O TECIDO, a baixa por ROLO e por BARRA e o REPLANEJAR SÓ OS PERFIS (pendente de deploy, `aplicar-perfis-casados.sh`, leva a baixa do corte de 11/12)
+## 12/12/2026 (revisão) — os perfis casados: a rodada do tecido já cortado, as barras cortadas no "pedido inteiro" e a ordem das partes (pendente de deploy, `aplicar-perfis-casados-revisao.sh`, versão 2026.12.12b)
+- **Revisão adversarial da 12a** (baterias com o ciclo do cliente e e2e no banco). No modo por partes (o do PED-2026/0025) a
+  sequência e as barras cortadas estavam certas. Corrigido: (a) com **todos os rolos de uma rodada cortados**, as barras das peças
+  desses rolos saíam com a rodada seguinte (o FIM DA RODADA não liberava a parte delas) — e o plano emitido assim é replanejado
+  sem mudar o número das barras já cortadas; (b) na sequência **"pedido inteiro"**, replanejar com barras já cortadas mudava o
+  número delas e desfazia a mesma sequência entre os perfis (vinha do "Já cortado" de 11/12) — agora as cortadas ficam no começo,
+  com o mesmo número; (c) **"Replanejar só os perfis"** com a ordem das partes mudada depois da emissão é recusado (o Corte do
+  tecido impresso segue a ordem de lá).
+- Sem migration; não muda preço nem o tecido emitido.
+
+## 12/12/2026 — os PERFIS CASADOS COM O TECIDO, a baixa por ROLO e por BARRA e o REPLANEJAR SÓ OS PERFIS (em produção desde 12/12/2026 12:01, `aplicar-perfis-casados.sh`, leva a baixa do corte de 11/12)
 - **Pedido do cliente (PED-2026/0025):** *"falta de «casamento» entre o corte de tecidos e o corte dos perfis — se os perfis não
   estiverem cortados a montagem não consegue montar a peça cortada pelo tecido"*. O Corte dos perfis passa a seguir a **ordem do
   corte do tecido, rolo a rolo** (divisória "peças do rolo N · R-00xx" em cada perfil): cortadas as barras de um rolo, as peças dele

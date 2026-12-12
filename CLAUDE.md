@@ -36,11 +36,14 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   bipagens nem plano emitido: depois, Lote de produção → "Conferir com o plano de agora" → "Reemitir". Par do script do Comercial
   `backend/scripts/levar-orcamento-ao-pedido.js` (o duplicado de um orçamento levado ao pedido). Sem deploy: roda depois do
   `git pull` (o `routes/comercial.js` só passou a exportar `atributosDoItemComercial`, a mesma regra da liberação).
-- **Pendente de deploy (12/12/2026): OS PERFIS CASADOS COM O TECIDO + BAIXA POR ROLO E POR BARRA + REPLANEJAR SÓ OS PERFIS** —
-  `deploy/aplicar-perfis-casados.sh` (versão `2026.12.12a`; **cumulativo: leva a baixa do corte abaixo**, que não chegou a ser
-  aplicada — o script dela aborta depois do `git pull` e aponta este; sem migration; não muda preço nem o tecido emitido). Seção
-  "Estado (12/12/2026)" abaixo.
-- **Pendente de deploy, dentro do `aplicar-perfis-casados.sh` (11/12/2026, 2ª entrega): JÁ CORTADO — A BAIXA DO CORTE NO TECIDO E NOS PERFIS** — `deploy/aplicar-baixa-do-corte.sh`
+- **Pendente de deploy (12/12/2026, revisão): REVISÃO DOS PERFIS CASADOS** — `deploy/aplicar-perfis-casados-revisao.sh` (versão
+  `2026.12.12b`; cumulativo sobre a 12a abaixo — o script dela aborta depois do `git pull` e aponta este; sem migration; não muda
+  preço nem o tecido emitido). A rodada do tecido já cortado, as barras já cortadas na sequência "pedido inteiro" (casado ou não) e
+  o "só os perfis" com a ordem das partes mudada. Seção "Estado (12/12/2026)" → "Revisão (2026.12.12b)" abaixo.
+- **Em produção desde 12/12/2026 12:01 (commit dccdcda): OS PERFIS CASADOS COM O TECIDO + BAIXA POR ROLO E POR BARRA + REPLANEJAR
+  SÓ OS PERFIS** — `deploy/aplicar-perfis-casados.sh` (versão `2026.12.12a`; levou a baixa do corte abaixo; sem migration; não
+  muda preço nem o tecido emitido). Seção "Estado (12/12/2026)" abaixo.
+- **Em produção desde 12/12/2026 12:01, dentro do `aplicar-perfis-casados.sh` (11/12/2026, 2ª entrega): JÁ CORTADO — A BAIXA DO CORTE NO TECIDO E NOS PERFIS** — `deploy/aplicar-baixa-do-corte.sh`
   (versão `2026.12.11c`; cumulativo sobre os perfis sem retalho abaixo — o script deles aborta depois do `git pull` e aponta este;
   colunas `pcp_pedido_info.corte_feito` e `pcp_peca_etapas.inicio_manual/fim_manual` no boot; não muda preço). Seção "Estado
   (11/12/2026, 2ª entrega)" abaixo.
@@ -365,7 +368,7 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (12/12/2026) — PENDENTE DE DEPLOY (`aplicar-perfis-casados.sh`, versão 2026.12.12a): **OS PERFIS CASADOS COM O TECIDO + BAIXA POR ROLO E POR BARRA + REPLANEJAR SÓ OS PERFIS**
+## Estado (12/12/2026) — EM PRODUÇÃO desde 12/12/2026 12:01 (commit dccdcda, `aplicar-perfis-casados.sh`, versão 2026.12.12a; a revisão 2026.12.12b — `aplicar-perfis-casados-revisao.sh` — pendente de deploy, no fim desta seção): **OS PERFIS CASADOS COM O TECIDO + BAIXA POR ROLO E POR BARRA + REPLANEJAR SÓ OS PERFIS**
 Relato do cliente (12/12), com o PED-2026/0025 (fotos das fichas e o PDF do Corte do tecido v12): *"tivemos uma falta de
 «casamento» entre o corte de tecidos e o corte dos perfis (…) duas fichas concluídas de corte de tecido, rolo 19 e rolo 6 (…) se os
 perfis não estiverem cortados a montagem não consegue montar a peça cortada pelo tecido (…) dar baixa nessas peças já produzidas
@@ -411,6 +414,26 @@ só 8 tinham os perfis nas barras 1–14 cortadas; para liberar cada rolo de tec
 - ⚠ **Pendente (decisão do cliente):** a ordem para a serra (medidas iguais seguidas, 11/12) e o casamento com o tecido disputam a
   ordem; com o casado ligado vale o casado (dentro de cada rolo as medidas iguais ficam juntas). Mais trocas de medida no batente
   (na réplica, 68 × 40).
+- **Revisão (2026.12.12b — pendente de deploy, `aplicar-perfis-casados-revisao.sh`):** revisão adversarial feita enquanto a 12a
+  ia ao ar — baterias de 220 + 3 × 200 pedidos sintéticos no formato do PED-2026/0025 com o ciclo do cliente (v12 → baixa por rolo e
+  barra → só os perfis → baixa → só os perfis) e o e2e no banco (emissão pelo código anterior, baixa, só os perfis). No modo POR
+  PARTES (o do PED-2026/0025) nada de errado na sequência nem nas barras cortadas. Corrigido:
+  (a) **rodada do tecido já cortado** (`planoCasado`): a rodada atual contava só os grupos sem as peças do tecido cortado — com
+  todos os rolos de uma rodada cortados, as barras dessas peças saíam com a rodada SEGUINTE (o FIM DA RODADA não liberava a parte
+  delas). **Transição** (`comRodadaDoRolo`): barra TRAVADA do tecido cortado vai para a menor rodada entre a dela e a dos rolos das
+  peças dela — o plano emitido pela 12a com o rótulo errado é replanejado sem mudar o nº das barras cortadas (num plano da 12b as
+  duas coincidem);
+  (b) **sem rodadas (sequência "pedido inteiro"), casado ou não** (`comTravadas`, `travadasPrimeiro = !porRodadas`): o
+  replanejamento com barras já cortadas ordenava as barras pela "rodada" (a menor parte de cada barra — não é a ordem do corte):
+  as cortadas mudavam de nº e as novas perdiam a MESMA sequência entre os perfis (o defeito vinha do "Já cortado" de 11/12: 51 de
+  60 pedidos simulados). Agora as cortadas primeiro, na ordem do plano emitido; as novas na ordem do plano;
+  (c) **"só os perfis" com a ordem das partes (ou a sequência do corte) mudada depois da emissão**: o tecido copiado tinha as
+  rodadas da ordem antiga e o resto do documento as da nova — agora 409 `tecido_nao_serve` com `dados.ordem_mudou: true`
+  (`plano-emitido.js ordemDoCorte`, comparada em `producao-pedido.js` depois de montar).
+  Provado: `npm test` 276 (perfis-casados 12: os testes 9–12 falham no código da 12a); baterias 0 falhas; e2e no banco ✓
+  (`rodada_atual` 1). ⚠ **Para quem for mexer:** a ordem das barras de um perfil com travadas é contrato com a bancada — com
+  rodadas, pela rodada (as cortadas antes das novas da mesma rodada); sem rodadas, as cortadas primeiro, na ordem emitida. A
+  rodada de uma barra sem rodadas é só informação (a menor parte dela), nunca chave de ordenação.
 
 ## Estado (11/12/2026, 2ª entrega) — PENDENTE DE DEPLOY (`aplicar-baixa-do-corte.sh`, versão 2026.12.11c): **JÁ CORTADO — A BAIXA DO CORTE NO TECIDO E NOS PERFIS**
 Relato do cliente (11/12), depois do deploy dos perfis sem retalho: *"o já cortado está aparecendo de todos, mas tem corte de tecido

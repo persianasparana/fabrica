@@ -13,7 +13,7 @@ import { rolosDisponiveisParaPedido, divisaoDoPedido } from './tecido-estoque-db
 import { producaoCfg, chaveDaConfirmacao } from './estrutura-peca.js';
 import { roteiroDaLinha } from './roteiro.js';
 import { linhaDoSku, semEstruturaLocal } from './nucleo-spec.js';
-import { tecidoEmitidoServe } from './plano-emitido.js';
+import { tecidoEmitidoServe, ordemDoCorte } from './plano-emitido.js';
 
 /** itens, peças (com as etapas por setor) e setores do pedido — só leitura */
 export async function filaDoPedido(pedido) {
@@ -189,7 +189,7 @@ export async function producaoDoPedido(pedido, { compativel = false, manterTecid
     if (!serve.ok) {
       throw new HttpError(409, `Não dá para manter o tecido da versão ${Number(em[0].versao)}: ${serve.itens.join('; ')}. O tecido tem de ser replanejado junto (Reemitir).`, { codigo: 'tecido_nao_serve', dados: serve });
     }
-    mantido = { versao: Number(em[0].versao), tecido: (em[0].plano && em[0].plano.tecido) || [], pecas: (em[0].plano && em[0].plano.pecas) || [] };
+    mantido = { versao: Number(em[0].versao), tecido: (em[0].plano && em[0].plano.tecido) || [], pecas: (em[0].plano && em[0].plano.pecas) || [], ordem: ordemDoCorte(em[0].plano) };
   }
   const travado = !compativel ? await travadoDoPedido(codigo, cortado, corteFeito, pecas, setores, cfgGravada.setores_de_corte) : null;
   // mantendo o tecido emitido, o Núcleo não precisa dos rolos do estoque (o plano do tecido que vier é descartado)
@@ -207,6 +207,11 @@ export async function producaoDoPedido(pedido, { compativel = false, manterTecid
     travado,
     tecidoEmitido: mantido,
   });
+  // 12/12/2026 (revisão) — "só os perfis" com a ordem das partes (ou a sequência do corte) mudada depois da emissão: o Corte do
+  // tecido impresso segue a ordem de lá; aqui os rolos seriam renumerados — não dá para manter o tecido como está
+  if (mantido && ordemDoCorte(doc) !== mantido.ordem) {
+    throw new HttpError(409, `Não dá para manter o tecido da versão ${mantido.versao}: a ordem das partes (ou a sequência do corte) mudou depois da emissão, e o Corte do tecido impresso segue a ordem de lá. Volte a ordem das partes como estava ou replaneje o pedido inteiro (Conferir com o plano de agora → Reemitir).`, { codigo: 'tecido_nao_serve', dados: { ordem_mudou: true } });
+  }
   if (doc.travado) doc.travado.marcas_em = (cortado && cortado.marcas && cortado.marcas.em) || null;
   return {
     ...doc,

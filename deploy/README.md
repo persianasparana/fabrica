@@ -12,10 +12,12 @@ outra branch no servidor (incidente 16/07/2026). Primeira instalação: `docs/DE
 | 03/08/2026 | `a9009df` | Plano de Corte via Núcleo — `aplicar-plano-corte-nucleo.sh` |
 | 21/07/2026 | `06f5dbe` | F3 BOM+custo na OC + seleção por SKU |
 
-**Pendente (12/12/2026): `aplicar-perfis-casados.sh`** (versão 2026.12.12a — os perfis casados com o tecido, a baixa por rolo e
-por barra e o "replanejar só os perfis"; **cumulativo: leva a baixa do corte de 11/12**, `aplicar-baixa-do-corte.sh`, que não
-chegou a ser aplicada). O que fazer depois do deploy (o PED-2026/0025): o próprio script imprime; detalhe no `CLAUDE.md` §
-Estado (12/12/2026). As entregas de 07/12 a 11/12 estão em produção (linhas em `REGISTRO-DEPLOYS.md`).
+**Pendente (12/12/2026): `aplicar-perfis-casados-revisao.sh`** (versão 2026.12.12b — a revisão dos perfis casados: a rodada do
+tecido já cortado, as barras já cortadas na sequência "pedido inteiro" e o "só os perfis" com a ordem das partes mudada;
+**cumulativo sobre a 2026.12.12a**, `aplicar-perfis-casados.sh`, em produção desde 12/12/2026 12:01 — depois do `git pull` ele
+aborta e aponta este). O próprio script lista (só leitura) os planos emitidos com "só os perfis" e os de sequência "pedido
+inteiro" com barras já cortadas, e diz o que fazer; detalhe no `CLAUDE.md` § Estado (12/12/2026) → Revisão. As entregas de 07/12
+a 12/12 (12a) estão em produção (linhas em `REGISTRO-DEPLOYS.md`).
 
 Pendente (histórico): `e981f14 fix(auth)` (só na branch de federação), a revisão de 16/11/2026
 (`SESSION_SECRET` obrigatória — **confira que o `server/.env` tem a chave antes de reiniciar**) e a

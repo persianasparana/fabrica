@@ -279,3 +279,117 @@ test('replanejar SÓ OS PERFIS: o tecido emitido fica como estava (rolo, faixa, 
   assert.ok(tecidoEmitidoServe(emitido, cor, P.pecas).mudaram.length >= 1);
   assert.equal(tecidoEmitidoServe(emitido, P.itens, P.pecas.slice(1)).saem.length, 1);
 });
+
+test('revisão 12/12 — só os perfis: a ordem das partes (ou a sequência) mudada depois da emissão é acusada', async () => {
+  const { ordemDoCorte } = await import('../src/plano-emitido.js');
+  const v12 = retratoDoPlano(montar({ cfg: cfg() }));
+  assert.equal(ordemDoCorte(v12), ordemDoCorte(retratoDoPlano(montar({ cfg: cfg() }))), 'a mesma ordem: igual');
+  const invertida = retratoDoPlano(montar({ cfg: cfg(), ordemPartes: ['PARTE 4', 'PARTE 3', 'PARTE 2', 'PARTE 1'] }));
+  assert.notEqual(ordemDoCorte(v12), ordemDoCorte(invertida), 'ordem das partes trocada');
+  assert.notEqual(ordemDoCorte(v12), ordemDoCorte(retratoDoPlano(montar({ cfg: cfg({ sequencia_de_corte: 'pedido' }) }))), 'sequência trocada');
+  // a recusa existe porque, com a ordem trocada, a cópia do tecido emitido seria renumerada (o papel deixaria de valer)
+  const d = montar({ cfg: cfg(), ordemPartes: ['PARTE 4', 'PARTE 3', 'PARTE 2', 'PARTE 1'], lista: { ...P.lista, data: { ...P.lista.data, plano_tecido: [] } }, tecidoEmitido: { versao: 12, tecido: v12.tecido, pecas: v12.pecas } });
+  const { tecidoDoPlanoMudou } = await import('../src/plano-emitido.js');
+  assert.equal(tecidoDoPlanoMudou(v12, retratoDoPlano(d)).mudou, true);
+});
+
+test('revisão 12/12 — casados SEM rodadas (pedido inteiro) com barras já cortadas: as cortadas primeiro, a mesma sequência, o tecido cortado na frente', async () => {
+  const { chaveDoRolo } = await import('../src/producao.js');
+  const c = cfg({ sequencia_de_corte: 'pedido' });
+  const v12 = retratoDoPlano(montar({ cfg: c }));
+  assert.equal(v12.sequencia, 'pedido');
+  const l = v12.tecido[0].larguras[0];
+  const chave = chaveDoRolo(l, l.rolos[1]);
+  const doRolo = new Set(l.rolos[1].faixas.flatMap((f) => f.pecas.map((x) => Number(x.id))));
+  const barras = Object.fromEntries(v12.perfis.map((x) => [x.perfil, [1, 2, 3]]));
+  const d = montar({ cfg: c, travado: travadoDoPlano(v12, null, { tecido: { rolos: [chave] }, perfis: { barras } }) });
+  const seq = (x) => { const v = []; const s = new Set(); for (const b of x.barras.filter((y) => !y.travada)) for (const k of b.cortes) if (!s.has(Number(k.id))) { s.add(Number(k.id)); v.push(Number(k.id)); } return v; };
+  const s0 = seq(d.perfis[0]);
+  for (const x of d.perfis) {
+    const a = v12.perfis.find((y) => y.perfil === x.perfil);
+    for (const n of [1, 2, 3]) {
+      const bx = x.barras[n - 1]; const ba = a.barras.find((b) => b.n === n);
+      assert.equal(bx.travada, true, `${x.perfil}: a barra ${n} já cortada continua a ${n}`);
+      assert.deepEqual(bx.cortes.map((k) => [k.id, k.cm]), ba.cortes.map((k) => [k.id, k.cm]), `${x.perfil}: a barra ${n} igual`);
+    }
+    const sx = seq(x);
+    assert.deepEqual(sx.filter((id) => s0.includes(id)), s0.filter((id) => sx.includes(id)), `${x.perfil}: a mesma sequência de peças`);
+    // as peças do rolo cortado (com perfis por cortar) vêm antes de qualquer outra
+    const ult = Math.max(-1, ...sx.map((id, i) => (doRolo.has(id) ? i : -1)));
+    assert.ok(sx.slice(0, ult + 1).every((id) => doRolo.has(id) || d.perfis_casados.puxadas > 0), `${x.perfil}: o tecido cortado na frente`);
+  }
+});
+
+test('revisão 12/12 — com o tecido das rodadas anteriores todo cortado, as barras dele ficam na rodada das peças (não numa posterior)', async () => {
+  const { chaveDoRolo } = await import('../src/producao.js');
+  const v12 = retratoDoPlano(montar({ cfg: cfg() }));
+  const l = v12.tecido[0].larguras[0];
+  const rodada1 = l.rolos.filter((r) => r.rodada === 1);
+  assert.ok(rodada1.length && l.rolos.some((r) => r.rodada > 1), 'o pedido tem rolos da rodada 1 e de outras');
+  const d = montar({ cfg: cfg(), travado: travadoDoPlano(v12, null, { tecido: { rolos: rodada1.map((r) => chaveDoRolo(l, r)) }, perfis: {} }) });
+  assert.equal(d.perfis_casados.rodada_atual, 1, 'a rodada atual é a 1 (as peças do tecido cortado são dela)');
+  for (const x of d.perfis) for (const b of x.barras.filter((y) => y.tecido && y.tecido.cortado)) assert.equal(b.rodada, 1, `${x.perfil}: barra do tecido cortado na rodada 1`);
+  const r1 = d.rodadas.find((r) => r.n === 1);
+  assert.ok(r1 && r1.libera.includes('PARTE 1'), 'a rodada 1 libera a PARTE 1');
+});
+
+test('revisão 12/12 — sem rodadas (pedido inteiro), casado ou não: as barras já cortadas ficam na ordem e no nº do plano emitido; tudo cortado = o plano emitido', () => {
+  const seq = (x) => { const v = []; const s = new Set(); for (const b of x.barras.filter((y) => !y.travada)) for (const k of b.cortes) if (!s.has(Number(k.id))) { s.add(Number(k.id)); v.push(Number(k.id)); } return v; };
+  const sig = (bs) => bs.map((b) => `${b.n}:${b.cortes.map((k) => `${k.id}|${k.cm}|${k.emenda || ''}`).join(',')}`);
+  for (const casado of [false, true]) {
+    // (sem a ordem para a serra: a mesma sequência de peças em todos os perfis é o contrato com a bancada)
+    const c = cfg({ sequencia_de_corte: 'pedido', perfis_casados_com_tecido: casado, perfis_serra: false });
+    const v12 = retratoDoPlano(montar({ cfg: c }));
+    assert.equal(v12.sequencia, 'pedido');
+    assert.ok(v12.perfis.every((x) => x.barras.length > 4), 'cada perfil com mais de 4 barras');
+    // as barras 1, 2 e 4 já cortadas (a 3 não): ficam 1, 2, 3 — e a 3 do emitido volta a ser planejada
+    const barras = Object.fromEntries(v12.perfis.map((x) => [x.perfil, [1, 2, 4]]));
+    const d = montar({ cfg: c, travado: travadoDoPlano(v12, null, { perfis: { barras } }) });
+    const s0 = seq(d.perfis[0]);
+    for (const x of d.perfis) {
+      const a = v12.perfis.find((y) => y.perfil === x.perfil);
+      const esperado = [1, 2, 4].map((n) => a.barras.find((b) => b.n === n));
+      assert.deepEqual(x.barras.slice(0, 3).map((b) => b.cortes.map((k) => [k.id, k.cm])), esperado.map((b) => b.cortes.map((k) => [k.id, k.cm])), `${x.perfil} (casado ${casado}): as cortadas primeiro, na ordem do emitido`);
+      assert.ok(x.barras.slice(0, 3).every((b) => b.travada) && x.barras.slice(3).every((b) => !b.travada), `${x.perfil} (casado ${casado}): as novas depois das cortadas`);
+      const sx = seq(x);
+      assert.deepEqual(sx.filter((id) => s0.includes(id)), s0.filter((id) => sx.includes(id)), `${x.perfil} (casado ${casado}): a mesma sequência de peças nas barras novas`);
+    }
+    // tudo cortado: o plano é o emitido (nº e cortes de cada barra)
+    const todas = Object.fromEntries(v12.perfis.map((x) => [x.perfil, x.barras.map((b) => b.n)]));
+    const d2 = montar({ cfg: c, travado: travadoDoPlano(v12, null, { perfis: { barras: todas } }) });
+    for (const x of d2.perfis) {
+      const a = v12.perfis.find((y) => y.perfil === x.perfil);
+      assert.deepEqual(sig(x.barras), sig(a.barras), `${x.perfil} (casado ${casado}): tudo cortado = o emitido, barra a barra`);
+    }
+  }
+});
+
+test('revisão 12/12 — transição da 2026.12.12a: a barra do tecido cortado emitida numa rodada posterior volta à rodada do rolo, sem mudar de nº', async () => {
+  const { chaveDoRolo } = await import('../src/producao.js');
+  const listaSem = { ...P.lista, data: { ...P.lista.data, plano_tecido: [] } };
+  const v12 = retratoDoPlano(montar({ cfg: cfg({ perfis_casados_com_tecido: false }) }));
+  const l = v12.tecido[0].larguras[0];
+  const rodada1 = l.rolos.filter((r) => r.rodada === 1);
+  const rolos = rodada1.map((r) => chaveDoRolo(l, r));
+  const v13 = retratoDoPlano(montar({ cfg: cfg(), lista: listaSem, travado: travadoDoPlano(v12, null, { tecido: { rolos }, perfis: {} }), tecidoEmitido: { versao: 12, tecido: v12.tecido, pecas: v12.pecas } }));
+  const ultima = Math.max(...v13.rodadas.map((r) => r.n));
+  assert.ok(ultima > 1, 'o pedido tem mais de uma rodada');
+  // como a 2026.12.12a emitia: as barras do tecido cortado na última rodada (o rótulo errado)
+  const como12a = JSON.parse(JSON.stringify(v13));
+  let marcadas = 0;
+  for (const x of como12a.perfis) for (const b of x.barras) if (b.tecido && b.tecido.cortado) { b.rodada = ultima; b.tecido.rodada = ultima; marcadas += 1; }
+  assert.ok(marcadas > 0, 'há barras do tecido cortado');
+  // a bancada cortou as 3 primeiras barras de cada perfil (as do tecido cortado)
+  const barras = Object.fromEntries(como12a.perfis.map((x) => [x.perfil, [1, 2, 3]]));
+  assert.ok(como12a.perfis.every((x) => x.barras.slice(0, 3).every((b) => b.tecido && b.tecido.cortado)), 'as 3 primeiras são do tecido cortado');
+  const d = montar({ cfg: cfg(), lista: listaSem, travado: travadoDoPlano(como12a, null, { tecido: { rolos }, perfis: { barras } }), tecidoEmitido: { versao: 13, tecido: como12a.tecido, pecas: como12a.pecas } });
+  for (const x of d.perfis) {
+    const a = como12a.perfis.find((y) => y.perfil === x.perfil);
+    for (const n of [1, 2, 3]) {
+      const bx = x.barras[n - 1]; const ba = a.barras[n - 1];
+      assert.equal(bx.travada, true, `${x.perfil}: a barra ${n} cortada continua a ${n}`);
+      assert.deepEqual(bx.cortes.map((k) => [k.id, k.cm]), ba.cortes.map((k) => [k.id, k.cm]), `${x.perfil}: a barra ${n} igual`);
+      assert.equal(bx.rodada, 1, `${x.perfil}: a barra ${n} na rodada dos rolos dela`);
+    }
+  }
+});

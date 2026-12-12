@@ -1720,9 +1720,11 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     const g0 = new Set([...comCorte].filter((id) => cortadoNoTecido(id)));
     let rodadaAtual = null;
     if (porRodadas) {
-      const pendentes = gt.filter((g) => g.ids.some((id) => comCorte.has(id) && !g0.has(id)));
-      const comG0 = gt.filter((g) => g.ids.some((id) => g0.has(id)));
-      rodadaAtual = pendentes.length ? Math.min(...pendentes.map((g) => g.rodada)) : (comG0.length ? Math.min(...comG0.map((g) => g.rodada)) : null);
+      // a rodada em que o corte dos perfis está = a menor rodada com peça por cortar — contando as do tecido JÁ cortado (as
+      // barras delas saem primeiro e completam as peças daquela rodada; contar só as outras rotulava essas barras com uma
+      // rodada posterior e o "FIM DA RODADA" deixava de liberar a parte delas — revisão de 12/12)
+      const comPendente = gt.filter((g) => g.ids.some((id) => comCorte.has(id)));
+      rodadaAtual = comPendente.length ? Math.min(...comPendente.map((g) => g.rodada)) : null;
     }
     const ordem = gt.flatMap((g) => g.ids);
     const gruposSeq = [
@@ -1811,17 +1813,37 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     ? { ligado: true, ...casado.casado, barras: somaDasBarras(casado.encaixes), barras_sem_casar: somaDasBarras(semCasar.encaixes), trocas_de_medida: trocasDe(casado), trocas_sem_casar: trocasDe(semCasar) }
     : { ligado: conf.perfis_casados_com_tecido !== false, aplicado: false };
   // 11/12/2026 — o JÁ CORTADO volta a cada perfil: as barras travadas antes das novas da mesma rodada, numeradas de novo
-  const comTravadas = (encs) => {
+  // 12/12/2026 (revisão) — SEM rodadas (sequência "pedido inteiro"): a "rodada" de cada barra é só a menor parte dela (não é a
+  // ordem do corte); ordenar por ela embaralhava as barras novas — cada perfil de um jeito (a mesma sequência se perdia; com os
+  // perfis casados, a ordem dos rolos do tecido) — e renumerava as barras já cortadas. Aí: as já cortadas primeiro, na ordem em
+  // que estavam no plano emitido, e as novas na ordem do plano. Com rodadas, como em 11/12: pela rodada, as já cortadas antes
+  // das novas da mesma rodada
+  // 12/12/2026 (revisão) — a TRANSIÇÃO da 2026.12.12a: o plano emitido por ela com todos os rolos de uma rodada já cortados
+  // rotulava as barras do tecido JÁ CORTADO com uma rodada POSTERIOR; replanejadas, essas barras (agora travadas) iriam para
+  // depois das novas da rodada certa e mudariam de nº. A barra travada do tecido cortado fica na MENOR rodada entre a dela e a
+  // dos rolos das peças dela (num plano emitido pela 2026.12.12b as duas coincidem: nada muda)
+  let rodadaDoRolo = null;
+  const comRodadaDoRolo = (b) => {
+    if (!porRodadas || !(b.tecido && b.tecido.cortado)) return b;
+    if (!rodadaDoRolo) { rodadaDoRolo = new Map(); for (const gt of gruposDoTecido()) for (const id of gt.ids) if (gt.rodada != null && !rodadaDoRolo.has(id)) rodadaDoRolo.set(id, gt.rodada); }
+    const r = Math.min(...(b.cortes || []).map((c) => (rodadaDoRolo.has(Number(c.id)) ? rodadaDoRolo.get(Number(c.id)) : Infinity)));
+    if (!Number.isFinite(r) || !(r < (Number(b.rodada) || Infinity))) return b;
+    return { ...b, rodada: r, tecido: { ...b.tecido, rodada: r } };
+  };
+  const comTravadas = (encs, { travadasPrimeiro = false } = {}) => {
     for (const [g, e] of encs) {
       if (!g.travadas || !g.travadas.length) continue;
-      const barras = [...g.travadas.map((b) => ({ ...b })), ...e.barras].sort((a, b) => (Number(a.rodada) || 0) - (Number(b.rodada) || 0) || (a.travada ? 0 : 1) - (b.travada ? 0 : 1));
+      const barras = travadasPrimeiro
+        ? [...g.travadas.map((b) => ({ ...b })), ...e.barras]
+        : [...g.travadas.map((b) => comRodadaDoRolo({ ...b })), ...e.barras].sort((a, b) => (Number(a.rodada) || 0) - (Number(b.rodada) || 0) || (a.travada ? 0 : 1) - (b.travada ? 0 : 1));
       barras.forEach((b, i) => { b.n = i + 1; });
       const cortado = g.travadas.reduce((s, b) => s + b.cortes.reduce((t, c) => t + (c.emenda && Number(c.emenda) !== 1 ? 0 : Number(c.cm) || 0), 0), 0);
       encs.set(g, { ...e, barras, n_barras: barras.length, metros_cm: r1(e.metros_cm + cortado), sobra_cm: r1(e.sobra_cm + g.travadas.reduce((s, b) => s + (Number(b.sobra_cm) || 0), 0)) });
     }
   };
-  comTravadas(planoPerfis.encaixes);
-  if (planoSem !== planoPerfis) comTravadas(planoSem.encaixes);
+  const travadasPrimeiro = !porRodadas;
+  comTravadas(planoPerfis.encaixes, { travadasPrimeiro });
+  if (planoSem !== planoPerfis) comTravadas(planoSem.encaixes, { travadasPrimeiro });
   const ehGuia = (g) => !!guia && guia.niveis[0].chaves.includes(chaveMaterial(g.material));
   // o nível de baixo dá a ordem das peças sem os de cima (ex.: o tubo, nas peças sem bandô nem trilho plus)
   const nivelDe = (g) => (guia ? guia.niveis.findIndex((n) => n.chaves.includes(chaveMaterial(g.material))) : -1);
