@@ -12,7 +12,12 @@ outra branch no servidor (incidente 16/07/2026). Primeira instalação: `docs/DE
 | 03/08/2026 | `a9009df` | Plano de Corte via Núcleo — `aplicar-plano-corte-nucleo.sh` |
 | 21/07/2026 | `06f5dbe` | F3 BOM+custo na OC + seleção por SKU |
 
-Pendente: `e981f14 fix(auth)` (só na branch de federação), a revisão de 16/11/2026
+**Pendente (12/12/2026): `aplicar-perfis-casados.sh`** (versão 2026.12.12a — os perfis casados com o tecido, a baixa por rolo e
+por barra e o "replanejar só os perfis"; **cumulativo: leva a baixa do corte de 11/12**, `aplicar-baixa-do-corte.sh`, que não
+chegou a ser aplicada). O que fazer depois do deploy (o PED-2026/0025): o próprio script imprime; detalhe no `CLAUDE.md` §
+Estado (12/12/2026). As entregas de 07/12 a 11/12 estão em produção (linhas em `REGISTRO-DEPLOYS.md`).
+
+Pendente (histórico): `e981f14 fix(auth)` (só na branch de federação), a revisão de 16/11/2026
 (`SESSION_SECRET` obrigatória — **confira que o `server/.env` tem a chave antes de reiniciar**) e a
 **lista de materiais como a venda** (25/11/2026 — `aplicar-lista-como-a-venda.sh`; exige o Núcleo
 v14.97 e o Comercial v2.140.1 ANTES — as duas últimas entraram em 26/11/2026 17:48) e o **plano de corte

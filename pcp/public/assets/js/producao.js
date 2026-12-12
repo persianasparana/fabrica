@@ -261,7 +261,7 @@
     if (e.ao_vivo && !e.diferencas) {
       return `<div class="painel no-print"><div class="pn-t">Plano de agora × plano emitido</div>
         <div class="pn-c"><b>NÃO DEU PARA COMPARAR AGORA.</b> ${esc(e.nao_comparavel || 'O plano de agora está incompleto.')}</div>
-        <div class="pn-a">${botao('ver-agora', 'Tentar de novo')}${botao('ver-emitido', `Voltar ao plano emitido (versão ${e.versao})`)}</div></div>`;
+        <div class="pn-a">${botao(e.manter_tecido ? 'ver-so-perfis' : 'ver-agora', 'Tentar de novo')}${botao('ver-emitido', `Voltar ao plano emitido (versão ${e.versao})`)}</div></div>`;
     }
     if (e.ao_vivo) {
       const dif = e.diferencas || { iguais: true, itens: [] };
@@ -274,8 +274,11 @@
         ? `<b>O plano de agora é IGUAL ao emitido</b> (versão ${e.versao}). Nada a reemitir.`
         : `<b>O plano de agora DIFERE do emitido</b> (versão ${e.versao}, de ${esc(quando(e.quando))}):<ul>${dif.itens.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>
            Reemitir cria a <b>versão ${e.versao + 1}</b>: os documentos já impressos ficam <b>desatualizados</b> — recolha-os da bancada e imprima de novo.${d.etiquetas && d.etiquetas.vezes ? ' As <b>etiquetas</b> deste pedido já foram impressas: se a ordem do corte mudar, a pilha deixa de seguir as linhas — a Visão geral avisa, e é só reimprimir.' : ''}`;
-      return `<div class="painel no-print"><div class="pn-t">Plano de agora × plano emitido</div>
-        <div class="pn-c">${corpo}${avisoTrava}</div>
+      const soPerfis = e.manter_tecido
+        ? `<div class="nt instr" style="margin-top:8px"><span class="sinal">SÓ OS PERFIS</span><div>Este é o plano de agora com o <b>corte do tecido da versão ${e.versao}, como está</b> (rolos, faixas e peças iguais ao papel da bancada). Só o <b>corte dos perfis</b> é refeito: as barras já cortadas ficam como foram cortadas e o resto segue os rolos do tecido. Reemitir troca só o Corte dos perfis (e as etiquetas do corte dos perfis, se a ordem mudar).</div></div>`
+        : '';
+      return `<div class="painel no-print"><div class="pn-t">Plano de agora × plano emitido${e.manter_tecido ? ' — só os perfis' : ''}</div>
+        <div class="pn-c">${corpo}${soPerfis}${avisoTrava}</div>
         <div class="pn-a">${dif.iguais ? '' : (trava
           ? (estado.admin ? `${motivo}${botao('reemitir-forcado', `Reemitir mesmo assim como versão ${e.versao + 1} (administrador)`, 'btn-red')}` : '')
           : `${motivo}${botao('reemitir', `Reemitir como versão ${e.versao + 1}`, 'btn-red')}`)}${botao('ver-emitido', `Voltar ao plano emitido (versão ${e.versao})`)}</div></div>`;
@@ -285,7 +288,7 @@
       <div class="pn-c"><b>PLANO EMITIDO — versão ${e.versao}</b> · ${esc(quando(e.quando))}${e.por ? ` · por ${esc(e.por)}` : ''}${origem ? ` · ${origem}` : ''}${e.motivo ? `<br><span class="sec2">Motivo: ${esc(e.motivo)}</span>` : ''}
         <div class="sec2">Os documentos e o planejado × consumido usam este plano, parado. Mudou o pedido, o cadastro ou a ordem das partes? Confira com o plano de agora e reemita.</div>
         ${e.origem === 'implantacao' ? `<div class="nota no-print"><b>Este pedido já tinha documento de produção impresso quando o lote de produção entrou no ar.</b> Por isso o plano em vigor é o do papel: cortes pelo plano do Núcleo, o pedido inteiro, sem rodadas por parte. Para passar o pedido às regras novas (cortes pela Estrutura do PCP, rodadas por parte, separação de materiais), clique em <b>Conferir com o plano de agora</b> e reemita — e recolha os papéis antigos da bancada.</div>` : ''}</div>
-      <div class="pn-a no-print">${botao('ver-agora', 'Conferir com o plano de agora')}</div></div>`;
+      <div class="pn-a no-print">${botao('ver-agora', 'Conferir com o plano de agora')}${botao('ver-so-perfis', 'Replanejar só os perfis (o tecido fica como está)')}</div></div>`;
   }
 
   // 11/12/2026 — O JÁ CORTADO: deu problema no meio do corte? marque o que já foi cortado; a reemissão mantém e refaz o resto
@@ -321,11 +324,19 @@
         const s = ns.length ? { pecas: tot ? tot.pecas : 0, com_baixa: tot ? tot.com_baixa : 0 } : null;
         rods = ns.length ? `<label style="white-space:nowrap"><input type="checkbox" class="cf-rod" data-coisa="${coisa}" value="${ns.join(',')}"${ns.every(marcada) ? ' checked' : ''}> Todo o corte ${coisa === 'tecido' ? 'do tecido' : 'dos perfis'} do pedido${conta(s)}</label>` : '';
       }
+      // 12/12/2026 — a baixa por ROLO (tecido: o rolo inteiro cortado) e por BARRA (perfis: os números do Corte dos perfis)
+      const rolosHtml = coisa === 'tecido' && cf && Array.isArray(cf.rolos) && cf.rolos.length
+        ? `<div class="sec2" style="margin-top:6px"><b>Rolos cortados</b> (o rolo inteiro — as peças dele têm baixa no tecido):</div><div>${cf.rolos.map((r) => `<label style="margin-right:12px;white-space:nowrap;display:inline-block"><input type="checkbox" class="cf-rolo" value="${esc(r.chave)}"${r.marcado ? ' checked' : ''}> ${r.codigo ? `<b>${esc(r.codigo)}</b> · ` : ''}rolo ${r.n != null ? r.n : '?'}${r.largura_rolo ? ` · ${num(r.largura_rolo)} m` : ''}${porRodadas() && r.rodada != null ? ` · rodada ${nRodada(r.rodada)}` : ''} <span class="sec2">${r.com_baixa}/${r.pecas}${r.pecas && r.com_baixa >= r.pecas ? ' ✓' : ''}</span></label>`).join('')}</div>`
+        : '';
+      const barrasHtml = coisa === 'perfis' && cf && Array.isArray(cf.perfis) && cf.perfis.length
+        ? `<div class="sec2" style="margin-top:6px"><b>Barras cortadas</b> de cada perfil — os números do <b>Corte dos perfis</b> desta versão (ex.: 1 a 14, 16). A peça só tem baixa nos perfis quando <b>todas</b> as barras dela, em todos os perfis, estão cortadas.</div>${cf.perfis.map((x) => `<div style="display:flex;gap:8px;align-items:center;margin-top:3px"><span style="min-width:170px;font-size:12px">${esc(x.perfil)} <span class="sec2">(${x.n_barras} barra(s)${x.travadas ? ` · ${x.travadas} já travada(s)` : ''})</span></span><input type="text" class="cf-barras" data-perfil="${esc(x.perfil)}" data-max="${Number(x.n_barras) || 0}" value="${esc(faixasDeNumeros(x.marcadas || []))}" placeholder="ex.: 1 a 14" style="flex:1;font-family:inherit;font-size:12px;padding:4px 8px;border:1px solid var(--linha);border-radius:4px"></div>`).join('')}`
+        : '';
       return `<div style="flex:1;min-width:320px;border:1px solid var(--linha);border-radius:4px;padding:8px 10px">
         <div style="font-weight:800;font-size:12px;letter-spacing:.3px">${esc(titulo)}</div>
         <div class="sec2" style="margin-bottom:4px">${setores.length ? `baixa em: <b>${esc(setores.join(', '))}</b>` : '<b>nenhum setor de corte</b> para isto (Parâmetros → setores de corte)'}${tot ? ` · <b>${tot.com_baixa}</b> de ${tot.pecas} peça(s) com baixa` : ''}</div>
         ${rods || '<div class="sec2">Nenhuma peça deste pedido tem este corte.</div>'}
-        ${campo(`cf-pecas-${coisa}`, `Peças cortadas (fora das rodadas marcadas): PP12-1 PP13-2 …`, etq(mk.pecas))}</div>`;
+        ${rolosHtml}${barrasHtml}
+        ${campo(`cf-pecas-${coisa}`, `Peças cortadas (fora das rodadas, rolos e barras marcados): PP12-1 PP13-2 …`, etq(mk.pecas))}</div>`;
     };
     return `<div class="painel no-print"><div class="pn-t">Já cortado — dar baixa no corte</div>
       <div class="pn-c">Marque o que <b>já foi cortado</b>, em separado no <b>tecido</b> e nos <b>perfis</b>: rodadas inteiras e/ou as peças (código da etiqueta). <b>Gravar</b> registra a baixa no setor de corte de cada peça (como a bipagem): a montagem da parte <b>libera</b> quando o tecido e os perfis dela têm baixa. Na reemissão, o que foi cortado fica <b>como foi cortado</b> e o plano refaz só o resto (barra e faixa vão inteiras). Desmarcar desfaz só a baixa feita aqui — a bipada no setor fica.
@@ -334,7 +345,7 @@
         ${legado ? `<div class="nota"><b>Marcas antigas</b> (antes de separar tecido e perfis)${legado.por ? ` por ${esc(legado.por)}` : ''}: ${(legado.rodadas || []).length} rodada(s) e ${(legado.pecas || []).length} peça(s) — valem para os dois na próxima reemissão e <b>não</b> dão baixa. ${botao('jc-limpar', 'Apagar as marcas antigas')}</div>` : ''}
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px">${bloco('tecido', '1 · CORTE DO TECIDO')}${bloco('perfis', '2 · CORTE DOS PERFIS')}</div>
         ${cf && cf.em ? `<div class="sec2" style="margin-top:4px">Última gravação${cf.por ? ` por ${esc(cf.por)}` : ''} em ${esc(new Date(cf.em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))} (plano versão ${cf.versao}).</div>` : ''}
-      <div class="pn-a">${botao('cf-gravar', 'Gravar a baixa do corte', 'btn-red')}${botao('ver-agora', 'Conferir com o plano de agora (replanejar o que falta)')}</div></div>`;
+      <div class="pn-a">${botao('cf-gravar', 'Gravar a baixa do corte', 'btn-red')}${botao('ver-so-perfis', 'Replanejar só os perfis (o tecido fica como está)')}${botao('ver-agora', 'Conferir com o plano de agora (replanejar o que falta)')}</div></div>`;
   }
 
   function painelDaConferencia() {
@@ -1013,6 +1024,23 @@
   // A barra desenhada tem ~530 px na folha A4 (a tela é mais larga): o que cabe em cada corte é decidido
   // pelo PAPEL. Corte curto demais para a etiqueta leva só a medida, e a etiqueta vai na linha de baixo.
   const BARRA_NO_PAPEL = 530;
+  // 12/12/2026 — PERFIS CASADOS COM O TECIDO: antes da 1ª barra de cada rolo do tecido, a divisória que diz de qual rolo
+  // são as peças (cortadas as barras até a próxima divisória, as peças daquele rolo têm todos os perfis)
+  function linhasDasBarras(x, barras) {
+    let ant;
+    return barras.map((b) => {
+      const t = b.tecido || null;
+      const k = t ? t.chave : (b.travada ? 'ja-cortada' : null);
+      let div = '';
+      if (k !== ant && (t || b.travada)) {
+        div = t
+          ? `<div class="b-rolo">${t.cortado ? '' : 'peças do '}${esc(t.rotulo)}${t.rodada != null && porRodadas() ? ` <span class="sec2">· rodada ${nRodada(t.rodada)}</span>` : ''}</div>`
+          : '<div class="b-rolo">barras JÁ CORTADAS <span class="sec2">· ficam como foram cortadas</span></div>';
+      }
+      ant = k;
+      return div + linhaDaBarra(x, b);
+    }).join('');
+  }
   function linhaDaBarra(x, b) {
     const barraCm = Number(x.barra_m) * 100 || 600;
     const curtos = [];
@@ -1196,7 +1224,7 @@
           return `<div class="perfil-bl"><div class="sub"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m${regraDoPerfil(x) ? ` · ${regraDoPerfil(x)}` : ''}${papelNaSequencia(x) ? ` · ${papelNaSequencia(x)}` : ''}</span>
               <span class="dir">barra(s) ${k.nums} de ${x.n_barras}</span></div>
             ${faixaDaConta(k)}
-            ${deDoPerfil('de' in y ? y : x) ? `<div class="sec2" style="margin:-2px 0 4px">${deDoPerfil('de' in y ? y : x)}</div>` : ''}<div class="barras">${cabDasBarras}${barras.map((b) => linhaDaBarra(x, b)).join('')}</div></div>`;
+            ${deDoPerfil('de' in y ? y : x) ? `<div class="sec2" style="margin:-2px 0 4px">${deDoPerfil('de' in y ? y : x)}</div>` : ''}<div class="barras">${cabDasBarras}${linhasDasBarras(x, barras)}</div></div>`;
         });
         const resumoDaRodada = `<div class="res-rd"><div class="res-rd-t">RESUMO DA RODADA ${nRodada(r.n)} — por perfil</div>${tabelaDasContas(contas, t, { colBarrasNum: true })}</div>`;
         const cab = cabDaRodada(r, rodadas.indexOf(r), rodadas.length, `${t.barras} barra(s) · ${num(t.metros)} m`, i > 0 && totBarras > 30);
@@ -1213,7 +1241,7 @@
       const folhaPorPerfil = totBarras > 30;
       blocos = d.perfis.map((x, i) => `<div class="perfil-bl"><div class="sec${i && folhaPorPerfil ? ' quebra' : ''}"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m${regraDoPerfil(x) ? ` · ${regraDoPerfil(x)}` : ''}${papelNaSequencia(x) ? ` · ${papelNaSequencia(x)}` : ''}</span>
           <span class="dir">${x.n_barras} barra(s) · ${x.cortes} corte(s) · ${num(contaDe.get(x).metros)} m · sobra ${num(contaDe.get(x).sobra)} m</span></div>
-        ${deDoPerfil(x) ? `<div class="sec2" style="margin:-2px 0 4px">${deDoPerfil(x)}</div>` : ''}<div class="barras">${cabDasBarras}${x.barras.map((b) => linhaDaBarra(x, b)).join('')}</div></div>`).join('');
+        ${deDoPerfil(x) ? `<div class="sec2" style="margin:-2px 0 4px">${deDoPerfil(x)}</div>` : ''}<div class="barras">${cabDasBarras}${linhasDasBarras(x, x.barras)}</div></div>`).join('');
     }
     const formulas = (d.itens_por_formula || []).length ? `<h2>Itens por fórmula (sem medida de barra)</h2>
       <table><thead><tr><th>Item</th><th>Fórmula</th><th class="n">Peças</th></tr></thead><tbody>${d.itens_por_formula.map((f) => `<tr><td>${esc(f.perfil)}</td><td>${esc(f.formula || '')}</td><td class="n">${f.pecas}</td></tr>`).join('')}</tbody></table>` : '';
@@ -1232,7 +1260,9 @@
       </div>
       ${comoFazer([
     rodadas.length ? `<b>Siga as rodadas na ordem</b>, junto com o corte do tecido: cada rodada tem as barras que liberam uma parte. Dentro dela, <b>um perfil por vez</b>${seqDosPerfis() ? `, começando por <b>${esc(seqDosPerfis().guia)}</b>` : ''}.` : (seqDosPerfis() ? `<b>Um perfil por vez</b>, começando por <b>${esc(seqDosPerfis().guia)}</b>.` : '<b>Um perfil por vez.</b> Cada linha é uma barra: corte da esquerda para a direita, do maior para o menor.'),
-    ...(seqDosPerfis() ? [`<b>A mesma sequência de peças em todos os perfis:</b> os outros perfis saem na ordem das peças de <b>${esc(seqDosPerfis().guia)}</b> — a peça das primeiras barras dele está nas primeiras barras de cada perfil. Junte os cortes da mesma etiqueta para a montagem.`] : []),
+    ...(d.perfis_casados && d.perfis_casados.ligado && d.perfis_casados.barras != null
+      ? ['<b>Casados com o tecido:</b> todos os perfis saem na <b>ordem do corte do tecido</b> — a divisória “peças do rolo N” marca onde começa cada rolo. Corte cada perfil até a mesma divisória: as peças daquele rolo ficam com todos os perfis para a montagem. Junte os cortes da mesma etiqueta.']
+      : (seqDosPerfis() ? [`<b>A mesma sequência de peças em todos os perfis:</b> os outros perfis saem na ordem das peças de <b>${esc(seqDosPerfis().guia)}</b> — a peça das primeiras barras dele está nas primeiras barras de cada perfil. Junte os cortes da mesma etiqueta para a montagem.`] : [])),
     `Cada linha é uma <b>barra</b>: corte da esquerda para a direita. <b>Marque a etiqueta</b> da peça no corte${temPartes() ? ' e separe pela <b>parte</b> (o número no quadro), junto com o tecido' : ''}.`,
     `Marque “feito” na barra. ${sobraMin > 0 ? `Sobra de <b>${cm(sobraMin)} cm ou mais</b> volta ao estoque; menor é retalho.` : 'A <b>sobra</b> hachurada volta ao estoque.'}`,
     detalhado ? 'No fim, anote o <b>REAL</b> de cada perfil no resumo: as barras que saíram do estoque e as sobras guardadas.'
@@ -1240,6 +1270,7 @@
   ])}
       ${notaDaBarra}
       ${d.retalho_dos_perfis && d.retalho_dos_perfis.ligado ? ((r) => `<div class="nt instr"><span class="sinal">SOBRA MÍNIMA</span><div>O plano arruma os cortes para que cada sobra seja quase zero ou de pelo menos <b>${cm(r.sobra_minima_cm)} cm</b> (volta ao estoque), sem barra a mais. Retalho neste plano: <b>${num(r.retalho_m)} m</b>${r.retalho_sem_m > r.retalho_m ? ` — sem a arrumação seriam ${num(r.retalho_sem_m)} m` : ''}${r.barras < r.barras_sem ? `, e ${r.barras_sem - r.barras} barra(s) a menos` : ''}.</div></div>`)(d.retalho_dos_perfis) : ''}
+      ${d.perfis_casados && d.perfis_casados.ligado && d.perfis_casados.barras != null ? ((pc) => `<div class="nt instr"><span class="sinal">CASADOS COM O TECIDO</span><div>As barras seguem a <b>ordem do corte do tecido</b>, rolo a rolo (a divisória em cada perfil diz o rolo): cortadas as barras de um rolo, as peças dele têm <b>todos os perfis</b> e a montagem pode começar. ${pc.tecido_cortado ? `Primeiro as <b>${pc.tecido_cortado} peça(s) com o tecido JÁ CORTADO</b>. ` : ''}A sobra de uma barra pode levar peças de até ${pc.janela} rolo(s) à frente${pc.puxadas ? ` (${pc.puxadas} peça(s) adiantadas assim)` : ''} — nunca deixa peça para depois do rolo dela. ${pc.barras > pc.barras_sem_casar ? `Casar custa <b>${pc.barras - pc.barras_sem_casar} barra(s) a mais</b> que a sequência pelo perfil de cima — já estão nesta conta e na lista de compra.` : 'Neste pedido, casar com o tecido não custou barra a mais.'}${d.tecido_mantido ? ` <b>O corte do tecido é o da versão ${d.tecido_mantido.versao}</b>, como estava — só os perfis foram replanejados.` : ''}</div></div>`)(d.perfis_casados) : ''}
       ${d.serra_dos_perfis && d.serra_dos_perfis.ligada ? ((sr) => { const acima = sr.barras_pela_medida > Math.floor(sr.barras_sem * (1 + sr.limite_pct / 100) + 1e-9); return `<div class="nt instr"><span class="sinal">ORDEM PARA A SERRA</span><div>${sr.modo === 'medida'
         ? `Em cada rodada as peças saem <b>em ordem de medida</b> e todos os perfis cortam nessa ordem: as medidas iguais ficam seguidas e o batente da serra muda <b>${sr.trocas}</b> vez(es) neste plano (no plano de menor consumo seriam ${sr.trocas_sem}). ${sr.barras > sr.barras_sem ? `Custou <b>${sr.barras - sr.barras_sem} barra(s) a mais</b> (limite dos Parâmetros: ${sr.limite_pct}%) — já estão nesta conta e na lista de compra.` : 'Não custou barra a mais.'}`
         : (sr.modo === 'reordenar'
@@ -1733,6 +1764,8 @@
     if (partes.length) { estado.recadoOk = `Plano emitido (versão ${r.versao}). ${partes.join(' ')}`; render(); window.scrollTo(0, 0); }
   }
 
+  // 12/12/2026 — a comparação aberta é a do "replanejar só os perfis" (o tecido da emissão fica como está)
+  const manterTecidoNaTela = () => !!(estado.d && estado.d.emissao && estado.d.emissao.ao_vivo && estado.d.emissao.manter_tecido);
   // emitir / reemitir: um clique = uma emissão (o duplo clique disputava a "versão 1")
   const umaVez = async (fn) => { if (estado.emitindo) return; estado.emitindo = true; try { await comErro(fn); } finally { estado.emitindo = false; } };
   const ACOES = {
@@ -1742,10 +1775,10 @@
       if (!motivo.trim()) throw new Error('Escreva o motivo da reemissão (fica registrado na versão nova do plano).');
       let r;
       try {
-        r = await api('pcp/pedido/producao/emitir', { method: 'POST', body: { pedido: estado.pedido, motivo } });
+        r = await api('pcp/pedido/producao/emitir', { method: 'POST', body: { pedido: estado.pedido, motivo, ...(manterTecidoNaTela() ? { manter_tecido: true } : {}) } });
       } catch (err) {
         // o corte do tecido começou depois que a comparação foi aberta: mostra o quadro de agora (com a trava) e o recado
-        if (err.codigo === 'corte_iniciado') await carregar({ aoVivo: true }).catch(() => {});
+        if (err.codigo === 'corte_iniciado') await carregar({ aoVivo: true, manterTecido: manterTecidoNaTela() }).catch(() => {});
         throw err;
       }
       await carregar(); render(); window.scrollTo(0, 0); avisoDaReserva(r);
@@ -1754,10 +1787,11 @@
       const motivo = ($('#in-motivo') || {}).value || '';
       if (!motivo.trim()) throw new Error('Escreva o motivo da reemissão (fica registrado na versão nova do plano).');
       if (!window.confirm('O corte do tecido deste pedido JÁ COMEÇOU e esta reemissão muda o plano dos rolos: o papel da bancada deixa de valer para o que ainda não foi cortado. Reemitir mesmo assim?')) return;
-      const r = await api('pcp/pedido/producao/emitir', { method: 'POST', body: { pedido: estado.pedido, motivo, forcar_corte_iniciado: true } });
+      const r = await api('pcp/pedido/producao/emitir', { method: 'POST', body: { pedido: estado.pedido, motivo, forcar_corte_iniciado: true, ...(manterTecidoNaTela() ? { manter_tecido: true } : {}) } });
       await carregar(); render(); window.scrollTo(0, 0); avisoDaReserva(r);
     }),
     'ver-agora': () => comErro(async () => { await carregar({ aoVivo: true }); render(); }),
+    'ver-so-perfis': () => comErro(async () => { await carregar({ aoVivo: true, manterTecido: true }); render(); }),
     'cf-gravar': () => umaVez(async () => {
       const porEtq = new Map((estado.d.pecas || []).filter((p) => p.etiqueta).map((p) => [String(p.etiqueta).toUpperCase(), Number(p.id)]));
       const ler = (id) => {
@@ -1767,7 +1801,23 @@
         return cods.map((c) => porEtq.get(c));
       };
       const rods = (coisa) => [...document.querySelectorAll(`.cf-rod[data-coisa="${coisa}"]:checked`)].flatMap((x) => String(x.value).split(',').map(Number));
-      const body = { pedido: estado.pedido, tecido: { rodadas: rods('tecido'), pecas: ler('#cf-pecas-tecido') }, perfis: { rodadas: rods('perfis'), pecas: ler('#cf-pecas-perfis') } };
+      // 12/12/2026 — os rolos marcados e as barras de cada perfil ("1 a 14, 16" · "1-14" · "15 e 16")
+      const rolos = [...document.querySelectorAll('.cf-rolo:checked')].map((x) => x.value);
+      const barras = {};
+      for (const el of document.querySelectorAll('.cf-barras')) {
+        const perfil = el.getAttribute('data-perfil'); const max = Number(el.getAttribute('data-max')) || 0;
+        const texto = String(el.value || '').toLowerCase().replace(/[–—]/g, '-').replace(/\s+a\s+/g, '-').replace(/\s+e\s+/g, ',').replace(/\s*-\s*/g, '-');
+        const ns = [];
+        for (const tok of texto.split(/[,;\s]+/).filter(Boolean)) {
+          const m = /^(\d+)(?:-(\d+))?$/.exec(tok);
+          if (!m) throw new Error(`Barras de «${perfil}»: não entendi «${tok}» — escreva os números das barras, ex.: 1 a 14, 16`);
+          const a = Number(m[1]); const b = m[2] ? Number(m[2]) : a;
+          if (a < 1 || b < a || (max && b > max)) throw new Error(`Barras de «${perfil}»: «${tok}» fora das barras deste plano (1 a ${max})`);
+          for (let n = a; n <= b; n += 1) ns.push(n);
+        }
+        barras[perfil] = [...new Set(ns)];
+      }
+      const body = { pedido: estado.pedido, tecido: { rodadas: rods('tecido'), pecas: ler('#cf-pecas-tecido'), rolos }, perfis: { rodadas: rods('perfis'), pecas: ler('#cf-pecas-perfis'), barras } };
       const prev = await api('pcp/pedido/producao/corte-feito', { method: 'PUT', body: { ...body, simular: true } });
       if (prev.desfeitas && !window.confirm(`Isto DESFAZ a baixa de ${prev.desfeitas} etapa(s) de corte (${prev.por_setor.filter((x) => x.desfeitas).map((x) => `${x.setor}: ${x.desfeitas}`).join(' · ')}) — as peças voltam a "aguarda o corte". Continuar?`)) return;
       const r = await api('pcp/pedido/producao/corte-feito', { method: 'PUT', body });
@@ -1911,7 +1961,9 @@
 
   async function carregar(opts) {
     const aoVivo = !!(opts && opts.aoVivo);
-    const d = await api('pcp/pedido/producao?pedido=' + encodeURIComponent(estado.pedido) + (aoVivo ? '&ao_vivo=1' : ''));
+    // 12/12/2026 — REPLANEJAR SÓ OS PERFIS: o plano de agora com o tecido da emissão (só as barras refeitas)
+    const manterTecido = aoVivo && !!(opts && opts.manterTecido);
+    const d = await api('pcp/pedido/producao?pedido=' + encodeURIComponent(estado.pedido) + (aoVivo ? '&ao_vivo=1' : '') + (manterTecido ? '&manter_tecido=1' : ''));
     estado.d = d;
     estado.porId = new Map((d.pecas || []).map((p) => [Number(p.id), p]));
     estado.rodadas = d.sequencia === 'partes'

@@ -473,6 +473,76 @@ export function ordemDosCandidatos(grupos) {
   return [...porMaterial.values()].sort((x, y) => y.barras - x.barras || y.cortes - x.cortes || x.material.localeCompare(y.material, 'pt-BR'));
 }
 
+/** quantos grupos do tecido à frente podem completar a barra de um grupo (os perfis casados com o tecido) */
+export const JANELA_CASADA_PADRAO = 3;
+
+/**
+ * 12/12/2026 — OS PERFIS CASADOS COM O TECIDO (relato do cliente com o PED-2026/0025: "tivemos uma falta de casamento entre o
+ * corte de tecidos e o corte dos perfis ... se os perfis não estiverem cortados a montagem não consegue montar a peça cortada
+ * pelo tecido"). A SEQUÊNCIA das peças no corte dos perfis segue a ORDEM DO CORTE DO TECIDO, grupo a grupo (o rolo, na ordem do
+ * documento Corte do tecido; antes de tudo, as peças com o tecido JÁ CORTADO e os perfis por cortar): cortadas as barras de um
+ * grupo, as peças dele têm todos os perfis. Dentro do grupo as peças saem na ordem do melhor encaixe do perfil de CIMA (o nível 0 —
+ * Bandô Vision…; as peças sem ele pelo nível seguinte, como na sequência de 09/12) e a sobra das barras do grupo é completada com
+ * peças dos próximos `janela` grupos — essas saem ANTES do tecido delas, nunca depois. Todos os perfis cortam nesta sequência (a
+ * mesma ordem das peças em todos; quem fecha as barras é `encaixarNaSequencia[SemRetalho]`).
+ * @param o.grupos  [{ ids: [id da peça] }] na ordem do corte do tecido (o índice no array é o grupo)
+ * @param o.medidas Map(id → Map(chave do material → a maior medida da peça nele, em cm)) — só as peças com corte a fazer
+ * @param o.niveis  [[chave do material]] os perfis que dão a ordem dentro do grupo, em prioridade
+ * @param o.utilCm  o que cabe na barra do perfil de cima (a barra menos a ponta) · o.serraCm a espessura do disco
+ * @param o.janela  quantos grupos à frente completam a barra (0 = só o próprio grupo)
+ * @returns { ids: [id] na ordem do corte, grupoDe: Map(id → índice do grupo em que a peça é cortada), puxadas: quantas peças
+ *   saíram num grupo antes do delas }
+ */
+export function sequenciaCasada({ grupos = [], medidas = new Map(), niveis = [], utilCm = 595, serraCm = 0, janela = JANELA_CASADA_PADRAO } = {}) {
+  const util = Number(utilCm) > 0 ? Number(utilCm) : 595;
+  const k = Number(serraCm) > 0 ? Number(serraCm) : 0;
+  const jan = Math.max(0, Math.min(20, Math.floor(Number(janela) || 0)));
+  const nivelDe = (id) => {
+    const m = medidas.get(id);
+    if (!m) return -1;
+    const i = niveis.findIndex((ch) => ch.some((c) => m.has(c)));
+    return i < 0 ? niveis.length : i;
+  };
+  const medidaDe = (id, nv) => {
+    const m = medidas.get(id);
+    const vs = nv < niveis.length ? niveis[nv].filter((c) => m.has(c)).map((c) => m.get(c)) : [...m.values()];
+    return Math.max(0, ...vs.map(Number).filter((x) => x > 0));
+  };
+  const nivel = new Map(); const grupoOriginal = new Map();
+  grupos.forEach((g, gi) => { for (const id of (g && g.ids) || []) { const n = Number(id); if (medidas.has(n) && !grupoOriginal.has(n)) { grupoOriginal.set(n, gi); nivel.set(n, nivelDe(n)); } } });
+  const usado = new Set(); const ids = []; const grupoDe = new Map(); let puxadas = 0;
+  const pos = new Map([...grupoOriginal.keys()].map((id, i) => [id, i]));
+  const desc = (nv) => (a, b) => medidaDe(b, nv) - medidaDe(a, nv) || pos.get(a) - pos.get(b);
+  for (let gi = 0; gi < grupos.length; gi += 1) {
+    const doGrupo = [...grupoOriginal.keys()].filter((id) => grupoOriginal.get(id) === gi);
+    for (let nv = 0; nv <= niveis.length; nv += 1) {
+      const proprias = doGrupo.filter((id) => !usado.has(id) && nivel.get(id) === nv).sort(desc(nv));
+      if (!proprias.length) continue;
+      // o melhor encaixe do grupo (o maior primeiro, na 1ª barra em que couber) — o corte maior que a barra fica numa barra só
+      const barras = [];
+      for (const id of proprias) {
+        const l = Math.min(medidaDe(id, nv), util);
+        let b = barras.find((x) => x.livre >= l - 1e-6);
+        if (!b) { b = { livre: util, ids: [] }; barras.push(b); }
+        b.livre -= l + k; b.ids.push(id);
+      }
+      // a sobra das barras do grupo com as peças dos próximos grupos (as maiores que couberem)
+      if (jan > 0) {
+        const prox = [...grupoOriginal.keys()].filter((id) => { const g = grupoOriginal.get(id); return g > gi && g <= gi + jan && !usado.has(id) && nivel.get(id) === nv && medidaDe(id, nv) <= util; }).sort(desc(nv));
+        for (const b of barras) {
+          for (const id of prox) {
+            if (usado.has(id) || b.ids.includes(id)) continue;
+            const l = medidaDe(id, nv);
+            if (b.livre >= l - 1e-6) { b.livre -= l + k; b.ids.push(id); usado.add(id); puxadas += 1; }
+          }
+        }
+      }
+      for (const b of barras) for (const id of b.ids) { usado.add(id); ids.push(id); grupoDe.set(id, gi); }
+    }
+  }
+  return { ids, grupoDe, puxadas };
+}
+
 /**
  * As MARGENS DE PRODUÇÃO do lote: o eco do Núcleo (`parametros.folgas_producao` da lista de materiais, v14.104)
  * ou, com o Núcleo anterior, só a serra dos parâmetros do PCP.
@@ -877,6 +947,16 @@ function deDaRodada(g, barras) {
 }
 
 /**
+ * 12/12/2026 — a CHAVE de um rolo do plano do tecido para a baixa por rolo: o código do rolo do estoque ("R-0006") ou, rolo a
+ * comprar, "<largura do rolo>|<nº do rolo no documento>" ("3|5"). Em maiúsculas, sem espaço nas pontas.
+ */
+export function chaveDoRolo(l, r) {
+  const cod = r && r.estoque && r.estoque.codigo != null ? String(r.estoque.codigo).trim() : '';
+  if (cod) return cod.toUpperCase();
+  return `${Number(l && l.largura_rolo) || 0}|${r && r.n != null ? Number(r.n) : '-'}`;
+}
+
+/**
  * 11/12/2026 — O JÁ CORTADO NÃO MUDA NO REPLANEJAMENTO (pedido do cliente: "se no meio de uma rodada tiver um problema, preciso
  * marcar as peças que já foram cortadas, e a rodada ser recalculada sem alterar as peças que já foram cortadas"). Do plano
  * EMITIDO (`retrato`) e das marcas do PCP (`marcas` = { pecas, rodadas, liberar_pecas, liberar_rodadas }) sai o que fica
@@ -895,6 +975,15 @@ export function travadoDoPlano(retrato, marcas, porCoisa = null) {
   const pc = porCoisa && typeof porCoisa === 'object' ? porCoisa : {};
   const daCoisa = (c) => ({ rodadas: ids(pc[c] && pc[c].rodadas), pecas: ids(pc[c] && pc[c].pecas) });
   const coisa = { tecido: daCoisa('tecido'), perfis: daCoisa('perfis') };
+  // 12/12/2026 — a baixa por ROLO do tecido (`chaveDoRolo`) e por BARRA de cada perfil (o nº da barra no plano em vigor): trava
+  // exatamente o que foi marcado (a barra cortada de um perfil não trava a barra do outro perfil que ainda não foi cortada)
+  const rolosMarcados = new Set((Array.isArray(pc.tecido && pc.tecido.rolos) ? pc.tecido.rolos : []).map((k) => String(k).trim().toUpperCase()).filter(Boolean));
+  const barrasMarcadas = new Map();
+  for (const [perfil, ns] of Object.entries((pc.perfis && pc.perfis.barras && typeof pc.perfis.barras === 'object') ? pc.perfis.barras : {})) {
+    const k = chaveMaterial(perfil); if (!k) continue;
+    if (!barrasMarcadas.has(k)) barrasMarcadas.set(k, new Set());
+    for (const n of ids(ns)) barrasMarcadas.get(k).add(n);
+  }
   const travar = (ja, idsDoEl, rodada, qual) => {
     if (idsDoEl.some((id) => soltas.has(id)) || rodadasSoltas.has(Number(rodada))) return false;
     const c = coisa[qual];
@@ -904,7 +993,8 @@ export function travadoDoPlano(retrato, marcas, porCoisa = null) {
   const idsDe = (cortes) => (cortes || []).map((c) => Number(c.id)).filter(Boolean);
   for (const x of retrato.perfis || []) {
     const barras = Array.isArray(x.barras) ? x.barras : [];
-    const sim = new Set(barras.filter((b) => travar(b.travada, idsDe(b.cortes), b.rodada, 'perfis')));
+    const marcadasDoPerfil = barrasMarcadas.get(chaveMaterial(x.perfil)) || null;
+    const sim = new Set(barras.filter((b) => travar(b.travada === true || !!(marcadasDoPerfil && marcadasDoPerfil.has(Number(b.n))), idsDe(b.cortes), b.rodada, 'perfis')));
     const emendas = new Set(); for (const b of sim) for (const c of b.cortes || []) if (c.emenda) emendas.add(`${c.id}|${c.cm}`);
     if (emendas.size) for (const b of barras) if ((b.cortes || []).some((c) => c.emenda && emendas.has(`${c.id}|${c.cm}`))) sim.add(b);
     if (!sim.size) continue;
@@ -917,7 +1007,7 @@ export function travadoDoPlano(retrato, marcas, porCoisa = null) {
   const comodoNoRolo = new Map();
   for (const t of retrato.tecido || []) for (const l of t.larguras || []) for (const r of l.rolos || []) for (const f of r.faixas || []) {
     const idsF = idsDe(f.pecas);
-    if (!travar(f.travada, idsF, l.rolo_a_rolo ? r.rodada : f.rodada, 'tecido')) continue;
+    if (!travar(f.travada === true || rolosMarcados.has(chaveDoRolo(l, r)), idsF, l.rolo_a_rolo ? r.rodada : f.rodada, 'tecido')) continue;
     out.faixas.push({ colecao: t.colecao || null, cor: t.cor || null, largura_rolo: Number(l.largura_rolo), rolo: r, faixa: { ...f, pecas: (f.pecas || []).map((y) => ({ ...y })), travada: true } });
     const est = r.estoque && r.estoque.id != null ? Number(r.estoque.id) : null;
     if (est != null) out.uso.set(est, r2((out.uso.get(est) || 0) + (Number(f.comprimento_m) || 0)));
@@ -981,7 +1071,7 @@ function juntarTecidoTravado(tecido, travado, registro) {
   }
 }
 
-export function montarProducao({ pedido, itens = [], pecas = [], plano = null, lista = null, setores = [], porPartes = null, estruturas = [], cfg = null, ordemPartes = null, barrasConfirmadas = null, travado = null } = {}) {
+export function montarProducao({ pedido, itens = [], pecas = [], plano = null, lista = null, setores = [], porPartes = null, estruturas = [], cfg = null, ordemPartes = null, barrasConfirmadas = null, travado = null, tecidoEmitido = null } = {}) {
   const conf = cfg || PRODUCAO_CFG_PADRAO;
   const palavras = conf.instalacao_palavras;
   const regrasPorEstrutura = new Map(); // as regras em palavras, uma vez por estrutura
@@ -1299,8 +1389,22 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       } : {}),
     });
   }
-  // 11/12/2026 — o JÁ CORTADO do tecido: as faixas travadas voltam ao plano, no rolo em que foram cortadas
-  if (travado && travado.faixas && travado.faixas.length) juntarTecidoTravado(tecido, travado, registro);
+  // 12/12/2026 — REPLANEJAR SÓ OS PERFIS: o plano do tecido é o EMITIDO, inteiro (o papel do Corte do tecido continua valendo —
+  // rolos, faixas e peças como foram impressos); a faixa com peça já cortada fica "JÁ CORTADA". Só as barras são refeitas.
+  if (tecidoEmitido && Array.isArray(tecidoEmitido.tecido)) {
+    tecido.splice(0, tecido.length, ...JSON.parse(JSON.stringify(tecidoEmitido.tecido)));
+    const cortadas = travado && travado.tecidoPecas instanceof Set ? travado.tecidoPecas : new Set();
+    for (const pe of tecidoEmitido.pecas || []) {
+      const reg = registro.get(Number(pe.id));
+      if (reg && pe.tecido && typeof pe.tecido === 'object') { const tp = JSON.parse(JSON.stringify(pe.tecido)); delete tp.travado; Object.assign(reg.tecido, tp); }
+    }
+    for (const t of tecido) for (const l of t.larguras || []) for (const r of l.rolos || []) for (const f of r.faixas || []) {
+      const idsF = (f.pecas || []).map((x) => Number(x.id));
+      if (f.travada !== true && idsF.some((id) => cortadas.has(id))) f.travada = true;
+      if (f.travada === true) for (const id of idsF) { const reg = registro.get(id); if (reg) reg.tecido.travado = true; }
+    }
+  } else if (travado && travado.faixas && travado.faixas.length) juntarTecidoTravado(tecido, travado, registro);
+  // 11/12/2026 — o JÁ CORTADO do tecido: as faixas travadas voltam ao plano, no rolo em que foram cortadas (acima)
   // peças com tecido que NÃO entraram em plano nenhum (Romana, painel, cortina, peça com emenda…): cortar à parte
   const foraDoPlano = todas.filter((p) => p.tecido.rolo_m == null && (p.tecido.metros != null || p.tecido.corte_largura_cm != null));
   for (const p of foraDoPlano) { p.tecido.fora_do_plano = true; p.tecido.rodada = rodadaDe(p.parte); }
@@ -1574,9 +1678,111 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   };
   const somaDasBarras = (encs) => [...encs.values()].reduce((s, e) => s + e.n_barras, 0);
   const normal = planoDosPerfis(evitaRetalho);
+  // 12/12/2026 — OS PERFIS CASADOS COM O TECIDO (relato do cliente com o PED-2026/0025: o tecido de dois rolos cortado e as
+  // primeiras barras de cada perfil cortadas não formavam peças — "se os perfis não estiverem cortados a montagem não consegue
+  // montar a peça cortada pelo tecido"). A ORDEM DO CORTE DO TECIDO, grupo a grupo, é a travessia do documento Corte do tecido
+  // (`sequencia-plano.js`): rodada → tecido → largura do rolo → rolo (sem rolo a rolo: as faixas da rodada) → faixa → peça; no
+  // fim da rodada, as peças sem rolo do tecido (fora do plano de rolos, ou sem tecido), pela parte delas. Antes de tudo, as
+  // peças com o tecido JÁ CORTADO e algum perfil por cortar — é o que a montagem espera agora.
+  const cortadoNoTecido = (id) => { const reg = registro.get(Number(id)); return !!(reg && reg.tecido && reg.tecido.travado === true); };
+  const gruposDoTecido = () => {
+    const out = []; const comGrupo = new Set();
+    for (const k of (porRodadas ? prioridade.map((_, i) => i + 1) : [null])) {
+      tecido.forEach((t, ti) => {
+        for (const l of t.larguras || []) {
+          if (l.rolo_a_rolo) {
+            for (const r of l.rolos || []) {
+              if (k != null && r.rodada !== k) continue;
+              const ids = (r.faixas || []).flatMap((f) => (f.pecas || []).map((x) => Number(x.id))).filter((id) => id && !comGrupo.has(id));
+              if (!ids.length) continue;
+              ids.forEach((id) => comGrupo.add(id));
+              out.push({ chave: `t${ti}|${l.largura_rolo}|${r.n}`, rodada: k != null ? k : null, colecao: t.colecao || null, cor: t.cor || null, largura_rolo: Number(l.largura_rolo) || null, rolo_n: r.n != null ? Number(r.n) : null, rolo_codigo: r.estoque && r.estoque.codigo ? String(r.estoque.codigo) : null, a_comprar: !!r.a_comprar, ids });
+            }
+          } else {
+            const ids = (l.rolos || []).flatMap((r) => (r.faixas || []).filter((f) => k == null || f.rodada === k)).flatMap((f) => (f.pecas || []).map((x) => Number(x.id))).filter((id) => id && !comGrupo.has(id));
+            if (!ids.length) continue;
+            ids.forEach((id) => comGrupo.add(id));
+            out.push({ chave: `t${ti}|${l.largura_rolo}|rd${k}`, rodada: k, colecao: t.colecao || null, cor: t.cor || null, largura_rolo: Number(l.largura_rolo) || null, rolo_n: null, rolo_codigo: null, a_comprar: false, ids });
+          }
+        }
+      });
+      const semRolo = todas.filter((p) => !comGrupo.has(Number(p.id)) && (k == null || rodadaDe(p.parte) === k)).map((p) => Number(p.id));
+      if (semRolo.length) { semRolo.forEach((id) => comGrupo.add(id)); out.push({ chave: `sem_rolo|rd${k}`, rodada: k, sem_rolo: true, ids: semRolo }); }
+    }
+    return out;
+  };
+  const rotuloDoGrupo = (g) => (g.cortado ? `tecido JÁ CORTADO${g.rolos && g.rolos.length ? ` (${g.rolos.join(', ')})` : ''}`
+    : (g.sem_rolo ? 'peças sem rolo do tecido' : `${g.rolo_n != null ? `rolo ${g.rolo_n}` : 'rolos'}${g.rolo_codigo ? ` · ${g.rolo_codigo}` : (g.a_comprar ? ' · a comprar' : '')}${g.largura_rolo ? ` · ${Number(g.largura_rolo).toFixed(2).replace('.', ',')} m` : ''}`));
+  const planoCasado = (evita) => {
+    const comCorte = new Set(grupos.flatMap((g) => g.cortes.map((c) => Number(c.id))));
+    if (!comCorte.size || !tecido.some((t) => (t.larguras || []).some((l) => (l.rolos || []).length))) return null;
+    const gt = gruposDoTecido();
+    const g0 = new Set([...comCorte].filter((id) => cortadoNoTecido(id)));
+    let rodadaAtual = null;
+    if (porRodadas) {
+      const pendentes = gt.filter((g) => g.ids.some((id) => comCorte.has(id) && !g0.has(id)));
+      const comG0 = gt.filter((g) => g.ids.some((id) => g0.has(id)));
+      rodadaAtual = pendentes.length ? Math.min(...pendentes.map((g) => g.rodada)) : (comG0.length ? Math.min(...comG0.map((g) => g.rodada)) : null);
+    }
+    const ordem = gt.flatMap((g) => g.ids);
+    const gruposSeq = [
+      ...(g0.size ? [{ chave: 'tecido_cortado', rodada: rodadaAtual, cortado: true, ids: ordem.filter((id) => g0.has(id)),
+        rolos: [...new Set(gt.filter((g) => g.ids.some((id) => g0.has(id)) && !g.sem_rolo).map((g) => g.rolo_codigo || (g.rolo_n != null ? `rolo ${g.rolo_n}` : null)).filter(Boolean))] }] : []),
+      ...gt.map((g) => ({ ...g, ids: g.ids.filter((id) => !g0.has(id)) })).filter((g) => g.ids.length),
+    ];
+    const medidas = new Map(); // id → Map(chave do material → a maior medida da peça nele)
+    for (const g of grupos) for (const c of g.cortes) {
+      const id = Number(c.id); const km = chaveMaterial(g.material);
+      if (!medidas.has(id)) medidas.set(id, new Map());
+      const m = medidas.get(id); m.set(km, Math.max(m.get(km) || 0, Number(c.cm) || 0));
+    }
+    const candidatos = grupos.filter((g) => g.cortes.length).map((g) => ({ material: g.material, barras: ffd.get(g).n_barras, cortes: g.cortes.length }));
+    const mesma = conf.perfis_mesma_sequencia !== false && materiais.size > 1;
+    const porParametro = mesma ? niveisDaSequencia(candidatos, conf.perfil_guia) : null;
+    const primeiro = ordemDosCandidatos(candidatos)[0];
+    const guiaC = mesma ? (porParametro || { niveis: [{ chaves: [primeiro.chave], materiais: [primeiro.material] }], origem: 'automatico' }) : null;
+    const janela = conf.perfis_casados_janela != null ? Number(conf.perfis_casados_janela) : JANELA_CASADA_PADRAO;
+    const cache = new Map();
+    const seqDe = (niveis) => {
+      const k = JSON.stringify(niveis);
+      if (!cache.has(k)) {
+        const gTopo = grupos.find((g) => niveis[0].includes(chaveMaterial(g.material)));
+        const utilCm = (gTopo ? barraMDe(gTopo) * 100 : 600) - (Number(margensDaBarra.pontaCm) || 0);
+        cache.set(k, sequenciaCasada({ grupos: gruposSeq, medidas, niveis, utilCm, serraCm: margensDaBarra.serraCm, janela }));
+      }
+      return cache.get(k);
+    };
+    const base = evita ? arrumado : ffd;
+    const encs = new Map(); let mais = 0; let puxadas = 0;
+    for (const g of grupos) {
+      const s = seqDe(guiaC ? guiaC.niveis.map((n) => n.chaves) : [[chaveMaterial(g.material)]]);
+      puxadas = Math.max(puxadas, s.puxadas);
+      const o = { ...margensDaBarra, blocos: [{ rodada: null, ids: s.ids }] };
+      const e = evita ? encaixarNaSequenciaSemRetalho(g.cortes, barraMDe(g) * 100, { ...o, sobraMinimaCm }) : encaixarNaSequencia(g.cortes, barraMDe(g) * 100, o);
+      for (const b of e.barras) {
+        // o grupo da barra = o 1º grupo do tecido das peças dela (a barra sai junto com ele); a rodada é a dele
+        const gi = Math.min(...b.cortes.map((c) => (s.grupoDe.has(Number(c.id)) ? s.grupoDe.get(Number(c.id)) : Infinity)));
+        const gr = Number.isFinite(gi) ? gruposSeq[gi] : null;
+        b.rodada = porRodadas ? (gr && gr.rodada != null ? gr.rodada : Math.min(...b.cortes.map((c) => rodadaDaPeca(c.id)))) : null;
+        if (gr) b.tecido = { chave: gr.chave, rotulo: rotuloDoGrupo(gr), rodada: gr.rodada, rolo_n: gr.rolo_n != null ? gr.rolo_n : null, rolo_codigo: gr.rolo_codigo || null, largura_rolo: gr.largura_rolo || null, ...(gr.cortado ? { cortado: true } : {}), ...(gr.sem_rolo ? { sem_rolo: true } : {}) };
+      }
+      if (!porRodadas) daRodada(e);
+      mais += e.n_barras - base.get(g).n_barras;
+      encs.set(g, e);
+    }
+    return {
+      guia: guiaC, encaixes: encs, mais,
+      casado: {
+        janela, puxadas, rodada_atual: rodadaAtual, tecido_cortado: g0.size,
+        grupos: gruposSeq.map((g) => ({ chave: g.chave, rotulo: rotuloDoGrupo(g), rodada: g.rodada, pecas: g.ids.length, ...(g.cortado ? { cortado: true } : {}) })),
+      },
+    };
+  };
+  const casado = conf.perfis_casados_com_tecido !== false ? planoCasado(evitaRetalho) : null;
   // 11/12/2026 — A ORDEM PARA A SERRA (Parâmetros: `perfis_serra`, `perfis_serra_limite_pct`): pela medida quando as barras a
   // mais ficam dentro do limite; senão o plano de menor consumo REORDENADO para a serra (as mesmas barras), quando ele tem
-  // menos trocas de medida sem barra a mais; senão o de sempre
+  // menos trocas de medida sem barra a mais; senão o de sempre. Com os perfis CASADOS com o tecido a ordem é a do tecido (e,
+  // dentro de cada rolo, a do melhor encaixe do perfil de cima): a ordem para a serra não se aplica.
   let planoPerfis = normal; let modoSerra = null; let serraDosPerfis = { ligada: false };
   if (conf.perfis_serra && candidatosDaSerra(grupos)) {
     const limite = Math.max(0, Number(conf.perfis_serra_limite_pct) || 0);
@@ -1593,10 +1799,17 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       trocas: trocasDe(planoPerfis), trocas_sem: tN,
     };
   }
+  // (o plano que sairia SEM casar com o tecido — para dizer no documento o que casar custou)
+  const semCasar = planoPerfis;
+  if (casado) { planoPerfis = casado; modoSerra = null; serraDosPerfis = { ligada: false }; }
   const { guia, encaixes } = planoPerfis;
   const barrasAMais = planoPerfis.mais;
   // o mesmo pedido sem a arrumação, para dizer no documento quanto retalho ela evitou
-  const planoSem = evitaRetalho ? planoDosPerfis(false, modoSerra) : planoPerfis;
+  const planoSem = evitaRetalho ? (casado ? planoCasado(false) : planoDosPerfis(false, modoSerra)) : planoPerfis;
+  // 12/12/2026 — os perfis casados com o tecido: quantas barras (sem as travadas) e quantas o plano de sempre levaria
+  const perfisCasados = casado
+    ? { ligado: true, ...casado.casado, barras: somaDasBarras(casado.encaixes), barras_sem_casar: somaDasBarras(semCasar.encaixes), trocas_de_medida: trocasDe(casado), trocas_sem_casar: trocasDe(semCasar) }
+    : { ligado: conf.perfis_casados_com_tecido !== false, aplicado: false };
   // 11/12/2026 — o JÁ CORTADO volta a cada perfil: as barras travadas antes das novas da mesma rodada, numeradas de novo
   const comTravadas = (encs) => {
     for (const [g, e] of encs) {
@@ -1942,6 +2155,10 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     // 09/12/2026 — a MESMA SEQUÊNCIA das peças em todos os perfis: o perfil que dá a ordem (guia) e o custo em barras
     // 11/12/2026 — o JÁ CORTADO deste plano (barras e faixas travadas: ficam como foram cortadas)
     travado: travado ? { pecas: travado.pecas.size, tecido_pecas: travado.tecidoPecas.size, barras: [...travado.barras.values()].reduce((n, x) => n + x.barras.length, 0), faixas: travado.faixas.length } : null,
+    // 12/12/2026 — os perfis CASADOS com o tecido: a ordem das barras segue os rolos do Corte do tecido
+    perfis_casados: perfisCasados,
+    // 12/12/2026 — REPLANEJAR SÓ OS PERFIS: o tecido deste plano é o da emissão `versao`, como estava (null = planejado agora)
+    tecido_mantido: tecidoEmitido && Array.isArray(tecidoEmitido.tecido) ? { versao: tecidoEmitido.versao != null ? Number(tecidoEmitido.versao) : null } : null,
     sequencia_dos_perfis: guia
       ? { ligada: true, guia: nomeDaGuia, niveis: guia.niveis.map((n) => n.materiais), origem: guia.origem, perfis_que_seguem: perfis.filter((x) => x.segue_sequencia).length, barras_a_mais: barrasAMais }
       : { ligada: conf.perfis_mesma_sequencia !== false, guia: null, origem: null, perfis_que_seguem: 0, barras_a_mais: 0 },

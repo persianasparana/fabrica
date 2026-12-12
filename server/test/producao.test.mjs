@@ -367,7 +367,9 @@ test('peça com tecido fora do plano de aproveitamento: cortar à parte e compra
 });
 
 test('corte dos perfis: pedido inteiro, por perfil, com o plano de barras e a peça de cada corte', () => {
-  const d = montar();
+  // (o plano de SEMPRE — sem casar com o tecido, 12/12/2026; os perfis casados têm os testes deles)
+  const semCasar = (o = {}) => producaoCfg({ perfis_casados_com_tecido: false, ...o });
+  const d = montar({ cfg: semCasar() });
   const tubo = d.perfis.find((x) => x.perfil === 'Tubo 32mm');
   // a barra é a do cadastro do Núcleo (5,80 m); 117,2 + 117,2 + 197,2 cabem numa só
   assert.deepEqual([tubo.barra_m, tubo.barra_origem, tubo.cortes, tubo.n_barras, tubo.barras_na_lista, tubo.metros], [5.8, 'cadastro', 3, 1, 1, 4.32]);
@@ -383,12 +385,12 @@ test('corte dos perfis: pedido inteiro, por perfil, com o plano de barras e a pe
   assert.deepEqual(lateral.barras.map((b) => b.cortes.map((c) => c.cm)), [[145, 95, 95, 95], [95, 145]]);
   assert.deepEqual(d.serra_dos_perfis, { ligada: true, modo: 'reordenar', limite_pct: 10, barras: 3, barras_sem: 3, barras_pela_medida: 4, trocas: 5, trocas_sem: 6 });
   assert.deepEqual(d.perfis.map((x) => x.trocas_de_medida), [3, 2]);
-  const semSerra = montar({ cfg: producaoCfg({ perfis_serra: false }) });
+  const semSerra = montar({ cfg: semCasar({ perfis_serra: false }) });
   assert.deepEqual(semSerra.serra_dos_perfis, { ligada: false });
   assert.deepEqual(semSerra.perfis.find((x) => x.perfil === 'Perfil lateral').barras.map((b) => b.cortes.map((c) => c.cm)), [[145, 95, 95, 95], [145, 95]], 'sem a ordem para a serra, como antes');
   assert.equal(lateral.retalho_m, 0);
   assert.deepEqual(d.retalho_dos_perfis, { ligado: true, sobra_minima_cm: 50, retalho_m: 0, retalho_sem_m: 0.25, barras: 3, barras_sem: 3 });
-  const sem = montar({ cfg: producaoCfg({ perfis_evita_retalho: false, perfis_serra: false }) }).perfis.find((x) => x.perfil === 'Perfil lateral');
+  const sem = montar({ cfg: semCasar({ perfis_evita_retalho: false, perfis_serra: false }) }).perfis.find((x) => x.perfil === 'Perfil lateral');
   assert.deepEqual(sem.barras.map((b) => b.cortes.map((c) => c.cm)), [[145, 145, 95, 95, 95], [95]], 'sem a regra, o encaixe de sempre');
   assert.equal(sem.retalho_m, 0.25);
   // o tecido não é perfil; item por fórmula fica à parte
@@ -401,7 +403,7 @@ test('corte dos perfis: pedido inteiro, por perfil, com o plano de barras e a pe
 test('troca de tela (somente tecido): a peça não entra no corte dos perfis — só o tecido é cortado', () => {
     const l = lista();
     l.data.pecas[0].so_tecido = true; // a peça 100 foi vendida como troca de tela
-    const d = montar({ lista: l });
+    const d = montar({ lista: l, cfg: producaoCfg({ perfis_casados_com_tecido: false }) });
     assert.equal(pecaDe(d, 100).so_tecido, true);
     assert.deepEqual(pecaDe(d, 100).cortes, []);
     assert.deepEqual([pecaDe(d, 100).tecido.corte_largura_cm, pecaDe(d, 100).tecido.corte_altura_cm, pecaDe(d, 100).tecido.rolo_m], [117, 215, 2.2], 'o tecido dela segue no plano');
@@ -813,12 +815,23 @@ test('11/12 — BAIXA DO CORTE: sem roteiro, o setor que corta exatamente aquilo
 
 test('11/12 — BAIXA DO CORTE: as marcas valem só na versão em vigor; o corpo é validado', () => {
   const g = { versao: 3, tecido: { rodadas: [2, '2', 'x'], pecas: [100] }, perfis: { rodadas: [1] }, por: 'Ana', em: T2 };
-  assert.deepEqual(marcasDaBaixa(g, 3).tecido, { rodadas: [2], pecas: [100] });
-  assert.deepEqual(marcasDaBaixa(g, 4).tecido, { rodadas: [], pecas: [] }, 'reemitido: o que foi cortado já está travado no plano');
+  assert.deepEqual(marcasDaBaixa(g, 3).tecido, { rodadas: [2], pecas: [100], rolos: [] });
+  assert.deepEqual(marcasDaBaixa(g, 4).tecido, { rodadas: [], pecas: [], rolos: [] }, 'reemitido: o que foi cortado já está travado no plano');
   assert.equal(marcasDaBaixa(null, 2).por, null);
   assert.ok(lerMarcasDaBaixa({ tecido: [1] }).erro);
   assert.ok(lerMarcasDaBaixa({ perfis: { pecas: 'PP1' } }).erro);
-  assert.deepEqual(lerMarcasDaBaixa({ tecido: { rodadas: [1, 1] } }).marcas, { tecido: { rodadas: [1], pecas: [] }, perfis: { rodadas: [], pecas: [] } });
+  assert.deepEqual(lerMarcasDaBaixa({ tecido: { rodadas: [1, 1] } }).marcas, { tecido: { rodadas: [1], pecas: [], rolos: [] }, perfis: { rodadas: [], pecas: [], barras: {} } });
+  // 12/12/2026 — a baixa por ROLO (código do rolo, sem caixa nem espaço) e por BARRA de cada perfil (nºs, sem repetir)
+  const rb = lerMarcasDaBaixa({ tecido: { rolos: [' r-0006 ', 'R-0006', 'R-0019'] }, perfis: { barras: { 'Bandô Vision': [3, 1, 2, 2], 'Base Duo': [] } } });
+  assert.deepEqual(rb.marcas.tecido.rolos, ['R-0006', 'R-0019']);
+  assert.deepEqual(rb.marcas.perfis.barras, { 'Bandô Vision': [1, 2, 3] }, 'perfil sem barra marcada não fica');
+  assert.ok(lerMarcasDaBaixa({ tecido: { rolos: [6] } }).erro, 'o rolo é o código (texto)');
+  assert.ok(lerMarcasDaBaixa({ perfis: { barras: [1, 2] } }).erro, 'barras é por perfil');
+  assert.ok(lerMarcasDaBaixa({ perfis: { barras: { 'Base Duo': [0] } } }).erro, 'nº de barra começa em 1');
+  assert.ok(lerMarcasDaBaixa({ perfis: { barras: { 'Base Duo': '1-14' } } }).erro, 'a faixa "1-14" é lida pela tela');
+  const g2 = { versao: 3, tecido: { rolos: ['R-0006'] }, perfis: { barras: { 'Bandô Vision': [1, 2] } } };
+  assert.deepEqual([marcasDaBaixa(g2, 3).tecido.rolos, marcasDaBaixa(g2, 3).perfis.barras], [['R-0006'], { 'Bandô Vision': [1, 2] }]);
+  assert.deepEqual([marcasDaBaixa(g2, 4).tecido.rolos, marcasDaBaixa(g2, 4).perfis.barras], [[], {}], 'só na versão em vigor');
 });
 
 test('11/12 — BAIXA DO CORTE na reemissão: o tecido trava só faixas e os perfis só barras; a bipada também trava', () => {

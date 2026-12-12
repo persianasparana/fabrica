@@ -627,7 +627,7 @@ grep -q "regra === 'sheer_folga_dobrada'" server/src/producao.js && grep -q "son
 grep -q "a migração única das Estruturas" server/test/producao.test.mjs \
   || { echo "ERRO: npm test nao cobre a regra do sheer"; exit 1; }
 grep -q "export const VERSAO = '2026.12.11c';" server/src/server.js \
-  || { echo "ERRO: server.js nao esta na versao 2026.12.11c no /healthz — rode git pull antes"; exit 1; }
+  || { echo "ERRO: server.js nao esta na versao 2026.12.11c no /healthz — se o git pull trouxe uma versao mais nova, rode deploy/aplicar-perfis-casados.sh (cumulativo); senao, rode git pull antes"; exit 1; }
 # ── a baixa do corte no tecido e nos perfis (11/12/2026, 2026.12.11c)
 [ -f server/src/corte-feito.js ] && [ -f server/src/corte-feito-db.js ] \
   || { echo "ERRO: server/src/corte-feito.js / corte-feito-db.js ausentes — rode git pull antes"; exit 1; }

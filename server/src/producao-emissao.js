@@ -47,24 +47,25 @@ const cabecalho = (e, extra = {}) => (e ? {
  *   · `aoVivo` → o plano calculado AGORA (com `emissao.diferencas` contra o emitido, quando há);
  *   · pedido não emitido → o plano calculado agora, `emissao: null`.
  */
-export async function producaoDoPedidoEmitida(pedido, { aoVivo = false } = {}) {
+export async function producaoDoPedidoEmitida(pedido, { aoVivo = false, manterTecido = false } = {}) {
   const codigo = String(pedido || '').trim();
   if (!codigo) throw new HttpError(422, 'Informe ?pedido=');
   const emitida = await emissaoAtual(codigo, { comPlano: true });
   if (!emitida) return { ...(await producaoDoPedido(codigo)), emissao: null };
   if (aoVivo) {
-    const agora = await producaoDoPedido(codigo);
+    // 12/12/2026 — `manterTecido`: o plano de agora com o tecido da emissão (só os perfis refeitos)
+    const agora = await producaoDoPedido(codigo, { manterTecido });
     // sem a lista de materiais (ou sem o plano por peça, quando há peça sem Estrutura) o plano de agora está pela
     // metade: comparar diria que o tecido "sumiu" e que todas as peças trocaram de rolo — não se compara
     const f = agora.fontes || {};
     const faltaPlano = !f.plano && Number(f.estruturas || 0) < (agora.pecas || []).filter((p) => !p.so_tecido).length;
     if (!f.lista || faltaPlano) {
-      return { ...agora, emissao: cabecalho(emitida, { ao_vivo: true, diferencas: null, nao_comparavel: `O Núcleo de Produtos não respondeu ${!f.lista ? 'a lista de materiais' : 'o plano de corte por peça'} agora — o plano calculado está incompleto e NÃO dá para comparar com o emitido. Tente de novo em instantes; o plano emitido (versão ${Number(emitida.versao)}) continua valendo.` }) };
+      return { ...agora, emissao: cabecalho(emitida, { ao_vivo: true, diferencas: null, ...(manterTecido ? { manter_tecido: true } : {}), nao_comparavel: `O Núcleo de Produtos não respondeu ${!f.lista ? 'a lista de materiais' : 'o plano de corte por peça'} agora — o plano calculado está incompleto e NÃO dá para comparar com o emitido. Tente de novo em instantes; o plano emitido (versão ${Number(emitida.versao)}) continua valendo.` }) };
     }
     const diferencas = diferencasDoPlano(emitida.plano, agora);
     // 07/12/2026 — a TRAVA DO CORTE COMEÇADO: a tela avisa ANTES do clique que a reemissão será recusada
     const trava = diferencas.iguais ? null : await travaDoCorte(codigo, emitida.plano, agora).catch(() => null);
-    return { ...agora, emissao: cabecalho(emitida, { ao_vivo: true, diferencas, ...(trava ? { trava_corte: trava } : {}) }) };
+    return { ...agora, emissao: cabecalho(emitida, { ao_vivo: true, diferencas, ...(trava ? { trava_corte: trava } : {}), ...(manterTecido ? { manter_tecido: true } : {}) }) };
   }
   const { itens, pecas, setores } = await filaDoPedido(codigo);
   if (!itens.length) throw new HttpError(404, 'Pedido não encontrado na fila do PCP');
@@ -173,11 +174,11 @@ export async function gravarMarcasDoCorte(pedido, corpo, { userNome = null } = {
   return { pedido: codigo, versao_em_vigor: Number(em[0].versao), marcas: valor ? valor.marcas : null };
 }
 
-export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', userId = null, userNome = null, compativel = false, seIgual = 'pular', forcarCorteIniciado = false } = {}) {
+export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', userId = null, userNome = null, compativel = false, seIgual = 'pular', forcarCorteIniciado = false, manterTecido = false } = {}) {
   const codigo = String(pedido || '').trim();
   if (!codigo) throw new HttpError(422, 'Informe o pedido');
   if (!ORIGENS.includes(origem)) throw new HttpError(422, 'Origem da emissão inválida');
-  const agora = await producaoDoPedido(codigo, { compativel });
+  const agora = await producaoDoPedido(codigo, { compativel, manterTecido: manterTecido && !compativel });
   if (!agora.pecas.length) throw new HttpError(422, 'O pedido não tem peças para emitir');
   // sem a lista de materiais do Núcleo o plano sairia SEM o tecido (e, sem o plano por peça, sem os cortes das
   // peças que não têm Estrutura do PCP): não se fotografa um plano pela metade
@@ -201,12 +202,13 @@ export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', u
       // 07/12/2026 — A TRAVA DO CORTE COMEÇADO: com o corte do tecido começado, a reemissão que mexe no plano dos rolos é
       // recusada (409) — a não ser que o administrador force (a rota confere o papel), e aí fica escrito no motivo
       let motivoFinal = motivo;
+      if (manterTecido && agora.tecido_mantido) motivoFinal = `${String(motivo || '').trim()} [só os perfis replanejados — o tecido da versão ${agora.tecido_mantido.versao} foi mantido como estava]`;
       if (!dif.iguais) {
         const trava = await travaDoCorte(codigo, ult[0].plano, retrato, (sql, p) => client.query(sql, p));
         if (trava && !forcarCorteIniciado) {
           throw new HttpError(409, trava.frase, { codigo: 'corte_iniciado', dados: { pecas_bipadas: trava.pecas_bipadas, setores: trava.setores, rolos_sem_reserva: trava.rolos_sem_reserva, tecido: trava.tecido } });
         }
-        if (trava) motivoFinal = `${String(motivo || '').trim()} [reemitido pelo administrador com o corte do tecido já começado: ${trava.tecido.join('; ')}]`;
+        if (trava) motivoFinal = `${String(motivoFinal || '').trim()} [reemitido pelo administrador com o corte do tecido já começado: ${trava.tecido.join('; ')}]`;
       }
       const versao = Number(ult[0].versao) + 1;
       await client.query(

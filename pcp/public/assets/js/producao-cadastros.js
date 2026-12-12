@@ -203,6 +203,9 @@ async function pcdParametros() {
         ${campo('pc-sobra-perfil', 'Sobra mínima de perfil (cm)', k.sobra_minima.perfil_cm, 'Ponta de barra que vale guardar.')}
         <div class="form-group"><label style="display:flex;gap:8px;align-items:center;text-transform:none"><input type="checkbox" id="pc-sem-retalho" ${c.perfis_evita_retalho !== false ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--red)"> O plano de corte dos perfis EVITA RETALHO</label>
           <div style="font-size:11px;color:var(--text3)">Sem barra a mais, os cortes são arrumados para que cada sobra seja quase zero ou de pelo menos a sobra mínima de perfil (volta ao estoque) — também nos perfis que seguem a sequência. Desmarcado = o encaixe de sempre.</div></div>
+        <div class="form-group"><label style="display:flex;gap:8px;align-items:center;text-transform:none"><input type="checkbox" id="pc-casados" ${c.perfis_casados_com_tecido !== false ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--red)"> PERFIS CASADOS COM O TECIDO: o corte dos perfis segue os rolos</label>
+          <div style="font-size:11px;color:var(--text3)">As barras saem na ordem do corte do tecido, rolo a rolo: cortadas as barras de um rolo, as peças dele têm todos os perfis e a montagem pode começar (as peças com o tecido já cortado vêm primeiro). Ligado, a ordem para a serra não se aplica. Desmarcado = a sequência pelo perfil de cima, como até 11/12.</div></div>
+        ${campo('pc-casados-janela', 'Rolos à frente que podem completar a barra', c.perfis_casados_janela != null ? c.perfis_casados_janela : 3, 'A sobra de uma barra pode levar peças de até tantos rolos à frente (nunca de rolos para trás). 0 = cada rolo só com as peças dele (mais barras).')}
         <div class="form-group"><label style="display:flex;gap:8px;align-items:center;text-transform:none"><input type="checkbox" id="pc-serra" ${c.perfis_serra !== false ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--red)"> ORDEM PARA A SERRA: medidas iguais seguidas</label>
           <div style="font-size:11px;color:var(--text3)">Em cada rodada as peças saem em ordem de medida e todos os perfis cortam nessa ordem (a mesma sequência): o batente da serra muda menos vezes. Custa barras quando as medidas não fecham a barra — vale até o limite abaixo; acima dele ficam as barras de menor consumo, reordenadas para a serra.</div></div>
         ${campo('pc-serra-limite', 'Barras a mais aceitas para juntar as medidas (%)', c.perfis_serra_limite_pct != null ? c.perfis_serra_limite_pct : 10, 'Ex.: 10 = aceita até 10% de barras a mais que o plano de menor consumo. 0 = só quando não custa barra.')}
@@ -239,6 +242,8 @@ async function pcdSalvarParametros() {
       perfis_mesma_sequencia: document.getElementById('pc-mesma-seq').checked,
       perfis_evita_retalho: document.getElementById('pc-sem-retalho').checked,
       perfis_serra: document.getElementById('pc-serra').checked,
+      perfis_casados_com_tecido: document.getElementById('pc-casados').checked,
+      perfis_casados_janela: n('pc-casados-janela'),
       perfis_serra_limite_pct: n('pc-serra-limite'),
       perfil_guia: document.getElementById('pc-guia').value,
       setores_de_corte: [...document.querySelectorAll('.pc-setor:checked')].map((x) => Number(x.value)),

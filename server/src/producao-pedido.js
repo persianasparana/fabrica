@@ -13,6 +13,7 @@ import { rolosDisponiveisParaPedido, divisaoDoPedido } from './tecido-estoque-db
 import { producaoCfg, chaveDaConfirmacao } from './estrutura-peca.js';
 import { roteiroDaLinha } from './roteiro.js';
 import { linhaDoSku, semEstruturaLocal } from './nucleo-spec.js';
+import { tecidoEmitidoServe } from './plano-emitido.js';
 
 /** itens, peças (com as etapas por setor) e setores do pedido — só leitura */
 export async function filaDoPedido(pedido) {
@@ -152,7 +153,13 @@ export async function registrarImpressaoDoDocumento(pedido, doc, { parte = null,
  * inteiro na ordem do plano (sem rodadas). É o que a emissão de implantação usa nos pedidos que já tinham
  * documento impresso: o retrato fica igual ao papel que está na bancada.
  */
-export async function producaoDoPedido(pedido, { compativel = false } = {}) {
+/**
+ * 12/12/2026 — `manterTecido`: REPLANEJAR SÓ OS PERFIS. O plano do tecido é o da última emissão, inteiro (o papel do Corte
+ * do tecido que está na bancada continua valendo); o Núcleo não replaneja rolo nenhum e só as barras dos perfis são
+ * refeitas — as já cortadas ficam. Recusa (409 `tecido_nao_serve`) quando o pedido mudou depois da emissão (peça que
+ * entrou/saiu, medida, coleção, cor): aí o tecido tem de ser replanejado junto.
+ */
+export async function producaoDoPedido(pedido, { compativel = false, manterTecido = false } = {}) {
   const codigo = String(pedido || '').trim();
   if (!codigo) throw new HttpError(422, 'Informe ?pedido=');
   const { itens, pecas, setores } = await filaDoPedido(codigo);
@@ -174,9 +181,21 @@ export async function producaoDoPedido(pedido, { compativel = false } = {}) {
   const cortado = info[0] && info[0].cortado && typeof info[0].cortado === 'object' ? info[0].cortado : null;
   // 11/12/2026 — e a BAIXA DO CORTE (por coisa: as marcas da versão em vigor e as peças com o corte registrado no setor)
   const corteFeito = info[0] && info[0].corte_feito && typeof info[0].corte_feito === 'object' ? info[0].corte_feito : null;
+  let mantido = null;
+  if (manterTecido && !compativel) {
+    const { rows: em } = await q('SELECT versao, plano FROM pcp_producao_emissoes WHERE pedido = $1 ORDER BY versao DESC LIMIT 1', [codigo]);
+    if (!em.length) throw new HttpError(409, 'O plano deste pedido ainda não foi emitido — não há corte do tecido para manter. Emita o plano primeiro.', { codigo: 'sem_plano_emitido' });
+    const serve = tecidoEmitidoServe(em[0].plano, itens, pecas);
+    if (!serve.ok) {
+      throw new HttpError(409, `Não dá para manter o tecido da versão ${Number(em[0].versao)}: ${serve.itens.join('; ')}. O tecido tem de ser replanejado junto (Reemitir).`, { codigo: 'tecido_nao_serve', dados: serve });
+    }
+    mantido = { versao: Number(em[0].versao), tecido: (em[0].plano && em[0].plano.tecido) || [], pecas: (em[0].plano && em[0].plano.pecas) || [] };
+  }
   const travado = !compativel ? await travadoDoPedido(codigo, cortado, corteFeito, pecas, setores, cfgGravada.setores_de_corte) : null;
-  let lista = await listaMateriaisDosPedidos([codigo], { rolos: true }).catch((e) => ({ habilitado: false, motivo: e.message, data: null, avisos: [] }));
-  if (travado && travado.tecidoPecas.size && lista && lista.data) lista = await tecidoDoQueFalta(codigo, pecas, lista, travado);
+  // mantendo o tecido emitido, o Núcleo não precisa dos rolos do estoque (o plano do tecido que vier é descartado)
+  let lista = await listaMateriaisDosPedidos([codigo], { rolos: !mantido }).catch((e) => ({ habilitado: false, motivo: e.message, data: null, avisos: [] }));
+  if (mantido && lista && lista.data) lista = { ...lista, data: { ...lista.data, plano_tecido: [] } };
+  if (!mantido && travado && travado.tecidoPecas.size && lista && lista.data) lista = await tecidoDoQueFalta(codigo, pecas, lista, travado);
   const plano = planoCorteHabilitado()
     ? await calcularPlanoNucleo(codigo, planoComoAVenda({ itens, pecas, lista, estruturas })).catch(() => null)
     : null;
@@ -186,6 +205,7 @@ export async function producaoDoPedido(pedido, { compativel = false } = {}) {
     porPartes: info[0] ? info[0].por_partes : null,
     ordemPartes: info[0] ? info[0].ordem_partes : null,
     travado,
+    tecidoEmitido: mantido,
   });
   if (doc.travado) doc.travado.marcas_em = (cortado && cortado.marcas && cortado.marcas.em) || null;
   return {
@@ -214,6 +234,9 @@ async function travadoDoPedido(codigo, cortado, corteFeito, pecas, setores, seto
   const pelasEtapas = cortadasPelasEtapas(pecas, setores, setoresCorte);
   const porCoisa = {};
   for (const c of ['tecido', 'perfis']) porCoisa[c] = { rodadas: mb[c].rodadas, pecas: [...mb[c].pecas, ...pelasEtapas[c]] };
+  // 12/12/2026 — e a baixa por ROLO do tecido e por BARRA de cada perfil
+  porCoisa.tecido.rolos = mb.tecido.rolos || [];
+  porCoisa.perfis.barras = mb.perfis.barras || {};
   return travadoDoPlano(rows[0].plano, (cortado && cortado.marcas) || null, porCoisa);
 }
 

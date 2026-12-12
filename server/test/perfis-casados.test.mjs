@@ -1,0 +1,281 @@
+/**
+ * 12/12/2026 — OS PERFIS CASADOS COM O TECIDO (relato do cliente com o PED-2026/0025: dois rolos de tecido cortados e as 14
+ * primeiras barras de cada perfil cortadas não formavam peças — "se os perfis não estiverem cortados a montagem não consegue
+ * montar a peça cortada pelo tecido"). Sem banco, sem rede: um pedido sintético no formato do 2026/1453 (partes, cômodos
+ * espalhados pelos rolos, 4 perfis por peça) montado por `montarProducao`.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { producaoCfg } from '../src/estrutura-peca.js';
+import { montarProducao, sequenciaCasada, travadoDoPlano } from '../src/producao.js';
+import { retratoDoPlano } from '../src/plano-emitido.js';
+
+const SETORES = [{ id: 1, nome: 'Corte Perfil', ordem: 10, ordem_corte: true }, { id: 3, nome: 'Corte Tecido RL', ordem: 15, ordem_corte: true }, { id: 2, nome: 'Montagem', ordem: 20 }];
+// as medidas de corte de cada perfil (cm), como a Estrutura do sheer com bandô
+const PERFIS = [['Bandô Vision', -0.6], ['Base Duo', -2.8], ['Rolete Base Duo', -3.2], ['Tubo 32mm', -2.8]];
+
+/**
+ * O pedido: `nPartes` partes; cada parte com cômodos de 2 a 8 peças da MESMA medida; os cômodos espalhados pelos rolos de
+ * 3,00 m (duas peças por faixa), misturando partes como no plano por rolo físico do Núcleo.
+ */
+function pedido({ nPartes = 4, comodosPorParte = 6, semente = 7 } = {}) {
+  let s = semente; const rnd = () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; };
+  const LARGURAS = [70, 98, 104, 118, 120.5, 123.2, 126, 131.4, 145];
+  const itens = []; const pecas = []; const comodos = [];
+  let idItem = 10; let idPeca = 100;
+  for (let pa = 1; pa <= nPartes; pa += 1) {
+    for (let c = 0; c < comodosPorParte; c += 1) {
+      const n = 2 + Math.floor(rnd() * 7);
+      const L = LARGURAS[Math.floor(rnd() * LARGURAS.length)];
+      const H = 150 + Math.floor(rnd() * 150);
+      const it = { id: idItem, produto: 'Cortina Rolô', colecao: 'SHEER X', cor_tecido: 'OFF', cor_perfil: 'Branco', grupo_pedido: `PARTE ${pa}`, ambiente: `Sala ${pa}.${c}`, qnt: n };
+      itens.push(it);
+      const ps = [];
+      for (let k = 1; k <= n; k += 1) { const p = { id: idPeca, item_id: idItem, numero: k, cod_barras: `PP${idItem}-${k}`, largura: L, altura: H, conclusao: null, gaveta_id: null }; pecas.push(p); ps.push(p); idPeca += 1; }
+      comodos.push({ parte: `PARTE ${pa}`, comodo: it.ambiente, item: idItem, L, H, pecas: ps });
+      idItem += 1;
+    }
+  }
+  // o plano de corte por peça (Núcleo): os perfis e o tecido
+  const plano = { ambientes: [...new Set(itens.map((i) => i.grupo_pedido))].map((a) => ({
+    ambiente: a,
+    pecas: pecas.filter((p) => itens.find((i) => i.id === p.item_id).grupo_pedido === a).map((p) => ({
+      peca_id: p.id, produto_nome: 'Rolô Soft Sheer 32mm', variante: 'soft_sheer', tubo_efetivo: 32, modo: 'manual',
+      plano: { nome: 'Soft Sheer', linhas: [
+        ...PERFIS.map(([comp, d]) => ({ comp, medida: Math.round((p.largura + d) * 10) / 10, base: 'L', delta: d })),
+        { comp: 'Tecido largura', medida: p.largura - 3, base: 'L', delta: -3 },
+        { comp: 'Tecido altura', medida: 2 * p.altura + 30, base: '2H', delta: 30 },
+      ] }, aviso: null,
+    })),
+  })) };
+  // os rolos: os cômodos embaralhados (a ordem do plano mistura as partes), duas peças por faixa, 50 m por rolo
+  const ordem = comodos.map((c, i) => ({ c, k: rnd() + i * 0.01 })).sort((a, b) => a.k - b.k).map((x) => x.c);
+  const rolos = []; let atual = null;
+  for (const c of ordem) {
+    const faixa = (2 * c.H + 30) / 100;
+    const nFaixas = Math.ceil(c.pecas.length / 2);
+    if (!atual || atual.metros + faixa * nFaixas > 49.5) { atual = { n: rolos.length + 1, metros: 0, shelves: [] }; rolos.push(atual); }
+    for (let f = 0; f < nFaixas; f += 1) {
+      atual.metros += faixa;
+      atual.shelves.push({ comprimento: faixa, bobina: atual.n, pecas: c.pecas.slice(f * 2, f * 2 + 2).map((p) => ({ ref: `${p.item_id}:${p.id}`, largura: (p.largura - 3) / 100, altura: faixa, rotacionado: false, ambiente: c.parte, comodo: c.comodo })) });
+    }
+  }
+  const comprimento = rolos.reduce((s2, r) => s2 + r.metros, 0);
+  const lista = { habilitado: true, avisos: [], data: {
+    pecas: pecas.map((p) => ({ ref: `${p.item_id}:${p.id}`, ok: true, colecao: 'SHEER X', cor: 'OFF', largura_rolo: 3, tecido_m: (2 * p.altura + 30) / 100, materiais: [] })),
+    perfis: PERFIS.map(([comp]) => ({ componente: comp, barra_m: 6, barra_origem: 'padrao', barras: null })),
+    plano_tecido: [{
+      pedido: 'PED-X', colecao: 'SHEER X', cor: 'OFF', pecas: pecas.length,
+      ambientes: comodos.map((c) => ({ ambiente: c.comodo, largura_rolo: 3, pecas: c.pecas.length, origem: 'peca', blocos: [c.parte] })),
+      ambientes_parecidos: [],
+      larguras: [{ largura_rolo: 3, tecido_sku: 't3', comprimento, pecas: pecas.length, ambientes: comodos.map((c) => c.comodo), metros_bobina: 50, metros_bobina_origem: 'padrao', bobinas: rolos.length, ponta_m: 0 }],
+      rolos: [{ largura_rolo: 3, comprimento, metros_bobina: 50, metros_bobina_origem: 'padrao', bobinas: rolos.map((r) => ({ n: r.n, faixas: r.shelves.length, metros: r.metros, ponta: 50 - r.metros })), shelves: rolos.flatMap((r) => r.shelves) }],
+      fora_do_rolo: [],
+    }],
+  } };
+  return { itens, pecas, plano, lista };
+}
+
+const P = pedido();
+const montar = (extra = {}) => montarProducao({ pedido: 'PED-X', itens: P.itens, pecas: P.pecas, plano: P.plano, lista: P.lista, setores: SETORES, porPartes: true, ...extra });
+const cfg = (o = {}) => producaoCfg({ consumo: { sobra_minima: { perfil_cm: 50 } }, ...o });
+
+/** a ordem dos rolos no documento Corte do tecido: id da peça → índice do rolo (0, 1, …) */
+function ordemDosRolos(d) {
+  const pos = new Map(); let i = 0;
+  for (const r of d.rodadas.length ? d.rodadas : [{ n: null }]) {
+    for (const t of d.tecido) for (const l of t.larguras) for (const ro of l.rolos) {
+      if (r.n != null && ro.rodada !== r.n) continue;
+      for (const f of ro.faixas) for (const x of f.pecas) if (!pos.has(Number(x.id))) pos.set(Number(x.id), i);
+      i += 1;
+    }
+  }
+  return pos;
+}
+/** em cada perfil: a posição (nº da barra) em que cada peça tem o ÚLTIMO corte */
+function ultimaBarra(perfil) {
+  const m = new Map();
+  perfil.barras.forEach((b, i) => { for (const c of b.cortes) m.set(Number(c.id), Math.max(m.get(Number(c.id)) || 0, i + 1)); });
+  return m;
+}
+
+test('casados: as barras seguem os rolos do tecido — cortadas as barras de um rolo, as peças dele têm todos os perfis', () => {
+  const d = montar({ cfg: cfg() });
+  assert.equal(d.perfis_casados.ligado, true);
+  assert.ok(d.perfis_casados.grupos.length > 3, 'um grupo por rolo do tecido');
+  const rolo = ordemDosRolos(d);
+  for (const x of d.perfis) {
+    const ult = ultimaBarra(x);
+    // (a) as barras andam na ordem dos rolos (o grupo da barra nunca volta)
+    const chaves = x.barras.map((b) => b.tecido && b.tecido.chave);
+    const idx = chaves.map((k) => d.perfis_casados.grupos.findIndex((g) => g.chave === k));
+    assert.ok(idx.every((v) => v >= 0), `${x.perfil}: toda barra diz o rolo do tecido`);
+    for (let i = 1; i < idx.length; i += 1) assert.ok(idx[i] >= idx[i - 1], `${x.perfil}: a barra ${i + 1} volta a um rolo anterior`);
+    // (b) a última barra de que um rolo precisa nunca passa da primeira barra do rolo seguinte + o que ele completa
+    const porRolo = new Map();
+    for (const [id, r] of rolo) if (ult.has(id)) porRolo.set(r, Math.max(porRolo.get(r) || 0, ult.get(id)));
+    const ordenados = [...porRolo.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v);
+    for (let i = 1; i < ordenados.length; i += 1) assert.ok(ordenados[i] >= ordenados[i - 1], `${x.perfil}: o rolo ${i + 1} fica pronto antes do anterior`);
+    // (c) a peça nunca sai numa barra de um rolo DEPOIS do dela — só no dela ou até `janela` rolos ANTES (a sobra da barra
+    // completada com os próximos rolos). Aqui não há tecido já cortado nem peça sem rolo: o grupo é o rolo do documento.
+    for (const b of x.barras) {
+      const gB = d.perfis_casados.grupos.findIndex((g) => g.chave === b.tecido.chave);
+      for (const c of b.cortes) {
+        const gP = rolo.get(Number(c.id));
+        assert.ok(gB <= gP, `${x.perfil}: a peça ${c.id} (rolo ${gP + 1}) sai numa barra do rolo ${gB + 1} — depois do tecido dela`);
+        assert.ok(gB >= gP - d.perfis_casados.janela, `${x.perfil}: a peça ${c.id} (rolo ${gP + 1}) sai cedo demais (rolo ${gB + 1})`);
+      }
+    }
+  }
+});
+
+test('casados: a MESMA sequência de peças em todos os perfis (contrato com a bancada, 09/12)', () => {
+  const d = montar({ cfg: cfg() });
+  const ordem = (x) => { const v = []; const s = new Set(); for (const b of x.barras) for (const c of b.cortes) if (!s.has(c.id)) { s.add(c.id); v.push(Number(c.id)); } return v; };
+  const ref = ordem(d.perfis[0]);
+  for (const x of d.perfis.slice(1)) {
+    const o = ordem(x);
+    assert.deepEqual(o, ref.filter((id) => o.includes(id)), `${x.perfil} fora da sequência de ${d.perfis[0].perfil}`);
+  }
+  assert.equal(d.serra_dos_perfis.ligada, false, 'casado: a ordem é a do tecido (a ordem para a serra não se aplica)');
+});
+
+test('casados: custo em barras pequeno e dito no documento; desligado = o plano de antes', () => {
+  const d = montar({ cfg: cfg() });
+  const sem = montar({ cfg: cfg({ perfis_casados_com_tecido: false }) });
+  const barras = (x) => x.perfis.reduce((s, p) => s + p.n_barras, 0);
+  assert.equal(sem.perfis_casados.aplicado, false);
+  assert.equal(d.perfis_casados.barras, barras(d));
+  // o "sem casar" é o plano que sairia hoje (com a ordem para a serra, quando ela vale)
+  assert.equal(d.perfis_casados.barras_sem_casar, barras(sem));
+  assert.ok(barras(d) <= Math.ceil(barras(sem) * 1.12), `casar custou ${barras(d) - barras(sem)} barras sobre ${barras(sem)}`);
+  assert.ok(sem.perfis.every((x) => x.barras.every((b) => !b.tecido)), 'desligado: as barras não dizem rolo');
+});
+
+test('casados: janela — a sobra da barra só leva peças dos próximos rolos; janela 0 = só o próprio rolo', () => {
+  const g = [{ ids: [1, 2, 3] }, { ids: [4, 5] }, { ids: [6] }, { ids: [7] }, { ids: [8] }];
+  const med = (pares) => new Map(pares.map(([id, cm]) => [id, new Map([['bando vision', cm]])]));
+  const medidas = med([[1, 200], [2, 200], [3, 150], [4, 60], [5, 300], [6, 40], [7, 40], [8, 40]]);
+  const s0 = sequenciaCasada({ grupos: g, medidas, niveis: [['bando vision']], utilCm: 595, janela: 0 });
+  assert.deepEqual(s0.ids, [1, 2, 3, 5, 4, 6, 7, 8]); assert.equal(s0.puxadas, 0);
+  const s1 = sequenciaCasada({ grupos: g, medidas, niveis: [['bando vision']], utilCm: 595, janela: 1 });
+  // o rolo 1 (200+200+150 = 550) completa com a peça de 40? não — só o rolo 2 está na janela: a de 60 não cabe (45 livres)
+  assert.deepEqual(s1.ids.slice(0, 3), [1, 2, 3]);
+  const s3 = sequenciaCasada({ grupos: g, medidas, niveis: [['bando vision']], utilCm: 595, janela: 3 });
+  assert.ok(s3.ids.indexOf(6) < s3.ids.indexOf(5), 'a de 40 (rolo 3) completa a barra do rolo 1');
+  assert.equal(s3.grupoDe.get(6), 0);
+  assert.equal(s3.grupoDe.get(8), 1, 'o rolo 5 está fora da janela do rolo 1, mas dentro da do rolo 2');
+  for (const [id, gi] of s3.grupoDe) { const orig = g.findIndex((x) => x.ids.includes(id)); assert.ok(gi <= orig && gi >= orig - 3, `peça ${id}`); }
+});
+
+test('casados: as peças com o tecido JÁ CORTADO saem primeiro; as barras já cortadas ficam como foram cortadas', () => {
+  const d0 = montar({ cfg: cfg() });
+  const retrato = retratoDoPlano(d0);
+  // cortado: o 3º rolo do tecido (inteiro) e as 3 primeiras barras de cada perfil
+  const rolo3 = retrato.tecido[0].larguras[0].rolos[2];
+  const doRolo3 = rolo3.faixas.flatMap((f) => f.pecas.map((x) => Number(x.id)));
+  const barras3 = Object.fromEntries(retrato.perfis.map((x) => [x.perfil, [1, 2, 3]]));
+  const marcadasNasBarras = [...new Set(retrato.perfis.flatMap((x) => x.barras.slice(0, 3).flatMap((b) => b.cortes.map((c) => Number(c.id)))))];
+  const travado = travadoDoPlano(retrato, null, { tecido: { rodadas: [], pecas: doRolo3 }, perfis: { rodadas: [], pecas: [], barras: barras3 } });
+  assert.ok(travado, 'há o que travar');
+  const d = montar({ cfg: cfg(), travado });
+  // as barras travadas: as mesmas, na mesma ordem dos cortes, com JÁ CORTADA
+  for (const x of d.perfis) {
+    const antes = retrato.perfis.find((y) => y.perfil === x.perfil);
+    const trav = x.barras.filter((b) => b.travada);
+    assert.equal(trav.length, 3, `${x.perfil}: 3 barras travadas`);
+    trav.forEach((b, i) => assert.deepEqual(b.cortes.map((c) => [c.id, c.cm]), antes.barras[i].cortes.map((c) => [c.id, c.cm])));
+    // nenhum corte travado sai de novo
+    const novos = x.barras.filter((b) => !b.travada).flatMap((b) => b.cortes.map((c) => `${c.id}|${c.cm}`));
+    const travCortes = trav.flatMap((b) => b.cortes.map((c) => `${c.id}|${c.cm}`));
+    assert.equal(novos.filter((k) => travCortes.includes(k)).length, 0, `${x.perfil}: corte cortado duas vezes`);
+  }
+  // as primeiras barras NOVAS de cada perfil são as das peças do rolo 3 que ainda não têm o perfil
+  const g0 = d.perfis_casados.grupos[0];
+  assert.equal(g0.cortado, true); assert.match(g0.rotulo, /JÁ CORTADO/);
+  const faltam = doRolo3.filter((id) => !marcadasNasBarras.includes(id));
+  assert.equal(d.perfis_casados.tecido_cortado, faltam.length);
+  for (const x of d.perfis) {
+    const novas = x.barras.filter((b) => !b.travada);
+    // as barras do tecido já cortado vêm primeiro (elas podem completar a sobra com peças dos próximos rolos)
+    const nG0 = novas.findIndex((b) => !b.tecido.cortado);
+    assert.ok(nG0 > 0 && novas.slice(nG0).every((b) => !b.tecido.cortado), `${x.perfil}: as barras do tecido já cortado vêm primeiro, juntas`);
+    const nasG0 = new Set(novas.slice(0, nG0).flatMap((b) => b.cortes.map((c) => Number(c.id))));
+    const doPerfil = new Set(novas.flatMap((b) => b.cortes.map((c) => Number(c.id))));
+    for (const id of faltam) if (doPerfil.has(id)) assert.ok(nasG0.has(id), `${x.perfil}: a peça ${id} (tecido cortado) ficou para depois`);
+    assert.ok(novas.slice(0, nG0).every((b) => b.rodada === d.perfis_casados.rodada_atual));
+  }
+});
+
+test('baixa por ROLO e por BARRA: o rolo dá baixa no tecido das peças dele; a barra só completa a peça com TODOS os perfis', async () => {
+  const { baixaDoCorte } = await import('../src/corte-feito.js');
+  const { chaveDoRolo } = await import('../src/producao.js');
+  const retrato = retratoDoPlano(montar({ cfg: cfg() }));
+  const l = retrato.tecido[0].larguras[0];
+  const r2 = l.rolos[1];
+  const chave = chaveDoRolo(l, r2);
+  const doRolo2 = r2.faixas.flatMap((f) => f.pecas.map((x) => Number(x.id)));
+  // as 4 primeiras barras de 3 perfis; do Tubo 32mm, só as 2 primeiras
+  const barras = Object.fromEntries(retrato.perfis.map((x) => [x.perfil, x.perfil === 'Tubo 32mm' ? [1, 2] : [1, 2, 3, 4]]));
+  const fila = P.pecas.map((p) => ({ id: p.id, item_id: p.item_id, conclusao: null, roteiro: [], etapas: [] }));
+  const b = baixaDoCorte({ retrato, marcas: { tecido: { rodadas: [], pecas: [], rolos: [chave] }, perfis: { rodadas: [], pecas: [], barras } }, pecas: fila, setores: SETORES });
+  const reg = (setor) => b.registrar.filter((x) => x.setor === setor).map((x) => x.peca).sort((a, c) => a - c);
+  assert.deepEqual(reg(3), [...doRolo2].sort((a, c) => a - c), 'Corte Tecido RL: as peças do rolo marcado');
+  // perfis: a peça tem baixa só se TODAS as barras dela (em todos os perfis) estão entre as marcadas
+  const barrasDaPeca = new Map();
+  for (const x of retrato.perfis) x.barras.forEach((bb) => bb.cortes.forEach((c) => { const id = Number(c.id); if (!barrasDaPeca.has(id)) barrasDaPeca.set(id, []); barrasDaPeca.get(id).push([x.perfil, Number(bb.n)]); }));
+  const completas = [...barrasDaPeca].filter(([, bs]) => bs.every(([pf, n]) => barras[pf].includes(n))).map(([id]) => id).sort((a, c) => a - c);
+  assert.ok(completas.length > 0);
+  assert.deepEqual(reg(1), completas, 'Corte Perfil: só as peças com todos os perfis cortados');
+  const rl = b.rolos.find((x) => x.chave === chave);
+  assert.equal(rl.marcado, true); assert.equal(rl.pecas, doRolo2.length);
+  assert.deepEqual(b.perfis.find((x) => x.perfil === 'Tubo 32mm').marcadas, [1, 2]);
+  // a reemissão trava EXATAMENTE as barras marcadas de cada perfil (o tubo 3 e 4 não), e as faixas do rolo
+  const tv = travadoDoPlano(retrato, null, { tecido: { rolos: [chave] }, perfis: { barras } });
+  for (const x of retrato.perfis) assert.equal(tv.barras.get(x.perfil.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')) ? tv.barras.get(x.perfil.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')).barras.length : 0, barras[x.perfil].length, x.perfil);
+  assert.deepEqual([...tv.tecidoPecas].sort((a, c) => a - c), [...doRolo2].sort((a, c) => a - c));
+});
+
+test('replanejar SÓ OS PERFIS: o tecido emitido fica como estava (rolo, faixa, corte), as barras cortadas ficam, o resto casa', async () => {
+  const { chaveDoRolo } = await import('../src/producao.js');
+  const { tecidoDoPlanoMudou, tecidoEmitidoServe } = await import('../src/plano-emitido.js');
+  // a emissão de hoje: o plano de SEMPRE (sequência pelo perfil de cima), já impresso na bancada
+  const emitido = retratoDoPlano(montar({ cfg: cfg({ perfis_casados_com_tecido: false }) }));
+  const l = emitido.tecido[0].larguras[0];
+  const chave = chaveDoRolo(l, l.rolos[0]);
+  const doRolo1 = new Set(l.rolos[0].faixas.flatMap((f) => f.pecas.map((x) => Number(x.id))));
+  const barras = Object.fromEntries(emitido.perfis.map((x) => [x.perfil, [1, 2, 3]]));
+  const travado = travadoDoPlano(emitido, null, { tecido: { rolos: [chave] }, perfis: { barras } });
+  // o Núcleo NÃO é consultado para o tecido: a lista vem sem o plano do tecido
+  const listaSem = { ...P.lista, data: { ...P.lista.data, plano_tecido: [] } };
+  const d = montar({ cfg: cfg(), lista: listaSem, travado, tecidoEmitido: { versao: 12, tecido: emitido.tecido, pecas: emitido.pecas } });
+  const agora = retratoDoPlano(d);
+  const semTrava = (t) => JSON.parse(JSON.stringify(t, (k, v) => (k === 'travada' ? undefined : v)));
+  assert.deepEqual(semTrava(agora.tecido), semTrava(emitido.tecido), 'o plano do tecido é o emitido, inteiro');
+  assert.equal(tecidoDoPlanoMudou(emitido, agora).mudou, false, 'a trava do corte começado não dispara');
+  for (const f of agora.tecido[0].larguras[0].rolos[0].faixas) assert.equal(f.travada, true, 'as faixas do rolo cortado: JÁ CORTADA');
+  for (const p of agora.pecas) {
+    const e = emitido.pecas.find((x) => x.id === p.id);
+    for (const k of ['rolo_m', 'rolo_n', 'faixa_n', 'corte_largura_cm', 'corte_altura_cm', 'deitada']) assert.deepEqual(p.tecido[k], e.tecido[k], `peça ${p.id}: ${k}`);
+    assert.equal(p.tecido.travado === true, doRolo1.has(Number(p.id)), `peça ${p.id}: o tecido cortado`);
+  }
+  assert.deepEqual(d.tecido_mantido, { versao: 12 });
+  assert.equal(d.perfis_casados.ligado, true);
+  // as barras 1 a 3 de cada perfil ficam como foram cortadas; as demais casam com os rolos
+  for (const x of agora.perfis) {
+    const ant = emitido.perfis.find((y) => y.perfil === x.perfil);
+    for (const n of [1, 2, 3]) {
+      const a = ant.barras.find((b) => b.n === n); const b = x.barras.find((bb) => bb.travada && JSON.stringify(bb.cortes.map((c) => [c.id, c.cm])) === JSON.stringify(a.cortes.map((c) => [c.id, c.cm])));
+      assert.ok(b, `${x.perfil}: a barra ${n} já cortada continua igual`);
+    }
+  }
+  // o tecido emitido serve ao pedido de agora; não serve com peça nova, medida ou cor mudada
+  assert.equal(tecidoEmitidoServe(emitido, P.itens, P.pecas).ok, true);
+  const outra = P.pecas.map((p, i) => (i === 0 ? { ...p, altura: p.altura + 10 } : p));
+  const r1 = tecidoEmitidoServe(emitido, P.itens, outra);
+  assert.equal(r1.ok, false); assert.deepEqual(r1.mudaram[0].o_que, ['altura']);
+  assert.equal(tecidoEmitidoServe(emitido, P.itens, [...P.pecas, { ...P.pecas[0], id: 9999 }]).entram.length, 1);
+  const cor = P.itens.map((it, i) => (i === 0 ? { ...it, cor_tecido: 'BEGE' } : it));
+  assert.ok(tecidoEmitidoServe(emitido, cor, P.pecas).mudaram.length >= 1);
+  assert.equal(tecidoEmitidoServe(emitido, P.itens, P.pecas.slice(1)).saem.length, 1);
+});

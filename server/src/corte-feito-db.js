@@ -4,6 +4,7 @@ import { pool, q } from './db.js';
 import { HttpError } from './util.js';
 import { filaDoPedido, carregarProducaoCfg } from './producao-pedido.js';
 import { baixaDoCorte, marcasDaBaixa, lerMarcasDaBaixa, COISAS } from './corte-feito.js';
+import { chaveMaterial } from './estrutura-peca.js';
 
 async function planoEmVigor(codigo, exec = q) {
   const { rows } = await exec('SELECT versao, plano FROM pcp_producao_emissoes WHERE pedido = $1 ORDER BY versao DESC LIMIT 1', [codigo]);
@@ -38,6 +39,8 @@ export async function situacaoDaBaixa(pedido) {
     versao: Number(em.versao), por: marcas.por, em: marcas.em,
     marcas: { tecido: marcas.tecido, perfis: marcas.perfis },
     setores: b.setores, rodadas: b.rodadas, total: b.total,
+    // 12/12/2026 — a baixa por ROLO do tecido e por BARRA de cada perfil: os rolos e os perfis do plano em vigor
+    rolos: b.rolos, perfis: b.perfis,
     // o que as marcas pedem e ainda não está registrado (ex.: peça que entrou na fila depois) — Gravar acerta
     pendentes: b.registrar.length,
   };
@@ -71,6 +74,16 @@ export async function gravarBaixaDoCorte(pedido, corpo, { userId = null, userNom
     }
     const [{ pecas, setores }, cfg] = await Promise.all([filaDoPedido(codigo), carregarProducaoCfg()]);
     const b = baixaDoCorte({ retrato: em.plano, marcas, pecas, setores, setoresCorte: cfg.setores_de_corte });
+    // 12/12/2026 — o rolo e a barra marcados têm de existir no plano EM VIGOR (o papel da bancada é desta versão)
+    const rolosDoPlano = new Set(b.rolos.map((r) => r.chave));
+    const rolosFora = marcas.tecido.rolos.filter((k) => !rolosDoPlano.has(k));
+    if (rolosFora.length) throw new HttpError(422, `Rolo(s) que não estão no plano em vigor (versão ${em.versao}): ${rolosFora.join(', ')}.`);
+    for (const [perfil, ns] of Object.entries(marcas.perfis.barras)) {
+      const p = b.perfis.find((x) => x.chave === chaveMaterial(perfil));
+      if (!p) throw new HttpError(422, `O perfil «${perfil}» não está no plano em vigor (versão ${em.versao}).`);
+      const alem = ns.filter((n) => n > p.n_barras);
+      if (alem.length) throw new HttpError(422, `«${p.perfil}» tem ${p.n_barras} barra(s) no plano em vigor (versão ${em.versao}): ${alem.join(', ')} não existe(m).`);
+    }
     const out = {
       pedido: codigo, versao: Number(em.versao), simulado: !!simular,
       registradas: b.registrar.length, desfeitas: b.desfazer.length, por_setor: porSetor(b, setores),

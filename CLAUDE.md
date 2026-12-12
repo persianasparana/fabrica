@@ -36,7 +36,11 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   bipagens nem plano emitido: depois, Lote de produção → "Conferir com o plano de agora" → "Reemitir". Par do script do Comercial
   `backend/scripts/levar-orcamento-ao-pedido.js` (o duplicado de um orçamento levado ao pedido). Sem deploy: roda depois do
   `git pull` (o `routes/comercial.js` só passou a exportar `atributosDoItemComercial`, a mesma regra da liberação).
-- **Pendente de deploy (11/12/2026, 2ª entrega): JÁ CORTADO — A BAIXA DO CORTE NO TECIDO E NOS PERFIS** — `deploy/aplicar-baixa-do-corte.sh`
+- **Pendente de deploy (12/12/2026): OS PERFIS CASADOS COM O TECIDO + BAIXA POR ROLO E POR BARRA + REPLANEJAR SÓ OS PERFIS** —
+  `deploy/aplicar-perfis-casados.sh` (versão `2026.12.12a`; **cumulativo: leva a baixa do corte abaixo**, que não chegou a ser
+  aplicada — o script dela aborta depois do `git pull` e aponta este; sem migration; não muda preço nem o tecido emitido). Seção
+  "Estado (12/12/2026)" abaixo.
+- **Pendente de deploy, dentro do `aplicar-perfis-casados.sh` (11/12/2026, 2ª entrega): JÁ CORTADO — A BAIXA DO CORTE NO TECIDO E NOS PERFIS** — `deploy/aplicar-baixa-do-corte.sh`
   (versão `2026.12.11c`; cumulativo sobre os perfis sem retalho abaixo — o script deles aborta depois do `git pull` e aponta este;
   colunas `pcp_pedido_info.corte_feito` e `pcp_peca_etapas.inicio_manual/fim_manual` no boot; não muda preço). Seção "Estado
   (11/12/2026, 2ª entrega)" abaixo.
@@ -360,6 +364,53 @@ cd server && node bin/install.js         # schema + seed + admin (admin/Senha123
 COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node src/server.js  # :3021 via .env
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
+
+## Estado (12/12/2026) — PENDENTE DE DEPLOY (`aplicar-perfis-casados.sh`, versão 2026.12.12a): **OS PERFIS CASADOS COM O TECIDO + BAIXA POR ROLO E POR BARRA + REPLANEJAR SÓ OS PERFIS**
+Relato do cliente (12/12), com o PED-2026/0025 (fotos das fichas e o PDF do Corte do tecido v12): *"tivemos uma falta de
+«casamento» entre o corte de tecidos e o corte dos perfis (…) duas fichas concluídas de corte de tecido, rolo 19 e rolo 6 (…) se os
+perfis não estiverem cortados a montagem não consegue montar a peça cortada pelo tecido (…) dar baixa nessas peças já produzidas
+(…) replanejar o corte dos perfis para casar com o corte dos tecidos (…) os perfis já cortados se mantêm inalterados"*. (A altura
+do sheer já tinha sido acertada em outra conversa: (altura + folga do tubo) × 2, 08/12.) **Apurado:** o tecido sai rolo a rolo (o
+plano por rolo físico do Núcleo) e os perfis na sequência do perfil de cima: das 32 peças com o tecido cortado (R-0006, R-0019)
+só 8 tinham os perfis nas barras 1–14 cortadas; para liberar cada rolo de tecido eram precisas de 24 a 77 barras de Bandô Vision.
+- **`producao.js`** (puro — `test/perfis-casados.test.mjs`, 7 casos): `sequenciaCasada({grupos, medidas, niveis, utilCm, serraCm,
+  janela})` — a ordem das peças pelos ROLOS do tecido (rodada → tecido → largura → rolo → faixa; depois as peças sem rolo da
+  rodada): por grupo e por nível (o perfil de cima), o melhor encaixe das peças do rolo e a sobra das barras completada com peças
+  de até `janela` rolos À FRENTE (nunca para trás); o grupo 0 = as peças com o tecido JÁ CORTADO e perfis por cortar. Todos os
+  perfis cortam nessa sequência (um bloco só — a barra pode passar de um rolo ao seguinte; a rodada da barra é a do rolo).
+  `barras[].tecido {chave, rotulo, rodada, rolo_n, rolo_codigo, largura_rolo, cortado?, sem_rolo?}`; lote: `perfis_casados
+  {ligado, janela, puxadas, rodada_atual, tecido_cortado, grupos[], barras, barras_sem_casar, trocas_de_medida, trocas_sem_casar}`
+  (`barras`/`barras_sem_casar` contam só as barras planejadas agora — sem as travadas). Ligado, a ordem para a serra não se
+  aplica (`serra_dos_perfis.ligada: false`). Parâmetros `perfis_casados_com_tecido` (padrão **ligado**) e `perfis_casados_janela`
+  (0–10, padrão 3; 422 fora). Medido (PED-2026/0025 reconstruído do PDF, simulação): 317 barras contra 311 (+2%); cada rolo
+  libera a montagem com ~5 barras de Bandô Vision.
+- **Baixa por ROLO e por BARRA** (`corte-feito.js`, `corte-feito-db.js`): marcas `tecido.rolos` (chave `chaveDoRolo`: o código do
+  estoque em maiúsculas, senão `"<largura>|<n>"`) e `perfis.barras` (`{perfil: [n]}` — os números da versão em vigor); a peça
+  tem baixa nos perfis só com TODAS as barras dela (em todos os perfis) marcadas ou travadas; `travadoDoPlano` trava exatamente
+  essas barras e as faixas dos rolos marcados; `situacaoDaBaixa` devolve `rolos[]` e `perfis[]`; 422 para rolo/perfil/barra fora
+  do plano em vigor.
+- **Replanejar só os perfis** (`producaoDoPedido(…, {manterTecido})`, `plano-emitido.js tecidoEmitidoServe`): o plano de agora com o
+  TECIDO DA ÚLTIMA EMISSÃO copiado inteiro (`montarProducao({tecidoEmitido})` — a faixa com peça cortada fica `travada`); a lista
+  vai ao Núcleo SEM os rolos do estoque e o plano do tecido que volta é descartado; `tecido_mantido {versao}` no lote; 409
+  `tecido_nao_serve` (peça entrou/saiu, medida, coleção ou cor mudou) e `sem_plano_emitido`. Rotas: `GET /pcp/pedido/producao?
+  ao_vivo=1&manter_tecido=1` (`emissao.manter_tecido`), `POST /pcp/pedido/producao/emitir {manter_tecido: true}` (o motivo ganha
+  "[só os perfis replanejados — o tecido da versão N foi mantido como estava]"; auditoria `producao.emitir.vN.so-perfis`). A trava
+  do corte começado não dispara (o tecido não muda); as reservas de rolos ficam as mesmas.
+- **Telas:** Visão geral → Já cortado: os ROLOS (caixas) no bloco do tecido e as BARRAS de cada perfil ("1 a 14, 16") no bloco
+  dos perfis; botão **"Replanejar só os perfis (o tecido fica como está)"** (também no quadro do plano emitido); o quadro da
+  comparação diz "SÓ OS PERFIS". Corte dos perfis: a divisória "peças do rolo N · R-00xx" antes das barras de cada rolo e o
+  aviso **CASADOS COM O TECIDO**. Parâmetros: "PERFIS CASADOS COM O TECIDO" e "Rolos à frente que podem completar a barra".
+- Provado: `npm test` 271; réplica com os cadastros de produção e o Núcleo local (`scratchpad/casar/e2e-casar.mjs`, não
+  versionado): emitir v1 pela sequência de hoje → baixa por rolo e barra (e as três recusas 422) → prévia "só os perfis" (tecido
+  igual, sem trava, peças do rolo cortado primeiro, barras 1–3 intactas) → emitir v2 (tecido da v2 = o da v1) → 409 com a medida
+  mudada e sem emissão. **Não provado no navegador.**
+- ⚠ **Para quem for mexer:** (a) a ordem das barras de um perfil continua CONTRATO com a bancada (a mesma sequência em todos os
+  perfis) — o casado só muda QUAL é a sequência; (b) a baixa por barra usa os números da versão EM VIGOR: reemitir antes de dar
+  baixa muda os números; (c) "manter o tecido" nunca pode chamar o `tecidoDoQueFalta` nem juntar faixas travadas (o tecido já vem
+  inteiro da emissão); (d) `pcp_config.valor` é TEXTO — script que mexer no `producao_cfg` faz `(valor::jsonb || …)::text`.
+- ⚠ **Pendente (decisão do cliente):** a ordem para a serra (medidas iguais seguidas, 11/12) e o casamento com o tecido disputam a
+  ordem; com o casado ligado vale o casado (dentro de cada rolo as medidas iguais ficam juntas). Mais trocas de medida no batente
+  (na réplica, 68 × 40).
 
 ## Estado (11/12/2026, 2ª entrega) — PENDENTE DE DEPLOY (`aplicar-baixa-do-corte.sh`, versão 2026.12.11c): **JÁ CORTADO — A BAIXA DO CORTE NO TECIDO E NOS PERFIS**
 Relato do cliente (11/12), depois do deploy dos perfis sem retalho: *"o já cortado está aparecendo de todos, mas tem corte de tecido

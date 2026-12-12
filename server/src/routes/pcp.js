@@ -648,7 +648,8 @@ r.get(
     if (!pedido) throw new HttpError(400, 'Parâmetro "pedido" obrigatório');
     // pedido EMITIDO: os documentos mostram o retrato da emissão (com o andamento de agora); `ao_vivo=1`
     // recalcula e diz o que mudou em relação ao emitido. Pedido não emitido: o cálculo de agora.
-    const doc = await producaoDoPedidoEmitida(pedido, { aoVivo: String(req.query.ao_vivo || '') === '1' });
+    // 12/12/2026 — `manter_tecido=1` (com `ao_vivo=1`): o plano de agora com o tecido da emissão — só os perfis refeitos
+    const doc = await producaoDoPedidoEmitida(pedido, { aoVivo: String(req.query.ao_vivo || '') === '1', manterTecido: String(req.query.manter_tecido || '') === '1' });
     // as ETIQUETAS do pedido: em que sequência cada setor imprimiu e se essa ordem ainda é a deste plano
     res.json({
       ...doc, etiquetas: await etiquetasImpressas(pedido, doc).catch(() => null), cortado: await marcasDoCorte(pedido).catch(() => null),
@@ -665,15 +666,17 @@ r.post(
   requirePerm('fila', 'editar'),
   ah(async (req, res) => {
     const pedido = String(req.body?.pedido || '').trim();
-    if (!pedido) throw new HttpError(400, 'Envie { pedido, motivo?, forcar_corte_iniciado? }');
+    if (!pedido) throw new HttpError(400, 'Envie { pedido, motivo?, forcar_corte_iniciado?, manter_tecido? }');
     // 07/12/2026 — reemitir com o corte do tecido já começado (o plano dos rolos mudaria): só o administrador
     const forcar = req.body?.forcar_corte_iniciado === true;
     if (forcar && req.session.user.role !== 'admin') throw new HttpError(403, 'Só o administrador pode reemitir o plano com o corte do tecido já começado.');
     const out = await emitirPlano(pedido, {
       motivo: req.body?.motivo || null, origem: 'emissao', seIgual: req.body?.mesmo_igual === true ? 'emitir' : 'pular',
       userId: req.session.user.id, userNome: req.session.user.full_name, forcarCorteIniciado: forcar,
+      // 12/12/2026 — REPLANEJAR SÓ OS PERFIS: o tecido da emissão em vigor fica como está
+      manterTecido: req.body?.manter_tecido === true,
     });
-    if (out.emitido) await audit(req.session.user.id, 'pcp', `producao.emitir.v${out.versao}${forcar ? '.forcado' : ''}`, { entityType: 'pcp_pedido', entityId: pedido });
+    if (out.emitido) await audit(req.session.user.id, 'pcp', `producao.emitir.v${out.versao}${req.body?.manter_tecido === true ? '.so-perfis' : ''}${forcar ? '.forcado' : ''}`, { entityType: 'pcp_pedido', entityId: pedido });
     res.json({ ok: true, ...out, emissoes: await emissoesDoPedido(pedido) });
   })
 );
@@ -920,6 +923,7 @@ r.put('/producao/cfg', requireAdmin, requireCsrf, ah(async (req, res) => {
   if (d.perfis_mesma_sequencia !== undefined && typeof d.perfis_mesma_sequencia !== 'boolean') throw new HttpError(422, 'perfis_mesma_sequencia: envie true (a mesma sequência das peças em todos os perfis) ou false (cada perfil no seu melhor encaixe)');
   if (d.perfis_serra !== undefined && typeof d.perfis_serra !== 'boolean') throw new HttpError(422, 'perfis_serra: envie true (as medidas iguais seguidas na serra) ou false (a ordem de sempre)');
   if (d.perfis_evita_retalho !== undefined && typeof d.perfis_evita_retalho !== 'boolean') throw new HttpError(422, 'perfis_evita_retalho: envie true (o plano evita retalho — sobra abaixo da sobra mínima — sem barra a mais) ou false (o encaixe de sempre)');
+  if (d.perfis_casados_com_tecido !== undefined && typeof d.perfis_casados_com_tecido !== 'boolean') throw new HttpError(422, 'perfis_casados_com_tecido: envie true (o corte dos perfis segue o corte do tecido, rolo a rolo) ou false (a sequência pelo perfil de cima, como até 11/12)');
   if (d.perfil_guia !== undefined && (typeof d.perfil_guia !== 'string' || d.perfil_guia.trim().length > 300)) throw new HttpError(422, 'Perfis que dão a sequência: informe os nomes dos materiais da barra, em ordem de prioridade e separados por vírgula (até 300 caracteres), ou deixe vazio (automático)');
   if (d.consumo && d.consumo.nivel !== undefined && !['pedido', 'detalhado'].includes(d.consumo.nivel)) throw new HttpError(422, 'O nível do planejado × consumido deve ser "pedido" (resumido) ou "detalhado" (rolo a rolo e parte a parte)');
   // número fora da faixa NÃO vira o padrão em silêncio: recusa dizendo o campo
@@ -939,6 +943,8 @@ r.put('/producao/cfg', requireAdmin, requireCsrf, ah(async (req, res) => {
   faixa(ds.tecido_m, 'Sobra mínima do tecido (m)', 0, 50);
   faixa(ds.perfil_cm, 'Sobra mínima do perfil (cm)', 0, 600);
   faixa(d.perfis_serra_limite_pct, 'Barras a mais aceitas para juntar as medidas na serra (%)', 0, 100);
+  faixa(d.perfis_casados_janela, 'Rolos à frente que podem completar a barra (perfis casados com o tecido)', 0, 10);
+  if (d.perfis_casados_janela !== undefined && !Number.isInteger(Number(String(d.perfis_casados_janela).replace(',', '.')))) throw new HttpError(422, 'Rolos à frente que podem completar a barra: informe um número inteiro de 0 a 10');
   const novo = producaoCfg(junto);
   await q(`INSERT INTO pcp_config (chave, valor) VALUES ('producao_cfg', $1) ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor`, [JSON.stringify(novo)]);
   await audit(req.session.user.id, 'pcp', 'producao.cfg', { entityType: 'pcp_config', entityId: 0 });

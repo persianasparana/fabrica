@@ -129,6 +129,43 @@ const etq = (p) => p.etiqueta || `item ${p.item_seq != null ? p.item_seq : '?'} 
  * @returns { iguais, resumo: { ... contagens }, itens: [texto] }
  */
 /** a peça está no PLANO DE ROLOS do tecido (tem rolo e faixa; a peça "fora do plano" corta o tecido à parte) */
+/**
+ * 12/12/2026 — REPLANEJAR SÓ OS PERFIS: o tecido do plano EMITIDO ainda serve ao pedido de agora? Serve quando as peças
+ * são as mesmas (nenhuma entrou, nenhuma saiu) e cada uma tem a mesma medida, coleção e cor do tecido da emissão — senão
+ * o papel do Corte do tecido não é mais o do pedido e o tecido TEM de ser replanejado junto.
+ * @param plano  o retrato emitido ({ pecas: [{ id, largura_cm, altura_cm, colecao, cor }] })
+ * @param itens  a fila de agora (itens: colecao, cor_tecido)
+ * @param pecas  a fila de agora (pecas: id, item_id, largura, altura — em cm)
+ * @returns { ok, itens: [texto], entram: [id], saem: [id], mudaram: [{ id, etiqueta, o_que }] }
+ */
+export function tecidoEmitidoServe(plano, itens, pecas) {
+  const um = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) * 10) / 10);
+  const chave = (v) => txt(v).toUpperCase().replace(/\s+/g, ' ');
+  const emitidas = new Map(((plano && plano.pecas) || []).map((p) => [Number(p.id), p]));
+  const item = new Map((itens || []).map((it) => [Number(it.id), it]));
+  const agora = new Map((pecas || []).map((p) => [Number(p.id), p]));
+  const entram = [...agora.keys()].filter((id) => !emitidas.has(id));
+  const saem = [...emitidas.keys()].filter((id) => !agora.has(id));
+  const mudaram = [];
+  for (const [id, pc] of agora) {
+    const pe = emitidas.get(id);
+    if (!pe) continue;
+    const it = item.get(Number(pc.item_id)) || {};
+    const o = [];
+    if (um(pc.largura) !== um(pe.largura_cm)) o.push('largura');
+    if (um(pc.altura) !== um(pe.altura_cm)) o.push('altura');
+    // a coleção e a cor só contam quando o item as diz (a peça sem elas no item levou a do Núcleo na emissão)
+    if (txt(it.colecao) && chave(it.colecao) !== chave(pe.colecao)) o.push('coleção');
+    if (txt(it.cor_tecido) && chave(it.cor_tecido) !== chave(pe.cor)) o.push('cor do tecido');
+    if (o.length) mudaram.push({ id, etiqueta: etq(pe), o_que: o });
+  }
+  const frases = [];
+  if (entram.length) frases.push(`${entram.length} peça(s) entraram no pedido depois da emissão`);
+  if (saem.length) frases.push(`${saem.length} peça(s) saíram do pedido depois da emissão`);
+  if (mudaram.length) frases.push(`${mudaram.length} peça(s) mudaram de medida, coleção ou cor (${mudaram.slice(0, 4).map((m) => `${m.etiqueta}: ${m.o_que.join(', ')}`).join('; ')}${mudaram.length > 4 ? '…' : ''})`);
+  return { ok: frases.length === 0, itens: frases, entram, saem, mudaram };
+}
+
 export const pecaNoPlanoDeRolos = (p) => !!(p && p.tecido && !p.tecido.fora_do_plano && p.tecido.rolo_n != null);
 
 /**

@@ -65,6 +65,13 @@ export const PRODUCAO_CFG_PADRAO = Object.freeze({
   // mesmas barras reordenadas para a serra. false = o de sempre (`producao.js blocosPelaMedida`, `paraSerra`)
   perfis_serra: true,
   perfis_serra_limite_pct: 10,
+  // 12/12/2026 — OS PERFIS CASADOS COM O TECIDO (relato do cliente com o PED-2026/0025: o tecido de dois rolos e as primeiras
+  // barras de cada perfil cortados não formavam peças — a montagem esperava): as barras de perfil saem na ORDEM DO CORTE DO
+  // TECIDO, rolo a rolo, e as peças com o tecido JÁ CORTADO primeiro; dentro do rolo, o melhor encaixe do perfil de cima, e a
+  // sobra da barra completada com peças dos próximos `perfis_casados_janela` rolos (que saem antes do tecido delas). Com ele
+  // ligado a ordem para a serra não se aplica. false = as rodadas por parte de antes (`producao.js sequenciaCasada`)
+  perfis_casados_com_tecido: true,
+  perfis_casados_janela: 3,
   // …menos os perfis SEM COR (o tubo de alumínio natural serve a qualquer cor): o perfil cujo nome traz uma
   // destas palavras não é separado por cor — senão o plano pede barras a mais e o consumido nunca fecha
   barras_sem_cor_palavras: ['natural'],
@@ -136,6 +143,8 @@ export function producaoCfg(bruto) {
     perfis_evita_retalho: o.perfis_evita_retalho === undefined ? p.perfis_evita_retalho : o.perfis_evita_retalho === true,
     perfis_serra: o.perfis_serra === undefined ? p.perfis_serra : o.perfis_serra === true,
     perfis_serra_limite_pct: num(o.perfis_serra_limite_pct, p.perfis_serra_limite_pct, { min: 0, max: 100 }),
+    perfis_casados_com_tecido: o.perfis_casados_com_tecido === undefined ? p.perfis_casados_com_tecido : o.perfis_casados_com_tecido === true,
+    perfis_casados_janela: Math.round(num(o.perfis_casados_janela, p.perfis_casados_janela, { min: 0, max: 10 })),
     barras_sem_cor_palavras: semCor,
     setores_de_corte: Array.isArray(o.setores_de_corte)
       ? [...new Set(o.setores_de_corte.map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 30)

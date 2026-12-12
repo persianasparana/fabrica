@@ -7,6 +7,17 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
+## 12/12/2026 — os PERFIS CASADOS COM O TECIDO, a baixa por ROLO e por BARRA e o REPLANEJAR SÓ OS PERFIS (pendente de deploy, `aplicar-perfis-casados.sh`, leva a baixa do corte de 11/12)
+- **Pedido do cliente (PED-2026/0025):** *"falta de «casamento» entre o corte de tecidos e o corte dos perfis — se os perfis não
+  estiverem cortados a montagem não consegue montar a peça cortada pelo tecido"*. O Corte dos perfis passa a seguir a **ordem do
+  corte do tecido, rolo a rolo** (divisória "peças do rolo N · R-00xx" em cada perfil): cortadas as barras de um rolo, as peças dele
+  têm todos os perfis. As peças com o tecido já cortado vêm primeiro; a sobra de uma barra leva peças de até 3 rolos à frente.
+  Custa ~2% de barras (o documento diz quantas). Parâmetros: "PERFIS CASADOS COM O TECIDO" (ligado) e os rolos à frente.
+- **Já cortado:** baixa por **rolo** (tecido) e por **barra** de cada perfil ("1 a 14, 16").
+- **Replanejar só os perfis:** refaz o corte dos perfis com o **corte do tecido emitido como está** (o papel da bancada continua
+  valendo); as barras já cortadas ficam. Recusa quando o pedido mudou depois da emissão.
+- Sem migration; não muda preço nem o tecido emitido.
+
 ## 11/12/2026 (2ª entrega) — já cortado: a BAIXA DO CORTE no tecido e nos perfis (pendente de deploy, `aplicar-baixa-do-corte.sh`)
 - **Pedido do cliente:** *"tem corte de tecido e tem corte de perfil, preciso fazer isso em cada um, pois são setores diferentes;
   na montagem fica aparecendo «aguarda o corte» — como vou dar baixa no corte?"*. Visão geral → **"Já cortado — dar baixa no
