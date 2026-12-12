@@ -19,7 +19,7 @@
  *
  * Módulo PURO (sem banco, sem rede) — testes em `test/estrutura-peca.test.mjs`.
  */
-import { calcularCortesTolerante, avaliarFormula } from './corte.js';
+import { calcularCortesTolerante, avaliarFormula, keyDe } from './corte.js';
 
 const r1 = (v) => Math.round(Number(v) * 10) / 10;
 const r3 = (v) => Math.round(Number(v) * 1000) / 1000;
@@ -47,6 +47,24 @@ export const PRODUCAO_CFG_PADRAO = Object.freeze({
   serra_mm: 0,
   // pedido com peças de cores de perfil diferentes: cada cor tem as suas barras
   barras_por_cor: true,
+  // 09/12/2026 — os cortes da MESMA PEÇA na MESMA SEQUÊNCIA em todos os perfis: o perfil-guia fica com o melhor encaixe
+  // e os demais seguem a ordem das peças dele, rodada por rodada (a peça da 1ª barra do bandô sai nas primeiras barras
+  // do tubo, da base e do rolete). Custa algumas barras a mais. false = cada perfil no seu melhor encaixe (até 09/12/2026)
+  perfis_mesma_sequencia: true,
+  // o perfil que dá a sequência (o nome do material da barra, ex. "Bandô Vision"); vazio = automático: o que custa menos
+  // barras a mais no pedido (cada perfil é simulado como guia). Pedido que não tem o perfil escolhido usa o automático.
+  // O boot grava UMA vez «Bandô Vision» onde os parâmetros ainda não têm a chave (db.js, migracao_perfil_guia_bando)
+  perfil_guia: '',
+  // 10/12/2026 — SOBRA MÍNIMA no corte dos perfis ("tivemos muita perda"): sem barra a mais, o plano arruma os cortes para
+  // que cada sobra seja quase zero ou de pelo menos a sobra mínima (`consumo.sobra_minima.perfil_cm`), que volta ao
+  // estoque — também nos perfis que seguem a sequência. false = o encaixe de sempre (`producao.js semRetalhoNasBarras`)
+  perfis_evita_retalho: true,
+  // 11/12/2026 — A ORDEM PARA A SERRA ("quanto mais medidas iguais na sequência mais rápido serão os cortes, por mais que haja
+  // um pouco mais de perda"): em cada rodada as peças saem em ordem de medida e todos os perfis cortam nessa ordem — medidas
+  // iguais seguidas. Vale quando as barras a mais ficam até `perfis_serra_limite_pct` % do plano de menor consumo; senão as
+  // mesmas barras reordenadas para a serra. false = o de sempre (`producao.js blocosPelaMedida`, `paraSerra`)
+  perfis_serra: true,
+  perfis_serra_limite_pct: 10,
   // …menos os perfis SEM COR (o tubo de alumínio natural serve a qualquer cor): o perfil cujo nome traz uma
   // destas palavras não é separado por cor — senão o plano pede barras a mais e o consumido nunca fecha
   barras_sem_cor_palavras: ['natural'],
@@ -113,6 +131,11 @@ export function producaoCfg(bruto) {
     sequencia_de_corte: ['partes', 'pedido'].includes(o.sequencia_de_corte) ? o.sequencia_de_corte : p.sequencia_de_corte,
     serra_mm: num(o.serra_mm, p.serra_mm, { min: 0, max: 20 }),
     barras_por_cor: o.barras_por_cor === undefined ? p.barras_por_cor : o.barras_por_cor === true,
+    perfis_mesma_sequencia: o.perfis_mesma_sequencia === undefined ? p.perfis_mesma_sequencia : o.perfis_mesma_sequencia === true,
+    perfil_guia: typeof o.perfil_guia === 'string' ? o.perfil_guia.trim().slice(0, 300) : p.perfil_guia,
+    perfis_evita_retalho: o.perfis_evita_retalho === undefined ? p.perfis_evita_retalho : o.perfis_evita_retalho === true,
+    perfis_serra: o.perfis_serra === undefined ? p.perfis_serra : o.perfis_serra === true,
+    perfis_serra_limite_pct: num(o.perfis_serra_limite_pct, p.perfis_serra_limite_pct, { min: 0, max: 100 }),
     barras_sem_cor_palavras: semCor,
     setores_de_corte: Array.isArray(o.setores_de_corte)
       ? [...new Set(o.setores_de_corte.map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 30)
@@ -545,42 +568,91 @@ export function materiaisDasEstruturas(estruturas, palavras = PRODUCAO_CFG_PADRA
 /**
  * Valida uma mudança em massa (lança Error com a mensagem para a tela) e a devolve normalizada.
  *   { tipo: 'componente', nome, destino?, novo_nome?, un?, sku? }  — vale em todas as Estruturas que têm o componente
- *   { tipo: 'perfil', nome, perfil }                              — `nome` do corte; `perfil` vazio = volta a ser o próprio nome
+ *   { tipo: 'perfil', nome, perfil?, novo_nome? }                 — `nome` do corte; `perfil` vazio = volta a ser o
+ *     próprio nome; `novo_nome` (08/12/2026) RENOMEIA o corte em todas as Estruturas (a fórmula que cita o corte segue
+ *     valendo: a key antiga fica gravada nele)
  */
 export function validarMudancaEmMassa(m) {
   const d = m || {};
   const nome = txt(d.nome);
   if (!nome) throw new Error('Informe o nome');
+  const novoNome = () => { const n = txt(d.novo_nome); if (!n || n.length > 120) throw new Error('Nome novo inválido (1 a 120 caracteres)'); return n; };
   if (d.tipo === 'componente') {
     const out = { tipo: 'componente', nome };
     if (d.destino !== undefined) { if (!DESTINOS.includes(d.destino)) throw new Error('Destino inválido — use "producao" ou "instalacao"'); out.destino = d.destino; }
-    if (d.novo_nome !== undefined) { const n = txt(d.novo_nome); if (!n || n.length > 120) throw new Error('Nome novo inválido (1 a 120 caracteres)'); out.novo_nome = n; }
+    if (d.novo_nome !== undefined) out.novo_nome = novoNome();
     if (d.un !== undefined) { const u = txt(d.un); if (u.length > 12) throw new Error('Unidade inválida (até 12 caracteres)'); out.un = u; }
     if (d.sku !== undefined) { const s = txt(d.sku); if (s.length > 64) throw new Error('Código inválido (até 64 caracteres)'); out.sku = s; }
     if (Object.keys(out).length === 2) throw new Error('Nada para mudar: envie destino, novo_nome, un ou sku');
     return out;
   }
   if (d.tipo === 'perfil') {
-    const perfil = txt(d.perfil);
-    if (perfil.length > 120) throw new Error('Nome do perfil inválido (até 120 caracteres)');
-    return { tipo: 'perfil', nome, perfil };
+    const out = { tipo: 'perfil', nome };
+    if (d.perfil !== undefined && d.perfil !== null) {
+      const perfil = txt(d.perfil);
+      if (perfil.length > 120) throw new Error('Nome do perfil inválido (até 120 caracteres)');
+      out.perfil = perfil;
+    }
+    if (d.novo_nome !== undefined) {
+      out.novo_nome = novoNome();
+      // o PAPEL do corte sai do nome: com a palavra "tecido" ele deixaria de ser corte de barra (viraria a medida do
+      // tecido da peça e sairia do Corte dos perfis) — revisão de 09/12/2026
+      if (papelDoCorte({ nome: out.novo_nome, barra: 1 }) !== 'barra') throw new Error(`O nome novo «${out.novo_nome}» tem a palavra «tecido»: o corte deixaria de ser um corte de barra (passaria a ser a medida do tecido da peça). Use outro nome.`);
+    }
+    // o corpo antigo { tipo, nome, perfil } (tela anterior) segue valendo; sem perfil e sem nome novo = volta ao nome
+    if (out.perfil === undefined && out.novo_nome === undefined) out.perfil = '';
+    return out;
   }
   throw new Error('Tipo inválido — use "componente" ou "perfil"');
 }
 
+/** No máximo tantas mudanças num conjunto (juntar um grupo de nomes = uma mudança por nome). */
+export const MUDANCAS_MAX = 30;
+/**
+ * Um CONJUNTO de mudanças (09/12/2026): `{ mudancas: [m, ...] }`, aplicadas em sequência, gravadas juntas (tudo ou nada)
+ * e desfeitas juntas — ou uma mudança só (o corpo de antes, da tela anterior). Lança Error com a mensagem.
+ */
+export function validarMudancasEmMassa(body) {
+  const d = body || {};
+  const lista = Array.isArray(d.mudancas) ? d.mudancas : [d];
+  if (!lista.length) throw new Error('Nenhuma mudança');
+  if (lista.length > MUDANCAS_MAX) throw new Error(`No máximo ${MUDANCAS_MAX} mudanças de uma vez`);
+  return lista.map((m) => validarMudancaEmMassa(m));
+}
+
 /**
  * Aplica a mudança (já validada) numa Estrutura. Devolve `{ cortes }` ou `{ componentes }` com a lista
- * nova quando algo mudou, ou null. Chaves que a mudança não cita ficam como estão.
+ * nova quando algo mudou, `{ conflito }` quando o NOME NOVO já é de outro corte/componente desta Estrutura
+ * (dois com o mesmo nome confundem as fórmulas e a separação — junte à mão nesta Estrutura), ou null.
+ * Chaves que a mudança não cita ficam como estão.
+ * Revisão de 09/12/2026:
+ *   · RENOMEAR um corte leva junto o "Material da barra" dos cortes (desta e de outras Estruturas) que saíam das barras
+ *     do nome antigo — senão a barra dividida se separa em duas filas, sem aviso;
+ *   · RENOMEAR um componente sem destino gravado ("Automático", pelas palavras do nome) grava o destino que valia
+ *     quando o nome novo mudaria o automático — "Garra" renomeada não pode ir da instalação para a produção calada.
+ * @param opts { palavras } — as palavras de instalação dos Parâmetros da produção (o destino automático)
  */
-export function aplicarMudancaEmMassa(estrutura, m) {
+export function aplicarMudancaEmMassa(estrutura, m, { palavras = PRODUCAO_CFG_PADRAO.instalacao_palavras } = {}) {
   const k = chaveMaterial(m.nome);
+  const kNovo = m.novo_nome !== undefined ? chaveMaterial(m.novo_nome) : k;
   if (m.tipo === 'componente') {
+    const lista = Array.isArray(estrutura.componentes) ? estrutura.componentes : [];
+    if (!lista.some((c) => chaveMaterial(c && c.nome) === k)) return null;
+    if (kNovo !== k && lista.some((c) => chaveMaterial(c && c.nome) === kNovo)) {
+      return { conflito: `já tem um componente «${txt(lista.find((c) => chaveMaterial(c && c.nome) === kNovo).nome)}» — os dois estão juntos nesta Estrutura, então NÃO são a mesma peça aqui (desmarque esse nome, ou acerte esta Estrutura à mão)` };
+    }
     let mudou = false;
-    const componentes = (Array.isArray(estrutura.componentes) ? estrutura.componentes : []).map((c) => {
+    const componentes = lista.map((c) => {
       if (chaveMaterial(c && c.nome) !== k) return c;
       const n = { ...c };
       if (m.destino !== undefined) n.destino = m.destino;
-      if (m.novo_nome !== undefined) n.nome = m.novo_nome;
+      if (m.novo_nome !== undefined) {
+        if (m.destino === undefined && !DESTINOS.includes(c.destino)) {
+          const valia = destinoPadrao(c.nome, palavras);
+          if (destinoPadrao(m.novo_nome, palavras) !== valia) n.destino = valia;
+        }
+        n.nome = m.novo_nome;
+      }
       if (m.un !== undefined) { if (m.un) n.un = m.un; else delete n.un; }
       if (m.sku !== undefined) { if (m.sku) n.sku = m.sku; else delete n.sku; }
       if (JSON.stringify(n) !== JSON.stringify(c)) mudou = true;
@@ -588,13 +660,478 @@ export function aplicarMudancaEmMassa(estrutura, m) {
     });
     return mudou ? { componentes } : null;
   }
+  const lista = Array.isArray(estrutura.cortes) ? estrutura.cortes : [];
+  const ehBarra = (c) => papelDoCorte(c) === 'barra';
+  const alvo = (c) => ehBarra(c) && chaveMaterial(c && c.nome) === k;
+  // quem sai das barras do nome antigo acompanha o nome novo (só quando o nome muda de fato, não só a grafia)
+  const cascata = m.novo_nome !== undefined && kNovo !== k;
+  const dependente = (c) => cascata && ehBarra(c) && !alvo(c) && txt(c && c.perfil) !== '' && chaveMaterial(c.perfil) === k;
+  if (!lista.some((c) => alvo(c) || dependente(c))) return null;
+  if (kNovo !== k && lista.some(alvo)) {
+    const outro = lista.find((c) => !alvo(c) && chaveMaterial(c && c.nome) === kNovo);
+    if (outro) return { conflito: `já tem um corte «${txt(outro.nome)}» — os dois estão juntos nesta Estrutura, então NÃO são o mesmo corte aqui (desmarque esse nome, ou acerte esta Estrutura à mão)` };
+  }
   let mudou = false;
-  const cortes = (Array.isArray(estrutura.cortes) ? estrutura.cortes : []).map((c) => {
-    if (papelDoCorte(c) !== 'barra' || chaveMaterial(c && c.nome) !== k) return c;
+  const cortes = lista.map((c) => {
+    const ehAlvo = alvo(c);
+    if (!ehAlvo && !dependente(c)) return c;
     const n = { ...c };
-    if (m.perfil && chaveMaterial(m.perfil) !== k) n.perfil = m.perfil; else delete n.perfil;
+    if (ehAlvo && m.novo_nome !== undefined) {
+      // a fórmula de outro corte cita este pela KEY (sem key gravada, a key é o nome): renomear guarda a key antiga
+      if (!txt(c.key)) n.key = keyDe(c);
+      n.nome = m.novo_nome;
+    }
+    if (ehAlvo && m.perfil !== undefined) { if (m.perfil) n.perfil = m.perfil; else delete n.perfil; }
+    // o dependente segue o alvo para a barra NOVA dele: o material escolhido junto (juntar num nome que sai de outra
+    // barra) ou o nome novo
+    else if (cascata && txt(n.perfil) !== '' && chaveMaterial(n.perfil) === k) n.perfil = txt(m.perfil) || m.novo_nome;
+    // o material igual ao próprio nome é o nome (sai das barras dele mesmo)
+    if (n.perfil !== undefined && (txt(n.perfil) === '' || chaveMaterial(n.perfil) === chaveMaterial(n.nome))) delete n.perfil;
     if (JSON.stringify(n) !== JSON.stringify(c)) mudou = true;
     return n;
   });
   return mudou ? { cortes } : null;
+}
+
+// ── NOMES PARECIDOS (08/12/2026) ───────────────────────────────────────────────────────────────
+// Pedido do cliente: corrigir os cadastros de nome semelhante — a mesma peça escrita de jeitos diferentes em
+// Estruturas diferentes ("Base Duo" × "Base Sheer (Duo)", "Rolete da Base Duo" × "Tubo Rolete Duo") sai em DUAS
+// linhas na Separação e em duas filas de barras no Corte dos perfis. A regra só SUGERE (o PCP confirma): a mesma
+// peça principal, as outras peças de um contidas nas do outro, número/medida, tamanho, tipo e cor que não se
+// contradizem e ao menos duas palavras em comum. "Base Duo" × "Base Quadrada Baixa" NÃO é parecido.
+const PECAS_DO_NOME = new Set(['base', 'rolete', 'tubo', 'tampa', 'tampo', 'trilho', 'bando', 'guia', 'perfil', 'box', 'comando', 'suporte',
+  'ponta', 'garra', 'pingente', 'vareta', 'eixo', 'cabecote', 'corda', 'cordao', 'fita', 'cadarco', 'motor', 'emissor', 'adaptador',
+  'corrente', 'roda', 'coroa', 'kit', 'stop', 'furacao', 'lamina', 'carrinho', 'transportador', 'braco', 'conector', 'engrenagem', 'mola',
+  'puxador', 'cantoneira', 'velcro', 'macarrao', 'escova', 'bastao', 'ponteira', 'terminal', 'presilha', 'parafuso', 'bucha', 'rebite',
+  'fonte', 'caixa', 'haste', 'tela', 'tecido', 'via', 'mecanismo', 'acionador', 'polia', 'manivela', 'limitador', 'trava', 'clip', 'clipe',
+  'curva']);
+const PECAS_GENERICAS = new Set(['tubo', 'perfil']);
+// (as palavras já na forma do masculino: a FLEXAO_DO_NOME troca "branca" por "branco", "baixa" por "baixo"…)
+const TAMANHOS_DO_NOME = new Set(['baixo', 'medio', 'alto', 'mini', 'grande', 'pequeno', 'largo', 'estreito', 'curto', 'longo', 'slim', 'maxi', 'max']);
+const TIPOS_DO_NOME = new Set(['duo', 'quadrado', 'redondo', 'chato', 'vision', 'oval']);
+const CORES_DO_NOME = new Set(['branco', 'preto', 'natural', 'bronze', 'cinza', 'champagne', 'bege', 'marfim', 'prata', 'prateado',
+  'dourado', 'anodizado', 'grafite', 'fosco']);
+const PARADAS_DO_NOME = new Set(['da', 'de', 'do', 'das', 'dos', 'e', 'p', 'd', 'para', 'pra', 'o', 'a', 'os', 'as',
+  'em', 'no', 'na', 'nos', 'nas', 'cada', 'uma', 'um', 'ou', 'mm', 'cm', 'm']);
+const SINONIMOS_DO_NOME = { q: 'quadrada', bv: 'bando', sup: 'superior', inf: 'inferior', lat: 'lateral', med: 'medio', tubos: 'tubo', alum: 'aluminio' };
+// 09/12/2026 — a forma de comparar: o feminino vira masculino ("Garra 40mm Branca" = "Branco"), e as abreviações dos
+// lados e do com/sem viram a palavra inteira (antes "c/" e "s/" eram descartados: "Comando s/ Redução" saía igual a
+// "Comando c/ Redução")
+const FLEXAO_DO_NOME = { branca: 'branco', preta: 'preto', dourada: 'dourado', anodizada: 'anodizado', fosca: 'fosco', prateada: 'prateado',
+  baixa: 'baixo', media: 'medio', alta: 'alto', pequena: 'pequeno', larga: 'largo', estreita: 'estreito', curta: 'curto', longa: 'longo',
+  quadrada: 'quadrado', redonda: 'redondo', chata: 'chato', interna: 'interno', externa: 'externo', traseira: 'traseiro', sintetica: 'sintetico',
+  motorizada: 'motorizado', dupla: 'duplo', liso: 'lisa', esquerdo: 'esquerda', direito: 'direita', esq: 'esquerda', dir: 'direita', c: 'com', s: 'sem' };
+// palavras que só dizem o LADO / o com-sem: não contam como palavra do nome, só para os OPOSTOS
+const POLOS_DO_NOME = new Set(['com', 'sem', 'esquerda', 'direita']);
+// pares que se CONTRADIZEM: um nome com uma e o outro com a outra (ou com as duas) não são a mesma peça
+const OPOSTOS_DO_NOME = [['com', 'sem'], ['esquerda', 'direita'], ['inferior', 'superior'], ['interno', 'externo'], ['frontal', 'traseiro'],
+  ['macho', 'femea'], ['natural', 'sintetico'], ['aluminio', 'pvc'], ['aluminio', 'madeira'], ['pvc', 'madeira'], ['aluminio', 'aco'],
+  ['manual', 'motorizado'], ['simples', 'duplo'], ['lisa', 'sheer']];
+
+/** as palavras de um nome, separadas pelo que pesam na comparação (só para `nomesParecidos`) */
+export function fichasDoNome(nome) {
+  const tokens = []; const polos = [];
+  for (let t of semAcento(nome).replace(/[^a-z0-9]+/g, ' ').trim().split(' ')) {
+    if (!t) continue;
+    const comUnidade = t.match(/^(\d+)(mm|cm|m)$/);
+    if (comUnidade) t = comUnidade[1];
+    t = SINONIMOS_DO_NOME[t] || t;
+    t = FLEXAO_DO_NOME[t] || t;
+    if (POLOS_DO_NOME.has(t)) { polos.push(t); continue; }
+    if (PARADAS_DO_NOME.has(t)) continue;
+    if (t.length > 3 && t.endsWith('s') && PECAS_DO_NOME.has(t.slice(0, -1))) t = t.slice(0, -1);
+    tokens.push(t);
+  }
+  const pecas = tokens.filter((t) => PECAS_DO_NOME.has(t));
+  const especificas = pecas.filter((t) => !PECAS_GENERICAS.has(t));
+  return {
+    todas: new Set(tokens),
+    polos: new Set(polos),
+    // a peça principal: a primeira — menos "tubo"/"perfil" seguido de outra ("Tubo Rolete Duo" é um rolete)
+    cabeca: pecas.length ? (PECAS_GENERICAS.has(pecas[0]) && especificas.length ? especificas[0] : pecas[0]) : null,
+    pecas: new Set(especificas),
+    numeros: new Set(tokens.filter((t) => /\d/.test(t))),
+    tamanhos: new Set(tokens.filter((t) => TAMANHOS_DO_NOME.has(t))),
+    tipos: new Set(tokens.filter((t) => TIPOS_DO_NOME.has(t))),
+    cores: new Set(tokens.filter((t) => CORES_DO_NOME.has(t))),
+  };
+}
+
+/** quanto dois nomes diferem (as palavras de um que o outro não tem) — para ligar primeiro os mais parecidos */
+function distanciaDosNomes(A, B) {
+  let n = 0;
+  for (const t of A.todas) if (!B.todas.has(t)) n += 1;
+  for (const t of B.todas) if (!A.todas.has(t)) n += 1;
+  return n;
+}
+
+/** os dois nomes parecem ser a MESMA peça escrita de jeitos diferentes? (sugestão — quem decide é o PCP) */
+export function nomesParecidos(a, b) {
+  const A = typeof a === 'string' ? fichasDoNome(a) : a; const B = typeof b === 'string' ? fichasDoNome(b) : b;
+  if (!A.todas.size || !B.todas.size) return false;
+  // os OPOSTOS (com × sem, esquerda × direita, inferior × superior, alumínio × PVC…): um diz um lado e o outro o outro
+  // (ou os dois lados) — não é a mesma peça, por mais que o resto do nome seja igual
+  const lado = (F, x, y) => { const ax = F.todas.has(x) || F.polos.has(x); const ay = F.todas.has(y) || F.polos.has(y); return ax && ay ? 'ambos' : (ax ? x : (ay ? y : null)); };
+  for (const [x, y] of OPOSTOS_DO_NOME) { const la = lado(A, x, y); const lb = lado(B, x, y); if (la && lb && la !== lb) return false; }
+  const contem = (x, y) => [...x].every((t) => y.has(t));
+  const iguais = (x, y) => x.size === y.size && contem(x, y);
+  if (iguais(A.todas, B.todas)) return true;
+  // os dois têm palavras que o outro não tem e que não são o nome de uma peça (uma marca, um número, uma posição):
+  // "Emissor 1 Canal Ayshu" × "Emissor 1 Canal Somfy", "Perfil Alum Tubo 40mm" × "Perfil Alum Superior"
+  const qualifica = (t) => !PECAS_DO_NOME.has(t);
+  if ([...A.todas].some((t) => !B.todas.has(t) && qualifica(t)) && [...B.todas].some((t) => !A.todas.has(t) && qualifica(t))) return false;
+  if (!A.cabeca || A.cabeca !== B.cabeca) return false;
+  if (!contem(A.pecas, B.pecas) && !contem(B.pecas, A.pecas)) return false;
+  if (A.numeros.size && B.numeros.size && !iguais(A.numeros, B.numeros)) return false;
+  if (A.tamanhos.size && B.tamanhos.size && !iguais(A.tamanhos, B.tamanhos)) return false;
+  if (A.cores.size && B.cores.size && !iguais(A.cores, B.cores)) return false;
+  // o TIPO da peça (duo, quadrada, vision…): os dois dizem e batem, ou nenhum diz — "Tampa da base" não é
+  // "Tampa Base Duo" nem "Tampa da Base Quadrada Baixa" (não se sabe de qual base é)
+  if (A.tipos.size !== 0 && B.tipos.size !== 0 ? ![...A.tipos].some((t) => B.tipos.has(t)) : A.tipos.size !== B.tipos.size) return false;
+  const comuns = [...A.todas].filter((t) => B.todas.has(t));
+  if (comuns.filter((t) => !TAMANHOS_DO_NOME.has(t) && !CORES_DO_NOME.has(t)).length < 2) return false;
+  return comuns.length / Math.min(A.todas.size, B.todas.size) >= 2 / 3 - 1e-9;
+}
+
+/** a chave de um par de nomes que o PCP disse que NÃO são a mesma peça (`pcp_config.materiais_distintos`) */
+export const chaveDoParDistinto = (tipo, a, b) => `${tipo}|${[chaveMaterial(a), chaveMaterial(b)].sort().join('|')}`;
+
+/** a chave de uma CONFIRMAÇÃO ("Conferi — é o mesmo perfil"): o corte (nome) e o material da barra de que ele sai */
+export const chaveDaConfirmacao = (corte, material) => `${chaveMaterial(corte)}|${chaveMaterial(material)}`;
+
+/**
+ * As SUGESTÕES de nomes parecidos de uma lista: grupos (2+ nomes ligados por pares parecidos) com os pares — a
+ * tela marca, para juntar, só os nomes parecidos com o nome escolhido E entre si.
+ * Revisão de 09/12/2026: dois nomes que estão JUNTOS numa mesma Estrutura (`onde` em comum) são peças diferentes ali
+ * ("Tampa Duo" e "Tampa Rolete Duo" nas Motorizadas Sheer: a tampa da base e a do rolete) — nunca caem no mesmo grupo,
+ * nem por um nome do meio; o mesmo para o par que o PCP marcou como "não são a mesma peça". Os pares mais parecidos
+ * ligam primeiro.
+ * @param itens [{ nome, estruturas, onde: [nome da Estrutura] }]  @param tipo 'perfil' | 'componente'
+ * @param distintos Set de `chaveDoParDistinto`
+ * @returns [{ nomes: [nome], pares: [[i, j]] }]  (índices em `nomes`)
+ */
+export function gruposDeNomesParecidos(itens, tipo, distintos = new Set()) {
+  const lista = (itens || []).filter((x) => x && txt(x.nome));
+  const fichas = lista.map((x) => fichasDoNome(x.nome));
+  const onde = lista.map((x) => new Set((Array.isArray(x.onde) ? x.onde : []).map((n) => txt(n)).filter(Boolean)));
+  const naoPode = (i, j) => {
+    if (distintos.has(chaveDoParDistinto(tipo, lista[i].nome, lista[j].nome))) return true;
+    for (const n of onde[i]) if (onde[j].has(n)) return true;
+    return false;
+  };
+  const arestas = [];
+  for (let i = 0; i < lista.length; i += 1) {
+    for (let j = i + 1; j < lista.length; j += 1) {
+      if (chaveMaterial(lista[i].nome) === chaveMaterial(lista[j].nome)) continue;
+      if (naoPode(i, j)) continue;
+      if (!nomesParecidos(fichas[i], fichas[j])) continue;
+      arestas.push([i, j, distanciaDosNomes(fichas[i], fichas[j])]);
+    }
+  }
+  const nomeDe = (i) => txt(lista[i].nome);
+  arestas.sort((a, b) => a[2] - b[2] || nomeDe(a[0]).localeCompare(nomeDe(b[0]), 'pt-BR') || nomeDe(a[1]).localeCompare(nomeDe(b[1]), 'pt-BR'));
+  // união com o "não pode": dois grupos só se juntam se nenhum par entre eles convive numa Estrutura (ou é distinto)
+  const grupo = lista.map((_, i) => i);
+  const membros = new Map(lista.map((_, i) => [i, [i]]));
+  for (const [i, j] of arestas) {
+    const gi = grupo[i]; const gj = grupo[j];
+    if (gi === gj) continue;
+    const A = membros.get(gi); const B = membros.get(gj);
+    if (A.some((a) => B.some((b) => naoPode(a, b)))) continue;
+    for (const b of B) { grupo[b] = gi; A.push(b); }
+    membros.delete(gj);
+  }
+  return [...membros.values()].filter((m) => m.length > 1).map((m) => {
+    const ordem = [...m].sort((a, b) => (Number(lista[b].estruturas) || 0) - (Number(lista[a].estruturas) || 0) || nomeDe(a).localeCompare(nomeDe(b), 'pt-BR'));
+    const pos = new Map(ordem.map((idx, p) => [idx, p]));
+    const pares = arestas.filter(([i, j]) => pos.has(i) && pos.has(j)).map(([i, j]) => [pos.get(i), pos.get(j)]);
+    return { nomes: ordem.map((idx) => lista[idx]), pares };
+  }).sort((a, b) => txt(a.nomes[0].nome).localeCompare(txt(b.nomes[0].nome), 'pt-BR'));
+}
+
+/**
+ * Os nomes de um grupo que se JUNTAM a `final`: os parecidos com ele e também entre si (o grupo pode ligar dois nomes
+ * só pelo nome do meio — "Tampa Base Duo" e "Tampa do Rolete Duo" por "Tampa Duo"). Os mais parecidos com o final
+ * entram primeiro. (A tela tem a mesma regra; o teste confere as duas.)
+ * @param grupo { nomes, pares }  @param final índice em `nomes`  @returns Set de índices
+ */
+export function marcadosParaJuntar(grupo, final) {
+  const viz = new Map(); // índice → nº de pares (para a ordem não depender do servidor)
+  const par = new Set((grupo.pares || []).map(([i, j]) => `${Math.min(i, j)}|${Math.max(i, j)}`));
+  const ligados = (i, j) => par.has(`${Math.min(i, j)}|${Math.max(i, j)}`);
+  (grupo.nomes || []).forEach((_, i) => { if (i !== final && ligados(i, final)) viz.set(i, distanciaDosNomes(fichasDoNome(grupo.nomes[i].nome), fichasDoNome(grupo.nomes[final].nome))); });
+  const ordem = [...viz.keys()].sort((a, b) => viz.get(a) - viz.get(b) || a - b);
+  const out = new Set();
+  for (const i of ordem) if ([...out].every((j) => ligados(i, j))) out.add(i);
+  return out;
+}
+
+/** comparação de JSON sem depender da ordem das chaves (o jsonb devolve as chaves em outra ordem) */
+export function mesmoJson(a, b) {
+  const canon = (x) => (Array.isArray(x) ? x.map(canon) : (x && typeof x === 'object'
+    ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, canon(x[k])])) : x));
+  return JSON.stringify(canon(a ?? null)) === JSON.stringify(canon(b ?? null));
+}
+
+/** a mudança em palavras (histórico e prévia) */
+export function textoDaMudanca(m) {
+  const partes = [];
+  if (m.novo_nome !== undefined) partes.push(`renomear «${m.nome}» para «${m.novo_nome}»`);
+  if (m.tipo === 'perfil' && m.perfil !== undefined) partes.push(m.perfil ? `material da barra de «${m.novo_nome || m.nome}» = «${m.perfil}»` : `material da barra de «${m.novo_nome || m.nome}» = o próprio nome`);
+  if (m.tipo === 'componente') {
+    if (m.destino !== undefined) partes.push(`«${m.novo_nome || m.nome}» → ${m.destino === 'instalacao' ? 'instalação' : 'produção'}`);
+    if (m.un !== undefined) partes.push(`unidade de «${m.novo_nome || m.nome}» = ${m.un || '(vazia)'}`);
+    if (m.sku !== undefined) partes.push(`código de «${m.novo_nome || m.nome}» = ${m.sku || '(vazio)'}`);
+  }
+  return `${m.tipo === 'perfil' ? 'Corte' : 'Componente'}: ${partes.join(' · ')}`;
+}
+
+/**
+ * A PRÉVIA de um CONJUNTO de mudanças em massa (09/12/2026 — revisão adversarial): as mudanças são aplicadas EM SEQUÊNCIA
+ * sobre uma cópia das Estruturas ativas (a 2ª vê o que a 1ª fez: juntar três nomes num só mostra na prévia o conflito que
+ * antes só aparecia no meio da gravação) e os avisos comparam o ANTES com o DEPOIS do conjunto inteiro, corte a corte e
+ * componente a componente (pela posição na Estrutura — renomear não muda a ordem). O aviso que importa: a barra de um corte
+ * passa a ser dividida com cortes de nome NÃO parecido — foi assim que "Base Duo" (sheer) saiu das barras de "Base Quadrada
+ * Baixa" (lisa) no Corte dos perfis em 08/12/2026.
+ * @param estruturas todas (as inativas não mudam)  @param mudancas validadas (`validarMudancasEmMassa`)
+ * @param ctx { palavras, semCor: [palavra], confirmados: Set(chaveDaConfirmacao) }
+ * @returns { passos: [{ texto, estruturas: [{ id, nome, campo }], conflitos }], mudancas: [{ id, nome, campo, antes, depois }],
+ *            conflitos: [{ id, nome, motivo, passo }], avisos: [texto], info: [texto], confirmacoes: [{ corte, material }] }
+ */
+export function previaDoConjunto(estruturas, mudancas, ctx = {}) {
+  const palavras = ctx.palavras || PRODUCAO_CFG_PADRAO.instalacao_palavras;
+  const estado = new Map();
+  for (const e of estruturas || []) {
+    if (!e || e.ativo === false) continue;
+    estado.set(Number(e.id), { id: Number(e.id), nome: e.nome, cortes: e.cortes, componentes: e.componentes });
+  }
+  const original = new Map([...estado].map(([id, e]) => [id, { cortes: e.cortes, componentes: e.componentes }]));
+  const passos = []; const conflitos = [];
+  (mudancas || []).forEach((m, i) => {
+    const doPasso = []; const tocadas = [];
+    for (const e of estado.values()) {
+      const r = aplicarMudancaEmMassa(e, m, { palavras });
+      if (!r) continue;
+      if (r.conflito) { doPasso.push({ id: e.id, nome: e.nome, motivo: r.conflito, passo: i + 1 }); continue; }
+      const campo = r.cortes ? 'cortes' : 'componentes';
+      e[campo] = r[campo];
+      tocadas.push({ id: e.id, nome: e.nome, campo });
+    }
+    passos.push({ texto: textoDaMudanca(m), estruturas: tocadas, conflitos: doPasso });
+    conflitos.push(...doPasso);
+  });
+  const finais = [];
+  for (const [id, e] of estado) {
+    for (const campo of ['cortes', 'componentes']) {
+      const antes = original.get(id)[campo];
+      if (!mesmoJson(antes, e[campo])) finais.push({ id, nome: e.nome, campo, antes, depois: e[campo] });
+    }
+  }
+  const avisos = []; const info = []; const confirmacoes = [];
+  avisosDosCortes(original, estado, ctx, avisos, info, confirmacoes);
+  avisosDosComponentes(original, estado, palavras, avisos, info);
+  if (!finais.length && !conflitos.length) info.push('Nada muda: nenhuma Estrutura ativa tem esse nome (ou já está assim).');
+  return { passos, mudancas: finais, conflitos, avisos: [...new Set(avisos)], info: [...new Set(info)], confirmacoes };
+}
+
+/** A prévia de UMA mudança (o formato de antes: { mudancas, conflitos, avisos, info }). */
+export function previaDaMudancaEmMassa(estruturas, m, ctx = {}) {
+  const p = previaDoConjunto(estruturas, [m], ctx);
+  return { mudancas: p.mudancas, conflitos: p.conflitos, avisos: p.avisos, info: p.info, confirmacoes: p.confirmacoes };
+}
+
+const listaCurta = (xs, n = 4) => `${xs.slice(0, n).join(', ')}${xs.length > n ? ` e mais ${xs.length - n}` : ''}`;
+const nomesEntreAspas = (xs) => xs.map((x) => `«${x}»`).join(', ');
+
+/** os avisos e as informações dos CORTES de barra: com que outros cortes cada um passa a dividir (ou deixa de dividir) a barra */
+function avisosDosCortes(original, estado, ctx, avisos, info, confirmacoes) {
+  const semCorPalavras = (ctx.semCor || []).map((w) => semAcento(w)).filter(Boolean);
+  const semCor = (mat) => { const n = chaveMaterial(mat); return semCorPalavras.find((w) => n.includes(w)) || null; };
+  const confirmados = ctx.confirmados || new Set();
+  const ids = [];
+  for (const [id, e] of estado) {
+    const A = Array.isArray(original.get(id).cortes) ? original.get(id).cortes : [];
+    const D = Array.isArray(e.cortes) ? e.cortes : [];
+    for (let i = 0; i < Math.min(A.length, D.length); i += 1) {
+      const a = A[i]; const d = D[i];
+      if (!a || !d || papelDoCorte(a) !== 'barra' || papelDoCorte(d) !== 'barra') continue;
+      ids.push({ estr: e.nome, nomeA: txt(a.nome), nomeD: txt(d.nome), matA: txt(a.perfil) || txt(a.nome), matD: txt(d.perfil) || txt(d.nome), proprioD: txt(d.perfil) !== '' });
+    }
+  }
+  const porMat = (qual) => { const m = new Map(); ids.forEach((x, i) => { const k = chaveMaterial(x[qual]); if (!m.has(k)) m.set(k, []); m.get(k).push(i); }); return m; };
+  const MA = porMat('matA'); const MD = porMat('matD');
+  const grupos = new Map(); // por nome antigo × material novo
+  ids.forEach((x, i) => {
+    const renomeado = chaveMaterial(x.nomeA) !== chaveMaterial(x.nomeD);
+    const outroMaterial = chaveMaterial(x.matA) !== chaveMaterial(x.matD);
+    if (!renomeado && !outroMaterial) return;
+    const antes = new Set((MA.get(chaveMaterial(x.matA)) || []).filter((j) => j !== i));
+    const depois = (MD.get(chaveMaterial(x.matD)) || []).filter((j) => j !== i);
+    const k = `${chaveMaterial(x.nomeA)}|${chaveMaterial(x.matD)}`;
+    if (!grupos.has(k)) grupos.set(k, { x, renomeado, outroMaterial, estrs: new Set(), novos: new Map(), perdidos: new Map() });
+    const g = grupos.get(k);
+    g.estrs.add(x.estr);
+    for (const j of depois) {
+      if (antes.has(j)) continue;
+      const y = ids[j]; const ky = chaveMaterial(y.nomeA);
+      if (!g.novos.has(ky)) g.novos.set(ky, { nome: y.nomeA, estrs: new Set() });
+      g.novos.get(ky).estrs.add(y.estr);
+    }
+    for (const j of antes) {
+      if (depois.includes(j)) continue;
+      const y = ids[j]; const ky = chaveMaterial(y.nomeA);
+      if (!g.perdidos.has(ky)) g.perdidos.set(ky, { nome: y.nomeA, estrs: new Set() });
+      g.perdidos.get(ky).estrs.add(y.estr);
+    }
+  });
+  for (const g of grupos.values()) {
+    const { x } = g;
+    const quem = `«${x.nomeA}»${g.renomeado ? ` (agora «${x.nomeD}»)` : ''}`;
+    if (g.novos.size) {
+      const novos = [...g.novos.values()];
+      const estrs = [...new Set(novos.flatMap((n) => [...n.estrs]))];
+      const oQue = `${quem} passa a sair das MESMAS barras de «${x.matD}» — junto com ${novos.length > 1 ? 'os cortes' : 'o corte'} ${nomesEntreAspas(novos.map((n) => n.nome))} de ${estrs.length} Estrutura(s): ${listaCurta(estrs)}`;
+      const estranhos = novos.filter((n) => chaveMaterial(n.nome) !== chaveMaterial(x.nomeA) && !nomesParecidos(x.nomeA, n.nome));
+      if (estranhos.length && !confirmados.has(chaveDaConfirmacao(x.nomeD, x.matD))) {
+        avisos.push(`ATENÇÃO: ${oQue}. Os nomes NÃO são parecidos (${nomesEntreAspas([x.nomeA, ...estranhos.map((n) => n.nome)])}) — confira se é mesmo o mesmo perfil antes de confirmar.`);
+        confirmacoes.push({ corte: x.nomeD, material: x.matD });
+      } else info.push(`${oQue}.`);
+    } else if (g.outroMaterial && chaveMaterial(x.matD) !== chaveMaterial(x.nomeD) && !MA.has(chaveMaterial(x.matD))) {
+      // nenhum corte saía dessa barra antes (os que vão junto são o MESMO nome em outras Estruturas)
+      info.push(`«${x.matD}» é um material novo: nenhum outro corte sai dessa barra.`);
+    }
+    if (g.renomeado && x.proprioD && !g.outroMaterial) info.push(`${quem} continua saindo das barras de «${x.matD}» (o material da barra deste corte não muda).`);
+    if (g.perdidos.size) {
+      const perdidos = [...g.perdidos.values()];
+      info.push(`${quem} deixa de dividir as barras de «${x.matA}» com ${nomesEntreAspas(perdidos.map((n) => n.nome))}.`);
+    }
+    const scA = semCor(x.matA); const scD = semCor(x.matD);
+    if (!!scA !== !!scD) {
+      avisos.push(scA
+        ? `ATENÇÃO: ${quem} saía de UMA fila de barras para todas as cores do perfil (a palavra «${scA}», Parâmetros da produção); «${x.matD}» passa a ter uma fila de barras POR COR nos pedidos com mais de uma cor de perfil.`
+        : `ATENÇÃO: ${quem} tinha uma fila de barras por cor do perfil; «${x.matD}» tem a palavra «${scD}» (Parâmetros da produção) e passa a sair de UMA fila para todas as cores.`);
+    }
+  }
+}
+
+/** os avisos e as informações dos COMPONENTES: com quem cada um passa a ser o mesmo componente; unidade e destino */
+function avisosDosComponentes(original, estado, palavras, avisos, info) {
+  const ids = [];
+  for (const [id, e] of estado) {
+    const A = Array.isArray(original.get(id).componentes) ? original.get(id).componentes : [];
+    const D = Array.isArray(e.componentes) ? e.componentes : [];
+    for (let i = 0; i < Math.min(A.length, D.length); i += 1) {
+      const a = A[i]; const d = D[i];
+      if (!a || !d) continue;
+      ids.push({ estr: e.nome, nomeA: txt(a.nome), nomeD: txt(d.nome), unD: txt(d.un), destA: destinoDoComponente(a, palavras), destD: destinoDoComponente(d, palavras),
+        autoA: !DESTINOS.includes(a.destino), gravouD: DESTINOS.includes(d.destino) });
+    }
+  }
+  const porNome = (qual) => { const m = new Map(); ids.forEach((x, i) => { const k = chaveMaterial(x[qual]); if (!m.has(k)) m.set(k, []); m.get(k).push(i); }); return m; };
+  const NA = porNome('nomeA'); const ND = porNome('nomeD');
+  const grupos = new Map();
+  ids.forEach((x, i) => {
+    if (chaveMaterial(x.nomeA) === chaveMaterial(x.nomeD)) return;
+    const antes = new Set((NA.get(chaveMaterial(x.nomeA)) || []));
+    const depois = (ND.get(chaveMaterial(x.nomeD)) || []).filter((j) => j !== i && !antes.has(j));
+    const k = `${chaveMaterial(x.nomeA)}|${chaveMaterial(x.nomeD)}`;
+    if (!grupos.has(k)) grupos.set(k, { x, estrs: new Set(), novos: new Map(), uns: new Set(), dests: new Set(), congelou: false });
+    const g = grupos.get(k);
+    g.estrs.add(x.estr); g.uns.add(x.unD || '—'); g.dests.add(x.destD);
+    if (x.autoA && x.gravouD) g.congelou = true;
+    for (const j of depois) {
+      const y = ids[j]; const ky = chaveMaterial(y.nomeA);
+      if (!g.novos.has(ky)) g.novos.set(ky, { nome: y.nomeA, estrs: new Set(), un: new Set(), dest: new Set() });
+      const n = g.novos.get(ky); n.estrs.add(y.estr); n.un.add(y.unD || '—'); n.dest.add(y.destD);
+    }
+  });
+  for (const g of grupos.values()) {
+    const { x } = g;
+    if (g.congelou) info.push(`«${x.nomeA}» → «${x.nomeD}»: o destino (${x.destA === 'instalacao' ? 'instalação' : 'produção'}) era automático pelo nome; ficou GRAVADO para o nome novo não mudá-lo.`);
+    if (!g.novos.size) continue;
+    const novos = [...g.novos.values()];
+    const estrs = [...new Set(novos.flatMap((n) => [...n.estrs]))];
+    const uns = new Set([...g.uns, ...novos.flatMap((n) => [...n.un])]);
+    const dests = new Set([...g.dests, ...novos.flatMap((n) => [...n.dest])]);
+    const mesmaLinha = uns.size === 1 && dests.size === 1;
+    const oQue = `«${x.nomeA}» passa a ser o mesmo componente que ${nomesEntreAspas(novos.map((n) => n.nome))} de ${estrs.length} Estrutura(s): ${listaCurta(estrs)}${mesmaLinha ? ' (uma linha só na Separação)' : ''}`;
+    const estranhos = novos.filter((n) => chaveMaterial(n.nome) !== chaveMaterial(x.nomeA) && !nomesParecidos(x.nomeA, n.nome));
+    if (estranhos.length) avisos.push(`ATENÇÃO: ${oQue}. Os nomes NÃO são parecidos (${nomesEntreAspas([x.nomeA, ...estranhos.map((n) => n.nome)])}) — confira se é mesmo a mesma peça antes de confirmar.`);
+    else info.push(`${oQue}.`);
+    if (uns.size > 1) avisos.push(`ATENÇÃO: «${x.nomeD}» fica com UNIDADES diferentes entre as Estruturas (${[...uns].join(' × ')}): continuam DUAS linhas na Separação e no planejado × consumido — acerte a unidade (Materiais das estruturas).`);
+    if (dests.size > 1) avisos.push(`ATENÇÃO: «${x.nomeD}» fica com DESTINOS diferentes entre as Estruturas (produção × instalação): sai em duas listas na Separação — acerte o destino (Materiais das estruturas).`);
+  }
+}
+
+/**
+ * DESFAZER uma mudança em massa do histórico: devolve o "antes" de cada Estrutura — só se ela ainda está como a
+ * mudança deixou (o "depois"); a que foi editada depois fica em `conflitos` (desfazer apagaria essa edição) e, sem
+ * `forcar`, nada é desfeito. A Estrutura que não existe mais fica em `sumiram` (não há o que devolver).
+ * (A mudança POSTERIOR do próprio histórico que mexeu nas mesmas Estruturas não se força: `mudancasPosteriores`.)
+ * @param registro { estruturas: [{ id, nome, campo, antes, depois }] }  @param atuais Map(id → { cortes, componentes }) — ativas ou não
+ * @returns { restaurar: [{ id, nome, campo, valor }], conflitos: [{ id, nome, motivo }], sumiram: [{ id, nome, motivo }] }
+ */
+export function planoDoDesfazer(registro, atuais, { forcar = false } = {}) {
+  const restaurar = []; const conflitos = []; const sumiram = [];
+  for (const e of (registro && registro.estruturas) || []) {
+    const atual = atuais.get(Number(e.id));
+    if (!atual) { sumiram.push({ id: Number(e.id), nome: e.nome, motivo: 'a Estrutura não existe mais' }); continue; }
+    if (!mesmoJson(atual[e.campo], e.depois)) {
+      conflitos.push({ id: Number(e.id), nome: e.nome, motivo: 'foi editada depois desta mudança (fora deste histórico)' });
+      if (!forcar) continue;
+    }
+    restaurar.push({ id: Number(e.id), nome: e.nome, campo: e.campo, valor: e.antes });
+  }
+  return { restaurar, conflitos, sumiram };
+}
+
+/**
+ * As mudanças MAIS NOVAS do histórico, ainda em vigor, que mexeram nas mesmas Estruturas (e no mesmo campo): desfazer a
+ * mais antiga por cima delas apagaria o que elas fizeram — e desfazê-las depois traria a antiga de volta. Desfaz-se da mais
+ * nova para a mais antiga.
+ * @param registro { id, estruturas: [{ id, campo }] }  @param posteriores [{ id, resumo, estruturas }] (em vigor, id maior)
+ * @returns [{ id, resumo, estruturas: [nome] }]
+ */
+export function mudancasPosteriores(registro, posteriores) {
+  const meus = new Set(((registro && registro.estruturas) || []).map((e) => `${Number(e.id)}|${e.campo}`));
+  return (posteriores || []).filter((p) => Number(p.id) > Number(registro.id)).map((p) => ({
+    id: Number(p.id), resumo: p.resumo,
+    estruturas: (Array.isArray(p.estruturas) ? p.estruturas : []).filter((e) => meus.has(`${Number(e.id)}|${e.campo}`)).map((e) => e.nome),
+  })).filter((p) => p.estruturas.length);
+}
+
+/**
+ * O de-para do custo real (`pcp_config.custo_materiais`, "perfil|nome" → código do Núcleo) acompanha o RENOMEAR: o código
+ * escolhido para o nome antigo passa a valer também para o novo (a mesma peça), se o novo ainda não tem — também nas linhas
+ * por COR ("perfil|base sheer (duo) — branco"). Trocar só o material da barra NÃO copia código (o material escolhido pode
+ * ser outra peça — revisão de 09/12/2026). Nada é apagado aqui; o desfazer tira o que foi copiado (`deParaDoDesfazer`).
+ * @returns { mapa, novas: [{ chave, valor }] }
+ */
+export function deParaDosRenomes(mapa, mudancas, chaveDoMapa) {
+  const out = { ...(mapa || {}) }; const novas = [];
+  for (const m of mudancas || []) {
+    if (!m || m.novo_nome === undefined) continue;
+    const tipo = m.tipo === 'perfil' ? 'perfil' : 'componente';
+    const de = chaveDoMapa(tipo, m.nome); const para = chaveDoMapa(tipo, m.novo_nome);
+    if (de === para) continue;
+    const pares = [[de, para]];
+    if (tipo === 'perfil') for (const k of Object.keys(out)) if (k.startsWith(`${de} — `)) pares.push([k, `${para}${k.slice(de.length)}`]);
+    for (const [a, b] of pares) {
+      if (!out[a] || out[b]) continue;
+      out[b] = out[a]; novas.push({ chave: b, valor: out[a] });
+    }
+  }
+  return { mapa: out, novas };
+}
+
+/** O desfazer tira do de-para o que a mudança copiou — só se ainda é o mesmo código (escolhido de novo depois = fica). */
+export function deParaDoDesfazer(mapa, novas) {
+  const out = { ...(mapa || {}) }; const tiradas = [];
+  for (const n of novas || []) {
+    const chave = typeof n === 'string' ? n : n && n.chave;
+    if (!chave || !(chave in out)) continue;
+    if (n && typeof n === 'object' && n.valor !== undefined && out[chave] !== n.valor) continue;
+    delete out[chave]; tiradas.push(chave);
+  }
+  return { mapa: out, tiradas };
 }

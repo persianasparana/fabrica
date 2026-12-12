@@ -7,11 +7,14 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { producaoCfg } from '../src/estrutura-peca.js';
 import {
   ordenarNomes, SEM_PARTE, PEDIDO_INTEIRO, parteDoItem, comodoDoItem, pedidoPorPartes, resumoDasPartes,
   nomeEVezes, encaixarBarras, compraEmRolos, montarProducao,
-  folgasDoLote,
+  folgasDoLote, travadoDoPlano, andamentoDasPecas,
 } from '../src/producao.js';
+import { baixaDoCorte, marcasDaBaixa, lerMarcasDaBaixa, cortadasPelasEtapas } from '../src/corte-feito.js';
+import { retratoDoPlano, diferencasDoPlano } from '../src/plano-emitido.js';
 
 // ── fixtures ───────────────────────────────────────────────────────────────────
 const SETORES = [{ id: 1, nome: 'Corte', ordem: 10 }, { id: 2, nome: 'Montagem', ordem: 20 }, { id: 4, nome: 'Embalagem', ordem: 40 }];
@@ -373,7 +376,21 @@ test('corte dos perfis: pedido inteiro, por perfil, com o plano de barras e a pe
   const lateral = d.perfis.find((x) => x.perfil === 'Perfil lateral');
   assert.equal(lateral.cortes, 6);
   assert.equal(lateral.n_barras, 2);
-  assert.deepEqual(lateral.barras.map((b) => b.cortes.map((c) => c.cm)), [[145, 145, 95, 95, 95], [95]]);
+  // 10/12/2026 — sobra mínima (padrão 50 cm): o encaixe de sempre deixava 25 cm na 1ª barra (retalho); arrumado, as
+  // duas barras sobram 170 e 360 cm — as mesmas 2 barras, nenhum retalho
+  // 11/12/2026 — a ordem para a serra (padrão ligado): juntar pela medida custaria 1 barra a mais (33%, acima do limite de
+  // 10%) — ficam as MESMAS barras, reordenadas: a 2ª barra começa no 95 em que a 1ª terminou (5 trocas de medida, eram 6)
+  assert.deepEqual(lateral.barras.map((b) => b.cortes.map((c) => c.cm)), [[145, 95, 95, 95], [95, 145]]);
+  assert.deepEqual(d.serra_dos_perfis, { ligada: true, modo: 'reordenar', limite_pct: 10, barras: 3, barras_sem: 3, barras_pela_medida: 4, trocas: 5, trocas_sem: 6 });
+  assert.deepEqual(d.perfis.map((x) => x.trocas_de_medida), [3, 2]);
+  const semSerra = montar({ cfg: producaoCfg({ perfis_serra: false }) });
+  assert.deepEqual(semSerra.serra_dos_perfis, { ligada: false });
+  assert.deepEqual(semSerra.perfis.find((x) => x.perfil === 'Perfil lateral').barras.map((b) => b.cortes.map((c) => c.cm)), [[145, 95, 95, 95], [145, 95]], 'sem a ordem para a serra, como antes');
+  assert.equal(lateral.retalho_m, 0);
+  assert.deepEqual(d.retalho_dos_perfis, { ligado: true, sobra_minima_cm: 50, retalho_m: 0, retalho_sem_m: 0.25, barras: 3, barras_sem: 3 });
+  const sem = montar({ cfg: producaoCfg({ perfis_evita_retalho: false, perfis_serra: false }) }).perfis.find((x) => x.perfil === 'Perfil lateral');
+  assert.deepEqual(sem.barras.map((b) => b.cortes.map((c) => c.cm)), [[145, 145, 95, 95, 95], [95]], 'sem a regra, o encaixe de sempre');
+  assert.equal(sem.retalho_m, 0.25);
   // o tecido não é perfil; item por fórmula fica à parte
   assert.equal(d.perfis.some((x) => /tecido/i.test(x.perfil)), false);
   assert.deepEqual(d.itens_por_formula, [{ perfil: 'Corrente', formula: '2*H', pecas: 3 }]);
@@ -629,4 +646,192 @@ test('margens: o plano de barras usa a ponta e a serra; sobra menor que o mínim
     }
     assert.ok(x.sobra_guardar_m <= x.sobra_m + 0.001);
   }
+});
+
+// 08/12/2026 — Núcleo v14.107: o sheer com a folga do tubo nas DUAS camadas, escrito como o cliente fala
+test('regra do tecido sheer com a folga nas duas camadas: "(altura + 15 cm) × 2"; a migração única das Estruturas', async () => {
+  const { regraDaLinhaDoNucleo } = await import('../src/producao.js');
+  assert.equal(regraDaLinhaDoNucleo({ medida: 636, base: '2H', delta: 30, regra: 'sheer_folga_dobrada', folga: 15 }), '(altura + 15 cm) × 2');
+  assert.equal(regraDaLinhaDoNucleo({ medida: 646, base: '2H', delta: 40, regra: 'sheer_folga_dobrada', folga: 20 }), '(altura + 20 cm) × 2');
+  assert.equal(regraDaLinhaDoNucleo({ medida: 621, base: '2H', delta: 15, regra: 'sheer_dobro' }), '2 × altura + 15 cm');
+  const { SHEER_FOLGA_DOBRADA, SHEER_ALTURA_DOBRO } = await import('../src/db.js');
+  assert.equal(SHEER_FOLGA_DOBRADA.length, 8);
+  // as 8 Estruturas da correção de 29/11 são as mesmas desta; a fórmula de 29/11 de cada uma é aceita como antiga
+  for (const [chave, , nova29] of SHEER_ALTURA_DOBRO) {
+    const linha = SHEER_FOLGA_DOBRADA.find(([c]) => c === chave);
+    assert.ok(linha && linha[1].includes(nova29), chave);
+    const folga = /\+\s*(\d+)/.exec(nova29)[1];
+    assert.equal(linha[2], `(A + ${folga}) * 2`, chave);
+  }
+});
+
+test('11/12 — JÁ CORTADO: a peça marcada fica como foi cortada (barra e faixa inteiras) e o plano refaz só o resto', () => {
+  const emitido = retratoDoPlano(montar({ lista: lista(true) }));
+  assert.equal(travadoDoPlano(emitido, null), null, 'sem marca e sem nada travado = nada muda');
+  const t = travadoDoPlano(emitido, { pecas: [100] });
+  assert.ok(t.pecas.has(100) && t.tecidoPecas.has(100) && !t.tecidoPecas.has(101));
+  assert.equal(t.faixas.length, 1);
+  // o Núcleo replaneja SEM a peça 100 (o rolo dela já foi cortado)
+  const l2 = lista(true);
+  const r22 = l2.data.plano_tecido[0].rolos.find((r) => r.largura_rolo === 2.2);
+  r22.shelves = r22.shelves.filter((sh) => !sh.pecas.some((x) => x.ref === '10:100')).map((sh) => ({ ...sh, bobina: 1 }));
+  r22.bobinas = [r22.bobinas[1]].map((b) => ({ ...b, n: 1 })); r22.comprimento = 2.15;
+  const agora = montar({ lista: l2, travado: t });
+  const p100 = agora.pecas.find((p) => p.id === 100);
+  assert.equal(p100.tecido.travado, true); assert.equal(p100.tecido.rolo_m, 2.2);
+  const l = agora.tecido[0].larguras.find((x) => x.largura_rolo === 2.2);
+  const faixas = l.rolos.flatMap((r) => r.faixas);
+  assert.equal(faixas.length, 2); assert.deepEqual(faixas.map((f) => f.n), [1, 2]);
+  assert.ok(faixas.some((f) => f.travada && f.pecas[0].id === 100) && faixas.some((f) => !f.travada && f.pecas[0].id === 101));
+  assert.ok(l.rolos.some((r) => r.travado), 'o rolo (sem estoque) da faixa travada volta como rolo à parte');
+  // perfis: as barras com a peça 100 voltam iguais; nenhum corte some nem se repete
+  const ids = (doc) => doc.perfis.map((x) => [x.perfil, x.cortes, x.barras.flatMap((b) => b.cortes.filter((c) => !(c.emenda > 1)).map((c) => `${c.id}|${c.cm}`)).sort().join(',')]);
+  assert.deepEqual(ids(agora), ids(emitido));
+  for (const x of agora.perfis) {
+    const antes = emitido.perfis.find((y) => y.perfil === x.perfil).barras.filter((b) => b.cortes.some((c) => c.id === 100));
+    const trav = x.barras.filter((b) => b.travada);
+    assert.deepEqual(trav.map((b) => b.cortes.map((c) => `${c.id}|${c.cm}`)), antes.map((b) => b.cortes.map((c) => `${c.id}|${c.cm}`)), x.perfil);
+    assert.deepEqual(x.barras.map((b) => b.n), x.barras.map((_, i) => i + 1));
+  }
+  assert.equal(agora.travado.pecas >= 1 && agora.travado.faixas, 1);
+  // reemitir mostra a diferença; e o emitido com travas continua travado sem marca nova — até liberar
+  assert.ok(diferencasDoPlano(emitido, retratoDoPlano(agora)).itens.some((x) => /JÁ CORTADO mudou/.test(x)));
+  const v2 = retratoDoPlano(agora);
+  assert.ok(travadoDoPlano(v2, null).tecidoPecas.has(100));
+  assert.equal(travadoDoPlano(v2, { liberar_pecas: [...travadoDoPlano(v2, null).pecas] }), null);
+  // a RODADA marcada trava as barras e as faixas dela
+  const k = emitido.perfis[0].barras[0].rodada;
+  const r1 = travadoDoPlano(emitido, { rodadas: [k] });
+  const daRodada = emitido.perfis.flatMap((x) => x.barras.filter((b) => b.rodada === k)).length;
+  assert.equal([...r1.barras.values()].reduce((n, x) => n + x.barras.length, 0), daRodada);
+});
+
+test('11/12 — JÁ CORTADO no rolo do ESTOQUE: a faixa cortada volta ao MESMO rolo, antes das novas, e o rolo conta o que tinha livre', () => {
+  const comEstoque = () => {
+    const l = lista(true);
+    const r = l.data.plano_tecido[0].rolos.find((x) => x.largura_rolo === 2.2);
+    r.bobinas = r.bobinas.map((b) => ({ ...b, estoque: { id: 6 + b.n, codigo: `R-000${6 + b.n}` }, metros_rolo: 3 }));
+    return l;
+  };
+  const emitido = retratoDoPlano(montar({ lista: comEstoque() }));
+  const t = travadoDoPlano(emitido, { pecas: [100] });
+  assert.deepEqual([...t.uso], [[7, 2.15]]);
+  // o Núcleo replaneja a peça 101 no que sobrou do R-0007 (0,85 m não cabe: vai para o R-0008)
+  const l2 = comEstoque();
+  const r22 = l2.data.plano_tecido[0].rolos.find((x) => x.largura_rolo === 2.2);
+  r22.shelves = r22.shelves.filter((sh) => sh.pecas[0].ref === '10:101');
+  r22.bobinas = r22.bobinas.filter((b) => b.n === 2);
+  const agora = montar({ lista: l2, travado: t });
+  const rolos = agora.tecido[0].larguras.find((x) => x.largura_rolo === 2.2).rolos;
+  const r7 = rolos.find((r) => r.estoque && r.estoque.id === 7);
+  assert.ok(r7 && r7.faixas[0].travada && r7.faixas[0].pecas[0].id === 100 && r7.usado_m === 2.15);
+  assert.ok(rolos.find((r) => r.estoque && r.estoque.id === 8).faixas.some((f) => f.pecas[0].id === 101));
+  assert.equal(agora.pecas.find((p) => p.id === 100).tecido.rolo_codigo, 'R-0007');
+});
+
+
+// ── 11/12/2026 — A BAIXA DO CORTE (tecido · perfis em separado) ──────────────────────────────────────────────────────
+// os setores como na fábrica: Corte Perfil e Corte Tecido RL (ordem_corte), a linha de rolô e a célula da PH50
+const SET_FAB = [
+  { id: 5, nome: 'Corte Perfil', ordem: 9, ordem_corte: true }, { id: 1, nome: 'Corte Tecido RL', ordem: 10, ordem_corte: true },
+  { id: 2, nome: 'Montagem', ordem: 20 }, { id: 4, nome: 'Embalagem', ordem: 40 }, { id: 6, nome: 'PH50', ordem: 60, ordem_corte: true },
+];
+const filaDaBaixa = (roteiro = [5, 1], etapas = {}) => PECAS.map((p) => ({ id: p.id, item_id: p.item_id, conclusao: null, roteiro, etapas: etapas[p.id] || [] }));
+const fazer = (b) => b.registrar.map((r) => `${r.peca}@${r.setor}`).sort();
+const T2 = '2026-12-11T10:00:00Z';
+
+test('11/12 — BAIXA DO CORTE: tecido e perfis em separado, por rodada e por peça, no setor de corte de cada um', () => {
+  const em = retratoDoPlano(montar({ lista: lista(true) }));
+  // o tecido da rodada 2 (PARTE 2: 100 e 101) — só o Corte Tecido RL; nada nos perfis
+  let b = baixaDoCorte({ retrato: em, marcas: { tecido: { rodadas: [2], pecas: [] } }, pecas: filaDaBaixa(), setores: SET_FAB });
+  assert.deepEqual(fazer(b), ['100@1', '101@1']);
+  assert.ok(b.registrar.every((r) => r.primeira && r.inicio_novo), 'a 1ª etapa da peça avisa o Compras e o ciclo, como a 1ª bipagem');
+  assert.deepEqual(b.setores, { tecido: ['Corte Tecido RL'], perfis: ['Corte Perfil'] });
+  // os perfis da rodada 2: as barras de 100, 101 e 102 (a 102 é da PARTE 10, mas as barras dela são da rodada 2)
+  b = baixaDoCorte({ retrato: em, marcas: { perfis: { rodadas: [2], pecas: [] } }, pecas: filaDaBaixa(), setores: SET_FAB });
+  assert.deepEqual(fazer(b), ['100@5', '101@5', '102@5']);
+  // por PEÇA: o tecido da Romana (fora do plano de rolos, sem perfis) — e a rodada dela conta para a tela
+  b = baixaDoCorte({ retrato: em, marcas: { tecido: { rodadas: [], pecas: [103] } }, pecas: filaDaBaixa(), setores: SET_FAB });
+  assert.deepEqual(fazer(b), ['103@1']);
+  const r1 = b.rodadas.find((r) => r.n === 1);
+  assert.deepEqual([r1.tecido.pecas, r1.perfis.pecas], [1, 0], 'a Romana não tem corte de perfil');
+  // a rodada 3 do tecido não dá baixa nos perfis da 102 nem em quem é de outra rodada
+  b = baixaDoCorte({ retrato: em, marcas: { tecido: { rodadas: [3], pecas: [] } }, pecas: filaDaBaixa(), setores: SET_FAB });
+  assert.deepEqual(fazer(b), ['102@1']);
+});
+
+test('11/12 — BAIXA DO CORTE: a montagem da parte libera quando o tecido E os perfis dela têm baixa', () => {
+  const em = retratoDoPlano(montar({ lista: lista(true) }));
+  const marcas = { tecido: { rodadas: [2], pecas: [] }, perfis: { rodadas: [2], pecas: [] } };
+  const b = baixaDoCorte({ retrato: em, marcas, pecas: filaDaBaixa(), setores: SET_FAB });
+  // aplica o que a gravação registraria e pergunta ao andamento (a MESMA regra da Montagem)
+  const etapas = {};
+  for (const r of b.registrar) (etapas[r.peca] = etapas[r.peca] || []).push({ setor_id: r.setor, inicio: T2, fim: T2, inicio_manual: true, fim_manual: true });
+  const doPlano = new Map(em.pecas.map((p) => [p.id, p]));
+  // (na fixture a 100 e a 101 já estão embaladas — aqui, ainda não)
+  const daParte = (ids, ets) => ids.map((id) => ({ ...doPlano.get(id), embalada: false, guardada: false, etapas: ets[id] || [], roteiro: [5, 1] }));
+  assert.equal(andamentoDasPecas(daParte([100, 101], {}), SET_FAB).pode_montar, false, 'sem baixa: aguarda o corte');
+  const a = andamentoDasPecas(daParte([100, 101], etapas), SET_FAB);
+  assert.equal(a.cortadas, 2); assert.equal(a.pode_montar, true);
+  // só o tecido: aguarda o corte (falta o perfil)
+  const soTecido = {};
+  for (const r of b.registrar.filter((x) => x.setor === 1)) (soTecido[r.peca] = soTecido[r.peca] || []).push({ setor_id: 1, inicio: T2, fim: T2 });
+  assert.equal(andamentoDasPecas(daParte([100, 101], soTecido), SET_FAB).pode_montar, false);
+  // a situação para a tela: por rodada e no total
+  const depois = baixaDoCorte({ retrato: em, marcas, pecas: filaDaBaixa([5, 1], etapas), setores: SET_FAB });
+  assert.equal(depois.registrar.length, 0, 'gravar de novo não registra nada');
+  const r2 = depois.rodadas.find((r) => r.n === 2);
+  assert.deepEqual([r2.tecido.com_baixa, r2.tecido.pecas, r2.perfis.com_baixa, r2.perfis.pecas], [2, 2, 3, 3]);
+});
+
+test('11/12 — BAIXA DO CORTE: desmarcar desfaz só a baixa feita à mão; a bipada fica; peça que seguiu adiante não volta', () => {
+  const em = retratoDoPlano(montar({ lista: lista(true) }));
+  const manual = (sid) => ({ setor_id: sid, inicio: T2, fim: T2, inicio_manual: true, fim_manual: true });
+  const etapas = { 100: [manual(1)], 101: [{ setor_id: 1, inicio: T2, fim: T2 }], 102: [manual(1), { setor_id: 2, inicio: T2, fim: null }] };
+  const b = baixaDoCorte({ retrato: em, marcas: {}, pecas: filaDaBaixa([5, 1], etapas), setores: SET_FAB });
+  assert.deepEqual(b.desfazer, [{ peca: 100, setor: 1 }]);
+  assert.ok(b.recusas.some((r) => r.peca === 102 && /seguiu adiante/.test(r.motivo)), 'a 102 já está na Montagem');
+  assert.equal(b.registrar.length, 0);
+  // a bipada conta como cortada (sem marca) e não é desfeita
+  assert.ok(!b.desfazer.some((r) => r.peca === 101));
+});
+
+test('11/12 — BAIXA DO CORTE: sem roteiro, o setor que corta exatamente aquilo; célula no roteiro só com os dois cortados', () => {
+  const em = retratoDoPlano(montar({ lista: lista(true) }));
+  let b = baixaDoCorte({ retrato: em, marcas: { tecido: { rodadas: [2] }, perfis: { rodadas: [2] } }, pecas: filaDaBaixa([]), setores: SET_FAB });
+  assert.deepEqual(fazer(b), ['100@1', '100@5', '101@1', '101@5', '102@5']);
+  // roteiro com a célula PH50 (corta tudo): a etapa dela só com o tecido E os perfis cortados
+  b = baixaDoCorte({ retrato: em, marcas: { tecido: { rodadas: [2] } }, pecas: filaDaBaixa([5, 1, 6]), setores: SET_FAB });
+  assert.deepEqual(fazer(b), ['100@1', '101@1']);
+  b = baixaDoCorte({ retrato: em, marcas: { tecido: { rodadas: [2] }, perfis: { rodadas: [2] } }, pecas: filaDaBaixa([5, 1, 6]), setores: SET_FAB });
+  assert.deepEqual(fazer(b), ['100@1', '100@5', '100@6', '101@1', '101@5', '101@6', '102@5']);
+  // nenhum setor de corte para o perfil: a peça marcada vai para as recusas (nada é inventado)
+  b = baixaDoCorte({ retrato: em, marcas: { perfis: { pecas: [100] } }, pecas: filaDaBaixa([1]), setores: SET_FAB });
+  assert.equal(b.registrar.length, 0);
+  assert.ok(b.recusas.some((r) => r.peca === 100 && r.coisa === 'perfis'));
+});
+
+test('11/12 — BAIXA DO CORTE: as marcas valem só na versão em vigor; o corpo é validado', () => {
+  const g = { versao: 3, tecido: { rodadas: [2, '2', 'x'], pecas: [100] }, perfis: { rodadas: [1] }, por: 'Ana', em: T2 };
+  assert.deepEqual(marcasDaBaixa(g, 3).tecido, { rodadas: [2], pecas: [100] });
+  assert.deepEqual(marcasDaBaixa(g, 4).tecido, { rodadas: [], pecas: [] }, 'reemitido: o que foi cortado já está travado no plano');
+  assert.equal(marcasDaBaixa(null, 2).por, null);
+  assert.ok(lerMarcasDaBaixa({ tecido: [1] }).erro);
+  assert.ok(lerMarcasDaBaixa({ perfis: { pecas: 'PP1' } }).erro);
+  assert.deepEqual(lerMarcasDaBaixa({ tecido: { rodadas: [1, 1] } }).marcas, { tecido: { rodadas: [1], pecas: [] }, perfis: { rodadas: [], pecas: [] } });
+});
+
+test('11/12 — BAIXA DO CORTE na reemissão: o tecido trava só faixas e os perfis só barras; a bipada também trava', () => {
+  const em = retratoDoPlano(montar({ lista: lista(true) }));
+  const tec = travadoDoPlano(em, null, { tecido: { rodadas: [2], pecas: [] } });
+  assert.ok(tec.tecidoPecas.has(100) && tec.tecidoPecas.has(101) && !tec.tecidoPecas.has(102));
+  assert.equal(tec.barras.size, 0, 'marcar o tecido não trava barra de perfil');
+  const per = travadoDoPlano(em, null, { perfis: { pecas: [102] } });
+  assert.equal(per.faixas.length, 0, 'marcar o perfil não trava faixa de tecido');
+  assert.ok(per.barras.size > 0 && [...per.barras.values()].every((x) => x.barras.every((b) => b.cortes.some((c) => Number(c.id) === 102))));
+  // as peças com o corte registrado no setor (bipagem ou baixa à mão)
+  const pecas = [{ id: 100, etapas: [{ setor_id: 1, fim: T2 }] }, { id: 101, etapas: [{ setor_id: 5, inicio: T2, fim: null }] }, { id: 102, etapas: [{ setor_id: 6, fim: T2 }] }];
+  assert.deepEqual(cortadasPelasEtapas(pecas, SET_FAB), { tecido: [100, 102], perfis: [102] });
+  // marca antiga (as duas coisas juntas) continua valendo
+  assert.ok(travadoDoPlano(em, { pecas: [100] }).barras.size > 0);
 });

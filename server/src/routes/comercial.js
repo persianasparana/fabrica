@@ -218,6 +218,27 @@ function corTrilhoLegivel(it) {
   return cor === 'preto' ? 'trilho PRETO' : `trilho ${cor}`;
 }
 
+// Os ATRIBUTOS que a liberação grava em pcp_itens.atributos (o formulário do Comercial + os campos base sem coluna
+// própria + os legíveis acima). Exportada em 10/12/2026: o `recarregar-pedido.js` relê o pedido com a MESMA regra.
+export function atributosDoItemComercial(it) {
+  const a = (it.atributos && typeof it.atributos === 'object' && !Array.isArray(it.atributos))
+    ? { ...it.atributos } : {};
+  if (it.acabamento) a.acabamento = it.acabamento;
+  if (it.janela) a.janela = it.janela;
+  if (it.corComponentes) a.cor_componentes = it.corComponentes;
+  const af = afastamentoLegivel(it);
+  if (af) a.afastamento = af;
+  const rb = revestimentoBandoLegivel(it);
+  if (rb) a.revestimento_bando = rb;
+  const ac = alturaComandoLegivel(it);
+  if (ac) a.altura_comando = ac;
+  const cv = curvasTrilhoLegivel(it);
+  if (cv) a.curvas_trilho = cv;
+  const ct = corTrilhoLegivel(it);
+  if (ct) a.cor_trilho = ct;
+  return a;
+}
+
 // Produtos (it.produtoSku, gravado pelo Comercial na cotação). Se exatamente
 // UMA estrutura ativa aponta pra esse SKU (pcp_produtos.produto_sku), ela é a
 // escolha certa. Com N estruturas no mesmo SKU (variantes com/sem plus, box…)
@@ -334,24 +355,7 @@ r.post(
       // F1 — spec ESTRUTURADA: colunas próprias + atributos custom do formulário
       // dinâmico do Comercial (alimentam etiquetas e as futuras regras de
       // estrutura automática). Campos BASE sem coluna própria vão no JSONB.
-      const atributosDe = (it) => {
-        const a = (it.atributos && typeof it.atributos === 'object' && !Array.isArray(it.atributos))
-          ? { ...it.atributos } : {};
-        if (it.acabamento) a.acabamento = it.acabamento;
-        if (it.janela) a.janela = it.janela;
-        if (it.corComponentes) a.cor_componentes = it.corComponentes;
-        const af = afastamentoLegivel(it);
-        if (af) a.afastamento = af;
-        const rb = revestimentoBandoLegivel(it);
-        if (rb) a.revestimento_bando = rb;
-        const ac = alturaComandoLegivel(it);
-        if (ac) a.altura_comando = ac;
-        const cv = curvasTrilhoLegivel(it);
-        if (cv) a.curvas_trilho = cv;
-        const ct = corTrilhoLegivel(it);
-        if (ct) a.cor_trilho = ct;
-        return a;
-      };
+      const atributosDe = atributosDoItemComercial;
       const s120 = (v) => (v == null || v === '' ? null : String(v).slice(0, 120));
       // F3 — seleção da Estrutura do Produto: override MANUAL do avaliador
       // (body.estruturas, vindo da tela) > regras condicionais > nome exato.

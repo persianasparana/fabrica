@@ -12,7 +12,7 @@ import { HttpError } from './util.js';
 import { producaoDoPedido, filaDoPedido, carregarProducaoCfg, impressoesDoPedido, SEQUENCIAS } from './producao-pedido.js';
 import {
   retratoDoPlano, assinaturaDaFila, aplicarAndamento, diferencasDoPlano, linhasPlanejadas, compararConsumo,
-  validarApontamento, resumoDoPlano, usoDoEstoqueNoPlano, ETAPAS,
+  validarApontamento, resumoDoPlano, usoDoEstoqueNoPlano, ETAPAS, chaveRenomeada,
   tecidoDoPlanoMudou, corteDoTecidoComecou, pecaNoPlanoDeRolos, fraseDaTrava,
 } from './plano-emitido.js';
 import { gravarReservas, reservasDoPedido } from './tecido-estoque-db.js';
@@ -105,7 +105,9 @@ export async function producaoDoPedidoEmitida(pedido, { aoVivo = false } = {}) {
 export async function travaDoCorte(pedido, planoEmitido, planoAgora, exec = q) {
   const mt = tecidoDoPlanoMudou(planoEmitido, planoAgora);
   if (!mt.mudou) return null;
-  const pecaIds = ((planoEmitido && planoEmitido.pecas) || []).filter(pecaNoPlanoDeRolos).map((p) => Number(p.id));
+  // 11/12/2026 — a peça JÁ CORTADA (faixa travada no plano de agora) fica como foi cortada: não conta para a trava
+  const jaCortadas = new Set(((planoAgora && planoAgora.pecas) || []).filter((p) => p.tecido && p.tecido.travado).map((p) => Number(p.id)));
+  const pecaIds = ((planoEmitido && planoEmitido.pecas) || []).filter(pecaNoPlanoDeRolos).map((p) => Number(p.id)).filter((id) => !jaCortadas.has(id));
   const usos = usoDoEstoqueNoPlano(planoEmitido).usos;
   if (!pecaIds.length && !usos.length) return null;
   const [etapas, setores, cfg, reservas] = await Promise.all([
@@ -118,7 +120,57 @@ export async function travaDoCorte(pedido, planoEmitido, planoAgora, exec = q) {
   ]);
   const sc = corteDoTecidoComecou({ pecaIds, etapas, setores, setoresCorteIds: cfg && cfg.setores_de_corte, usos, reservas });
   if (!sc.comecou) return null;
-  return { ...sc, tecido: mt.itens, frase: fraseDaTrava(sc, mt) };
+  return { ...sc, tecido: mt.itens, frase: `${fraseDaTrava(sc, mt)} Se parte já foi cortada, marque em «Já cortado» (Visão geral) as peças e as rodadas cortadas: elas ficam como foram cortadas e o plano refaz só o resto.` };
+}
+
+/**
+ * 11/12/2026 — depois da emissão, as marcas do JÁ CORTADO que entraram no plano saem (o plano emitido guarda o que ficou
+ * travado: `cortado.versao`); marca gravada DEPOIS do cálculo deste plano fica para a próxima emissão
+ */
+async function marcasAplicadas(client, codigo, versao, agora) {
+  const em = (agora && agora.travado && agora.travado.marcas_em) || null;
+  const valor = agora && agora.travado ? JSON.stringify({ versao, marcas: null }) : null;
+  await client.query(
+    `UPDATE pcp_pedido_info SET cortado = CASE WHEN cortado IS NULL OR (cortado->'marcas'->>'em') IS NOT DISTINCT FROM $3::text THEN $2::jsonb ELSE cortado END
+     WHERE pedido = $1`, [codigo, valor, em]);
+}
+
+/** as marcas do JÁ CORTADO de um pedido: { marcas, versao } (marcas = o que ainda não entrou num plano emitido) */
+export async function marcasDoCorte(pedido) {
+  const { rows } = await q('SELECT cortado FROM pcp_pedido_info WHERE pedido = $1', [String(pedido || '').trim()]);
+  const c = rows[0] && rows[0].cortado && typeof rows[0].cortado === 'object' ? rows[0].cortado : null;
+  return { marcas: (c && c.marcas) || null, versao: c && c.versao != null ? Number(c.versao) : null };
+}
+
+/**
+ * O PCP marca o que JÁ FOI CORTADO: peças (ids) e rodadas — e o que LIBERA (marcou errado). Vale na próxima emissão: o que
+ * foi cortado fica como está e o plano refaz só o resto. Corpo vazio = apaga as marcas ainda não emitidas.
+ */
+export async function gravarMarcasDoCorte(pedido, corpo, { userNome = null } = {}) {
+  const codigo = String(pedido || '').trim();
+  if (!codigo) throw new HttpError(422, 'Informe o pedido');
+  const lista = (x, max) => {
+    if (x != null && !Array.isArray(x)) throw new HttpError(422, 'pecas, rodadas, liberar_pecas e liberar_rodadas são listas de números');
+    return [...new Set((x || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, max);
+  };
+  const b = corpo || {};
+  const marcas = { pecas: lista(b.pecas, 5000), rodadas: lista(b.rodadas, 200), liberar_pecas: lista(b.liberar_pecas, 5000), liberar_rodadas: lista(b.liberar_rodadas, 200) };
+  const { rows: em } = await q('SELECT versao FROM pcp_producao_emissoes WHERE pedido = $1 ORDER BY versao DESC LIMIT 1', [codigo]);
+  if (!em.length) throw new HttpError(409, 'O plano deste pedido ainda não foi emitido: não há o que travar — o plano de agora já é o que falta cortar.');
+  const todas = [...marcas.pecas, ...marcas.liberar_pecas];
+  if (todas.length) {
+    const { rows } = await q('SELECT pc.id FROM pcp_pecas pc JOIN pcp_itens i ON i.id = pc.item_id WHERE i.pedido = $1 AND pc.id = ANY($2::bigint[])', [codigo, todas]);
+    const doPedido = new Set(rows.map((r) => Number(r.id)));
+    const fora = todas.filter((id) => !doPedido.has(id));
+    if (fora.length) throw new HttpError(422, `${fora.length} peça(s) não são deste pedido.`);
+  }
+  const vazia = !todas.length && !marcas.rodadas.length && !marcas.liberar_rodadas.length;
+  const atual = await marcasDoCorte(codigo);
+  const valor = vazia ? (atual.versao != null ? { versao: atual.versao, marcas: null } : null) : { versao: atual.versao, marcas: { ...marcas, por: userNome || null, em: new Date().toISOString() } };
+  await q(
+    `INSERT INTO pcp_pedido_info (pedido, cortado, updated_at) VALUES ($1, $2::jsonb, now())
+     ON CONFLICT (pedido) DO UPDATE SET cortado = EXCLUDED.cortado, updated_at = now()`, [codigo, valor ? JSON.stringify(valor) : null]);
+  return { pedido: codigo, versao_em_vigor: Number(em[0].versao), marcas: valor ? valor.marcas : null };
 }
 
 export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', userId = null, userNome = null, compativel = false, seIgual = 'pular', forcarCorteIniciado = false } = {}) {
@@ -141,7 +193,7 @@ export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', u
     await client.query('BEGIN');
     // uma emissão por vez por pedido (duas pessoas imprimindo juntas não criam duas "versão 1")
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`pcp:emissao:${codigo}`]);
-    const { rows: ult } = await client.query('SELECT versao, plano FROM pcp_producao_emissoes WHERE pedido = $1 ORDER BY versao DESC LIMIT 1', [codigo]);
+    const { rows: ult } = await client.query('SELECT versao, plano, created_at FROM pcp_producao_emissoes WHERE pedido = $1 ORDER BY versao DESC LIMIT 1', [codigo]);
     if (ult[0]) {
       const dif = diferencasDoPlano(ult[0].plano, retrato);
       if (dif.iguais && seIgual === 'pular') { await client.query('ROLLBACK'); return { emitido: false, igual: true, versao: Number(ult[0].versao) }; }
@@ -165,9 +217,14 @@ export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', u
       const tinhaReserva = (await reservasDoPedido(codigo, (sql, p) => client.query(sql, p))).length > 0;
       const usava = Number(ult[0].plano && usoDoEstoqueNoPlano(ult[0].plano).rolos) > 0;
       const reserva = await gravarReservas(client, codigo, versao, usoDoEstoque.usos);
+      // 09/12/2026 — o consumo apontado com um nome que foi RENOMEADO em Materiais das estruturas depois da emissão
+      // anterior passa para o nome novo (senão vira "fora das linhas" e o custo real volta ao planejado)
+      const movidos = await moverApontamentosRenomeados(client, codigo, ult[0].created_at);
+      await marcasAplicadas(client, codigo, versao, agora);
       await client.query('COMMIT');
       return {
         emitido: true, versao, diferencas: dif, ...estoqueDaEmissao(reserva, usoDoEstoque),
+        ...(movidos.length ? { apontamentos_movidos: movidos } : {}),
         // a versão anterior usava rolos do estoque e o pedido já não tinha reserva: o tecido já teve baixa (ou a
         // sobra foi lançada) — a reemissão replaneja o pedido INTEIRO e reserva de novo
         ...(usava && !tinhaReserva && reserva.reservas.length ? { aviso_estoque: 'O tecido deste pedido já teve BAIXA no estoque (ou a sobra dos rolos foi lançada) depois da versão anterior. Esta reemissão planejou o pedido INTEIRO de novo e reservou os rolos outra vez — se parte já foi cortada, confira as reservas na aba Estoque de tecido.' } : {}),
@@ -177,6 +234,7 @@ export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', u
       `INSERT INTO pcp_producao_emissoes (pedido, versao, plano, resumo, origem, motivo, por, por_nome) VALUES ($1,1,$2::jsonb,$3::jsonb,$4,$5,$6,$7)`,
       [codigo, JSON.stringify(retrato), JSON.stringify(resumo), origem, String(motivo || '').trim().slice(0, 500) || null, userId, userNome]);
     const reserva = await gravarReservas(client, codigo, 1, usoDoEstoque.usos);
+    await marcasAplicadas(client, codigo, 1, agora);
     await client.query('COMMIT');
     return { emitido: true, versao: 1, ...estoqueDaEmissao(reserva, usoDoEstoque) };
   } catch (e) {
@@ -185,6 +243,47 @@ export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', u
   } finally {
     client.release();
   }
+}
+
+/**
+ * Na reemissão: os apontamentos do consumo com o nome antigo de um RENOMEAR feito depois da emissão anterior (e em vigor)
+ * passam para a chave do nome novo. Se a linha nova já tem apontamento (dois nomes juntados num só), os números SOMAM
+ * (consumido e sobra) e as observações se juntam. @returns [{ etapa, de, para, somado }]
+ */
+async function moverApontamentosRenomeados(client, pedido, desde) {
+  const { rows: regs } = await client.query(
+    'SELECT mudanca FROM pcp_estrutura_mudancas WHERE desfeita_em IS NULL AND created_at > $1 ORDER BY id', [desde]);
+  const renomes = [];
+  for (const r of regs) {
+    const lista = r.mudanca && Array.isArray(r.mudanca.mudancas) ? r.mudanca.mudancas : [r.mudanca];
+    for (const m of lista) if (m && m.novo_nome !== undefined) renomes.push(m);
+  }
+  if (!renomes.length) return [];
+  const { rows: aps } = await client.query(
+    'SELECT id, etapa, chave, consumido, sobra, motivo_id, obs FROM pcp_consumo_real WHERE pedido = $1 ORDER BY id FOR UPDATE', [pedido]);
+  const porChave = new Map(aps.map((a) => [`${a.etapa}|${a.chave}`, a]));
+  const movidos = [];
+  for (const a of aps) {
+    const nova = chaveRenomeada(a.etapa, a.chave, renomes);
+    if (nova === a.chave || !porChave.has(`${a.etapa}|${a.chave}`)) continue;
+    const alvo = porChave.get(`${a.etapa}|${nova}`);
+    if (alvo && Number(alvo.id) !== Number(a.id)) {
+      const soma = (x, y) => (x == null && y == null ? null : Number(x || 0) + Number(y || 0));
+      const obs = [alvo.obs, a.obs].map((x) => String(x || '').trim()).filter(Boolean).join(' · ') || null;
+      await client.query('UPDATE pcp_consumo_real SET consumido = $2, sobra = $3, motivo_id = COALESCE(motivo_id, $4), obs = $5, updated_at = now() WHERE id = $1',
+        [alvo.id, soma(alvo.consumido, a.consumido), soma(alvo.sobra, a.sobra), a.motivo_id, obs]);
+      await client.query('DELETE FROM pcp_consumo_real WHERE id = $1', [a.id]);
+      alvo.consumido = soma(alvo.consumido, a.consumido); alvo.sobra = soma(alvo.sobra, a.sobra);
+      porChave.delete(`${a.etapa}|${a.chave}`);
+      movidos.push({ etapa: a.etapa, de: a.chave, para: nova, somado: true });
+    } else {
+      const antiga = a.chave;
+      await client.query('UPDATE pcp_consumo_real SET chave = $2, updated_at = now() WHERE id = $1', [a.id, nova]);
+      porChave.delete(`${a.etapa}|${antiga}`); a.chave = nova; porChave.set(`${a.etapa}|${nova}`, a);
+      movidos.push({ etapa: a.etapa, de: antiga, para: nova, somado: false });
+    }
+  }
+  return movidos;
 }
 
 /** o que a emissão diz do estoque de tecido: os rolos reservados e o que falta comprar */
@@ -239,7 +338,7 @@ async function apontamentosDoPedido(pedido, db = { query: q }) {
  * O quadro planejado × consumido do pedido. O "planejado" é o plano EMITIDO; pedido ainda não emitido
  * devolve o plano de agora só para mostrar (`emitido: false` — não se aponta sem emitir).
  */
-export async function consumoDoPedido(pedido) {
+export async function consumoDoPedido(pedido, { comPlano = false } = {}) {
   const codigo = String(pedido || '').trim();
   if (!codigo) throw new HttpError(422, 'Informe ?pedido=');
   const [emitida, cfg, motivos, apontamentos] = await Promise.all([
@@ -260,6 +359,7 @@ export async function consumoDoPedido(pedido) {
     parametros: cfg.consumo,
     motivos,
     ...quadro,
+    ...(comPlano ? { plano } : {}), // 08/12/2026 — o custo real precisa das sobras do plano (rolos e barras)
   };
 }
 

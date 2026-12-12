@@ -5,7 +5,7 @@
  * Conexão configurada por ambiente (DATABASE_URL ou PG*).
  */
 import pg from 'pg';
-import { PRODUCAO_CFG_PADRAO } from './estrutura-peca.js';
+import { PRODUCAO_CFG_PADRAO, papelDoCorte, chaveMaterial } from './estrutura-peca.js';
 
 const { Pool } = pg;
 
@@ -579,6 +579,9 @@ export async function migrate() {
     )
   `);
   await q(`CREATE INDEX IF NOT EXISTS idx_etiqueta_log_pedido ON pcp_etiqueta_log (pedido)`);
+  // 07/12/2026 — o DESENHO da etiqueta (onde vai o código, tamanho do QR e das barras, margem). NULL = o desenho de
+  // sempre (campos à esquerda, barras e QR à direita): o modelo que ninguém editou sai igual ao de antes.
+  await q(`ALTER TABLE pcp_etiqueta_modelos ADD COLUMN IF NOT EXISTS layout JSONB`);
   // 29/11/2026 — em que SEQUÊNCIA do plano de produção as etiquetas saíram (por setor) e a ordem do plano usado
   await q(`ALTER TABLE pcp_etiqueta_log ADD COLUMN IF NOT EXISTS detalhe JSONB`);
 
@@ -719,9 +722,85 @@ export async function migrate() {
       if (mudou) await q('UPDATE pcp_produtos SET cortes = $2::jsonb, updated_at = now() WHERE id = $1', [rows[0].id, JSON.stringify(cortes)]);
     }
   }
+  // (c2) 08/12/2026 — correção do cliente: *"a fórmula é (3,03 + 0,15) × 2 + a regra da faixa"* — a folga do
+  //      tubo vale nas DUAS camadas do sheer (o Núcleo corta assim desde a v14.107). Corrige UMA vez (marca em
+  //      pcp_config) e só a fórmula que é uma das conhecidas (a de 29/11 e, na Bandô Vision, o "(A+20)*2" que o
+  //      PCP pôs em 01/12 para compensar a regra errada) — qualquer outra edição do PCP fica como está.
+  const { rows: marcaFolga } = await q(
+    `INSERT INTO pcp_config (chave, valor) VALUES ('migracao_sheer_folga_dobrada', $1) ON CONFLICT (chave) DO NOTHING RETURNING chave`,
+    [new Date().toISOString()],
+  );
+  if (marcaFolga.length) {
+    const semEspaco = (f) => String(f || '').replace(/\s+/g, '').toLowerCase();
+    for (const [chave, antigas, nova] of SHEER_FOLGA_DOBRADA) {
+      const { rows } = await q('SELECT id, cortes FROM pcp_produtos WHERE chave = $1', [chave]);
+      if (!rows[0] || !Array.isArray(rows[0].cortes)) continue;
+      let mudou = false;
+      const cortes = rows[0].cortes.map((c) => {
+        const ehAlturaDoTecido = /tecido/i.test(String(c.nome || '')) && String(c.dim || 'L').toUpperCase() === 'A';
+        if (ehAlturaDoTecido && antigas.some((a) => semEspaco(c.formula) === semEspaco(a))) { mudou = true; return { ...c, formula: nova }; }
+        return c;
+      });
+      if (mudou) await q('UPDATE pcp_produtos SET cortes = $2::jsonb, updated_at = now() WHERE id = $1', [rows[0].id, JSON.stringify(cortes)]);
+    }
+  }
+  // (c3) 09/12/2026 — o PERFIL QUE DÁ A SEQUÊNCIA no Corte dos perfis. Pedido do cliente: *"quando cortar o bandô da
+  //      peça PP89-1, quando for cortar o tubo, a base duo e o rolete devem estar na mesma sequência do bandô"*. A guia
+  //      automática é a que custa menos barras a mais (pode não ser o bandô); por isso grava UMA vez (marca em
+  //      pcp_config) «Bandô Vision» — como está escrito numa Estrutura ativa — e só quando os parâmetros gravados ainda
+  //      não têm a chave `perfil_guia` (quem já escolheu na tela fica como está; trocar depois é em Parâmetros).
+  const { rows: marcaGuia } = await q(
+    `INSERT INTO pcp_config (chave, valor) VALUES ('migracao_perfil_guia_bando', $1) ON CONFLICT (chave) DO NOTHING RETURNING chave`,
+    [new Date().toISOString()],
+  );
+  if (marcaGuia.length) {
+    const { rows: cfgGravada } = await q(`SELECT valor FROM pcp_config WHERE chave = 'producao_cfg'`);
+    let cfg = null;
+    try { cfg = cfgGravada[0] ? JSON.parse(cfgGravada[0].valor) : null; } catch { cfg = null; }
+    if (cfg && typeof cfg === 'object' && !Array.isArray(cfg) && !Object.prototype.hasOwnProperty.call(cfg, 'perfil_guia')) {
+      const { rows: estruturas } = await q('SELECT cortes FROM pcp_produtos WHERE ativo = TRUE ORDER BY id');
+      let bando = null;
+      for (const e of estruturas) {
+        for (const c of (Array.isArray(e.cortes) ? e.cortes : [])) {
+          if (papelDoCorte(c) !== 'barra') continue;
+          const m = String((c.perfil != null && String(c.perfil).trim()) || c.nome || '').trim();
+          if (m && chaveMaterial(m) === 'bando vision') { bando = m; break; }
+        }
+        if (bando) break;
+      }
+      if (bando) {
+        await q(`UPDATE pcp_config SET valor = $1 WHERE chave = 'producao_cfg'`, [JSON.stringify({ ...cfg, perfil_guia: bando })]);
+        await q(`UPDATE pcp_config SET valor = $1 WHERE chave = 'migracao_perfil_guia_bando'`, [`${new Date().toISOString()} perfil_guia=${bando}`]);
+      }
+    }
+  }
+  // 11/12/2026 — a ordem vem do perfil de CIMA da peça (bandô vision ou trilho plus) e, sem nenhum dos dois, do tubo (pedido do
+  // cliente): onde a guia gravada é só o «Bandô Vision», passa a «Bandô Vision, Trilho Plus, Tubo» — UMA vez (a escolha feita
+  // depois na tela fica; `producao.js niveisDaSequencia`)
+  const { rows: marcaTopo } = await q(
+    `INSERT INTO pcp_config (chave, valor) VALUES ('migracao_perfil_guia_topo', $1) ON CONFLICT (chave) DO NOTHING RETURNING chave`,
+    [new Date().toISOString()],
+  );
+  if (marcaTopo.length) {
+    const { rows: cfgTopo } = await q(`SELECT valor FROM pcp_config WHERE chave = 'producao_cfg'`);
+    let cfg = null;
+    try { cfg = cfgTopo[0] ? JSON.parse(cfgTopo[0].valor) : null; } catch { cfg = null; }
+    if (cfg && typeof cfg === 'object' && !Array.isArray(cfg) && typeof cfg.perfil_guia === 'string' && chaveMaterial(cfg.perfil_guia) === 'bando vision') {
+      const novo = `${cfg.perfil_guia.trim()}, Trilho Plus, Tubo`;
+      await q(`UPDATE pcp_config SET valor = $1 WHERE chave = 'producao_cfg'`, [JSON.stringify({ ...cfg, perfil_guia: novo })]);
+      await q(`UPDATE pcp_config SET valor = $1 WHERE chave = 'migracao_perfil_guia_topo'`, [`${new Date().toISOString()} perfil_guia=${novo}`]);
+    }
+  }
   // a ORDEM DE PRIORIDADE das partes do pedido (a ordem de entrega): o corte segue por rodadas nessa ordem.
   // NULL = a ordem natural dos nomes ("PARTE 1", "PARTE 2"…); a liberação não mexe nela.
   await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS ordem_partes JSONB`);
+  // 11/12/2026 — o JÁ CORTADO: as marcas do PCP (peças e rodadas cortadas) até a próxima emissão e a versão que travou
+  await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS cortado JSONB`);
+  // 11/12/2026 — a BAIXA DO CORTE pelo Lote de produção (`corte-feito-db.js`): as marcas por coisa (tecido · perfis) da versão
+  // em vigor do plano e, na etapa, o que foi registrado à mão (só isso se desfaz por lá — a bipagem fica)
+  await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS corte_feito JSONB`);
+  await q(`ALTER TABLE pcp_peca_etapas ADD COLUMN IF NOT EXISTS inicio_manual BOOLEAN NOT NULL DEFAULT false`);
+  await q(`ALTER TABLE pcp_peca_etapas ADD COLUMN IF NOT EXISTS fim_manual BOOLEAN NOT NULL DEFAULT false`);
   // a SEQUÊNCIA DO CORTE escolhida para este pedido: 'partes' (rodadas por parte) | 'pedido' (inteiro, uma
   // largura de rolo / um perfil por vez); NULL = o padrão da fábrica (`producao_cfg.sequencia_de_corte`)
   await q(`ALTER TABLE pcp_pedido_info ADD COLUMN IF NOT EXISTS sequencia_corte VARCHAR(10)`);
@@ -785,6 +864,45 @@ export async function migrate() {
       UNIQUE (pedido, etapa, chave)
     )`);
   await q(`CREATE INDEX IF NOT EXISTS idx_consumo_real_pedido ON pcp_consumo_real (pedido)`);
+  // (f2) 08/12/2026 — o HISTÓRICO das mudanças em massa da tela "Materiais das estruturas" (renomear, material da
+  //      barra, destino…): cada mudança guarda as Estruturas como estavam ANTES e como ficaram — é o que permite
+  //      ver quem mudou o quê e DESFAZER (a "Base Quadrada Baixa" no Corte dos perfis do sheer veio de uma mudança dessas)
+  await q(`
+    CREATE TABLE IF NOT EXISTS pcp_estrutura_mudancas (
+      id                BIGSERIAL PRIMARY KEY,
+      tipo              VARCHAR(20) NOT NULL,
+      nome              VARCHAR(160) NOT NULL,
+      mudanca           JSONB NOT NULL,
+      resumo            TEXT,
+      estruturas        JSONB NOT NULL DEFAULT '[]'::jsonb,
+      custo_novas       JSONB,
+      por               BIGINT,
+      por_nome          VARCHAR(160),
+      created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+      desfeita_em       TIMESTAMPTZ,
+      desfeita_por      BIGINT,
+      desfeita_por_nome VARCHAR(160),
+      confirmadas       JSONB
+    )`);
+  // 09/12/2026 — a CONFIRMAÇÃO da prévia ("Conferi — é o mesmo perfil"): os pares corte × material da barra que o PCP
+  // confirmou dividir a barra; enquanto a mudança está em vigor, o lote não avisa "MATERIAL DA BARRA" para esses pares
+  await q(`ALTER TABLE pcp_estrutura_mudancas ADD COLUMN IF NOT EXISTS confirmadas JSONB`);
+  // 08/12/2026 — CUSTO REAL DA MATÉRIA-PRIMA do pedido (só administrador): cada registro é um retrato (as linhas com o
+  // usado, a perda e o custo unitário daquele momento) — registrar de novo acrescenta outro; o último é o que vale
+  await q(`
+    CREATE TABLE IF NOT EXISTS pcp_custo_real (
+      id           BIGSERIAL PRIMARY KEY,
+      pedido       VARCHAR(64) NOT NULL,
+      versao_plano INTEGER,
+      etapas       JSONB NOT NULL,
+      totais       JSONB NOT NULL,
+      ajustes      JSONB NOT NULL DEFAULT '[]'::jsonb,
+      obs          TEXT,
+      por          BIGINT,
+      por_nome     VARCHAR(160),
+      created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`);
+  await q(`CREATE INDEX IF NOT EXISTS idx_custo_real_pedido ON pcp_custo_real (pedido, id DESC)`);
 
   // ── ESTOQUE DE TECIDO (04/12/2026) ─────────────────────────────────────────────────────────────
   // Os ROLOS de tecido que a fábrica tem, cada um com o seu comprimento, para o plano de corte do tecido
@@ -815,6 +933,10 @@ export async function migrate() {
       atualizado_em   TIMESTAMPTZ NOT NULL DEFAULT now()
     )`);
   await q(`CREATE INDEX IF NOT EXISTS idx_tecido_rolos_tecido ON pcp_tecido_rolos (colecao, cor, largura_m)`);
+  // ETIQUETA DO ROLO (08/12/2026): quantas vezes a etiqueta do rolo foi impressa e a última vez — a tela do estoque
+  // mostra "sem etiqueta" no rolo que ainda não tem (imprimir não é editar o rolo: `atualizado_em` não muda).
+  await q(`ALTER TABLE pcp_tecido_rolos ADD COLUMN IF NOT EXISTS etiqueta_vezes INT NOT NULL DEFAULT 0`);
+  await q(`ALTER TABLE pcp_tecido_rolos ADD COLUMN IF NOT EXISTS etiqueta_em TIMESTAMPTZ`);
   // RESERVAS: os metros de cada rolo que o plano EMITIDO de um pedido vai usar (gravadas na emissão do plano;
   // limpas pela baixa do pedido, pela sobra registrada ou pela reemissão). Um registro por rolo × pedido.
   await q(`
@@ -877,6 +999,13 @@ export const DE_PARA_VARIANTE = [
 ];
 // Estrutura sheer → [fórmula do seed, fórmula certa] da altura do tecido: 2 × altura + a folga do tubo
 // (32 mm = 15 cm · 40 e 47 mm = 20 cm — a tabela `enrolTubo` do Núcleo, a mesma do consumo).
+// 08/12/2026 — (altura + folga do tubo) × 2: [chave, fórmulas antigas aceitas, fórmula nova] (tubo 32 = 15; 40 e 47 = 20)
+export const SHEER_FOLGA_DOBRADA = [
+  ['soft-sheer-trilho-plus', ['2*A + 15'], '(A + 15) * 2'], ['soft-sheer-bando-vision', ['2*A + 15', '(A+20)*2'], '(A + 15) * 2'],
+  ['intermed-plus-32-sheer', ['2*A + 15'], '(A + 15) * 2'], ['intermed-bv-32-sheer', ['2*A + 15'], '(A + 15) * 2'],
+  ['premium-sheer-bando-vision', ['2*A + 20'], '(A + 20) * 2'], ['premium-sheer-trilho-plus', ['2*A + 20'], '(A + 20) * 2'],
+  ['motor-sheer-trilho-plus-47', ['2*A + 20'], '(A + 20) * 2'], ['motor-sheer-bando-vision-47', ['2*A + 20'], '(A + 20) * 2'],
+];
 export const SHEER_ALTURA_DOBRO = [
   ['soft-sheer-trilho-plus', 'A + 15', '2*A + 15'], ['soft-sheer-bando-vision', 'A + 15', '2*A + 15'],
   ['intermed-plus-32-sheer', 'A + 15', '2*A + 15'], ['intermed-bv-32-sheer', 'A + 15', '2*A + 15'],

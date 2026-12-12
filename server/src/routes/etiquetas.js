@@ -1,14 +1,17 @@
 /**
  * Rotas das etiquetas próprias (F2).
- *   GET  /campos                       dicionário de campos disponíveis
+ *   GET  /campos                       dicionário de campos disponíveis (com grupo e fonte — 07/12/2026)
  *   GET  /modelos                      modelos ativos (alimenta editor/preview)
- *   POST /modelos                      cria modelo                  (admin, CSRF)
+ *   POST /modelos                      cria modelo                  (admin, CSRF) — `layout` e as opções de
+ *                                      cada campo (pt, quebra, linha_inteira, varias_linhas, destaque) desde 07/12/2026
  *   PUT  /modelos?id=N                 atualiza modelo              (admin, CSRF)
  *   DELETE /modelos?id=N               desativa modelo              (admin, CSRF)
  *   GET  /dados?pedidos=a,b[&setores=1,2][&seq=1:tecido,2:montagem]   prévia (sem registrar)
- *   POST /imprimir { pedidos:[], setor_ids?, peca_ids?, sequencias?: { [setorId]: tipo } }   gera códigos
+ *   POST /imprimir { pedidos:[], setor_ids?, peca_ids?, sequencias?: { [setorId]: tipo },
+ *                    selecao?: { pecas: [ids], nao_impressas?: bool, descricao?: '' } }   gera códigos
  *        faltantes + registra log + devolve os dados de impressão (CSRF)
- *   GET  /log?pedido=x                 histórico recente (com a sequência em que cada impressão saiu)
+ *   GET  /log?pedido=x                 histórico recente (com a sequência em que cada impressão saiu e, na impressão
+ *                                      de uma seleção, o que foi escolhido)
  *
  * 29/11/2026 — as etiquetas de cada setor saem NA SEQUÊNCIA DO PLANO de produção (o documento que o setor
  * segue: corte do tecido, corte dos perfis ou montagem). `seq` / `sequencias` = a escolha feita na hora, por
@@ -17,20 +20,40 @@
  * documento do lote. Pedido não emitido que já teve o Plano de corte por peça (antigo) impresso segue na ordem
  * dos itens — a etiqueta acompanha o papel que está na bancada. Regra: `sequencia-plano.js`; banco e plano:
  * `etiquetas-sequencia.js`.
+ *
+ * 08/12/2026 — IMPRIMIR SÓ UMA PARTE: `selecao` (as peças que a tela escolheu — parte, ambiente, rolo do tecido, item,
+ * busca, uma peça só). As etiquetas são montadas para o pedido INTEIRO, na sequência do plano, e só então separadas: a
+ * posição de cada peça ("037/350", rolo · faixa) é a mesma da impressão completa. A seleção NÃO emite o plano (vale o da
+ * prévia: o emitido ou, sem ele, o calculado agora) — uma etiqueta de teste não pode reservar os rolos do estoque. Regra:
+ * `etiquetas-selecao.js`.
  */
 import { Router } from 'express';
 import { requireAuth, requireAdmin, requireCsrf, requirePerm, audit } from '../auth.js';
-import { q } from '../db.js';
+import { q, pool } from '../db.js';
 import { ah, HttpError } from '../util.js';
 import {
   CAMPOS_ETIQUETA, dadosEtiquetas, gerarCodigosFaltantes, modelosAtivos, registrarImpressao,
 } from '../etiquetas.js';
 import { ordenarEtiquetasPeloPlano, lerEscolhas, resumoDaSequencia } from '../etiquetas-sequencia.js';
+import { lerSelecao, aplicarSelecao, gruposDoHistorico } from '../etiquetas-selecao.js';
+import { validarModelo, normCampos, layoutParaGravar, idDeSetor, idDoModelo } from '../etiquetas-modelo.js';
 
 const r = Router();
 r.use(requireAuth);
 
 const parseLista = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
+
+/**
+ * O nome de um modelo EXCLUÍDO não pode prender o nome para sempre (o nome é único na tabela, ativos e excluídos):
+ * antes de gravar um modelo com esse nome, o excluído ganha "(excluído #id)" no fim.
+ */
+async function liberarNomeDeExcluido(nome) {
+  await q(
+    `UPDATE pcp_etiqueta_modelos SET nome = left(nome, 60) || ' (excluído #' || id || ')', updated_at = now()
+     WHERE nome = $1 AND ativo = FALSE`,
+    [nome]
+  );
+}
 
 r.get('/campos', ah(async (req, res) => {
   res.json({ data: CAMPOS_ETIQUETA });
@@ -40,52 +63,24 @@ r.get('/modelos', ah(async (req, res) => {
   res.json({ data: await modelosAtivos() });
 }));
 
-const CODIGOS = ['NENHUM', 'BARRAS', 'QR', 'AMBOS'];
-
-function validarModelo(d, partial = false) {
-  if (!partial && (!d.nome || !String(d.nome).trim())) throw new HttpError(422, 'Nome do modelo é obrigatório');
-  if (d.nome != null && String(d.nome).length > 80) throw new HttpError(422, 'Nome muito longo (máx. 80)');
-  for (const f of ['largura_mm', 'altura_mm']) {
-    if (d[f] != null && !(Number.isFinite(Number(d[f])) && Number(d[f]) >= 10 && Number(d[f]) <= 500))
-      throw new HttpError(422, `Medida inválida em ${f} (entre 10 e 500 mm)`);
-  }
-  if (d.codigo != null && !CODIGOS.includes(String(d.codigo)))
-    throw new HttpError(422, `Código impresso inválido (use ${CODIGOS.join(', ')})`);
-  if (d.setores !== undefined && !Array.isArray(d.setores))
-    throw new HttpError(422, 'Campo setores deve ser uma lista de IDs');
-  if (d.campos !== undefined) {
-    if (!Array.isArray(d.campos)) throw new HttpError(422, 'Campo campos deve ser uma lista');
-    for (const c of d.campos) {
-      if (!c || typeof c !== 'object' || !c.chave || !String(c.chave).trim())
-        throw new HttpError(422, 'Cada campo do modelo precisa de uma chave');
-      if (c.tam != null && !['P', 'M', 'G'].includes(String(c.tam)))
-        throw new HttpError(422, 'Tamanho de campo inválido (P, M ou G)');
-    }
-  }
-}
-
-const normCampos = (campos) => (campos || []).map((c) => ({
-  chave: String(c.chave).trim().slice(0, 80),
-  rotulo: c.rotulo != null ? String(c.rotulo).slice(0, 40) : '',
-  tam: ['P', 'M', 'G'].includes(String(c.tam)) ? String(c.tam) : 'M',
-  negrito: c.negrito === true,
-}));
-
 r.post('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
   const d = req.body || {};
   validarModelo(d);
+  await liberarNomeDeExcluido(String(d.nome).trim());
+  const layout = layoutParaGravar(d.layout, null);
   const { rows } = await q(
-    `INSERT INTO pcp_etiqueta_modelos (nome, largura_mm, altura_mm, setores, campos, codigo, padrao)
-     VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7)
+    `INSERT INTO pcp_etiqueta_modelos (nome, largura_mm, altura_mm, setores, campos, codigo, padrao, layout)
+     VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8::jsonb)
      ON CONFLICT (nome) DO NOTHING RETURNING id`,
     [
       String(d.nome).trim(),
       d.largura_mm != null ? Number(d.largura_mm) : 100,
       d.altura_mm != null ? Number(d.altura_mm) : 24,
-      JSON.stringify((d.setores || []).map(Number)),
+      JSON.stringify((d.setores || []).map(idDeSetor)),
       JSON.stringify(normCampos(d.campos)),
       d.codigo || 'AMBOS',
       d.padrao === true,
+      layout ? JSON.stringify(layout) : null,
     ]
   );
   if (!rows[0]) throw new HttpError(409, 'Já existe um modelo com esse nome');
@@ -95,13 +90,23 @@ r.post('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
 }));
 
 r.put('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
-  const id = Number(req.query.id || 0);
+  const id = idDoModelo(req.query.id);
   if (!id) throw new HttpError(400, 'ID obrigatório');
   const d = req.body || {};
   validarModelo(d, true);
+  if (d.nome != null) await liberarNomeDeExcluido(String(d.nome).trim());
   let result;
+  const client = await pool.connect();
   try {
-    result = await q(
+    await client.query('BEGIN');
+    // o desenho: a opção de 08/12 que não vem no corpo (tela anterior ao deploy) fica como está gravada — lida com a
+    // linha TRAVADA até gravar: duas gravações juntas (aba antiga e aba nova) não desfazem uma à outra
+    let layout = null;
+    if (d.layout !== undefined) {
+      const { rows: atual } = await client.query('SELECT layout FROM pcp_etiqueta_modelos WHERE id = $1 AND ativo = TRUE FOR UPDATE', [id]);
+      layout = layoutParaGravar(d.layout, atual[0] ? atual[0].layout : null);
+    }
+    result = await client.query(
       `UPDATE pcp_etiqueta_modelos SET
          nome       = COALESCE($2, nome),
          largura_mm = COALESCE($3, largura_mm),
@@ -110,6 +115,9 @@ r.put('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
          campos     = COALESCE($6::jsonb, campos),
          codigo     = COALESCE($7, codigo),
          padrao     = COALESCE($8, padrao),
+         -- o desenho só muda quando vem no corpo (layout: null = o desenho de sempre, menos a posição do QR e a
+         -- separação das informações, que só voltam ao padrão quando vêm escritas — lado / nenhuma)
+         layout     = CASE WHEN $9 THEN $10::jsonb ELSE layout END,
          updated_at = now()
        WHERE id = $1 AND ativo = TRUE`,
       [
@@ -117,15 +125,21 @@ r.put('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
         d.nome != null ? String(d.nome).trim() : null,
         d.largura_mm != null ? Number(d.largura_mm) : null,
         d.altura_mm != null ? Number(d.altura_mm) : null,
-        d.setores !== undefined ? JSON.stringify(d.setores.map(Number)) : null,
+        d.setores !== undefined ? JSON.stringify(d.setores.map(idDeSetor)) : null,
         d.campos !== undefined ? JSON.stringify(normCampos(d.campos)) : null,
         d.codigo || null,
         typeof d.padrao === 'boolean' ? d.padrao : null,
+        d.layout !== undefined,
+        layout ? JSON.stringify(layout) : null,
       ]
     );
+    await client.query('COMMIT');
   } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
     if (e.code === '23505') throw new HttpError(409, 'Já existe um modelo com esse nome');
     throw e;
+  } finally {
+    client.release();
   }
   if (result.rowCount === 0) throw new HttpError(404, 'Modelo não encontrado');
   await audit(req.session.user.id, 'pcp', 'etiqueta.modelo.update', { entityType: 'pcp_etiqueta_modelo', entityId: id });
@@ -133,7 +147,7 @@ r.put('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
 }));
 
 r.delete('/modelos', requireAdmin, requireCsrf, ah(async (req, res) => {
-  const id = Number(req.query.id || 0);
+  const id = idDoModelo(req.query.id);
   if (!id) throw new HttpError(400, 'ID obrigatório');
   const result = await q(
     'UPDATE pcp_etiqueta_modelos SET ativo = FALSE, updated_at = now() WHERE id = $1 AND ativo = TRUE',
@@ -160,6 +174,15 @@ r.post('/imprimir', requirePerm('etiquetas', 'editar'), requireCsrf, ah(async (r
   const setorIds = Array.isArray(req.body?.setor_ids) ? req.body.setor_ids.map(Number).filter(Boolean) : null;
   if (!pedidos.length && !(pecaIds && pecaIds.length))
     throw new HttpError(422, 'Envie { pedidos: [...] } ou { peca_ids: [...] }');
+  // 08/12/2026 — IMPRIMIR SÓ UMA PARTE: as peças escolhidas na prévia, dentro dos pedidos dela
+  const lida = lerSelecao(req.body ? req.body.selecao : undefined);
+  if (lida.erro) throw new HttpError(422, lida.erro);
+  const sel = lida.selecao;
+  if (sel) {
+    if (!pedidos.length) throw new HttpError(422, 'A seleção vale para os pedidos da prévia: envie { pedidos: [...], selecao: { pecas: [...] } }.');
+    if (pecaIds && pecaIds.length) throw new HttpError(422, 'Envie a seleção OU peca_ids, não os dois.');
+    return imprimirSelecao(req, res, { pedidos, setorIds, sel });
+  }
 
   // Peças antigas sem código ganham o código próprio agora (idempotente).
   let gerados = 0;
@@ -193,6 +216,52 @@ r.post('/imprimir', requirePerm('etiquetas', 'editar'), requireCsrf, ah(async (r
   res.json({ ...dados, reimpressao, codigos_gerados: gerados });
 }));
 
+/**
+ * A impressão de uma SELEÇÃO de peças: as etiquetas do pedido inteiro (a posição de cada peça no plano é a de sempre),
+ * na sequência da prévia — sem emitir o plano —, e só as escolhidas saem. O histórico guarda o que foi escolhido.
+ */
+async function imprimirSelecao(req, res, { pedidos, setorIds, sel }) {
+  // só as peças escolhidas ganham o código próprio agora (as outras, quando forem impressas)
+  const { rowCount: gerados } = await q(
+    `UPDATE pcp_pecas pp SET cod_barras = 'PP' || pp.item_id || '-' || pp.numero, vinculada_em = now(), updated_at = now()
+     FROM pcp_itens i
+     WHERE i.id = pp.item_id AND i.pedido = ANY($1) AND pp.id = ANY($2::bigint[]) AND pp.cod_barras IS NULL`,
+    [pedidos, sel.pecas]
+  );
+  const { detalhe, ...dados } = await ordenarEtiquetasPeloPlano(await dadosEtiquetas(pedidos, { setorIds }), {
+    escolhas: lerEscolhas(req.body && req.body.sequencias), emitir: false, soEmitido: false,
+    userId: req.session.user.id, userNome: req.session.user.full_name,
+  });
+  const escolha = aplicarSelecao(dados.grupos || [], sel);
+  if (!escolha.grupos.length) {
+    if (escolha.fora.length === sel.pecas.length) throw new HttpError(422, 'Nenhuma das peças escolhidas está nos pedidos e setores da prévia — gere a prévia de novo.');
+    if (sel.nao_impressas) throw new HttpError(422, 'Nada a imprimir: as peças escolhidas já têm etiqueta impressa em todos os setores escolhidos. Desmarque "só as que ainda não têm etiqueta" para reimprimir.');
+    throw new HttpError(422, 'Nada a imprimir com essa seleção (nenhum setor com modelo de etiqueta para estas peças).');
+  }
+  const avisos = [...(dados.avisos || [])];
+  if (escolha.fora.length) avisos.push(`${escolha.fora.length} peça(s) escolhida(s) não estão mais nos pedidos da prévia — ficaram de fora. Gere a prévia de novo.`);
+  if (escolha.ja_impressas.length) avisos.push(`${escolha.ja_impressas.length} peça(s) escolhida(s) já tinham etiqueta impressa em todos os setores escolhidos — ficaram de fora ("só as que ainda não têm etiqueta").`);
+  const unicas = new Map();
+  for (const g of escolha.grupos) for (const e of g.etiquetas) if (!unicas.has(e.peca_id)) unicas.set(e.peca_id, e);
+  // no histórico, só os pedidos que tiveram etiqueta nesta impressão (a prévia pode ter outros)
+  const pedidosQueSaem = pedidos.filter((p) => [...unicas.values()].some((e) => e.pedido === p));
+  const { reimpressao } = await registrarImpressao(pedidosQueSaem.length ? pedidosQueSaem : pedidos, [...unicas.values()], {
+    setorIds, userId: req.session.user.id, userNome: req.session.user.full_name,
+    detalhe: detalhe ? {
+      ...detalhe, grupos: gruposDoHistorico(detalhe.grupos, escolha.grupos), completo: false,
+      selecao: { descricao: sel.descricao || null, pecas: unicas.size, nao_impressas: sel.nao_impressas },
+    } : { completo: false, selecao: { descricao: sel.descricao || null, pecas: unicas.size, nao_impressas: sel.nao_impressas } },
+  });
+  await audit(req.session.user.id, 'pcp', 'etiqueta.imprimir.selecao', { entityType: 'pcp_etiqueta' });
+  res.json({
+    ...dados, grupos: escolha.grupos, avisos, reimpressao, codigos_gerados: gerados,
+    selecao: {
+      pecas: unicas.size, etiquetas: escolha.grupos.reduce((s, g) => s + g.etiquetas.length, 0), descricao: sel.descricao || null,
+      fora: escolha.fora.length, ja_impressas: escolha.ja_impressas.length,
+    },
+  });
+}
+
 r.get('/log', requirePerm('etiquetas', 'ver'), ah(async (req, res) => {
   const pedido = String(req.query.pedido || '').trim();
   const { rows } = await q(
@@ -207,7 +276,12 @@ r.get('/log', requirePerm('etiquetas', 'ver'), ah(async (req, res) => {
   // em que SEQUÊNCIA saiu, em palavras: "Corte: corte do tecido · Montagem: montagem e embalagem (plano v2)"
   const { rows: setores } = await q('SELECT id, nome FROM pcp_setores');
   const nome = new Map(setores.map((s) => [Number(s.id), s.nome]));
-  res.json({ data: rows.map(({ detalhe, ...l }) => ({ ...l, sequencia: resumoDaSequencia(detalhe, nome) })) });
+  // 08/12/2026 — a impressão de uma seleção (ou de uma peça avulsa) é PARCIAL; a seleção diz o que foi escolhido
+  res.json({ data: rows.map(({ detalhe, ...l }) => ({
+    ...l, sequencia: resumoDaSequencia(detalhe, nome),
+    parcial: !!(detalhe && detalhe.completo === false),
+    selecao: detalhe && detalhe.selecao && detalhe.selecao.descricao ? String(detalhe.selecao.descricao) : null,
+  })) });
 }));
 
 export default r;

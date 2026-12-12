@@ -8,11 +8,15 @@
  *   DELETE /api/pcp/tecido/rolos/:id         exclui (só rolo sem reserva; com reserva: inativar)   (CSRF)
  *   POST   /api/pcp/tecido/rolos/iguais      { ids, grupo? } marca como iguais · grupo null desmarca (CSRF)
  *   POST   /api/pcp/tecido/rolos/:id/sobra   { metros, pedido? } a sobra medida + limpa a reserva  (CSRF)
+ *   POST   /api/pcp/tecido/rolos/etiquetas   { ids } registra a impressão das etiquetas dos rolos e devolve os
+ *                                            rolos na ordem pedida (+ `faltando`) — quem edita o estoque ou
+ *                                            imprime etiquetas (08/12/2026)                         (CSRF)
  *   POST   /api/pcp/tecido/baixa-pedido      { pedido } baixa pelo plano (desconta as reservas)    (CSRF)
  *   GET    /api/pcp/tecido/colecoes          coleções do Núcleo (larguras, cores, faixa padrão)
  *   GET    /api/pcp/tecido/divisao?pedido=   a divisão À MÃO do pedido: [{ peca_id, rolo_id }]
  *   PUT    /api/pcp/tecido/divisao           { pedido, escolhas: [{ peca_id, rolo_id | null }] } — o rolo de cada peça
- *                                            de um cômodo maior que um rolo (null = volta ao automático)   (CSRF)
+ *                                            (qualquer peça, qualquer rolo do tecido — 10/12/2026; null = volta ao
+ *                                            automático); devolve `avisos` (cômodo em rolos não iguais)   (CSRF)
  *
  * Ler = estoque:ver OU fila:ver · escrever = estoque:editar OU fila:editar. Erro de validação com o campo:
  * `{ error, campo }` (a tela marca o campo).
@@ -23,7 +27,7 @@ import { ah, HttpError } from '../util.js';
 import { resumirRolos } from '../tecido-estoque.js';
 import {
   listarRolos, criarRolos, atualizarRolo, excluirRolo, marcarIguais, registrarSobra, baixaPeloPlano,
-  divisaoDoPedido, gravarDivisao,
+  divisaoDoPedido, gravarDivisao, registrarEtiquetas,
 } from '../tecido-estoque-db.js';
 import { consultarColecoesNucleo } from '../produtos-client.js';
 
@@ -39,6 +43,8 @@ const requireUmaDe = (...pares) => (req, res, next) => {
 };
 const LER = requireUmaDe(['estoque', 'ver'], ['fila', 'ver']);
 const ESCREVER = requireUmaDe(['estoque', 'editar'], ['fila', 'editar']);
+// a etiqueta do rolo: quem edita o estoque OU quem imprime etiquetas (e vê o estoque — sem isso não chega à tela)
+const ETIQUETA = requireUmaDe(['estoque', 'editar'], ['fila', 'editar'], ['etiquetas', 'editar']);
 
 const quem = (req) => ({
   userId: req.session.user.id,
@@ -71,6 +77,12 @@ r.post('/rolos/iguais', requireCsrf, ESCREVER, ah(async (req, res) => {
   res.json(await marcarIguais(d.ids, grupo, quem(req)));
 }));
 
+// a impressão das etiquetas dos rolos: registra (+1, quando, auditoria) e devolve os rolos na ordem pedida
+r.post('/rolos/etiquetas', requireCsrf, LER, ETIQUETA, ah(async (req, res) => {
+  const b = corpo(req);
+  res.json(await registrarEtiquetas(b.ids, quem(req)));
+}));
+
 r.put('/rolos/:id', requireCsrf, ESCREVER, ah(async (req, res) => {
   res.json(await atualizarRolo(req.params.id, corpo(req), quem(req)));
 }));
@@ -90,7 +102,7 @@ r.post('/baixa-pedido', requireCsrf, ESCREVER, ah(async (req, res) => {
   res.json(await baixaPeloPlano(pedido, quem(req)));
 }));
 
-// DIVISÃO À MÃO (07/12/2026): o rolo de cada peça do cômodo maior que um rolo — o plano de corte respeita
+// DIVISÃO À MÃO (07/12/2026; livre em 10/12/2026): o rolo de cada peça, em qualquer rolo do tecido — o plano de corte respeita
 r.get('/divisao', LER, ah(async (req, res) => {
   const pedido = String(req.query.pedido || '').trim();
   if (!pedido) throw new HttpError(400, 'Parâmetro "pedido" obrigatório');

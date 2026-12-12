@@ -7,8 +7,10 @@ import { HttpError } from './util.js';
 import { calcularPlanoNucleo } from './ordem-corte-nucleo.js';
 import { listaMateriaisDosPedidos } from './lista-materiais.js';
 import { planoCorteHabilitado } from './produtos-client.js';
-import { montarProducao, planoComoAVenda, resumoDasPartes, parteDoItem, comodoDoItem } from './producao.js';
-import { producaoCfg } from './estrutura-peca.js';
+import { montarProducao, planoComoAVenda, resumoDasPartes, parteDoItem, comodoDoItem, travadoDoPlano } from './producao.js';
+import { marcasDaBaixa, cortadasPelasEtapas } from './corte-feito.js';
+import { rolosDisponiveisParaPedido, divisaoDoPedido } from './tecido-estoque-db.js';
+import { producaoCfg, chaveDaConfirmacao } from './estrutura-peca.js';
 import { roteiroDaLinha } from './roteiro.js';
 import { linhaDoSku, semEstruturaLocal } from './nucleo-spec.js';
 
@@ -25,14 +27,14 @@ export async function filaDoPedido(pedido) {
      FROM pcp_pecas pp JOIN pcp_itens i ON i.id = pp.item_id
      WHERE i.pedido = $1 ORDER BY pp.item_id, pp.numero`, [pedido]);
   const { rows: etapas } = await q(
-    `SELECT e.peca_id, e.setor_id, e.inicio, e.fim
+    `SELECT e.peca_id, e.setor_id, e.inicio, e.fim, e.inicio_manual, e.fim_manual
      FROM pcp_peca_etapas e JOIN pcp_pecas pp ON pp.id = e.peca_id JOIN pcp_itens i ON i.id = pp.item_id
      WHERE i.pedido = $1`, [pedido]);
   const porPeca = new Map();
   for (const e of etapas) {
     const k = Number(e.peca_id);
     if (!porPeca.has(k)) porPeca.set(k, []);
-    porPeca.get(k).push({ setor_id: Number(e.setor_id), inicio: e.inicio, fim: e.fim });
+    porPeca.get(k).push({ setor_id: Number(e.setor_id), inicio: e.inicio, fim: e.fim, inicio_manual: e.inicio_manual === true, fim_manual: e.fim_manual === true });
   }
   for (const p of pecas) p.etapas = porPeca.get(Number(p.id)) || [];
   const { rows: setores } = await q('SELECT id, nome, ordem, ordem_corte FROM pcp_setores WHERE ativo = TRUE ORDER BY ordem, id');
@@ -61,6 +63,17 @@ export async function estruturasDoPcp() {
     `SELECT id, chave, nome, familia, tubo, unidade, cortes, componentes, variantes_nucleo, produto_sku, ativo
      FROM pcp_produtos ORDER BY id`);
   return rows.map((r) => ({ ...r, id: Number(r.id) }));
+}
+
+/**
+ * Os pares corte × material da barra CONFIRMADOS na prévia de Materiais das estruturas ("Conferi — é o mesmo perfil"),
+ * das mudanças em vigor: o lote não avisa "MATERIAL DA BARRA" para eles (09/12/2026). Set de `chaveDaConfirmacao`.
+ */
+export async function barrasConfirmadas(exec = q) {
+  const { rows } = await exec('SELECT confirmadas FROM pcp_estrutura_mudancas WHERE desfeita_em IS NULL AND confirmadas IS NOT NULL');
+  const out = new Set();
+  for (const r of rows) for (const c of (Array.isArray(r.confirmadas) ? r.confirmadas : [])) if (c && c.corte && c.material) out.add(chaveDaConfirmacao(c.corte, c.material));
+  return out;
 }
 
 /** Os parâmetros da produção (`pcp_config.producao_cfg`), saneados; sem a chave, o padrão do código. */
@@ -145,28 +158,36 @@ export async function producaoDoPedido(pedido, { compativel = false } = {}) {
   const { itens, pecas, setores } = await filaDoPedido(codigo);
   if (!itens.length) throw new HttpError(404, 'Pedido não encontrado na fila do PCP');
   const { rows: info } = await q(
-    `SELECT cliente, vendedor, modalidade, observacoes, prazo_dias, to_char(aprovado_fin, 'YYYY-MM-DD') AS aprovado_fin, por_partes, ordem_partes, sequencia_corte
+    `SELECT cliente, vendedor, modalidade, observacoes, prazo_dias, to_char(aprovado_fin, 'YYYY-MM-DD') AS aprovado_fin, por_partes, ordem_partes, sequencia_corte, cortado, corte_feito
      FROM pcp_pedido_info WHERE pedido = $1`, [codigo]);
-  const [estruturas, cfgGravada, impressoes] = await Promise.all([
-    estruturasDoPcp(), carregarProducaoCfg(), impressoesDoPedido(codigo).catch(() => ({})),
+  const [estruturas, cfgGravada, impressoes, confirmadas] = await Promise.all([
+    estruturasDoPcp(), carregarProducaoCfg(), impressoesDoPedido(codigo).catch(() => ({})), barrasConfirmadas().catch(() => new Set()),
   ]);
   // a sequência do corte: a escolhida para ESTE pedido vence o padrão da fábrica
   const doPedido = info[0] && SEQUENCIAS.includes(info[0].sequencia_corte) ? info[0].sequencia_corte : null;
   const cfg = compativel
-    ? { ...cfgGravada, fonte_cortes: 'nucleo', sequencia_de_corte: 'pedido' }
+    ? { ...cfgGravada, fonte_cortes: 'nucleo', sequencia_de_corte: 'pedido', perfis_mesma_sequencia: false }
     : (doPedido ? { ...cfgGravada, sequencia_de_corte: doPedido } : cfgGravada);
   // 1º a lista de materiais (a peça como a venda cotou — é ela que diz a variante de corte); 2º o plano de
   // corte por peça, pedido com essa variante. Cada um falha sozinho.
-  const lista = await listaMateriaisDosPedidos([codigo], { rolos: true }).catch((e) => ({ habilitado: false, motivo: e.message, data: null, avisos: [] }));
+  // 11/12/2026 — o JÁ CORTADO: as marcas do PCP e o que o plano emitido já tinha travado (o modo compatível não trava nada)
+  const cortado = info[0] && info[0].cortado && typeof info[0].cortado === 'object' ? info[0].cortado : null;
+  // 11/12/2026 — e a BAIXA DO CORTE (por coisa: as marcas da versão em vigor e as peças com o corte registrado no setor)
+  const corteFeito = info[0] && info[0].corte_feito && typeof info[0].corte_feito === 'object' ? info[0].corte_feito : null;
+  const travado = !compativel ? await travadoDoPedido(codigo, cortado, corteFeito, pecas, setores, cfgGravada.setores_de_corte) : null;
+  let lista = await listaMateriaisDosPedidos([codigo], { rolos: true }).catch((e) => ({ habilitado: false, motivo: e.message, data: null, avisos: [] }));
+  if (travado && travado.tecidoPecas.size && lista && lista.data) lista = await tecidoDoQueFalta(codigo, pecas, lista, travado);
   const plano = planoCorteHabilitado()
     ? await calcularPlanoNucleo(codigo, planoComoAVenda({ itens, pecas, lista, estruturas })).catch(() => null)
     : null;
   const doc = montarProducao({
-    pedido: codigo, itens, pecas, plano, setores, estruturas, cfg,
+    pedido: codigo, itens, pecas, plano, setores, estruturas, cfg, barrasConfirmadas: confirmadas,
     lista: lista && lista.data ? lista : (lista ? { ...lista, data: null } : null),
     porPartes: info[0] ? info[0].por_partes : null,
     ordemPartes: info[0] ? info[0].ordem_partes : null,
+    travado,
   });
+  if (doc.travado) doc.travado.marcas_em = (cortado && cortado.marcas && cortado.marcas.em) || null;
   return {
     ...doc,
     gerado_em: new Date().toISOString(),
@@ -179,6 +200,47 @@ export async function producaoDoPedido(pedido, { compativel = false } = {}) {
     sequencia_escolha: { do_pedido: doPedido, da_fabrica: cfgGravada.sequencia_de_corte },
     impressoes,
   };
+}
+
+/**
+ * o JÁ CORTADO do pedido: o plano emitido em vigor + as marcas antigas do PCP (`cortado`, as duas coisas juntas) + a BAIXA
+ * DO CORTE por coisa (`corte_feito` da versão em vigor) + as peças com o corte REGISTRADO no setor (bipagem ou baixa à mão).
+ * null = nada travado (ou o plano ainda não foi emitido).
+ */
+async function travadoDoPedido(codigo, cortado, corteFeito, pecas, setores, setoresCorte) {
+  const { rows } = await q('SELECT versao, plano FROM pcp_producao_emissoes WHERE pedido = $1 ORDER BY versao DESC LIMIT 1', [codigo]);
+  if (!rows.length) return null;
+  const mb = marcasDaBaixa(corteFeito, rows[0].versao);
+  const pelasEtapas = cortadasPelasEtapas(pecas, setores, setoresCorte);
+  const porCoisa = {};
+  for (const c of ['tecido', 'perfis']) porCoisa[c] = { rodadas: mb[c].rodadas, pecas: [...mb[c].pecas, ...pelasEtapas[c]] };
+  return travadoDoPlano(rows[0].plano, (cortado && cortado.marcas) || null, porCoisa);
+}
+
+/**
+ * o tecido do que FALTA cortar: o Núcleo planeja só as peças sem faixa travada, nos rolos com o que sobrou deles (o rolo menos
+ * as faixas já cortadas); a peça de um cômodo já começado num rolo do estoque vai para esse rolo (a escolha à mão vence).
+ * Não deu = o plano sai sem o tecido novo e a emissão recusa (`estoque_incompleto`).
+ */
+async function tecidoDoQueFalta(codigo, pecas, lista, travado) {
+  const restantes = pecas.map((p) => Number(p.id)).filter((id) => !travado.tecidoPecas.has(id));
+  try {
+    const rolos = (await rolosDisponiveisParaPedido(codigo))
+      .map((r) => ({ ...r, metros: Math.round((Number(r.metros) - (travado.uso.get(Number(r.id)) || 0)) * 100) / 100 }))
+      .filter((r) => r.metros > 0.009);
+    const divisao = new Map([...travado.fixar, ...(await divisaoDoPedido(codigo))]);
+    const l2 = restantes.length ? await listaMateriaisDosPedidos([codigo], { rolos, pecaIds: restantes, divisao }) : { data: { plano_tecido: [] }, avisos: [] };
+    if (!l2 || !l2.data) throw new Error((l2 && l2.motivo) || 'o Núcleo não respondeu');
+    return {
+      ...lista,
+      data: { ...lista.data, plano_tecido: l2.data.plano_tecido || [] },
+      avisos: [...new Set([...(lista.avisos || []), ...(l2.avisos || [])])],
+      ...(l2.estoque_incompleto ? { estoque_incompleto: l2.estoque_incompleto } : {}),
+    };
+  } catch (e) {
+    const motivo = `não deu para planejar o tecido do que falta cortar (${(e && e.message) || e})`;
+    return { ...lista, data: { ...lista.data, plano_tecido: [] }, estoque_incompleto: motivo, avisos: [...(lista.avisos || []), `JÁ CORTADO: ${motivo}. Recarregue antes de emitir.`] };
+  }
 }
 
 /** A SEQUÊNCIA DO CORTE deste pedido: 'partes' (rodadas por parte), 'pedido' (inteiro) ou null = padrão da fábrica. */

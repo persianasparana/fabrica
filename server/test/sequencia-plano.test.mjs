@@ -13,8 +13,10 @@ import { DE_PARA_VARIANTE } from '../src/db.js';
 import { retratoDoPlano } from '../src/plano-emitido.js';
 import {
   SEQUENCIAS_DE_ETIQUETA, NOME_DA_SEQUENCIA, COMO_DA_SEQUENCIA, rodadasDoPlano, sequenciasDoPlano, ondeNoPlano,
-  assinaturaDaSequencia, sequenciaAutomaticaDoSetor, sequenciaDoSetor, ordenarPelaSequencia,
+  assinaturaDaSequencia, sequenciaAutomaticaDoSetor, sequenciaDoSetor, ordenarPelaSequencia, dadosDoPlanoPorPeca,
+  etiquetaComOPlano, vezesDoCorte, rodadaDosPerfisDaPeca,
 } from '../src/sequencia-plano.js';
+import { QTD_MAX_DO_CORTE } from '../src/estrutura-peca.js';
 
 const SEED = JSON.parse(fs.readFileSync(new URL('../data/estrutura-produtos.json', import.meta.url), 'utf8')).produtos;
 const VARIANTE = new Map(DE_PARA_VARIANTE);
@@ -148,6 +150,33 @@ test('corte dos perfis: a peça entra na 1ª barra em que aparece, na ordem do d
   for (const k of ['tecido', 'perfis', 'montagem', 'pedido']) assert.deepEqual([...ids(s[k])].sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8], k);
 });
 
+test('rodada do corte dos perfis da etiqueta (09/12/2026): a da 1ª barra da peça, com o nº que o documento imprime', () => {
+  const d = doc();
+  const rodadas = rodadasDoPlano(d);
+  const s = sequenciasDoPlano(d);
+  const primeira = new Map();
+  for (const r of rodadas.filter((x) => (x.perfis || []).length)) {
+    for (const y of r.perfis) {
+      const x = d.perfis.find((z) => z.perfil === y.perfil);
+      for (const b of x.barras.filter((z) => z.rodada === r.n)) for (const c of b.cortes) if (!primeira.has(c.id)) primeira.set(c.id, r);
+    }
+  }
+  assert.ok(primeira.size === 7);
+  for (const x of s.perfis) {
+    const rd = rodadaDosPerfisDaPeca(x);
+    if (!primeira.has(x.id)) { assert.equal(rd, null, 'a cortina (sem perfil) não tem rodada'); continue; }
+    const r = primeira.get(x.id);
+    assert.equal(rd.n, rodadas.indexOf(r) + 1);
+    assert.equal(rd.chave, String(rd.n));
+    assert.equal(rd.total, rodadas.length);
+    assert.match(rd.nome, new RegExp(`^Rodada ${rd.n} de ${rodadas.length}( · (libera|adianta) .+)?$`));
+  }
+  // pedido cortado inteiro: não há rodada
+  assert.equal(rodadaDosPerfisDaPeca({ id: 1, perfil: 'X', barra_n: 1 }), null);
+  assert.equal(rodadaDosPerfisDaPeca({ id: 1, sem_posicao: true }), null);
+  assert.equal(rodadaDosPerfisDaPeca({ id: 1, rodada_n: 2, rodada_total: 3, rodada_libera: ['PARTE 1', 'PARTE 2'] }).nome, 'Rodada 2 de 3 · libera PARTE 1 e PARTE 2');
+});
+
 test('vale igual no plano EMITIDO (o retrato) — e sem plano de tecido tudo cai na ordem dos itens', () => {
   const d = doc();
   assert.deepEqual(sequenciasDoPlano(retratoDoPlano(d)), sequenciasDoPlano(d));
@@ -228,3 +257,85 @@ test('ordenar pela sequência: estável; o que não está no plano vai para o fi
   // um subconjunto (reimpressão de algumas peças) mantém a ordem relativa do plano
   assert.deepEqual(ordenarPelaSequencia(etiquetas.filter((e) => [1, 2, 3].includes(e.peca_id)), s.tecido).map((e) => e.peca_id), [2, 1, 3]);
 });
+
+// ── 07/12/2026 — o que o PLANO diz de cada peça vai para a etiqueta (o tubo, a Estrutura, o corte do tecido, os
+// cortes de perfil). A etiqueta do corte dos perfis lista os MESMOS cortes das barras do documento.
+
+test('etiqueta × plano: os cortes de perfil de cada peça na etiqueta são os mesmos das barras do Corte dos perfis', () => {
+  const d = doc();
+  const porPeca = dadosDoPlanoPorPeca(d);
+  const chave = (perfil, cm) => `${perfil}|${Math.round(Number(cm) * 10) / 10}`;
+  const dasBarras = new Map();
+  for (const x of d.perfis) {
+    for (const b of x.barras) {
+      for (const c of b.cortes) {
+        const m = dasBarras.get(c.id) || new Map();
+        m.set(chave(x.perfil, c.cm), (m.get(chave(x.perfil, c.cm)) || 0) + 1);
+        dasBarras.set(c.id, m);
+      }
+    }
+  }
+  assert.ok(dasBarras.size >= 6, 'o lote de teste corta perfis');
+  for (const p of d.pecas) {
+    const dp = porPeca.get(p.id);
+    assert.ok(dp, `peça ${p.id} no mapa`);
+    const daEtiqueta = new Map();
+    for (const c of dp.cortes) daEtiqueta.set(chave(c.perfil, c.cm), (daEtiqueta.get(chave(c.perfil, c.cm)) || 0) + c.qtd);
+    assert.deepEqual(daEtiqueta, dasBarras.get(p.id) || new Map(), `peça ${p.id}`);
+  }
+  // a cortina (peça 8) não corta perfil: nada na etiqueta
+  assert.deepEqual(porPeca.get(8).cortes, []);
+});
+
+test('etiqueta × plano: tubo, Estrutura, nº do item e o corte do tecido; o tubo VENDIDO vence o do plano', () => {
+  const d = doc();
+  const dp = dadosDoPlanoPorPeca(d).get(2);
+  const p = d.pecas.find((x) => x.id === 2);
+  assert.equal(dp.tubo, 32);
+  assert.equal(dp.item_seq, p.item_seq);
+  assert.ok(dp.estrutura, 'a Estrutura do PCP da peça');
+  assert.deepEqual(dp.tecido_corte, { l: p.tecido.corte_largura_cm, a: p.tecido.corte_altura_cm, panos: 1 });
+  const e = { peca_id: 2, tubo: 40, tubo_origem: 'venda', de_rolo: true, estrutura: null, modelo: null, item_seq: 99, tecido_corte: null, cortes: [] };
+  const com = etiquetaComOPlano(e, dp);
+  // o tubo do plano de corte é o da variante de corte (o nominal: na linha "53" da tabela ele diz 47); o vendido é o
+  // que a lista de materiais separa — a etiqueta fica com o vendido e leva o do plano para o aviso
+  assert.equal(com.tubo, 40);
+  assert.equal(com.tubo_origem, 'venda');
+  assert.equal(com.tubo_plano, 32);
+  // iguais: nada de aviso
+  assert.equal(etiquetaComOPlano({ ...e, tubo: 32 }, dp).tubo_plano, undefined);
+  // a venda não disse o tubo (ou só a Estrutura disse): o plano completa
+  const semVenda = etiquetaComOPlano({ ...e, tubo: null, tubo_origem: null }, dp);
+  assert.deepEqual([semVenda.tubo, semVenda.tubo_origem, semVenda.tubo_plano], [32, 'plano', undefined]);
+  const daEstrutura = etiquetaComOPlano({ ...e, tubo: 47, tubo_origem: 'estrutura' }, dp);
+  assert.deepEqual([daEstrutura.tubo, daEstrutura.tubo_origem], [32, 'plano']);
+  // peça que não é de rolô (painel, romana de teto motorizada…): nem o tubo do plano
+  const painel = etiquetaComOPlano({ ...e, tubo: null, tubo_origem: null, de_rolo: false }, dp);
+  assert.deepEqual([painel.tubo, painel.tubo_origem], [null, null]);
+  assert.equal(com.estrutura, dp.estrutura);
+  assert.equal(com.item_seq, p.item_seq, 'o nº do item dos documentos do lote');
+  assert.equal(com.modelo, 'Rolô Soft Sheer', 'sem o modelo da venda, o do plano');
+  assert.deepEqual(com.cortes, dp.cortes);
+  // sem plano, a etiqueta fica como veio
+  assert.equal(etiquetaComOPlano(e, null), e);
+  // peça sem tubo no plano: fica o tubo da venda
+  const semTubo = etiquetaComOPlano(e, { ...dp, tubo: null });
+  assert.deepEqual([semTubo.tubo, semTubo.tubo_origem], [40, 'venda']);
+  // plano sem peças / peça sem id: mapa vazio, sem erro
+  assert.equal(dadosDoPlanoPorPeca(null).size, 0);
+  assert.equal(dadosDoPlanoPorPeca({ pecas: [{ id: null }, { id: 'x' }] }).size, 0);
+});
+
+test('etiqueta × plano: as vezes de cada corte são as do documento — quantidade 0 não sai, fração arredonda para cima', () => {
+  // a conta do documento Corte dos perfis (producao.js), repetida aqui para comparar
+  const doDocumento = (qtd) => { const qn = Number(qtd); return qtd === 0 ? 0 : (Number.isFinite(qn) && qn > 0 ? Math.min(QTD_MAX_DO_CORTE, Math.ceil(qn)) : 1); };
+  for (const q of [0, 1, 2, 1.5, 0.2, -1, null, undefined, '', '0', '3', 'x', 9999, NaN]) assert.equal(vezesDoCorte(q), doDocumento(q), String(q));
+  const porPeca = dadosDoPlanoPorPeca({ pecas: [{ id: 7, cortes: [
+    { perfil: 'Vareta Romana', cm: 118.8, qtd: 0 }, // a fórmula deu 0 (VARETASROMANA fora da faixa): o documento não corta
+    { perfil: 'Trilho Romana', cm: 118.5, qtd: 1.5 },
+    { perfil: 'Base', cm: 100, qtd: null },
+    { perfil: 'Corda', cm: null, qtd: 2 }, // medida só em texto: não é corte de barra
+  ] }] });
+  assert.deepEqual(porPeca.get(7).cortes.map((c) => [c.perfil, c.qtd]), [['Trilho Romana', 2], ['Base', 1]]);
+});
+

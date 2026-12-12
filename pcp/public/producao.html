@@ -126,6 +126,8 @@ tr { break-inside: avoid; }
 .amostra.pontarolo { background: #55554F; }
 .amostra.esqlarg { background: linear-gradient(#2B2B27 0 3px, #fff 3px 8px, #2B2B27 8px); }
 .rolo td.px .px2.semesq { color: #7A4A00; font-weight: 800; white-space: normal; }
+/* 11/12/2026 — o JÁ CORTADO: barra e faixa travadas (ficam como foram cortadas) */
+.jc { display: inline-block; margin-top: 2px; padding: 0 3px; border: 1.5px solid #000; font-size: 7.5px; font-weight: 800; letter-spacing: .3px; line-height: 1.3; white-space: nowrap; }
 .margens-quadro { border: 1.2px solid var(--preto); border-radius: 3px; padding: 6px 10px 8px; margin: 8px 0; break-inside: avoid; background: #fff; }
 .margens-quadro .mq-t { font-weight: 800; letter-spacing: .06em; font-size: 11px; margin-bottom: 4px; }
 .margens-quadro .mq-t .sec2 { font-weight: 500; letter-spacing: 0; }
@@ -185,6 +187,11 @@ td .ok, .ok { color: #1F6B2E; font-weight: 700; }
 .divm-chip.sel { background: #1D1D1B; color: #fff; border-color: #1D1D1B; }
 .divm-chip.sel small { color: #ddd; }
 .divm-chip.mud { border-style: dashed; border-color: #C1212D; }
+.divm-chip.fixa { box-shadow: inset 3px 0 0 #1D1D1B; }
+.divm-chip.larga { color: #7A1010; border-color: #A01515; }
+.divm-cl { flex-basis: 100%; font-size: 10.5px; font-weight: 800; cursor: pointer; margin-top: 4px; text-decoration: underline dotted; }
+.divm-col.auto { border-style: dashed; background: #F7F7F5; }
+.divm-bts { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 6px; }
 .rolo-dz { padding: 6px 10px 2px; border-bottom: 1px solid var(--linha); }
 .rolo-dz svg { display: block; width: 100%; height: auto; overflow: visible; }
 .rolo table th, .rolo table td { border-left: none; border-right: none; }
@@ -278,6 +285,23 @@ tr.branco td { height: 27px; }
 .sub .d { font-size: 11.5px; color: var(--texto2); }
 .sub .dir { margin-left: auto; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
 .sub + .barras { border-top: none; }
+/* 09/12/2026 — corte dos perfis: cada perfil é um bloco que NÃO se divide na folha — a quebra de página cai entre um perfil
+   e outro (o perfil maior que uma folha começa numa folha nova); as contas do perfil na rodada e o resumo da rodada */
+.perfil-bl { break-inside: avoid; }
+.pf-conta { display: flex; flex-wrap: wrap; gap: 2px 16px; border: 1.2px solid var(--preto); border-top: none; padding: 3px 10px 4px; font-size: 11px; background: #fff; break-after: avoid; }
+.pf-conta + .barras, .pf-conta + .sec2 + .barras { border-top: none; }
+.res-rd { margin: 8px 0 4px; break-inside: avoid; }
+/* 10/12/2026 — o início da rodada junto com o 1º perfil (.rd-ini — quem decide é inicioJuntoDoPerfil, no producao.js); o FIM
+   DA RODADA não começa uma folha sozinho (vai junto com o último perfil); a tabela das rodadas em quadros de até 8 rodadas.
+   ⚠ break-after: avoid no resumo FORA do .rd-ini faz o Chrome dividir o 1º perfil em vez de virar a folha antes dele. */
+.rd-ini { break-inside: avoid; }
+.rd-ini > .res-rd { break-after: avoid; }
+.perfil-bl + .fim-rd, .rd-ini + .fim-rd { break-before: avoid; }
+.res-mtz-t { margin-top: 8px; break-after: avoid; }
+.res-rd-t { font-size: 10.5px; font-weight: 800; letter-spacing: .06em; margin-bottom: 3px; }
+table.res-tab { font-size: 11.5px; }
+table.res-tab td, table.res-tab th { padding-top: 3px; padding-bottom: 3px; }
+table.res-mtz td.c, table.res-mtz th.c { text-align: center; }
 /* o fim da rodada: o sinal para a montagem */
 .fim-rd { display: flex; align-items: center; gap: 10px; border: 1.6px solid var(--preto); border-left-width: 9px; padding: 6px 10px; margin: 10px 0 4px; font-size: 12px; break-inside: avoid; background: #fff; }
 .fim-rd > div:first-of-type { flex: 1; }
@@ -407,7 +431,7 @@ details.conf-mais summary { cursor: pointer; font-size: 11.5px; font-weight: 700
   </div>
 </div>
 <script src="assets/vendor/qrcode.js" defer></script>
-<script src="assets/js/producao-divisao.js?v=20261207a" defer></script>
-<script src="assets/js/producao.js?v=20261207b" defer></script>
+<script src="assets/js/producao-divisao.js?v=20261210a" defer></script>
+<script src="assets/js/producao.js?v=20261211c" defer></script>
 </body>
 </html>

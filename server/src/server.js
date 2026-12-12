@@ -105,7 +105,7 @@ app.use(
 // Health check (para o Nginx / monitoração)
 // `versao` sobe a cada entrega: é a prova, nos scripts de deploy, de que o processo NO AR é o do código novo
 // (toda rota de /api/pcp responde 401 sem sessão, exista ou não — não serve de sonda). Chave aditiva.
-export const VERSAO = '2026.12.07b';
+export const VERSAO = '2026.12.11c';
 app.get('/healthz', (req, res) => res.json({ ok: true, versao: VERSAO }));
 
 // APIs
@@ -151,11 +151,9 @@ app.use((err, req, res, next) => {
   const status = err.status || 500;
   if (status >= 500) console.error('[erro]', err);
   const expor = status < 500 || status === 502 || status === 503;
-  res.status(status).json({
-    error: expor ? err.message : 'Erro interno do servidor',
-    ...(expor && err.codigo ? { codigo: err.codigo } : {}),
-    ...(expor && err.dados !== undefined ? { dados: err.dados } : {}),
-  });
+  // 08/12/2026 — o erro pode trazer um CÓDIGO e DADOS para a tela decidir (ex.: 409 editado_depois no desfazer)
+  res.status(status).json({ error: expor ? err.message : 'Erro interno do servidor',
+    ...(expor && err.codigo ? { codigo: String(err.codigo) } : {}), ...(expor && err.dados ? { dados: err.dados } : {}) });
 });
 
 async function start() {

@@ -22,8 +22,10 @@ import { emissaoAtual, emitirPlano } from './producao-emissao.js';
 import { producaoDoPedido, carregarProducaoCfg, impressoesDoPedido } from './producao-pedido.js';
 import {
   SEQUENCIAS_DE_ETIQUETA, NOME_DA_SEQUENCIA, COMO_DA_SEQUENCIA, sequenciasDoPlano, sequenciaDoSetor, ondeNoPlano,
-  assinaturaDaSequencia, ordenarPelaSequencia,
+  assinaturaDaSequencia, ordenarPelaSequencia, dadosDoPlanoPorPeca, etiquetaComOPlano, roloDaPeca, rodadaDosPerfisDaPeca,
 } from './sequencia-plano.js';
+import { coberturaDasEtiquetas } from './etiquetas-selecao.js';
+import { modeloUsaPlano } from './etiquetas-modelo.js';
 
 /** as sequências que a tela oferece, com o nome do documento e como ele anda */
 export const OPCOES_DE_SEQUENCIA = SEQUENCIAS_DE_ETIQUETA.map((tipo) => ({ tipo, nome: NOME_DA_SEQUENCIA[tipo], como: COMO_DA_SEQUENCIA[tipo] }));
@@ -113,15 +115,25 @@ export async function ordenarEtiquetasPeloPlano(dados, { escolhas = null, emitir
   // os pedidos, na ordem em que as etiquetas vieram (um pedido inteiro antes do outro)
   const pedidos = [...new Set(grupos.flatMap((g) => g.etiquetas.map((e) => e.pedido)))];
 
-  // o plano de cada pedido — só quando algum setor segue o plano
+  // o plano de cada pedido — quando algum setor segue o plano, ou quando o modelo de algum setor mostra um campo
+  // que vem do plano (07/12/2026: corte do tecido L × A, cortes de perfil, posição no plano). Só os CAMPOS (todos
+  // os setores na ordem dos itens): só o plano JÁ EMITIDO — nada é calculado no Núcleo nem emitido (emitir reserva
+  // os rolos do estoque de tecido; quem emite é a impressão na sequência do plano ou o lote)
   const planos = new Map();
-  if ([...tipoDe.values()].some((x) => x.tipo !== 'pedido')) {
+  const seguePlano = [...tipoDe.values()].some((x) => x.tipo !== 'pedido');
+  const soOsCampos = !seguePlano && grupos.some((g) => modeloUsaPlano(g.modelo));
+  if (seguePlano || soOsCampos) {
     for (const pedido of pedidos) {
-      const pl = await comLimite(planoParaAsEtiquetas(pedido, { emitir, soEmitido, forcar, userId, userNome }), limiteMs);
-      planos.set(pedido, { ...pl, seqs: pl.doc ? sequenciasDoPlano(pl.doc) : null });
+      const pl = await comLimite(planoParaAsEtiquetas(pedido, { emitir: emitir && seguePlano, soEmitido: soEmitido || soOsCampos, forcar, userId, userNome }), limiteMs);
+      planos.set(pedido, { ...pl, seqs: pl.doc ? sequenciasDoPlano(pl.doc) : null, porPeca: pl.doc ? dadosDoPlanoPorPeca(pl.doc) : null });
     }
   }
   for (const [pedido, pl] of planos) {
+    if (soOsCampos) {
+      if (pl.sem_emissao) avisar(`Pedido ${pedido}: o plano de produção ainda NÃO foi emitido — os campos do plano no modelo (corte do tecido, cortes de perfil, posição no plano) saem vazios. Emita o plano no Lote de produção (Visão geral) e gere as etiquetas de novo.`);
+      else if (!pl.doc) avisar(`Pedido ${pedido}: sem o plano de produção${pl.erro ? ` (${pl.erro})` : ''} — os campos do plano no modelo saem vazios.`);
+      continue;
+    }
     if (pl.emitiu) avisar(`Pedido ${pedido}: o plano de produção foi EMITIDO agora (versão ${pl.versao}), junto com as etiquetas — os documentos do lote passam a mostrar este mesmo plano.`);
     else if (pl.ao_vivo && emitir) avisar(`Pedido ${pedido}: o plano de produção não pôde ser emitido agora${pl.falha_ao_emitir ? ` (${pl.falha_ao_emitir})` : ''} — as etiquetas seguem o plano calculado neste momento. Confira a ordem com o documento de corte antes de usar.`);
     else if (pl.ao_vivo) avisar(`Pedido ${pedido}: o plano de produção ainda NÃO foi emitido — a sequência mostrada é a do plano calculado agora. Ao imprimir as etiquetas o plano é emitido (versão 1), como na primeira impressão de qualquer documento do lote.`);
@@ -145,17 +157,23 @@ export async function ordenarEtiquetasPeloPlano(dados, { escolhas = null, emitir
       const lista = seqs ? seqs[efetivo] : null;
       const pos = new Map((lista || []).map((x, i) => [Number(x.id), { n: i + 1, x }]));
       const noTecido = new Map(((seqs && seqs.tecido) || []).map((x) => [Number(x.id), x]));
+      const noPerfis = new Map(((seqs && seqs.perfis) || []).map((x) => [Number(x.id), x]));
       let fora = 0;
       for (const e of (lista ? ordenarPelaSequencia(es, lista) : es)) {
         const p = pos.get(Number(e.peca_id)) || null;
         if (lista && !p) fora += 1;
         etiquetas.push({
-          ...e,
+          // 07/12/2026 — o que o plano diz da peça: o tubo efetivo, a Estrutura, o corte do tecido, os cortes de perfil
+          ...etiquetaComOPlano(e, pl && pl.porPeca ? pl.porPeca.get(Number(e.peca_id)) || null : null),
           // a posição da peça na sequência do pedido (a mesma, imprima-se o pedido inteiro ou uma peça só)
           seq: p ? p.n : null,
           seq_total: lista ? lista.length : null,
           onde: p ? ondeNoPlano(efetivo, p.x) : '',
           corte_tecido: noTecido.has(Number(e.peca_id)) ? ondeNoPlano('tecido', noTecido.get(Number(e.peca_id))) : '',
+          // 08/12/2026 — o rolo do tecido de onde a peça sai (a tela escolhe as etiquetas "por rolo")
+          rolo: noTecido.has(Number(e.peca_id)) ? roloDaPeca(noTecido.get(Number(e.peca_id))) : null,
+          // 09/12/2026 — a rodada do corte dos perfis (a tela escolhe as etiquetas "por rodada")
+          rodada_perfis: noPerfis.has(Number(e.peca_id)) ? rodadaDosPerfisDaPeca(noPerfis.get(Number(e.peca_id))) : null,
           fora_do_plano: !!(lista && !p),
         });
       }
@@ -170,6 +188,19 @@ export async function ordenarEtiquetasPeloPlano(dados, { escolhas = null, emitir
       sequencia: { tipo, nome: NOME_DA_SEQUENCIA[tipo], como: COMO_DA_SEQUENCIA[tipo], origem, pedidos: dosPedidos },
     };
   });
+
+  // o tubo do plano de corte diferente do vendido: a etiqueta fica com o VENDIDO (o separado); a variante de corte
+  // do plano é de outro tubo — a bancada confere antes de cortar
+  const tuboDiverge = new Map();
+  for (const g of saida) for (const e of g.etiquetas) {
+    if (e.tubo_plano == null) continue;
+    if (!tuboDiverge.has(e.pedido)) tuboDiverge.set(e.pedido, new Map());
+    tuboDiverge.get(e.pedido).set(Number(e.peca_id), e);
+  }
+  for (const [pedido, m] of tuboDiverge) {
+    const ex = [...m.values()][0];
+    avisar(`Pedido ${pedido}: ${m.size} peça(s) com o tubo do plano de corte diferente do vendido (ex.: ${ex.codigo} — vendido ${ex.tubo} mm, plano ${ex.tubo_plano} mm). A etiqueta mostra o tubo VENDIDO (o da lista de materiais); confira a variante de corte dessas peças no Lote de produção.`);
+  }
 
   const listaDePlanos = pedidos.map((pedido) => {
     const pl = planos.get(pedido) || null;
@@ -197,51 +228,27 @@ export function resumoDaSequencia(detalhe, nomeDoSetor = new Map()) {
 }
 
 /**
- * As etiquetas já impressas do pedido, para a Visão geral do lote: por setor, a última impressão do pedido
- * INTEIRO (reimpressão de peça avulsa não conta), em que sequência saiu e se essa ordem ainda é a do plano.
+ * As etiquetas já impressas do pedido, para a Visão geral do lote: por setor, a última impressão (do pedido inteiro, de
+ * um setor ou de uma seleção — 08/12/2026), em que sequência saiu, quantas peças do pedido já têm etiqueta e se a ordem
+ * em que cada etiqueta da pilha foi impressa ainda é a do plano. A regra é `etiquetas-selecao.js coberturaDasEtiquetas`.
  * @param doc  o plano que a tela está mostrando (o emitido, ou o de agora)
- * @returns { vezes, ultima, por, setores: [{ setor_id, setor, tipo, nome, versao, quando, por, em_dia }], desatualizadas }
+ * @returns { vezes, parciais, ultima, por, setores: [{ setor_id, setor, tipo, nome, versao, quando, por, em_dia,
+ *            pecas_impressas, pecas_total, completas }], desatualizadas }
  *   `em_dia`: true = a ordem impressa é a do plano; false = o plano mudou de ordem depois; null = não dá para
  *   saber (impressão antiga, ou etiquetas na ordem dos itens)
  */
 export async function etiquetasImpressas(pedido, doc) {
   const codigo = String(pedido || '').trim();
-  const vazio = { vezes: 0, ultima: null, por: null, setores: [], desatualizadas: false };
-  if (!codigo) return vazio;
-  const { rows } = await q(
-    `SELECT l.id, l.setor_id, l.por_nome, l.detalhe, to_char(l.created_at, 'YYYY-MM-DD HH24:MI') AS quando
-     FROM pcp_etiqueta_log l
-     WHERE EXISTS (SELECT 1 FROM jsonb_array_elements_text(l.pedidos) e WHERE e = $1)
-     ORDER BY l.created_at DESC, l.id DESC LIMIT 80`, [codigo]);
-  // só a impressão do pedido inteiro (`completo`); as de antes desta regra não têm `detalhe` — contam como inteiras
-  const inteiras = rows.filter((r) => !r.detalhe || r.detalhe.completo !== false);
-  if (!inteiras.length) return vazio;
-  const { rows: setores } = await q('SELECT id, nome, ordem FROM pcp_setores ORDER BY ordem, id');
-  const nomeDoSetor = new Map(setores.map((s) => [Number(s.id), s.nome]));
-  const ordemDoSetor = new Map(setores.map((s, i) => [Number(s.id), i]));
-  const agora = doc ? sequenciasDoPlano(doc) : null;
-  const porSetor = new Map();
-  for (const r of inteiras) {
-    const d = r.detalhe || null;
-    const plano = d && Array.isArray(d.planos) ? d.planos.find((x) => x && x.pedido === codigo) || null : null;
-    const grupos = d && Array.isArray(d.grupos) ? d.grupos : (r.setor_id != null ? [{ setor_id: Number(r.setor_id), tipo: null }] : []);
-    for (const g of grupos) {
-      const sid = Number(g.setor_id);
-      if (!Number.isFinite(sid) || porSetor.has(sid)) continue;
-      // o que valeu NESTE pedido (o documento pode não existir no plano dele: aí foi a ordem dos itens)
-      const doPedido = Array.isArray(g.pedidos) ? g.pedidos.find((x) => x && x.pedido === codigo) : null;
-      const tipo = SEQUENCIAS_DE_ETIQUETA.includes(doPedido && doPedido.tipo) ? doPedido.tipo : (SEQUENCIAS_DE_ETIQUETA.includes(g.tipo) ? g.tipo : null);
-      const impressa = plano && plano.ordem && tipo && tipo !== 'pedido' ? plano.ordem[tipo] || null : null;
-      const emDia = impressa && agora ? impressa === assinaturaDaSequencia(agora[tipo]) : null;
-      porSetor.set(sid, {
-        setor_id: sid, setor: nomeDoSetor.get(sid) || `setor ${sid}`, tipo, nome: tipo ? NOME_DA_SEQUENCIA[tipo] : null,
-        versao: plano && plano.versao != null ? Number(plano.versao) : null, quando: r.quando, por: r.por_nome || null, em_dia: emDia,
-      });
-    }
-  }
-  const lista = [...porSetor.values()].sort((a, b) => (ordemDoSetor.get(a.setor_id) ?? 1e9) - (ordemDoSetor.get(b.setor_id) ?? 1e9));
-  return {
-    vezes: inteiras.length, ultima: inteiras[0].quando, por: inteiras[0].por_nome || null,
-    setores: lista, desatualizadas: lista.some((s) => s.em_dia === false),
-  };
+  if (!codigo) return coberturaDasEtiquetas([], { codigo });
+  const [{ rows }, { rows: setores }, { rows: pecas }] = await Promise.all([
+    q(`SELECT l.id, l.setor_id, l.por_nome, l.detalhe, l.pecas, to_char(l.created_at, 'YYYY-MM-DD HH24:MI') AS quando
+       FROM pcp_etiqueta_log l
+       WHERE EXISTS (SELECT 1 FROM jsonb_array_elements_text(l.pedidos) e WHERE e = $1)
+       ORDER BY l.created_at DESC, l.id DESC LIMIT 400`, [codigo]),
+    q('SELECT id, nome, ordem, ativo FROM pcp_setores ORDER BY ordem, id'),
+    q('SELECT pp.id FROM pcp_pecas pp JOIN pcp_itens i ON i.id = pp.item_id WHERE i.pedido = $1', [codigo]),
+  ]);
+  return coberturaDasEtiquetas(rows, {
+    codigo, pecas: pecas.map((p) => Number(p.id)), agora: doc ? sequenciasDoPlano(doc) : null, setores,
+  });
 }

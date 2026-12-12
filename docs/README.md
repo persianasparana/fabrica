@@ -19,7 +19,7 @@ chama quem) → 7) `../CLAUDE.md` (detalhe técnico para quem altera o código).
 | [`../deploy/README.md`](../deploy/README.md) | Quem publica | Scripts `aplicar-*.sh`, ordem, registro de deploys, diagnóstico do servidor | 16/11/2026 |
 | [`ROTEIRO-DEPLOY-PLANEJAMENTO.md`](ROTEIRO-DEPLOY-PLANEJAMENTO.md) | Quem publica o planejamento P0–P6 nos 4 repos | Ordem entre Núcleo → Compras → Fábrica → Logística → Agenda, bloco copy-paste, cadastros depois, como voltar | 10/11/2026 (Fábrica publicada) |
 | [`ESPEC-PLANEJAMENTO-PRODUCAO.md`](ESPEC-PLANEJAMENTO-PRODUCAO.md) | Direção e devs | Diagnóstico, proposta, decisões do cliente (05/11) e andamento das fases P0–P6 | 06/11/2026 (implementado) |
-| [`DESENHO-CORTE-DO-TECIDO-E-SOBRAS.md`](DESENHO-CORTE-DO-TECIDO-E-SOBRAS.md) | Direção e devs | Mudar o plano do tecido no meio do corte (manta errada) e as sobras de rolo — desenho, decisões pendentes | 07/12/2026 (desenho) |
+| [`DESENHO-CORTE-DO-TECIDO-E-SOBRAS.md`](DESENHO-CORTE-DO-TECIDO-E-SOBRAS.md) | Direção e devs | Mudar o plano do tecido no meio do corte (manta errada) e as sobras de rolo — desenho e decisões do cliente (08/12) | 08/12/2026 (desenho) |
 | [`IDENTIDADE-VISUAL.md`](IDENTIDADE-VISUAL.md) | Devs de frontend | Marca, cores, tipografia, onde os assets vivem (`shared/brand/`) | — |
 | [`../CHANGELOG.md`](../CHANGELOG.md) | Todos | Histórico de entregas por data (muda preço? migration? script) | 16/11/2026 |
 | [`../CLAUDE.md`](../CLAUDE.md) | Quem altera o código (humano ou assistente) | Contexto técnico, decisões, fases, armadilhas | 16/11/2026 |

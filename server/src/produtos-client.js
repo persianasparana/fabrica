@@ -164,7 +164,9 @@ export async function buscarListaMateriais(pecas, extras = {}) {
   if (!listaMateriaisHabilitado() || !Array.isArray(pecas) || !pecas.length) return null;
   ultimoErroListaMateriais = null;
   try {
-    const resp = await fetch(`${base()}/lista-materiais`, {
+    // 08/12/2026 — `rota: 'relatorio-orcamento'`: o MESMO corpo, COM o custo (o custo real do pedido — só administrador)
+    const rota = extras && extras.rota === 'relatorio-orcamento' ? 'relatorio-orcamento' : 'lista-materiais';
+    const resp = await fetch(`${base()}/${rota}`, {
       method: 'POST',
       headers: { 'X-Service-Key': chave(), 'Content-Type': 'application/json' },
       // 07/12/2026 — `rolos`: os rolos do ESTOQUE DE TECIDO do PCP que o plano deste pedido pode usar (Núcleo
@@ -185,6 +187,27 @@ export async function buscarListaMateriais(pecas, extras = {}) {
     return null;
   }
 }
+/**
+ * 08/12/2026 — o CUSTO de cada material do cadastro do Núcleo (componentes, motores, emissores — o custo efetivo, o
+ * mesmo da peça; alumínio pelo peso): `GET /catalogo/avulsos?com_ocultos=1`. Só para o custo real do pedido (admin).
+ * @returns [{ sku, nome, un, custo_unit, tipo, categoria }] ou null (Núcleo fora / sem chave)
+ */
+let cacheMateriais = null;
+export async function buscarMateriaisNucleo() {
+  if (!listaMateriaisHabilitado()) return null;
+  if (cacheMateriais && Date.now() - cacheMateriais.t < 5 * 60 * 1000) return cacheMateriais.v;
+  try {
+    const resp = await fetch(`${base()}/catalogo/avulsos?com_ocultos=1`, { headers: { 'X-Service-Key': chave() }, signal: AbortSignal.timeout(20000) });
+    if (!resp.ok) return null;
+    const j = await resp.json();
+    const v = ((j && j.data) || []).filter((x) => x && x.tipo !== 'tecido' && x.sku_cadastro != null).map((x) => ({
+      sku: String(x.sku_cadastro), nome: x.nome || '', un: x.un || '', custo_unit: Number(x.custo_unit), tipo: x.tipo || null, categoria: x.categoria_nome || x.categoria || null,
+    }));
+    cacheMateriais = { t: Date.now(), v };
+    return v;
+  } catch { return null; }
+}
+
 /** motivo da última falha de buscarListaMateriais (P1: a tela mostra em vez de "indisponível") */
 let ultimoErroListaMateriais = null;
 export function erroListaMateriais() { return ultimoErroListaMateriais; }

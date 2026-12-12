@@ -18,12 +18,12 @@ import { HttpError } from './util.js';
 import {
   validarRolo, lerListaDeMetros, lerMedida, proximoGrupo, conferirMesmoTecido, conferirDivisaoDoPedido, mesmoTecido, chaveDoRolo,
   situacaoPelosMetros, baixaNoRolo, rolosParaONucleo, filtrarPorTecidos, formatarRolo, normalizar,
-  arred2, arred3, fmtNum, erroDeCampo, texto, SITUACOES, MAX_METROS_ROLO,
+  arred2, arred3, fmtNum, erroDeCampo, texto, SITUACOES, MAX_METROS_ROLO, lerIdsDasEtiquetas,
 } from './tecido-estoque.js';
 
 const TRAVA = 'pcp_tecido_reservas';
 const MAX_ID = 2147483647;
-const COLUNAS_EDITAVEIS = ['colecao', 'cor', 'largura_m', 'metros', 'grupo', 'lote', 'faixa_tecido_cm', 'faixa_tela_cm', 'obs', 'situacao'];
+const COLUNAS_EDITAVEIS = ['colecao', 'cor', 'largura_m', 'metros', 'metros_entrada', 'grupo', 'lote', 'faixa_tecido_cm', 'faixa_tela_cm', 'obs', 'situacao'];
 
 // o rolo com as reservas (pedido, metros, versão) num JSON só — sem N+1
 const SELECT_ROLO = `
@@ -207,11 +207,12 @@ export async function divisaoDoPedido(pedido, exec = q) {
 }
 
 /**
- * Grava o rolo escolhido para cada peça de UM cômodo maior que um rolo (`rolo_id` null = volta ao automático).
- * As peças têm de ser do pedido; os rolos, do estoque, do MESMO tecido e largura e — quando são mais de um —
- * marcados como IGUAIS entre si (o mesmo grupo): rolos diferentes mudam o tom e a faixa.
+ * Grava o rolo escolhido para cada peça (`rolo_id` null = volta ao automático) — de um cômodo ou de qualquer peça do
+ * tecido (10/12/2026: encaixe livre). As peças têm de ser do pedido; os rolos, do estoque, disponíveis e do tecido da
+ * peça (409). Larguras diferentes e rolos que não são iguais entre si são ACEITOS: o cômodo que fica em rolos não
+ * iguais volta em `avisos` (rolos diferentes podem mudar o tom e a faixa).
  * @param escolhas [{ peca_id, rolo_id | null }]
- * @returns { pedido, gravadas, limpas, rolos: [{ id, codigo, grupo }] }
+ * @returns { pedido, gravadas, limpas, rolos: [{ id, codigo, grupo }], avisos: [texto] }
  */
 export async function gravarDivisao(pedido, escolhas, { userId = null, userNome = null, ip = null } = {}) {
   const codigo = String(pedido ?? '').trim();
@@ -240,11 +241,9 @@ export async function gravarDivisao(pedido, escolhas, { userId = null, userNome 
       if (rolos.length !== ids.length) throw new HttpError(409, 'Um dos rolos escolhidos não existe mais no Estoque de tecido — recarregue e escolha de novo.');
       const fora = rolos.filter((x) => x.situacao !== 'disponivel');
       if (fora.length) throw new HttpError(409, `Rolo(s) que não estão disponíveis no estoque: ${fora.map((x) => `${x.codigo} (${x.situacao})`).join(', ')}.`);
-      conferirMesmoTecido(rolos);
-      const grupos = new Set(rolos.map((x) => texto(x.grupo).toUpperCase()));
-      if (rolos.length > 1 && (grupos.size > 1 || grupos.has(''))) {
-        throw erroDeCampo(`Só dá para dividir o cômodo entre rolos marcados como IGUAIS entre si (${rolos.map((x) => `${x.codigo}: ${x.grupo ? `iguais ${x.grupo}` : 'sem igual'}`).join(' · ')}). Marque-os como iguais na aba Estoque de tecido, se não houver diferença de tom nem de faixa.`, 'rolo_id');
-      }
+      // 10/12/2026: rolos de larguras diferentes e que NÃO são iguais entre si são aceitos (o PCP encaixa as peças à mão
+      // em qualquer rolo do tecido) — a conferência do pedido abaixo só recusa a peça num rolo de OUTRO tecido e AVISA o
+      // cômodo que ficou em rolos não iguais
     }
     let gravadas = 0; let limpas = 0;
     for (const [pid, rid] of porPeca) {
@@ -260,7 +259,7 @@ export async function gravarDivisao(pedido, escolhas, { userId = null, userNome 
       }
     }
     // a divisão do PEDIDO inteiro, como ficou (inclui o que outras gravações já tinham escolhido): a peça no rolo do
-    // tecido dela e o cômodo só entre rolos iguais — se não, nada desta gravação fica (a transação desfaz)
+    // tecido dela (se não, nada desta gravação fica — a transação desfaz) e o AVISO do cômodo em rolos não iguais
     const { rows: todas } = await c.query(
       `SELECT d.peca_id, i.ambiente, COALESCE(NULLIF(i.colecao, ''), i.spec_nucleo->>'colecao') AS colecao,
               COALESCE(NULLIF(i.cor_tecido, ''), i.spec_nucleo->>'cor') AS cor,
@@ -268,11 +267,11 @@ export async function gravarDivisao(pedido, escolhas, { userId = null, userNome 
          FROM pcp_tecido_divisao d JOIN pcp_pecas pp ON pp.id = d.peca_id JOIN pcp_itens i ON i.id = pp.item_id
          JOIN pcp_tecido_rolos r ON r.id = d.rolo_id
         WHERE d.pedido = $1`, [codigo]);
-    conferirDivisaoDoPedido(todas.map((x) => ({
+    const { avisos } = conferirDivisaoDoPedido(todas.map((x) => ({
       peca_id: Number(x.peca_id), ambiente: x.ambiente, colecao: x.colecao, cor: x.cor,
       rolo: { codigo: x.codigo, grupo: x.grupo, colecao: x.r_colecao, cor: x.r_cor, largura_m: x.largura_m },
     })));
-    return { pedido: codigo, gravadas, limpas, rolos: rolos.map((x) => ({ id: Number(x.id), codigo: x.codigo, grupo: x.grupo || null })) };
+    return { pedido: codigo, gravadas, limpas, rolos: rolos.map((x) => ({ id: Number(x.id), codigo: x.codigo, grupo: x.grupo || null })), avisos };
   });
   await audit(userId, 'pcp', 'tecido.divisao', { entityType: 'pcp_pedido', entityId: codigo, ip });
   return out;
@@ -340,6 +339,13 @@ export async function atualizarRolo(id, dados, { userId = null, ip = null } = {}
     }
     if ('metros' in v && !('situacao' in v) && v.metros !== arred2(Number(atual.metros))) v.situacao = situacaoPelosMetros(atual.situacao, v.metros);
     const metrosFinal = 'metros' in v ? v.metros : Number(atual.metros);
+    // 08/12/2026 (revisão da etiqueta do rolo): corrigir só a ENTRADA de um rolo cadastrado com os metros errados deixava
+    // os metros de hoje — o que o plano de corte usa — com o número errado. Não é recusado (o rolo pode ter sido medido
+    // de novo), mas é avisado: mais metros hoje do que na entrada quase sempre é cadastro a corrigir
+    const entradaFinal = 'metros_entrada' in v ? v.metros_entrada : (atual.metros_entrada == null ? null : Number(atual.metros_entrada));
+    if (('metros' in v || 'metros_entrada' in v) && entradaFinal != null && metrosFinal > entradaFinal + 0.01) {
+      avisos.push(`O rolo ${atual.codigo} ficou com MAIS metros hoje (${fmtNum(metrosFinal, 2)} m) do que na entrada (${fmtNum(entradaFinal, 2)} m). "Metros hoje" é o que o plano de corte usa; "Metros na entrada", o número grande da etiqueta — no rolo que ainda não foi usado os dois são iguais. Confira e, se a entrada mudou, imprima a etiqueta de novo.`);
+    }
     const reservado = somaReservas(reservas);
     if (reservas.length && reservado > metrosFinal + 0.01) {
       avisos.push(`O rolo ${atual.codigo} tem ${fmtNum(reservado, 2)} m reservados (${pedidosDe(reservas)}) e fica com ${fmtNum(metrosFinal, 2)} m — o plano conta com mais tecido do que o rolo tem: reemita o plano do pedido.`);
@@ -394,6 +400,31 @@ export async function marcarIguais(ids, grupo, { userId = null, ip = null } = {}
 }
 
 /**
+ * ETIQUETA DO ROLO (08/12/2026): registra que as etiquetas destes rolos foram impressas (+1 em `etiqueta_vezes`,
+ * `etiqueta_em` = agora; uma linha de auditoria por rolo) e devolve os rolos — o que a etiqueta imprime — na ORDEM
+ * pedida. Não mexe em metros, reservas nem `atualizado_em` (não é edição do rolo), por isso não usa a trava do
+ * estoque. Rolo que não existe mais (excluído por outra pessoa com a tela aberta) vai em `faltando`; nenhum = 404.
+ * @returns { data: [rolos], faltando: [ids] }
+ */
+export async function registrarEtiquetas(ids, { userId = null, ip = null } = {}) {
+  const lista = lerIdsDasEtiquetas(ids);
+  const { rows } = await q(
+    'UPDATE pcp_tecido_rolos SET etiqueta_vezes = etiqueta_vezes + 1, etiqueta_em = now() WHERE id = ANY($1::int[]) RETURNING id, codigo',
+    [lista],
+  );
+  if (!rows.length) throw new HttpError(404, 'Nenhum dos rolos foi encontrado — recarregue a lista.');
+  for (const r of rows) {
+    await audit(userId, 'pcp', 'tecido.rolo.etiqueta', { entityType: 'tecido_rolo', entityId: r.codigo, ip });
+  }
+  const achados = await listarRolos({ ids: lista });
+  const ordem = new Map(lista.map((n, i) => [n, i]));
+  return {
+    data: achados.sort((a, b) => ordem.get(a.id) - ordem.get(b.id)),
+    faltando: lista.filter((n) => !rows.some((r) => Number(r.id) === n)),
+  };
+}
+
+/**
  * Solta as reservas de um pedido EXCLUÍDO: `pcp_tecido_reservas.pedido` é texto, sem cascata — sem isto o rolo
  * ficava com os metros presos para sempre (revisão 07/12/2026). @returns [{ rolo_id, metros }]
  */
@@ -439,6 +470,11 @@ export async function registrarSobra(id, { metros, pedido = null } = {}, { userI
       'UPDATE pcp_tecido_rolos SET metros = $2, situacao = $3, atualizado_em = now() WHERE id = $1 RETURNING *',
       [rid, m, situacaoPelosMetros(atual.situacao, m)],
     );
+    // a sobra MAIOR que a entrada (rev. 09/12/2026): um "125" digitado no lugar de "12,5" — o plano passaria a contar com
+    // tecido que o rolo não tem (o mesmo aviso do Editar)
+    if (atual.metros_entrada != null && m > Number(atual.metros_entrada) + 0.01) {
+      avisos.push(`O rolo ${atual.codigo} ficou com MAIS metros (${fmtNum(m, 2)} m) do que na entrada (${fmtNum(Number(atual.metros_entrada), 2)} m). "Metros hoje" é o que o plano de corte usa — confira a medida (a vírgula) e, se errou, registre a sobra de novo.`);
+    }
     const { rows: ficaram } = await c.query('SELECT pedido, metros, versao FROM pcp_tecido_reservas WHERE rolo_id = $1 ORDER BY pedido', [rid]);
     if (ficaram.length && somaReservas(ficaram) > m + 0.01) {
       avisos.push(`O rolo ${atual.codigo} ainda tem ${fmtNum(somaReservas(ficaram), 2)} m reservados (${pedidosDe(ficaram)}) e ficou com ${fmtNum(m, 2)} m — reemita o plano desse pedido.`);

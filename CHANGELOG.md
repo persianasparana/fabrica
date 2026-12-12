@@ -7,7 +7,242 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 07/12/2026 (2ª entrega) — conferência dos cortes sem o alarme falso do rolete + trava do corte começado (pendente de deploy)
+## 11/12/2026 (2ª entrega) — já cortado: a BAIXA DO CORTE no tecido e nos perfis (pendente de deploy, `aplicar-baixa-do-corte.sh`)
+- **Pedido do cliente:** *"tem corte de tecido e tem corte de perfil, preciso fazer isso em cada um, pois são setores diferentes;
+  na montagem fica aparecendo «aguarda o corte» — como vou dar baixa no corte?"*. Visão geral → **"Já cortado — dar baixa no
+  corte"**: dois blocos (**1 Corte do tecido**, **2 Corte dos perfis**), cada um com as rodadas (peças com baixa / peças da
+  rodada) e o campo das peças. **Gravar** registra a etapa (início e fim) no setor de corte de cada peça, como a bipagem — sem a
+  dependência do roteiro — e a Montagem da parte passa a "Corte concluído" quando o tecido e os perfis dela têm baixa.
+  Desmarcar desfaz só a baixa feita ali (a bipada fica; peça que já seguiu adiante não volta).
+- **Replanejar:** o tecido com baixa trava só as faixas e os perfis só as barras; peça com o corte registrado no setor (bipagem
+  ou baixa) também trava na reemissão.
+- **Achado no cadastro de produção (04/12):** o roteiro das Estruturas de rolô/romana/painel tem «Corte Perfil depende de Corte
+  Tecido RL» e o inverso — a bipagem dos dois cortes é sempre recusada — e não tem Montagem/Fechamento/Embalagem. O deploy lista.
+- Banco (boot): `pcp_pedido_info.corte_feito`, `pcp_peca_etapas.inicio_manual/fim_manual`. Não muda preço nem plano emitido.
+
+## 11/12/2026 — já cortado (replanejar só o que falta), a sequência pelo perfil de cima e a trava do corte começado (em produção desde 11/12/2026, `aplicar-perfis-sem-retalho.sh`)
+- **Ordem para a serra:** em cada rodada as peças saem em ordem de medida e todos os perfis cortam nessa ordem — medidas iguais
+  seguidas (o batente muda menos). Vale até 10% de barras a mais (Parâmetros); acima, as mesmas barras reordenadas para a serra.
+  O Corte dos perfis diz as trocas de medida e o custo em barras.
+- **Já cortado:** Visão geral → "Já cortado": marque as rodadas e/ou as peças que já foram cortadas; na reemissão, as barras de perfil e
+  as faixas de tecido delas ficam como foram cortadas ("JÁ CORTADA" no papel) e o plano refaz só o resto (o tecido do que falta nos
+  rolos com o que sobrou). Coluna `pcp_pedido_info.cortado` (boot). Rota `GET|PUT /api/pcp/pedido/producao/cortado`.
+- **Sequência dos perfis:** "Bandô Vision, Trilho Plus, Tubo" — o perfil de cima de cada peça dá a ordem; sem nenhum dos dois, o tubo.
+- **Trava do corte começado:** reemitir com o corte do tecido começado e o plano dos rolos mudando = 409 (o administrador força).
+- Muda preço? não.
+
+## 11/12/2026 — corte dos perfis: sobra mínima, o plano evita retalho (pendente de deploy, `aplicar-perfis-sem-retalho.sh`)
+- Relato do cliente: *"uma sobra mínima do perfil, tivemos muita perda"*. Sem barra a mais, o plano arruma os cortes para que cada
+  sobra seja quase zero ou de pelo menos a sobra mínima de perfil (Parâmetros, padrão 50 cm); também nos perfis que seguem a sequência
+  (a ordem das peças não muda). Quadro "SOBRA MÍNIMA" no Corte dos perfis; parâmetro `perfis_evita_retalho` (padrão ligado).
+- Muda preço? não. Migration: não. Plano já emitido não muda sozinho.
+
+## 10/12/2026 — corte do tecido: os rolos do estoque escolhidos à mão para qualquer peça (em produção desde 10/12/2026 21:28, `aplicar-divisao-livre.sh`)
+- Pedido do cliente: *"preciso ter a autonomia de fazer o encaixe dos cortes dentro dos rolos livremente (...) os rolos que não são
+  iguais geram um alerta mas não impede a seleção manual (...) hoje só habilita em um ambiente, preciso que seja em todos"* (ex.:
+  gastar um rolo de 2 m parado no estoque desde o começo do ano).
+- Corte do tecido → quadro **ROLOS DO ESTOQUE** → "Escolher à mão o rolo das peças — tecido": todas as peças do tecido (onde o plano
+  as põe hoje), todos os rolos do estoque desse tecido (qualquer largura) e a coluna **Automático**; marcar/arrastar peças (ou o
+  cômodo inteiro de um rolo); grava só as peças mexidas. O quadro "Cômodos maiores que um rolo" abre o mesmo editor só com o cômodo.
+- Rolos não iguais, de outra largura, peça mais larga que o rolo e rolo sem espaço = **aviso**, nunca bloqueio:
+  `conferirDivisaoDoPedido` devolve `{ avisos }` (era 422) e `gravarDivisao` não exige mais o mesmo grupo nem a mesma largura;
+  segue o 409 da peça num rolo de outro tecido. Muda preço? não. Migration: não. Núcleo: sem deploy (v14.106 já aceita).
+- `server.js VERSAO = '2026.12.10a'`; `producao-divisao.js` e `manual.js` em `?v=20261210a`; `npm test` = 246.
+
+## 09/12/2026 (5ª entrega) — corte dos perfis: a quebra de página entre um perfil e outro + resumo por rodada e por perfil (pendente de deploy, `aplicar-perfis-resumo-rodada.sh`)
+- Pedido do cliente: *"a quebra de página do layout das rodadas do corte de perfil dentro do lote de produção, preciso que esteja
+  entre um perfil e outro, fora que seria melhor ter um resumo por rodada e por perfil para as contabilizações de barras, metros e
+  etc."* Só a página do lote (`producao.js`/`producao.html`): cada perfil é um bloco que não se divide na folha (a folha vira entre
+  os perfis); embaixo de cada perfil, as contas dele na rodada; no início de cada rodada, o resumo da rodada por perfil; no resumo do
+  documento, o resumo por rodada e as barras de cada perfil em cada rodada. Não muda plano, barras, etiquetas nem consumo; nada a
+  reemitir (basta reimprimir). Sem migration. Versão `2026.12.09e`; `npm test` 246.
+- Revisão de 10/12/2026, antes do deploy (mesma versão): os totais de metros e de sobra saem todos das barras (o KPI, o Resumo por
+  perfil, o Resumo por rodada, as barras de cada perfil em cada rodada e o resumo de cada rodada dão o mesmo número — antes
+  divergiam em 0,01–0,02 m, e a Sobra do rodapé do Resumo por perfil era "barra − cortado", que com ponta e serra não batia com as
+  linhas); a emenda cujo resto cai em outra rodada aparece como "+ N parte(s) de emenda" (o corte conta na rodada da emenda 1); a
+  tabela das barras em cada rodada sai em quadros de até 8 rodadas (com 12 ou mais ela passava da largura do A4 e o Chrome
+  reduzia o documento inteiro); o FIM DA RODADA não abre uma folha sozinho; e o cabeçalho e o resumo da rodada vão na folha do 1º
+  perfil quando ele é maior que uma folha ou quando os três cabem numa folha — no meio-termo a folha vira antes do perfil (nunca no
+  meio de um perfil que cabe numa folha).
+
+## 09/12/2026 (4ª entrega) — corte dos perfis: os cortes da MESMA PEÇA na MESMA SEQUÊNCIA em todos os perfis (em produção desde 09/12/2026 16:17, `aplicar-perfis-mesma-sequencia.sh`)
+- Pedido do cliente, com o PED-2026/0025: *"nas rodadas não está casando os perfis (...) base duo e rolete da base duo da mesma peça
+  devem estar na sequência quando forem cortadas, senão não casa no corte de perfil (...) quando cortar o bandô da peça PP89-1, o
+  tubo, a base duo e o rolete devem estar na mesma sequência do bandô, pois compõe a mesma peça (...) em resumo, se são cortes do
+  mesmo produto devem sair juntos na mesma sequência"*. Até aqui cada perfil tinha o seu melhor encaixe (o maior corte primeiro):
+  a ordem das peças no bandô não era a do tubo, da base nem do rolete.
+- `producao.js`: o **perfil-guia** fica com o melhor encaixe de sempre; os outros seguem a **ordem das peças** dele, rodada por
+  rodada (`encaixarNaSequencia`: a próxima peça vai na barra aberta se couber — e o resto de uma emenda também —; para a ordem fixa
+  é o menor número de barras, conferido por programação dinâmica; a rodada fecha a barra; a peça sem corte da guia entra no fim da
+  rodada da parte dela). A guia é a escolhida nos Parâmetros (`perfil_guia`) — o **boot grava UMA vez «Bandô Vision»** onde os
+  parâmetros ainda não têm a chave (pedido do cliente: "na mesma sequência do bandô"; marca `migracao_perfil_guia_bando`) —; sem
+  escolha, ou no pedido sem o perfil escolhido, a **automática = a que custa menos barras a mais** (cada perfil é simulado como
+  guia; empate: mais barras, mais cortes, nome — `ordemDosCandidatos`). A guia sai primeiro no Corte dos perfis e nas etiquetas do corte dos perfis. Lote: `perfis[]`
+  `guia_da_sequencia` / `segue_sequencia` / `barras_no_melhor_encaixe` e `sequencia_dos_perfis {ligada, guia, origem,
+  perfis_que_seguem, barras_a_mais}` (aditivas); a conferência com a lista do Núcleo compara o melhor encaixe.
+- **Custa barras:** a ordem fixa não escolhe as peças que fecham a barra — na réplica, PED-2026/1348 sem margens 297 × 288 (+9, a
+  guia Bandô Vision é também a automática); com as margens de PRODUÇÃO (5 cm de ponta da barra, 4 mm de serra) 321 × 299 (+22) pelo
+  Bandô Vision — a automática seria a «Base Sheer (Duo)», 310 × 299 (+11). O documento diz quantas (quadro "A SEQUÊNCIA") e elas entram na lista de
+  compra. Parâmetros → Cortes: "Os cortes da mesma peça na MESMA SEQUÊNCIA em todos os perfis" (ligado por padrão) e "Perfil que
+  dá a sequência" (`perfis_mesma_sequencia`, `perfil_guia`; `GET /producao/cfg` → `materiais_de_barra[]`). Desligado = como até
+  hoje; o plano emitido no modo compatível (implantação) segue sem a regra. Não muda preço nem o tecido. Versão `2026.12.09d`;
+  `npm test` 246.
+- Provado na réplica (PED-2026/1348): os 7 perfis que seguem o Bandô Vision com 0 corte fora de ordem; a peça do corte 2 da barra
+  1 do bandô é o corte 2 da barra 1 do rolete, do tubo e da base; a guia automática ≤ cada escolha possível (sem margens e com as de
+  produção); a migração do boot roda uma vez (a escolha "Automático" feita depois sobrevive ao reboot); documento e Parâmetros no
+  navegador (14).
+- Revisão adversarial (09/12, antes do deploy — corrigido na mesma entrega): a guia "de mais barras" podia ser a pior escolha (a
+  guia lateral do box, cortada pela altura; ou trocar de guia com poucas peças); o resto da emenda abria barra nova mesmo cabendo na
+  aberta; a tela dos Parâmetros comparava o perfil-guia com acento; o modo compatível seguia a guia.
+- ⚠ Plano já emitido não muda sozinho: Conferir com o plano de agora → Reemitir. Cumulativo sobre as etiquetas por rodada
+  (2026.12.09c, em produção desde 09/12/2026 13:56).
+
+## 09/12/2026 (3ª entrega) — etiquetas: filtro por RODADA do corte dos perfis (em produção desde 09/12/2026 13:56, commit b2e2db3, `aplicar-etiquetas-rodada.sh`)
+- Pedido do cliente: *"as etiquetas do corte de perfil não têm o filtro de impressão das rodadas do plano de corte dos perfis, que
+  nem tem do plano do rolo"*. Aba Etiquetas → "Imprimir só uma parte": o filtro **Rodada do corte dos perfis** ("Rodada 3 de 8 ·
+  libera PARTE 3", com quantas peças), ao lado do "Rolo do tecido"; só aparece em pedido cortado por partes. A etiqueta da peça
+  entra na rodada da **1ª barra em que ela é cortada** — a mesma posição da impressão completa (a peça cortada em barras de duas
+  rodadas sai na primeira; por isso a Rodada 1 do PED-2026/1348 traz 155 peças: barras da rodada 1 levam cortes de outras partes).
+- `sequencia-plano.js rodadaDosPerfisDaPeca`; `GET /etiquetas/dados` → `rodada_perfis {chave, n, total, libera, nome}` (aditiva).
+  Não muda preço, plano, consumo nem a numeração; imprimir a seleção não emite o plano. Sem migration. Versão `2026.12.09c`;
+  `npm test` 243. Provado na réplica (PED-2026/1348: rodadas 1, 2, 3, 4 e 6; imprimir a Rodada 3 = 65 etiquetas na ordem do plano).
+- Cumulativo sobre a estrutura da venda (2026.12.09b); depois do `git pull` o `aplicar-estrutura-da-venda.sh` aborta e aponta este.
+
+## 09/12/2026 (2ª entrega) — achar e trocar a Estrutura errada de um item (em produção desde 09/12/2026 13:33, `aplicar-estrutura-da-venda.sh`, commit 70c7003)
+- Pergunta do cliente, com o PED-2026/0025 (350 peças, liberado antes das alterações): como achar as peças com a Estrutura
+  errada — eram as PP89-1 e PP89-2, sheer, com a Base Quadrada Baixa. O lote contava essas peças ("o PCP escolheu no item uma
+  Estrutura que não é a da variante vendida · N peça(s)") sem dizer quais. Agora a Visão geral do lote mostra o quadro "Estrutura
+  escolhida no item diferente da que a venda pede": a escolhida, a que a venda pede, os itens e as peças (código da etiqueta,
+  parte, cômodo), o link "abrir" e o botão "Usar a da venda" (`PUT /api/pcp/pedido/producao/estrutura-da-venda`; troca só quem
+  ainda está com a Estrutura de antes; auditado). A busca da Fila acha o item pelo código da etiqueta ("PP89-1"),
+  `index.html?item=89` abre o "Ver" do item e `?codigo=PP89-1` sem código vinculado também acha. Muda preço? Não. Plano emitido
+  muda só ao reemitir. Testes 242 (versão 2026.12.09b; cumulativo sobre a 2026.12.09a).
+
+## 09/12/2026 — materiais das estruturas: renomear em massa, nomes parecidos, prévia e histórico; "sai de" no corte dos perfis (em produção desde 09/12/2026 12:51, `aplicar-materiais-estruturas.sh`)
+- Pedido do cliente, com o PED-2026/0025 (todo sheer): de onde saiu a "Base Quadrada Baixa" no Corte dos perfis, e a mesma peça
+  com nomes parecidos saindo separada na Separação. Apurado: o "Material da barra" escolhido em Materiais das estruturas vale para
+  todas as Estruturas com aquele nome de corte. Em Estrutura do Produto → Materiais das estruturas: renomear corte/componente em
+  todas as Estruturas (a fórmula que cita o corte segue valendo), sugestões de nomes parecidos (Juntar / Não são a mesma peça),
+  prévia de toda mudança com ATENÇÃO quando a barra passa a ser a de outro corte (Confirmar só depois de "Conferi"), histórico com
+  Desfazer (tabela `pcp_estrutura_mudancas`, boot); o código do custo real acompanha o nome novo. No lote, o Corte dos perfis e a
+  Separação dizem de que corte e de que Estruturas sai cada barra, com o aviso MATERIAL DA BARRA. Conferência
+  `conferir-lista-materiais.js --materiais`. Muda preço? Não. Testes 242 (versão 2026.12.09a).
+- Etiqueta dos rolos (achados da revisão de 08/12): "Corrigir o cadastro" no Editar (rolo não usado: os metros de hoje e os da
+  entrada andam juntos; esgotar não mexe na entrada), aviso de mais metros hoje do que na entrada, o campo da entrada marcado no
+  erro, campo Rolo sem avisos errados com a lista carregando, medida do que não coube sem o QR que não carregou. O deploy confere a
+  fórmula do sheer pelo tubo de cada Estrutura.
+- Revisão adversarial (09/12, antes do deploy — 34 apontamentos confirmados, corrigidos na mesma entrega): juntar vários nomes
+  é UMA mudança (prévia em sequência — o conflito do 2º nome aparece na prévia —, gravada tudo ou nada, um registro no histórico,
+  desfeita junta); o servidor refaz a prévia sobre o cadastro travado (ATENÇÃO sem "Conferi" = recusado; prévia que mudou no meio
+  = "veja a prévia de novo"); nomes parecidos não juntam o que convive numa mesma Estrutura nem opostos (c/ × s/, esquerdo ×
+  direito…), "Juntar…" marca só os parecidos com o nome escolhido e entre si, pares "não são a mesma peça" com desfazer; renomear
+  leva junto o material da barra de quem saía das barras do nome antigo; desfazer da mais nova para a mais antiga nas mesmas
+  Estruturas (a Estrutura desativada também volta); o editor da Estrutura não grava por cima de uma mudança feita depois que ele
+  abriu; no lote, o aviso MATERIAL DA BARRA também com material-código e confirmado pelo "Conferi", o "sai de" de cada rodada, o
+  consumo apontado acompanha o nome novo na reemissão; rolos: desmarcar "Corrigir o cadastro" devolve o campo, corrigir pede
+  confirmação, sobra maior que a entrada pede confirmação, o rolo com mais metros que a entrada é marcado na lista e listado no
+  deploy, a busca do campo Rolo só conclui com a lista de Todas desta busca (e o Enter duplo do leitor volta à situação de antes).
+  Provado na réplica com o cadastro de produção: API 45, navegador 59, e o cadastro voltou idêntico depois dos desfazer.
+
+## 08/12/2026 — etiqueta dos rolos de tecido (em produção desde 08/12/2026 21:17, `aplicar-etiqueta-rolo.sh`, commit `2df4eb2`; levou o custo real e o sheer)
+- Pedido do cliente: "preciso de uma etiqueta para os rolos quando chegar, identificar quem é quem para a produção". Na aba Estoque de
+  tecido: a etiqueta do rolo — código (o mesmo do plano de corte) em letra grande, em código de barras e em QR (abre o rolo no PCP),
+  iguais, metros de entrada, coleção/cor/largura, lote, faixa e data de entrada. 100 × 24 mm (a etiqueta das peças, já na Argox) ou
+  100 × 50 / 100 × 70 / outro; cópias por rolo. Oferecida ao cadastrar os rolos; "🏷 Etiqueta" por rolo e "🏷 Etiquetas dos rolos"
+  (selecionados / sem etiqueta / todos); a lista marca "sem etiqueta". Campo "Rolo" para o leitor de código de barras e atalho
+  `index.html?rolo=` do QR. Rota `POST /api/pcp/tecido/rolos/etiquetas`; colunas `etiqueta_vezes`/`etiqueta_em` (boot). Muda
+  preço? Não. Testes 225 (versão 2026.12.08f).
+- Revisão adversarial antes do deploy, corrigida: lista de ids com teto antes do laço (uma lista enorme parava o servidor);
+  no máximo 500 rolos por impressão também na tela; janela fechada antes da resposta não diz mais "para a impressora"; o aviso
+  do que não coube vale para cada rolo e pega o grupo de iguais cortado, que na etiqueta alta passa a quebrar em 2 linhas; o
+  leitor no campo Rolo (a próxima leitura substitui; "não encontrado"; apagar volta a situação); métricas pelos rolos achados;
+  "Metros na entrada" editável; o script de deploy sem o ATENÇÃO falso do sheer e com reemitir/reimprimir o PED-2026/0025.
+
+## 08/12/2026 — custo real da matéria-prima do pedido, com as perdas (em produção desde 08/12/2026 21:17, dentro do `aplicar-etiqueta-rolo.sh`)
+- Pedido do cliente: registrar no fim da produção o custo REAL da matéria-prima, contando como custo as sobras pequenas demais.
+  Só administrador: Lote de produção → Planejado × consumido → "Custo real da matéria-prima". Usado (apontado ou planejado) × custo
+  do Núcleo (R$/m do tecido na cor e largura; componente pelo código) + perdas (pontas de rolo < sobra mínima e começo do rolo novo;
+  barras × barra − sobra que voltou). Código do Núcleo escolhido uma vez por material (vale para os próximos pedidos); custo digitado
+  vence. Registro em `pcp_custo_real` (boot). Não muda preço, plano nem consumo. Testes 210.
+
+## 08/12/2026 — corte do sheer (altura + folga do tubo) × 2 (em produção desde 08/12/2026 21:17, dentro do `aplicar-etiqueta-rolo.sh`)
+- Relato do cliente: etiqueta do PED-2026/0025 com "A 621,0" e o documento com "PCP: 646,0". Correção dele: *"(3,03 + 0,15) × 2 +
+  a regra da faixa"*. O corte vem do Núcleo v14.107; aqui as 8 Estruturas sheer passam UMA vez a `(A + 15) * 2` / `(A + 20) * 2`
+  (no boot) e a regra sai no papel como "(altura + 15 cm) × 2". Muda preço? Não. Migration: no boot. Deploy:
+  `deploy/aplicar-corte-sheer-folga.sh` (DEPOIS do Núcleo `aplicar-v14-107-corte-sheer-folga.sh`). Plano já emitido: reemitir.
+
+## 08/12/2026 — etiquetas: imprimir só uma parte (em produção desde 08/12/2026 16:09, `aplicar-etiquetas-por-selecao.sh`, commit `a4f5262`)
+- Pedido do cliente: "só consigo imprimir tudo, gostaria de poder imprimir por parte, por rolo, por ambiente e etc. ou até
+  mesmo uma só peça". Na aba Etiquetas, o quadro **"Imprimir só uma parte"**: Parte, Ambiente, Rolo do tecido, Item, busca da
+  peça e "só as que ainda não têm etiqueta" (por setor); uma peça pelo 🖨 da etiqueta ou da lista de cada setor. As
+  etiquetas saem na sequência do plano com a MESMA numeração da impressão completa; imprimir uma seleção não emite o plano.
+- A prévia diz "já impressa N×"; o histórico, o que saiu; o Lote de produção, quantas peças de cada setor já têm etiqueta e o
+  atalho de cada parte.
+- Correção: o diálogo de impressão não abria sozinho (a proteção da página bloqueava o script da janela) — agora abre.
+- Sem migration; não muda preço, plano nem consumo. `npm test` 204. Deploy `deploy/aplicar-etiquetas-por-selecao.sh`
+  (cumulativo: leva o QR e a separação abaixo).
+
+## 08/12/2026 — etiquetas: o QR em cima do código de barras e a separação das informações (em produção desde 08/12/2026 16:09, dentro do `aplicar-etiquetas-por-selecao.sh`)
+- Pedido do cliente, vendo a prévia do editor com o modelo de produção: poder mudar a posição do QR ("se ele ficar em cima
+  do código de barras talvez fique melhor") e "algum tipo de fundo que seja visível o início e o fim de uma informação".
+- **QR** (opção do modelo, no desenho "código à direita"): ao lado do código de barras (como sempre), **em cima** ou
+  **embaixo** dele, na mesma coluna. O QR deixa de ter uma coluna só dele: no modelo da prévia (100 × 24 mm, QR 9,5 mm,
+  margem 1 mm) o espaço dos campos passa de 53,5 × 22 mm para **64,5 × 22 mm**; as barras ficam com os mesmos 32 mm.
+  Automático: QR de 8 a 14 mm e as barras com o resto (nunca abaixo de 3 mm); QR ou barras pedidos maiores do que cabe
+  encolhem e o editor avisa. **Etiqueta baixa demais** para o QR com 8 mm em cima das barras com 3 mm (abaixo de
+  16,8 mm de altura com as margens automáticas): o QR fica **ao lado**, como sempre, e o editor diz a altura que faltou —
+  abaixo de 8 mm o leitor não garante a leitura do QR.
+- **Separar as informações**: um **contorno** fino (0,25 mm = 2 pontos da Argox) em volta de cada informação, ou uma
+  **linha** fechando cada uma (não ocupa altura). Fundo cinza testado e descartado: a Argox é térmica, só imprime preto —
+  o cinza sai pontilhado e as letras pequenas se perdem nos pontos. A linha não é borda (borda fina é arredondada pelo
+  navegador conforme o zoom e a impressão cortava a última linha que a prévia dizia caber): o encaixe é o mesmo na
+  tela e no papel.
+- Correção: o rótulo escrito com ":" (ou espaço) no fim ("Enrl:", "Com:") saía com "::" — agora um só.
+- **Editor**: avisos novos — o QR que ficou ao lado (e por quê), as barras menores que o pedido, o código (QR, barras ou
+  número) passando da margem, a linha separadora fora da etiqueta e o campo cortado por 1 ou 2 pixels (antes passava).
+  Só o QR na coluna: a largura da coluna é a do código de cada peça (o espaço dos campos que o editor mostra é o desenhado).
+- **Aba aberta antes do deploy**: salvar o modelo por ela não apaga mais o QR em cima nem a separação (o servidor
+  preserva a opção que a tela antiga não manda — e lê o que está gravado com o modelo travado: duas abas gravando juntas
+  não desfazem uma à outra).
+- **A prévia do editor é o papel**: o tracejado em volta da etiqueta não ocupa mais espaço e a ampliada é a mesma
+  etiqueta desenhada maior (antes ela podia mostrar uma linha a mais e uma informação fora que o papel não tem). O
+  **contorno** é desenhado por dentro da caixa de cada informação: se a moldura da última linha não cabe inteira, o
+  editor avisa (antes ela podia sair cortada embaixo com o aviso "cabem inteiros").
+- O modelo em uso **não muda de desenho** sozinho (sem as opções, o mesmo HTML e o mesmo CSS de impressão — conferido
+  em 5.400 combinações contra o código anterior; só o tracejado da prévia mudou). Não muda preço, plano nem consumo.
+- Pendente (de 07/07, não mexido): a janela de impressão das etiquetas não abre o diálogo de impressão sozinha (a
+  política de segurança da página bloqueia) — Ctrl+P, como hoje.
+- Migration: nenhuma (as opções vivem no `layout` JSONB do modelo). Testes: 194. Deploy:
+  `deploy/aplicar-etiquetas-qr-e-separacao.sh` (cumulativo; versão `2026.12.08a`).
+
+## 07/12/2026 (3ª entrega) — etiquetas: mais campos, o desenho do modelo e o editor com prévia (em produção desde 08/12/2026 03:48, commit 2728cc7)
+- Pedido do cliente: a etiqueta com mais campos (o tubo no tipo da peça, por exemplo), melhor uso do espaço da etiqueta
+  de 100 × 24 mm, um editor de modelos mais flexível e a revisão do Corte dos perfis.
+- **Campos novos**: Produto + tubo ("Cortina Rolô · tubo 32" — o tubo efetivo do plano de corte; sem plano, o que a venda
+  gravou; sem nada disso, o da Estrutura do PCP nas famílias de rolô), Tubo (mm), Modelo como a venda cotou, Estrutura do
+  Produto, Item do pedido, Peça no pedido (214/350), Altura do comando, Enrolamento, Corte do tecido L × A e Cortes de
+  perfil da peça (do plano de produção), Texto fixo, Linha divisória; qualquer campo do formulário do Comercial com nome e
+  unidade (Sim/Não, 1,90 m).
+- **Correção**: o campo "Lado do acionamento" nunca saía (o Comercial manda `lado_do_comando`); as medidas saem com vírgula.
+- **Desenho do modelo** (`pcp_etiqueta_modelos.layout`, coluna no boot; vazia = o desenho de sempre): o código de barras à
+  direita ou **embaixo dos campos** (em 100 × 24 mm os campos passam de ~42 × 22 mm para ~80 × 16 mm, a barra fina com
+  0,33 mm), o tamanho do QR e das barras, a margem e o código em texto; em cada campo a letra em pt, linha nova, linha
+  inteira, várias linhas e destaque (fundo preto). Cada modelo com o seu CSS.
+- **Editor** com prévia de uma peça de verdade (tamanho real e ampliada, ◀ ▶ entre as peças do pedido), avisos do que não
+  coube / sai cortado / ficou vazio e da largura da barra do código, sugestões prontas (corte do perfil, corte do tecido,
+  montagem), Duplicar, em que setor cada modelo vale de fato (o padrão vem antes) e "ao salvar, tirar o setor do outro
+  modelo" (nunca deixando outro modelo sem setor — viraria o coringa).
+- **Corte dos perfis**: revisado com o PED-2026/0025 (350 peças, 1.400 cortes) — as medidas e o código de cada corte batem
+  com a etiqueta; o campo "Cortes de perfil da peça" lista os mesmos cortes das barras. O documento não muda.
+- O modelo em uso **não muda de desenho** (sai igual, com o lado do comando e a vírgula). Não muda preço, plano nem consumo.
+- Revisão adversarial antes do deploy (corrigida na mesma entrega): o tubo VENDIDO vence o do plano de corte (a
+  divergência vira aviso; peça que não é de rolô não sai com tubo); com as etiquetas na ordem dos itens a impressão não
+  emite o plano nem reserva rolos por causa do modelo; cortes de perfil com as quantidades do documento; o número do código
+  não passa por cima do QR; validação mais forte do modelo e o nome de um modelo excluído fica livre.
+- Migration: no boot (`pcp_etiqueta_modelos.layout`). Testes: 185 (`etiqueta-modelo`, `etiqueta-desenho` e 2 em
+  `sequencia-plano`). Deploy: `deploy/aplicar-etiquetas-desenho.sh` (cumulativo; versão `2026.12.07c`).
+
+## 07/12/2026 (2ª entrega) — conferência dos cortes sem o alarme falso do rolete (pendente de deploy)
 - Relato do cliente com o Corte do tecido do PCP-CT-2026/0025 v5: *"3 regra(s) de corte diferem entre a Estrutura do PCP e
   o plano do Núcleo (Rolete da Base Duo; Tecido (Altura); Tubo rolete — Soft Sheer Mini — Bandô Vision)"*.
 - Duas eram **alarme falso**: a conferência casava o "Rolete da Base Duo" (largura − 3,2) do PCP com a "Base Duo" do Núcleo
@@ -29,7 +264,7 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 - Nenhum corte, plano, rolo, preço ou consumo muda. Sem migration. Testes: 166. Deploy:
   `deploy/aplicar-conferencia-dos-cortes.sh` (cumulativo; versão `2026.12.07b`).
 
-## 07/12/2026 — estoque de tecido do PCP + plano de corte por rolo físico (em produção desde 07/12/2026 14:10; Núcleo v14.106 às 14:06)
+## 07/12/2026 — estoque de tecido do PCP + plano de corte por rolo físico (em produção desde 07/12/2026 14:10, commit 4c3aadc; Núcleo v14.106 antes)
 - Pedido do cliente (04/12), com o pedido 2026/1453: *"preciso que as peças desses ambientes estejam dentro do mesmo rolo
   (…) em rolos diferentes pode dar diferença de tonalidade e até mesmo da faixa"*; *"um controle de rolos que vou usar na
   produção, pois os rolos que vieram para essa produção são de quantidades diferentes"*.
@@ -48,7 +283,7 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 - Migration: no boot (`pcp_tecido_rolos`, `pcp_tecido_reservas`, `pcp_tecido_divisao`). Testes: 161. Deploy:
   `deploy/aplicar-estoque-de-tecido.sh` (cumulativo; **Núcleo v14.106 antes** — o script sonda e aborta).
 
-## 30/11/2026 (4ª entrega) — a data de entrega vem do Comercial; o PCP altera com justificativa (pendente de deploy; depende do Comercial v2.146.0)
+## 30/11/2026 (4ª entrega) — a data de entrega vem do Comercial; o PCP altera com justificativa (em produção desde 01/12/2026 16:42, commit 02a570c)
 - Pedido do cliente: *"percebi que eu não consegui selecionar uma data de entrega na hora de virar pedido, só a quantidade
   de dias, eu preciso ter como fazer isso, além do mais o PCP precisa dessa informação, além de poder alterar (com
   justificativa) o prazo de entrega"*. O dono da data é o Comercial (v2.146.0).

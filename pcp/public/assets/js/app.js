@@ -9,6 +9,18 @@
 // ─── SESSÃO / API (PostgreSQL via backend fabrica) ───────────────────────────
 let DB = [];          // itens da fila de produção (espelho local do banco)
 let ESTRUTURA = [];   // estrutura do produto (catálogo oficial)
+// [rev. 09/12/2026] entrar na aba (ou gravar em Materiais das estruturas) relê as Estruturas: outra tela ou outra pessoa
+// pode ter mudado o cadastro — o editor abria a versão velha e o Salvar desfazia a mudança sem ninguém ver
+let estruturaSeq = 0;
+async function recarregarListaEstrutura() {
+  const seq = ++estruturaSeq;
+  try {
+    const r = await api('pcp/estrutura');
+    if (seq !== estruturaSeq) return;
+    ESTRUTURA = (r.data || []).map((p) => Object.assign({}, p, { id: Number(p.id) }));
+    if (document.getElementById('estrutura-lista')) renderEstrutura();
+  } catch (_) { /* fica a lista de antes */ }
+}
 let STATUS = [];      // status de produção configuráveis (admin)
 let TIPOS = [];       // tipos de entrada de pedido configuráveis (admin)
 let SETORES = [];     // setores de produção (admin)
@@ -37,6 +49,8 @@ async function api(path, opts) {
     const erro = new Error(data.error || 'Erro na requisição');
     erro.status = res.status; // quem chama pode decidir pelo status (ex.: 409 = o pedido mudou, recarregar)
     if (data.campo) erro.campo = data.campo; // validação com o campo (Estoque de tecido): a tela marca o campo
+    if (data.codigo) erro.codigo = data.codigo; // 08/12/2026 — o código do erro (ex.: editado_depois) e os dados
+    if (data.dados) erro.dados = data.dados;
     throw erro;
   }
   return data;
@@ -254,7 +268,7 @@ function goTo(page) {
   if (page === 'comercial') renderComercial();
   if (page === 'busca') { document.getElementById('busca-input').focus(); renderBusca(); }
   if (page === 'indicadores') renderIndicadores();
-  if (page === 'estrutura') { renderEstrutura(); renderMateriaisEstrutura(); renderRegrasEstrutura(); }
+  if (page === 'estrutura') { renderEstrutura(); renderMateriaisEstrutura(); renderRegrasEstrutura(); recarregarListaEstrutura(); }
   if (page === 'ordemcorte') { ocInit(); setTimeout(()=>document.getElementById('oc-pedidos')?.focus(), 80); }
   if (page === 'etiquetas') { renderEtiquetas(); setTimeout(()=>document.getElementById('etq-pedidos')?.focus(), 80); }
   if (page === 'expedicao') { renderExpedicao(); setTimeout(()=>document.getElementById('exp-codigo')?.focus(), 80); }
@@ -506,6 +520,15 @@ function applySort(items) {
 let filaPage = 1;
 const PER_PAGE = 50;
 
+// 09/12/2026: a busca da Fila também acha o item pelo código da etiqueta da peça — "PP89-1" (ou "PP89") é a peça 1 do
+// item 89 (o código que a etiqueta imprime quando a peça não tem código vinculado) — e pelo código vinculado na bipagem
+const codigoDaEtiqueta = (q) => { const m = /^pp\s*(\d+)(?:\s*-\s*\d+)?$/i.exec(String(q || '').trim()); return m ? Number(m[1]) : null; };
+function casaBuscaDaFila(item, q) {
+  if (item.produto.toLowerCase().includes(q) || String(item.pedido).includes(q)) return true;
+  const id = codigoDaEtiqueta(q);
+  if (id != null && Number(item.id) === id) return true;
+  return (item.pecas || []).some((x) => String(x.cod_barras || '').toLowerCase() === q);
+}
 function renderFila() {
   const q = document.getElementById('fila-search').value.toLowerCase().trim();
   const fs = document.getElementById('fila-status').value;
@@ -518,7 +541,7 @@ function renderFila() {
   const dateRange = getDateFilterRange();
   let items = DB.filter(item => {
     const s = calcStatus(item);
-    if (q && !item.produto.toLowerCase().includes(q) && !String(item.pedido).includes(q)) return false;
+    if (q && !casaBuscaDaFila(item, q)) return false;
     if (fs && s !== fs) return false;
     if (ft && item.tipo !== ft) return false;
     if (fsi === 'aberto' && item.conclusao) return false;
@@ -602,6 +625,13 @@ function abrirPecaPorCodigo(codigo) {
   for (const item of DB) {
     const p = (item.pecas || []).find((x) => String(x.cod_barras || '') === codigo);
     if (p) { achado = { item, peca: p }; break; }
+  }
+  if (!achado) {
+    const id = codigoDaEtiqueta(codigo); // 09/12/2026: "PP89-1" = peça 1 do item 89 (etiqueta sem código vinculado)
+    const item = id != null ? DB.find((i) => Number(i.id) === id) : null;
+    const n = /-(\d+)\s*$/.exec(String(codigo));
+    const peca = item ? ((item.pecas || []).find((x) => n && Number(x.numero) === Number(n[1])) || { numero: n ? n[1] : '?' }) : null;
+    if (item) achado = { item, peca };
   }
   if (!achado) { toast(`Código ${codigo} não encontrado na fila.`); return; }
   if (!podeVer('busca')) { toast('Sem permissão para a busca.'); return; }
@@ -2200,10 +2230,14 @@ function epAddEtapa() {
 }
 
 let produtoEditandoId = null;
+// 09/12/2026 — a VERSÃO da Estrutura quando o editor abriu: o servidor recusa (409) gravar por cima de uma mudança feita
+// depois (Materiais das estruturas, outra aba) — senão a cópia velha desfaria a mudança calada
+let produtoEditandoVersao = null;
 
 function abrirProdutoModal(id) {
   produtoEditandoId = id || null;
   const p = id ? ESTRUTURA.find(x => x.id === id) : null;
+  produtoEditandoVersao = p && p.versao ? p.versao : null;
   const familias = Object.keys(FAMILIA_META);
   epCortes = (p && p.cortes ? p.cortes : []).map(corteParaEstado);
   epRoteiro = (p && p.roteiro ? p.roteiro : []).map(r=>({ setor_id:Number(r.setor_id), depende_de:(r.depende_de||[]).map(Number) }));
@@ -2289,7 +2323,7 @@ async function salvarProduto() {
   };
   try {
     if (produtoEditandoId) {
-      await api('pcp/estrutura?id=' + produtoEditandoId, { method: 'PUT', body: payload });
+      await api('pcp/estrutura?id=' + produtoEditandoId, { method: 'PUT', body: Object.assign({}, payload, produtoEditandoVersao ? { versao: produtoEditandoVersao } : {}) });
       toast('Produto atualizado na estrutura.');
     } else {
       await api('pcp/estrutura', { method: 'POST', body: payload });
@@ -2299,9 +2333,17 @@ async function salvarProduto() {
     ESTRUTURA = (estrutura.data || []).map((p) => Object.assign({}, p, { id: Number(p.id) }));
     popularSelectProdutos();
     closeModal();
-    produtoEditandoId = null;
+    produtoEditandoId = null; produtoEditandoVersao = null;
     renderEstrutura();
-  } catch (e) { toast('Erro ao salvar produto: ' + e.message); }
+  } catch (e) {
+    if (e.codigo === 'estrutura_mudou') {
+      // a lista fica com a versão de agora (abrir de novo mostra o que está gravado); o editor fica aberto com o que foi digitado
+      try { const estrutura = await api('pcp/estrutura'); ESTRUTURA = (estrutura.data || []).map((p) => Object.assign({}, p, { id: Number(p.id) })); renderEstrutura(); } catch (_) { /* fica a lista de antes */ }
+      alert(e.message);
+      return;
+    }
+    toast('Erro ao salvar produto: ' + e.message);
+  }
 }
 
 async function desativarProduto(id) {
@@ -2980,9 +3022,20 @@ document.getElementById('btn-sair').addEventListener('click', sair);
     // Deep-link do QR das etiquetas próprias (leitura por celular)
     const codigoQR = new URLSearchParams(location.search).get('codigo');
     if (codigoQR) abrirPecaPorCodigo(codigoQR.trim());
-    // Atalho do Lote de produção: index.html?etiquetas=PED-… abre a aba Etiquetas com a prévia do pedido
+    // QR da etiqueta do ROLO de tecido (?rolo=R-0007, 08/12/2026): abre o Estoque de tecido no rolo
+    // 09/12/2026: index.html?item=89 abre o "Ver" do item (Estrutura do Produto, peças) — link do Lote de produção
+    const itemQS = Number(new URLSearchParams(location.search).get('item'));
+    if (itemQS > 0) {
+      if (DB.some((i) => Number(i.id) === itemQS)) { if (podeVer('fila')) goTo('fila'); openDetail(itemQS); }
+      else toast(`Item ${itemQS} não está na fila.`);
+    }
+    const roloQR = new URLSearchParams(location.search).get('rolo');
+    if (roloQR && typeof estqAbrirRolo === 'function') estqAbrirRolo(roloQR.trim());
+    // Atalho do Lote de produção: index.html?etiquetas=PED-…[&parte=PARTE 1] abre a aba Etiquetas com a prévia do
+    // pedido (e, com a parte, já filtrada nela — 08/12/2026)
     const pedidoEtq = new URLSearchParams(location.search).get('etiquetas');
-    if (pedidoEtq && typeof etqAbrirPedido === 'function' && podeVer('etiquetas')) etqAbrirPedido(pedidoEtq.trim());
+    const parteEtq = new URLSearchParams(location.search).get('parte');
+    if (pedidoEtq && typeof etqAbrirPedido === 'function' && podeVer('etiquetas')) etqAbrirPedido(pedidoEtq.trim(), { parte: parteEtq });
   } catch (e) {
     // 401 já redirecionou para o login; demais erros ficam visíveis
     console.error(e);
