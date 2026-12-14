@@ -681,7 +681,7 @@ grep -q "regra === 'sheer_folga_dobrada'" server/src/producao.js && grep -q "son
 grep -q "a migração única das Estruturas" server/test/producao.test.mjs \
   || { echo "ERRO: npm test nao cobre a regra do sheer"; exit 1; }
 grep -q "export const VERSAO = '2026.12.12b';" server/src/server.js \
-  || { echo "ERRO: server.js nao esta na versao 2026.12.12b no /healthz — rode git pull antes"; exit 1; }
+  || { echo "ERRO: server.js nao esta na versao 2026.12.12b no /healthz — se o git pull trouxe uma versao mais nova, rode deploy/aplicar-corte-na-ordem-do-tecido.sh (cumulativo); senao, rode git pull antes"; exit 1; }
 # ── a revisão dos perfis casados (12/12/2026, 2026.12.12b)
 grep -q "export function ordemDoCorte" server/src/plano-emitido.js && grep -qF "ordem_mudou: true" server/src/producao-pedido.js \
   && grep -qF "ordem: ordemDoCorte(em[0].plano)" server/src/producao-pedido.js \
