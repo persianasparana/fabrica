@@ -7,7 +7,21 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 14/12/2026 — 2026.12.14b — pendente de deploy (`aplicar-etiquetas-so-o-que-falta.sh`): ETIQUETAS SÓ DAS PEÇAS QUE AINDA NÃO FORAM BAIXADAS
+## 14/12/2026 — 2026.12.14c — pendente de deploy (`aplicar-ficha-de-instalacao.sh`): FICHA DE INSTALAÇÃO PARA IMPRIMIR
+- **Pedido do cliente:** *"Preciso corrigir o documento que é gerado para a instalação pois só está as informações básicas das
+  peças lá e preciso das informações completas de cada produto"* (08/12) e *"agora da ficha de instalação preciso finalizar o layout
+  para imprimir o quanto antes"* (14/12).
+- **Lote de produção → 4 · Entrega e instalação:** acima de cada grupo de peças, a linha com tudo o que a venda preencheu — tecido,
+  acionamento, as opções do Motor com o nome (motor, controle, trilho plus, tubo equiparado, afastamento, bandô, cortina, PH 50mm,
+  Celular, painel), acabamento, cor do perfil, os campos do formulário do Comercial (janela, lado e altura do comando,
+  enrolamento, local e tipo do local de instalação, cor dos componentes…), as medidas do PCP e a observação da peça numa linha
+  própria. Sem ruído: campo vazio ou zero não sai ("Afastamento: 0"), Sim/Não, nenhum código ou "true" cru; cada "rótulo: valor"
+  inteiro numa linha; o cômodo nunca dividido entre duas folhas.
+- API (aditivo): `pecas[].especificacao` no `GET /api/pcp/pedido/producao`, calculada na hora (vale para o plano já emitido, sem
+  reemitir; não entra no retrato — "Conferir com o plano de agora" não muda). Sem migration; não muda preço. Cumulativo sobre a
+  2026.12.14b. `npm test` 342.
+
+## 14/12/2026 — 2026.12.14b — em produção desde 14/12/2026 20:25 (`aplicar-etiquetas-so-o-que-falta.sh`, commit 7878c82): ETIQUETAS SÓ DAS PEÇAS QUE AINDA NÃO FORAM BAIXADAS
 - **Pedido do cliente:** *"na impressão das etiquetas, imprimir somente as que não foram baixadas na produção dos planos de corte"*.
 - **Aba Etiquetas → "Imprimir só uma parte" → caixa "só as peças que ainda não foram baixadas neste setor"** (desmarcada = tudo como
   antes): em cada setor fica de fora a peça que já tem a etapa concluída nele — a baixa do corte do lote ("Já cortado") ou a bipagem

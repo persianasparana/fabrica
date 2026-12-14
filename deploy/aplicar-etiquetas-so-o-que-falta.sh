@@ -725,7 +725,7 @@ grep -q "regra === 'sheer_folga_dobrada'" server/src/producao.js && grep -q "son
 grep -q "a migração única das Estruturas" server/test/producao.test.mjs \
   || { echo "ERRO: npm test nao cobre a regra do sheer"; exit 1; }
 grep -q "export const VERSAO = '2026.12.14b';" server/src/server.js \
-  || { echo "ERRO: server.js nao esta na versao 2026.12.14b no /healthz — rode git pull antes"; exit 1; }
+  || { echo "ERRO: server.js nao esta na versao 2026.12.14b no /healthz — se o git pull trouxe uma versao mais nova, rode deploy/aplicar-ficha-de-instalacao.sh (cumulativo); senao, rode git pull antes"; exit 1; }
 # ── etiquetas: só as peças que ainda não foram baixadas no setor (14/12/2026, 2026.12.14b)
 grep -qF "export function baixasPorPeca(linhas)" server/src/etiquetas-selecao.js && grep -qF "export function foiBaixada(baixas, pecaId, setorId)" server/src/etiquetas-selecao.js \
   && grep -qF "if (sel.nao_baixadas && e.baixada === true) { porBaixa.add(id); continue; }" server/src/etiquetas-selecao.js \

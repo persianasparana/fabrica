@@ -12,7 +12,14 @@ outra branch no servidor (incidente 16/07/2026). Primeira instalação: `docs/DE
 | 03/08/2026 | `a9009df` | Plano de Corte via Núcleo — `aplicar-plano-corte-nucleo.sh` |
 | 21/07/2026 | `06f5dbe` | F3 BOM+custo na OC + seleção por SKU |
 
-**Pendente (14/12/2026, 2ª entrega): `aplicar-etiquetas-so-o-que-falta.sh`** (versão 2026.12.14b — etiquetas só das peças que
+**Pendente (14/12/2026, 3ª entrega): `aplicar-ficha-de-instalacao.sh`** (versão 2026.12.14c — a ficha de instalação para
+imprimir: no Lote de produção → 4 · Entrega e instalação, acima de cada grupo de peças, a linha com tudo o que a venda preencheu e
+a observação da peça; campo vazio ou zero não sai; o cômodo nunca dividido entre folhas. Sem migration; não muda preço; o plano
+emitido não precisa ser reemitido). **Cumulativo sobre a 2026.12.14b** — depois do `git pull` o `aplicar-etiquetas-so-o-que-falta.sh`
+aborta e aponta este. Para imprimir: Lote de produção do pedido → aba "4 Entrega e instalação" (a parte no seletor do topo) →
+"Imprimir este documento" (A4, retrato).
+
+**Em produção desde 14/12/2026 20:25 (commit 7878c82): `aplicar-etiquetas-so-o-que-falta.sh`** (versão 2026.12.14b — etiquetas só das peças que
 ainda não foram baixadas: aba Etiquetas → "Imprimir só uma parte" → caixa "só as peças que ainda não foram baixadas neste setor";
 em cada setor fica de fora a peça com a etapa concluída nele — a baixa do corte do lote ou a bipagem do fim. Sem migration; não
 muda preço). **Cumulativo sobre a 2026.12.14a** — depois do `git pull` o `aplicar-corte-na-ordem-do-tecido.sh` aborta e aponta

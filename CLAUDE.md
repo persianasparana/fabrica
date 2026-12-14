@@ -28,9 +28,11 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (14/12/2026)
-- **Pendente de deploy (14/12/2026, 2ª entrega): ETIQUETAS SÓ DAS PEÇAS QUE AINDA NÃO FORAM BAIXADAS** —
-  `deploy/aplicar-etiquetas-so-o-que-falta.sh` (versão `2026.12.14b`; cumulativo sobre a 14a no ar — o script dela aborta depois
-  do `git pull` e aponta este; sem migration; não muda preço). Seção "Estado (14/12/2026)" abaixo, último item.
+- **Pendente de deploy (14/12/2026, 3ª entrega): FICHA DE INSTALAÇÃO PARA IMPRIMIR — a especificação completa de cada peça no 4 ·
+  Entrega e instalação** — `deploy/aplicar-ficha-de-instalacao.sh` (versão `2026.12.14c`; cumulativo sobre a 14b no ar — o script
+  dela aborta depois do `git pull` e aponta este; sem migration; não muda preço). Seção "Estado (14/12/2026)" abaixo, último item.
+- **Em produção desde 14/12/2026 20:25 (commit 7878c82): ETIQUETAS SÓ DAS PEÇAS QUE AINDA NÃO FORAM BAIXADAS** —
+  `deploy/aplicar-etiquetas-so-o-que-falta.sh` (versão `2026.12.14b`; sem migration; não muda preço). Seção "Estado (14/12/2026)".
 - **Em produção desde 14/12/2026 17:03 (commit 104d53d): O CORTE NA ORDEM DO TECIDO + IMPRIMIR SÓ O QUE FALTA** —
   `deploy/aplicar-corte-na-ordem-do-tecido.sh` (versão `2026.12.14a`; tabela `pcp_tecido_descontado` no boot; não muda preço).
   Levou junto a sobra mínima e a perda tolerável POR PERFIL (a antiga "2026.12.12c") e o replanejar depois do já cortado
@@ -375,7 +377,7 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (14/12/2026) — EM PRODUÇÃO desde 14/12/2026 17:03 (commit 104d53d, `aplicar-corte-na-ordem-do-tecido.sh`, versão 2026.12.14a): **O CORTE NA ORDEM DO TECIDO + IMPRIMIR SÓ O QUE FALTA** (leva os limites por perfil e o replanejar depois do já cortado) — e, pendente de deploy, as etiquetas só das peças que ainda não foram baixadas (2026.12.14b, último item)
+## Estado (14/12/2026) — EM PRODUÇÃO desde 14/12/2026 17:03 (commit 104d53d, `aplicar-corte-na-ordem-do-tecido.sh`, versão 2026.12.14a): **O CORTE NA ORDEM DO TECIDO + IMPRIMIR SÓ O QUE FALTA** (leva os limites por perfil e o replanejar depois do já cortado) — a 2026.12.14b (etiquetas só das peças que ainda não foram baixadas) em produção desde 14/12/2026 20:25 e, pendente de deploy, a ficha de instalação para imprimir (2026.12.14c, último item)
 Pedido do cliente (14/12), com o PED-2026/0025 já em corte (rolos R-0006 e R-0019 e as rodadas 1 e 2 dos perfis cortados):
 *"gerar o plano para impressão somente do que falta e, em vez de rodadas, sair na sequência de corte dos rolos, lembrando do corte
 das cabeças das peças: se bandô, os demais perfis seguem a sequência; se trilho plus, os demais seguem (...) preciso
@@ -412,7 +414,7 @@ peças."* Um deploy, três entregas:
 - ⚠ **Pendências:** os valores dos limites por perfil (nenhum nasce cadastrado); o aviso "Divisão à mão — … fixada(s) no rolo
   R-0006 pedem … m" sai também quando o rolo é o já cortado (Visão geral e Lista de compra; não muda o plano); a ordem do tecido
   custa algumas barras (o PCP escolhe nos Parâmetros).
-- **2026.12.14b — PENDENTE DE DEPLOY (`aplicar-etiquetas-so-o-que-falta.sh`, cumulativo sobre a 14a): ETIQUETAS SÓ DAS PEÇAS QUE
+- **2026.12.14b — EM PRODUÇÃO desde 14/12/2026 20:25 (commit 7878c82, `aplicar-etiquetas-so-o-que-falta.sh`): ETIQUETAS SÓ DAS PEÇAS QUE
   AINDA NÃO FORAM BAIXADAS.** Pedido do cliente (14/12): *"na impressão das etiquetas, imprimir somente as que não foram baixadas na
   produção dos planos de corte"*. Aba Etiquetas → "Imprimir só uma parte" → caixa **"só as peças que ainda não foram baixadas neste
   setor"** (desmarcada = nada muda): a mesma mecânica do `nao_impressas`, POR SETOR — fica de fora a peça com a etapa CONCLUÍDA
@@ -424,6 +426,18 @@ peças."* Um deploy, três entregas:
   neste setor" no cartão, coluna "Baixa neste setor" na lista). Provado no estado real do PED-2026/0025: sem a caixa, 14 saídas
   byte a byte as da 14a (fora o `baixada` da prévia); com ela, Corte Perfil 194 de 350 e Corte Tecido RL 323 de 350, as baixadas =
   as do banco, posição/HTML iguais aos da impressão completa, nada emitido (API 30); navegador 22. `npm test` 324.
+- **2026.12.14c — PENDENTE DE DEPLOY (`aplicar-ficha-de-instalacao.sh`, cumulativo sobre a 14b): FICHA DE INSTALAÇÃO PARA IMPRIMIR.**
+  Pedido do cliente (08/12 e 14/12: *"agora da ficha de instalação preciso finalizar o layout para imprimir o quanto antes"*). O 4 ·
+  Entrega e instalação ganha, acima de cada grupo de peças, a linha com TUDO o que a venda preencheu — trazido da trilha T4 por
+  cherry-pick (`b764295`/`206c7b1`/`15c93ec`): `especificacao-peca.js` (puro; paridade com o `opcoes-da-peca.ts` do Comercial por fixtures),
+  `especificacao-pedido.js` (`comEspecificacao`: `pecas[].especificacao` no `GET /pedido/producao`, calculada na hora, FORA do
+  retrato do plano — "Conferir com o plano de agora" não muda), `produtos-client.buscarRotulosDasOpcoes` (nomes das opções do
+  Núcleo). LAYOUT (decisão conservadora): campo vazio ou ZERO não sai ("Afastamento: 0" saía em 154 das 350 peças do 0025), Sim/Não
+  com maiúscula, nenhum código ou "true" cru; cada "rótulo: valor" inteiro numa linha (`.par`), a observação numa linha própria
+  (`.obs`); o cômodo (ou o pedaço que cabe numa folha) com a especificação nunca dividido entre folhas (`tbody.blk`). O recarregar
+  do pedido da T4 NÃO veio (fica para depois). Provado no estado real do 0025: o lote sem a chave = a 14b byte a byte (emitido,
+  ao vivo, só os perfis); PDF A4 35 folhas, nada fora da folha, 108 blocos e nenhuma especificação partida, 0 erros de JS.
+  `npm test` 342.
 
 ## Estado (12/12/2026) — vai no deploy da 2026.12.14a (`aplicar-corte-na-ordem-do-tecido.sh`): **SOBRA MÍNIMA E PERDA TOLERÁVEL POR PERFIL**
 Decisão do cliente (12/12), revisando o lote do PED-2026/0025: *"sim quero um limite de sobra por perfil, preciso dessa lista dos
