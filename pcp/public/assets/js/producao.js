@@ -1592,16 +1592,27 @@
     // 08/12/2026 — a especificação COMPLETA da peça (tudo o que a venda preencheu: acionamento, motor/controle, lado e
     // altura do comando, local e tipo do local de instalação, cores, bandô, opções da cortina, observação…). Quem monta
     // é o servidor (`especificacao` da peça); servidor anterior: o que a peça já trazia (o básico de antes + detalhes)
+    // 14/12/2026 (2026.12.14c) — o LAYOUT para imprimir: cada "rótulo: valor" é um par que NÃO se parte entre duas linhas
+    // (`.par`; o "·" fica preso ao par da esquerda, nenhuma linha começa por ele), o valor em preto, e a observação numa
+    // linha própria, em destaque (`.obs`). No papel do instalador não sai campo vazio, ZERO ("Afastamento: 0") nem valor
+    // cru ("true"): o servidor já manda assim (`especificacao-peca.js`); a mesma limpeza vale aqui só para o servidor
+    // anterior, que manda os `detalhes` da peça (eles fazem parte do retrato do plano — não mudam)
+    const SIM_NAO = { true: 'Sim', false: 'Não', sim: 'Sim', nao: 'Não', 'não': 'Não' };
+    const semRuido = (t) => {
+      const s = String(t == null ? '' : t).trim(); const k = s.toLowerCase();
+      if (!s || /^-?0+([.,]0+)?\s*(m|cm|mm|m²|×|x)?$/i.test(s) || ['null', 'undefined', 'nan', '[object object]'].includes(k)) return '';
+      return SIM_NAO[k] || s;
+    };
     const especDaPeca = (p) => {
       const lista = Array.isArray(p.especificacao) ? p.especificacao : [
         { rotulo: 'Tecido', texto: [p.colecao, p.cor].filter(Boolean).join(' · ') }, { rotulo: 'Acionamento', texto: p.acionamento },
         { rotulo: 'Acabamento', texto: p.acabamento }, { rotulo: 'Cor do perfil', texto: p.cor_perfil },
         ...(p.detalhes || []), { rotulo: 'Obs.', texto: p.observacoes, destaque: true },
-      ].filter((x) => x && x.texto);
-      const itens = lista.map((x) => (x.destaque
-        ? `<b>${esc(x.rotulo ? `${x.rotulo} ` : '')}${esc(x.texto)}</b>`
-        : `${x.rotulo ? `${esc(x.rotulo)}: ` : ''}<b>${esc(x.texto)}</b>`));
-      return `${p.so_tecido ? '<b>SOMENTE TECIDO (troca de tela)</b> · ' : ''}<b>${esc(p.produto_nome || p.produto || '')}</b>${p.modo === 'motor' ? ' · <b>MOTORIZADA</b>' : ''}${itens.length ? ` · ${itens.join(' · ')}` : ''}`;
+      ].map((x) => x && { ...x, texto: semRuido(x.texto) }).filter((x) => x && x.texto);
+      const pares = lista.filter((x) => !x.destaque).map((x) => `${x.rotulo ? `${esc(x.rotulo)}: ` : ''}<b>${esc(x.texto)}</b>`);
+      const obs = lista.filter((x) => x.destaque).map((x) => `<span class="obs">${x.rotulo ? `${esc(String(x.rotulo).replace(/:?\s*$/, ':'))} ` : ''}<b>${esc(x.texto)}</b></span>`);
+      const cab = [p.so_tecido ? '<b>SOMENTE TECIDO (troca de tela)</b>' : '', `<b>${esc(p.produto_nome || p.produto || '')}</b>`, p.modo === 'motor' ? '<b>MOTORIZADA</b>' : ''].filter(Boolean);
+      return [...cab, ...pares].map((x, i, l) => `<span class="par">${x}${i < l.length - 1 ? '&nbsp;·' : ''}</span>`).join(' ') + obs.join('');
     };
     const linhaPeca = (p) => `<tr>
           <td>${idDaPeca(p)}${p.etiqueta && p.item_seq != null ? `<span class="doitem">item ${p.item_seq}</span>` : ''}</td>
@@ -1614,7 +1625,13 @@
     // ("continuação"). A conta é em "linhas de peça" (≈ 9 mm no A4, onde cabem ≈ 30 debaixo do cabeçalho da tabela):
     // o bloco vai até BLOCO_MAX, contando a especificação pelo tamanho do texto (2 a 4 linhas) com folga
     const BLOCO_MAX = 27;
-    const altDaSpec = (spec) => 1 + 0.4 * Math.ceil(String(spec).replace(/<[^>]*>/g, '').length / 110);
+    // as linhas da especificação: os pares (≈ 95 caracteres por linha — o par não se parte, a linha enche menos) e a
+    // observação, que tem linha própria
+    const altDaSpec = (spec) => {
+      const [pares, ...obs] = String(spec).split('<span class="obs">');
+      const linhas = (h, n) => Math.ceil(h.replace(/<[^>]*>|&nbsp;/g, ' ').replace(/\s+/g, ' ').trim().length / n);
+      return 1 + 0.45 * (linhas(pares, 95) + obs.reduce((s, o) => s + Math.max(1, linhas(o, 110)), 0));
+    };
     const blocosDoComodo = (comodo, grupos, unica) => {
       const n = grupos.reduce((s, g) => s + g.pecas.length, 0);
       const linhaComodo = (cont) => (comodo ? `<tr class="grupo"><th colspan="5"><span class="rot">${rotComodo()}</span>${esc(comodo)} <span class="sec2">· ${cont ? `continuação — ${n} peça(s) no ${rotComodo().toLowerCase()}` : `${n} peça(s)`}</span></th></tr>` : '');

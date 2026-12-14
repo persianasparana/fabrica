@@ -235,12 +235,23 @@ const NOME_DO_ATRIBUTO = {
 };
 const nomeDoAtributo = (k) => NOME_DO_ATRIBUTO[k] || txt(k).replace(/_/g, ' ').replace(/^./, (x) => x.toUpperCase());
 
-/** valor do atributo em texto: sim/não, número em pt-BR (altura do comando em metros), listas com vírgula */
+// 14/12/2026 (2026.12.14c) — a ficha de instalação para IMPRIMIR: nenhum valor cru de programa no papel do instalador
+const SIM_NAO = { true: 'Sim', false: 'Não', sim: 'Sim', nao: 'Não' };
+const CRU = new Set(['null', 'undefined', 'nan', '[object object]']);
+/** texto que não diz nada ao instalador: ZERO ("0", "0,00", "0,00 m", "0 cm") — "Afastamento: 0" = nada a fazer */
+export const ehZero = (t) => /^-?0+([.,]0+)?\s*(m|cm|mm|m²|×|x)?$/i.test(txt(t));
+
+/** valor do atributo em texto: Sim/Não, número em pt-BR (altura do comando em metros), listas com vírgula */
 export function valorDoAtributo(chave, v) {
   if (v == null) return '';
-  if (typeof v === 'boolean') return v ? 'sim' : 'não';
+  if (typeof v === 'boolean') return v ? 'Sim' : 'Não';
   if (Array.isArray(v)) return v.map((x) => valorDoAtributo(chave, x)).filter(Boolean).join(', ');
   if (typeof v === 'object') return '';
+  if (typeof v === 'string') {
+    const k = semAcento(v);
+    if (Object.prototype.hasOwnProperty.call(SIM_NAO, k)) return SIM_NAO[k];
+    if (CRU.has(k)) return '';
+  }
   if (typeof v === 'number' || (typeof v === 'string' && /^\s*-?\d+([.,]\d+)?\s*$/.test(v))) {
     const n = Number(String(v).replace(',', '.'));
     if (Number.isFinite(n)) {
@@ -273,7 +284,8 @@ export function especificacaoDaPeca({ item, medidas = null, produtoNome = null, 
   const usados = new Map(); // rótulo normalizado → texto normalizado
   const pus = (rotulo, texto, extra = {}) => {
     const t = txt(texto);
-    if (!t) return;
+    // 14/12/2026 — campo vazio ou ZERO não sai no papel (o rótulo continua LIVRE: um valor de verdade com o mesmo nome sai)
+    if (!t || ehZero(t) || CRU.has(semAcento(t))) return;
     const k = semAcento(rotulo || t);
     if (usados.has(k)) return;
     usados.set(k, semAcento(t));
@@ -282,7 +294,7 @@ export function especificacaoDaPeca({ item, medidas = null, produtoNome = null, 
   // a medida do PCP: com o rótulo livre, sai com ele; já usado com o MESMO texto, não repete; com outro texto, "(PCP)"
   const pusMedida = (rotulo, texto) => {
     const t = txt(texto);
-    if (!t) return;
+    if (!t || ehZero(t) || CRU.has(semAcento(t))) return;
     const k = semAcento(rotulo);
     if (!usados.has(k)) { pus(rotulo, t); return; }
     if (usados.get(k) === semAcento(t)) return;
@@ -309,7 +321,7 @@ export function especificacaoDaPeca({ item, medidas = null, produtoNome = null, 
     if (v == null || v === '' || typeof v === 'object') continue;
     const n = Number(v);
     if (k === 'comando') pusMedida('Altura do comando', Number.isFinite(n) ? metros(n / 100, 3) : txt(v).slice(0, 80));
-    else pusMedida(nomeDoAtributo(k), txt(v).slice(0, 80));
+    else pusMedida(nomeDoAtributo(k), valorDoAtributo(k, v).slice(0, 80));
   }
   pus('Obs.', txt(it.observacoes), { destaque: true });
   return out;

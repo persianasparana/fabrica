@@ -35,8 +35,8 @@ test('peça da Neodent: tudo o que a venda preencheu, na ordem da instalação',
   const e = texto(especificacaoDaPeca({ item: NEODENT, medidas: { comando: 150 }, produtoNome: 'Rolô Soft Sheer (Sheer Stripe) (tubo 32)' }));
   assert.deepEqual(e, [
     'Tecido: SHEAR ELEGANCE TRADICIONAL · OFF WHITE', 'Acionamento: Manual', 'Acabamento: Com bandô Vision', 'Cor do perfil: Branco',
-    'Janela: Vão Alumínio', 'Afastamento: 0', 'Enrolamento: Padrão', 'Cor dos componentes: Branco', 'Lado do comando: Direito',
-    'Peça lado a lado: sim', 'Altura do comando: 1,90 m', 'Local de instalação: Livre', 'Tipo do local de instalação: Perfil de alumínio.',
+    'Janela: Vão Alumínio', 'Enrolamento: Padrão', 'Cor dos componentes: Branco', 'Lado do comando: Direito',
+    'Peça lado a lado: Sim', 'Altura do comando: 1,90 m', 'Local de instalação: Livre', 'Tipo do local de instalação: Perfil de alumínio.',
     'Altura do comando (PCP): 1,50 m', 'Obs.: Sentido esquerda para direita',
   ]);
   const obs = especificacaoDaPeca({ item: NEODENT }).find((x) => x.rotulo === 'Obs.');
@@ -102,7 +102,7 @@ test('PH 50mm, Celular e painel japonês', () => {
 
 test('tubo equiparado, valores do formulário e a pergunta "precisa dos nomes do Núcleo?"', () => {
   assert.deepEqual(texto(opcoesDaVenda({ produto_sku: 'soft', cotacao: { tubo_equiparado: 47 } }, ROT)), ['Tubo: 47 mm (igual ao das outras peças do ambiente)']);
-  assert.equal(valorDoAtributo('peca_lado_a_lado', false), 'não');
+  assert.equal(valorDoAtributo('peca_lado_a_lado', false), 'Não');
   assert.equal(valorDoAtributo('altura_do_comando', '0,9'), '0,90 m');
   assert.equal(valorDoAtributo('qualquer', 2.125), '2,125');
   assert.equal(valorDoAtributo('lista', ['a', 'b']), 'a, b');
@@ -147,6 +147,30 @@ test('perfil de afastamento: a cópia legível do formulário não repete a opç
   // a mesma peça SEM box: o perfil ficou "adormecido" — não sai em lugar nenhum
   const semBox = { ...item, atributos: { ...item.atributos, acabamento: 'Com bandô Vision' }, spec_nucleo: { ...item.spec_nucleo, acabamento: 'Com bandô Vision' } };
   assert.deepEqual(texto(especificacaoDaPeca({ item: semBox })).filter((t) => /afastamento/i.test(t)), []);
-  // o campo "afastamento" do FORMULÁRIO (sem o perfil escolhido) continua saindo
-  assert.ok(texto(especificacaoDaPeca({ item: NEODENT })).includes('Afastamento: 0'));
+  // o campo "afastamento" do FORMULÁRIO (sem o perfil escolhido) continua saindo — quando diz alguma coisa (0 = nada a fazer)
+  assert.ok(texto(especificacaoDaPeca({ item: { ...NEODENT, atributos: { ...NEODENT.atributos, afastamento: 5 } } })).includes('Afastamento: 5'));
+});
+
+// ── 14/12/2026 (2026.12.14c) — o LAYOUT da ficha de instalação para imprimir: o papel do instalador sem ruído.
+// Decisão (conservadora): só o que a venda PREENCHEU e diz alguma coisa — campo vazio ou ZERO ("Afastamento: 0",
+// "0,00", "0,00 m") não sai; sim/não sai "Sim"/"Não"; nenhum valor cru de programa ("true", "false", "null",
+// "undefined", "[object Object]"). O que vale diferente de zero continua saindo, inclusive a medida do PCP.
+test('ficha de instalação sem ruído: vazio e ZERO não saem; Sim/Não com maiúscula; nenhum true/false/null cru', () => {
+  const item = { ...NEODENT, observacoes: '  ', atributos: {
+    acabamento: 'Com bandô Vision', afastamento: 0, furos: '0,00', medida_extra: '0', vazio: '', espacos: '   ', nulo: null,
+    peca_lado_a_lado: true, campo_b: false, campo_c: 'true', campo_d: 'false', campo_e: 'sim', campo_f: 'não', campo_g: 'nao',
+    campo_h: 'null', campo_i: 'undefined', campo_j: '[object Object]', altura_do_comando: 0, lado_do_comando: 'Direito' } };
+  const e = texto(especificacaoDaPeca({ item, medidas: { comando: 0, outra: '0.0', vazia: '' } }));
+  assert.ok(!e.some((t) => /^(Afastamento|Furos|Medida extra|Vazio|Espacos|Nulo|Campo h|Campo i|Campo j|Altura do comando|Outra|Vazia|Obs)/.test(t)), e.join(' | '));
+  for (const esperado of ['Peça lado a lado: Sim', 'Campo b: Não', 'Campo c: Sim', 'Campo d: Não', 'Campo e: Sim', 'Campo f: Não', 'Campo g: Não', 'Lado do comando: Direito']) {
+    assert.ok(e.includes(esperado), `falta «${esperado}»: ${e.join(' | ')}`);
+  }
+  assert.ok(!e.some((t) => /\b(true|false|null|undefined)\b|\[object|(^|\D)0,00(\D|$)|: 0$/.test(t)), e.join(' | '));
+  // diferente de zero continua saindo (a medida do PCP também)
+  const n = texto(especificacaoDaPeca({ item: { ...NEODENT, atributos: { afastamento: 5, furos: '2' } }, medidas: { comando: 150 } }));
+  assert.ok(n.includes('Afastamento: 5') && n.includes('Furos: 2') && n.includes('Altura do comando: 1,50 m'), n.join(' | '));
+  // o Sim/Não vale também no valorDoAtributo (o mesmo texto em qualquer documento que o use)
+  assert.equal(valorDoAtributo('qualquer', true), 'Sim');
+  assert.equal(valorDoAtributo('qualquer', 'TRUE'), 'Sim');
+  assert.equal(valorDoAtributo('qualquer', 'null'), '');
 });

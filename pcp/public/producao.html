@@ -294,6 +294,11 @@ tr.branco td { height: 27px; }
 /* 14/12/2026 — entrega e instalação: cada bloco (o cômodo, ou o pedaço dele que cabe numa folha) NÃO se divide na folha —
    a especificação da peça fica na mesma folha das peças a que ela vale */
 tbody.blk { break-inside: avoid; }
+/* 14/12/2026 (2026.12.14c) — a ficha de instalação para imprimir: cada "rótulo: valor" inteiro numa linha (não se parte
+   no meio), o valor em preto e a observação da peça numa linha própria, em destaque */
+tr.item .par { display: inline-block; max-width: 100%; }
+tr.item .par b, tr.item .obs { color: var(--preto); }
+tr.item .obs { display: block; margin-top: 2px; font-size: 11.5px; }
 .pf-conta { display: flex; flex-wrap: wrap; gap: 2px 16px; border: 1.2px solid var(--preto); border-top: none; padding: 3px 10px 4px; font-size: 11px; background: #fff; break-after: avoid; }
 .pf-conta + .barras, .pf-conta + .sec2 + .barras { border-top: none; }
 .res-rd { margin: 8px 0 4px; break-inside: avoid; }
