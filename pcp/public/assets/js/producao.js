@@ -1927,14 +1927,31 @@
         }
         barras[perfil] = [...new Set(ns)];
       }
-      const body = { pedido: estado.pedido, tecido: { rodadas: rods('tecido'), pecas: ler('#cf-pecas-tecido'), rolos }, perfis: { rodadas: rods('perfis'), pecas: ler('#cf-pecas-perfis'), barras } };
+      const quer = { tecido: { rodadas: rods('tecido'), pecas: ler('#cf-pecas-tecido'), rolos }, perfis: { rodadas: rods('perfis'), pecas: ler('#cf-pecas-perfis'), barras } };
+      // 14/12/2026 (R3-04/R3-05) — vai só o que MUDOU em relação ao que a tela carregou, com a VERSÃO do plano dela: o que outra
+      // aba gravou depois fica; versão diferente = 409 (nada é gravado com os números de outra versão)
+      const cf = estado.d.corte_feito || {}; const mk = cf.marcas || {};
+      const tinha = {
+        tecido: { rodadas: ((mk.tecido || {}).rodadas || []).map(Number), pecas: ((mk.tecido || {}).pecas || []).map(Number), rolos: (cf.rolos || []).filter((x) => x.marcado).map((x) => x.chave) },
+        perfis: { rodadas: ((mk.perfis || {}).rodadas || []).map(Number), pecas: ((mk.perfis || {}).pecas || []).map(Number), barras: Object.fromEntries((cf.perfis || []).map((x) => [x.perfil, (x.marcadas || []).map(Number)])) },
+      };
+      const sem = (a, b) => (a || []).filter((x) => !(b || []).includes(x));
+      const marcar = { tecido: {}, perfis: { barras: {} } }; const desmarcar = { tecido: {}, perfis: { barras: {} } };
+      for (const c of ['tecido', 'perfis']) for (const k of ['rodadas', 'pecas']) { marcar[c][k] = sem(quer[c][k], tinha[c][k]); desmarcar[c][k] = sem(tinha[c][k], quer[c][k]); }
+      marcar.tecido.rolos = sem(quer.tecido.rolos, tinha.tecido.rolos); desmarcar.tecido.rolos = sem(tinha.tecido.rolos, quer.tecido.rolos);
+      for (const pf of new Set([...Object.keys(quer.perfis.barras), ...Object.keys(tinha.perfis.barras)])) {
+        const m = sem(quer.perfis.barras[pf], tinha.perfis.barras[pf]); const d = sem(tinha.perfis.barras[pf], quer.perfis.barras[pf] || []);
+        if (m.length) marcar.perfis.barras[pf] = m;
+        if (d.length) desmarcar.perfis.barras[pf] = d;
+      }
+      const body = { pedido: estado.pedido, versao: cf.versao, marcar, desmarcar };
       const prev = await api('pcp/pedido/producao/corte-feito', { method: 'PUT', body: { ...body, simular: true } });
-      if (prev.desfeitas && !window.confirm(`Isto DESFAZ a baixa de ${prev.desfeitas} etapa(s) de corte (${prev.por_setor.filter((x) => x.desfeitas).map((x) => `${x.setor}: ${x.desfeitas}`).join(' · ')}) — as peças voltam a "aguarda o corte". Continuar?`)) return;
+      if (prev.desfeitas && !window.confirm(`Isto DESFAZ a baixa de ${prev.desfeitas} etapa(s) de corte (${prev.por_setor.filter((x) => x.desfeitas).map((x) => `${x.setor}: ${x.desfeitas}`).join(' · ')}) — as peças voltam a "aguarda o corte".${prev.fica && prev.fica.texto && prev.fica.texto.length ? `\n\nFICA: ${prev.fica.texto.join(' ')}` : ''} Continuar?`)) return;
       const r = await api('pcp/pedido/producao/corte-feito', { method: 'PUT', body });
       await carregar(); render(); window.scrollTo(0, 0);
       const partes = r.por_setor.map((x) => `${x.setor}: ${x.registradas} baixa(s)${x.desfeitas ? `, ${x.desfeitas} desfeita(s)` : ''}`);
       estado.recadoSinal = 'JÁ CORTADO';
-      estado.recadoOk = `Baixa do corte gravada — ${partes.length ? partes.join(' · ') : 'nada mudou'}.${r.recusas.length ? ` ${r.recusas.length} peça(s) ficaram de fora: ${r.recusas.slice(0, 4).map((x) => `${(estado.porId.get(Number(x.peca)) || {}).etiqueta || `#${x.peca}`} (${x.motivo})`).join('; ')}${r.recusas.length > 4 ? '…' : ''}` : ''}`;
+      estado.recadoOk = `Baixa do corte gravada — ${partes.length ? partes.join(' · ') : 'nada mudou'}.${r.fica && r.fica.texto && r.fica.texto.length ? ` FICA: ${r.fica.texto.join(' ')}` : ''}${r.recusas.length ? ` ${r.recusas.length} peça(s) ficaram de fora: ${r.recusas.slice(0, 4).map((x) => `${(estado.porId.get(Number(x.peca)) || {}).etiqueta || `#${x.peca}`} (${x.motivo})`).join('; ')}${r.recusas.length > 4 ? '…' : ''}` : ''}`;
       render();
     }),
     'jc-limpar': () => umaVez(async () => {

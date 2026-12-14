@@ -710,10 +710,12 @@ r.get('/pedido/producao/corte-feito', requirePerm('fila', 'ver'), ah(async (req,
 r.put(
   '/pedido/producao/corte-feito',
   requireCsrf,
-  requireUmaDe(['fila', 'editar'], ['bipagem', 'editar']),
+  // 14/12/2026 (R3-10) — a mesma permissão da tela que grava (Lote de produção → Visão geral): editar a FILA. Quem só tem a
+  // bipagem não dá nem desfaz baixa de rodadas inteiras por aqui (a bipagem segue pela tela de bipagem)
+  requirePerm('fila', 'editar'),
   ah(async (req, res) => {
     const pedido = String(req.body?.pedido || '').trim();
-    if (!pedido) throw new HttpError(400, 'Envie { pedido, tecido: { rodadas: [n], pecas: [ids] }, perfis: { rodadas: [n], pecas: [ids] }, simular? }');
+    if (!pedido) throw new HttpError(400, 'Envie { pedido, versao, marcar: { tecido: {…}, perfis: {…} }, desmarcar: { tecido: {…}, perfis: {…} }, simular? }');
     const simular = req.body?.simular === true;
     const out = await gravarBaixaDoCorte(pedido, req.body, { userId: req.session.user.id, userNome: req.session.user.full_name, simular });
     if (!simular) {

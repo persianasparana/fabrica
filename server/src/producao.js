@@ -1039,10 +1039,45 @@ function deDaRodada(g, barras) {
  * 12/12/2026 — a CHAVE de um rolo do plano do tecido para a baixa por rolo: o código do rolo do estoque ("R-0006") ou, rolo a
  * comprar, "<largura do rolo>|<nº do rolo no documento>" ("3|5"). Em maiúsculas, sem espaço nas pontas.
  */
-export function chaveDoRolo(l, r) {
+export function chaveDoRolo(l, r, t = null) {
   const cod = r && r.estoque && r.estoque.codigo != null ? String(r.estoque.codigo).trim() : '';
   if (cod) return cod.toUpperCase();
-  return `${Number(l && l.largura_rolo) || 0}|${r && r.n != null ? Number(r.n) : '-'}`;
+  const base = `${Number(l && l.largura_rolo) || 0}|${r && r.n != null ? Number(r.n) : '-'}`;
+  // 14/12/2026 (R3-03) — o rolo A COMPRAR leva o TECIDO na chave: "rolo 1 de 2,20 m" existe em cada tecido do pedido
+  if (!t) return base;
+  const n = (x) => String(x == null ? '' : x).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+  return `${n(t.colecao)}·${n(t.cor)}|${base}`;
+}
+
+/** a chave ANTIGA do rolo a comprar ("<largura>|<nº>", sem o tecido — gravada até a 2026.12.12b) */
+export const ehChaveAntigaDoRolo = (k) => /^\d+(?:\.\d+)?\|(?:\d+|-)$/.test(String(k == null ? '' : k).trim());
+
+/**
+ * 14/12/2026 (R3-03) — os ROLOS do plano do tecido com a chave de hoje (com o tecido) e a antiga. `resolverRolos(marcados)`
+ * casa as chaves marcadas: a de hoje vale como está; a ANTIGA ("2.2|1") vale só se um rolo a comprar do plano tiver aquela
+ * largura e nº — se dois tecidos têm, ela é AMBÍGUA e não vale para nenhum (vai em `ambiguas`, para avisar).
+ * @returns { rolos: [{ chave, antiga, t, l, r }], resolver(marcados) → { chaves: Set, ambiguas: [], desconhecidas: [] } }
+ */
+export function rolosDoTecido(retrato) {
+  const rolos = [];
+  for (const t of (retrato && retrato.tecido) || []) for (const l of t.larguras || []) for (const r of l.rolos || []) {
+    const chave = chaveDoRolo(l, r, t);
+    if (!rolos.some((x) => x.chave === chave)) rolos.push({ chave, antiga: r && r.estoque && r.estoque.codigo ? null : chaveDoRolo(l, r), t, l, r });
+  }
+  const resolver = (marcados) => {
+    const chaves = new Set(); const ambiguas = []; const desconhecidas = [];
+    for (const k0 of marcados || []) {
+      const k = String(k0 == null ? '' : k0).trim().toUpperCase();
+      if (!k) continue;
+      if (rolos.some((x) => x.chave === k)) { chaves.add(k); continue; }
+      const velhos = ehChaveAntigaDoRolo(k) ? rolos.filter((x) => x.antiga === k) : [];
+      if (velhos.length === 1) chaves.add(velhos[0].chave);
+      else if (velhos.length > 1) ambiguas.push(k);
+      else desconhecidas.push(k);
+    }
+    return { chaves, ambiguas, desconhecidas };
+  };
+  return { rolos, resolver };
 }
 
 /**
@@ -1066,37 +1101,68 @@ export function travadoDoPlano(retrato, marcas, porCoisa = null) {
   const coisa = { tecido: daCoisa('tecido'), perfis: daCoisa('perfis') };
   // 12/12/2026 — a baixa por ROLO do tecido (`chaveDoRolo`) e por BARRA de cada perfil (o nº da barra no plano em vigor): trava
   // exatamente o que foi marcado (a barra cortada de um perfil não trava a barra do outro perfil que ainda não foi cortada)
-  const rolosMarcados = new Set((Array.isArray(pc.tecido && pc.tecido.rolos) ? pc.tecido.rolos : []).map((k) => String(k).trim().toUpperCase()).filter(Boolean));
-  const barrasMarcadas = new Map();
-  for (const [perfil, ns] of Object.entries((pc.perfis && pc.perfis.barras && typeof pc.perfis.barras === 'object') ? pc.perfis.barras : {})) {
-    const k = chaveMaterial(perfil); if (!k) continue;
-    if (!barrasMarcadas.has(k)) barrasMarcadas.set(k, new Set());
-    for (const n of ids(ns)) barrasMarcadas.get(k).add(n);
-  }
-  const travar = (ja, idsDoEl, rodada, qual) => {
+  // 14/12/2026 (R3-03) — as chaves dos rolos marcados casam pelo rolo do plano (a antiga, sem o tecido, só se não for ambígua)
+  const doTecido = rolosDoTecido(retrato);
+  const resolvidos = doTecido.resolver(Array.isArray(pc.tecido && pc.tecido.rolos) ? pc.tecido.rolos : []);
+  const rolosMarcados = resolvidos.chaves;
+  const barrasDe = (x) => {
+    const mapa = new Map();
+    for (const [perfil, ns] of Object.entries((x && typeof x === 'object' && !Array.isArray(x)) ? x : {})) {
+      const k = chaveMaterial(perfil); if (!k) continue;
+      if (!mapa.has(k)) mapa.set(k, new Set());
+      for (const n of ids(ns)) mapa.get(k).add(n);
+    }
+    return mapa;
+  };
+  const barrasMarcadas = barrasDe(pc.perfis && pc.perfis.barras);
+  // 14/12/2026 (R3-07) — o que o PCP LIBEROU ("marcou errado") depois de uma reemissão: a peça, o rolo ou a barra que estava
+  // travada no plano em vigor volta ao plano (como as `liberar_pecas` das marcas antigas, mas por coisa)
+  const lib = (c) => (pc[c] && pc[c].liberar && typeof pc[c].liberar === 'object' ? pc[c].liberar : {});
+  const soltasDe = { tecido: ids(lib('tecido').pecas), perfis: ids(lib('perfis').pecas) };
+  const rolosSoltos = doTecido.resolver(Array.isArray(lib('tecido').rolos) ? lib('tecido').rolos : []).chaves;
+  const barrasSoltas = barrasDe(lib('perfis').barras);
+  const bipadasDe = { tecido: ids(pc.tecido && pc.tecido.bipadas), perfis: ids(pc.perfis && pc.perfis.bipadas) };
+  const travar = (ja, idsDoEl, rodada, qual, solto = false) => {
+    // o liberado ("marcou errado") volta ao plano — menos a faixa/barra com peça BIPADA no setor (R3-07: cortada de verdade)
+    const bipada = idsDoEl.some((id) => bipadasDe[qual].has(id));
+    if (!bipada && (solto || idsDoEl.some((id) => soltasDe[qual].has(id)))) return false;
     if (idsDoEl.some((id) => soltas.has(id)) || rodadasSoltas.has(Number(rodada))) return false;
     const c = coisa[qual];
     return ja === true || idsDoEl.some((id) => marcadas.has(id) || c.pecas.has(id)) || rodadas.has(Number(rodada)) || c.rodadas.has(Number(rodada));
   };
-  const out = { pecas: new Set(), barras: new Map(), faixas: [], tecidoPecas: new Set(), tecidoDaPeca: new Map(), uso: new Map(), fixar: new Map() };
+  const out = { pecas: new Set(), barras: new Map(), faixas: [], tecidoPecas: new Set(), tecidoDaPeca: new Map(), uso: new Map(), fixar: new Map(), tecidoFora: new Set(), rolos_ambiguos: resolvidos.ambiguas };
   const idsDe = (cortes) => (cortes || []).map((c) => Number(c.id)).filter(Boolean);
   for (const x of retrato.perfis || []) {
     const barras = Array.isArray(x.barras) ? x.barras : [];
-    const marcadasDoPerfil = barrasMarcadas.get(chaveMaterial(x.perfil)) || null;
-    const sim = new Set(barras.filter((b) => travar(b.travada === true || !!(marcadasDoPerfil && marcadasDoPerfil.has(Number(b.n))), idsDe(b.cortes), b.rodada, 'perfis')));
+    const kp = chaveMaterial(x.perfil);
+    const marcadasDoPerfil = barrasMarcadas.get(kp) || null;
+    const soltasDoPerfil = barrasSoltas.get(kp) || null;
+    const marcadaInteira = (b) => !!(marcadasDoPerfil && marcadasDoPerfil.has(Number(b.n)));
+    const sim = new Set(barras.filter((b) => travar(b.travada === true || marcadaInteira(b), idsDe(b.cortes), b.rodada, 'perfis', !!(soltasDoPerfil && soltasDoPerfil.has(Number(b.n))))));
     const emendas = new Set(); for (const b of sim) for (const c of b.cortes || []) if (c.emenda) emendas.add(`${c.id}|${c.cm}`);
     if (emendas.size) for (const b of barras) if ((b.cortes || []).some((c) => c.emenda && emendas.has(`${c.id}|${c.cm}`))) sim.add(b);
     if (!sim.size) continue;
-    const lista = barras.filter((b) => sim.has(b)).map((b) => ({ ...b, cortes: (b.cortes || []).map((c) => ({ ...c })), travada: true }));
+    // 14/12/2026 (R3-11) — QUAIS cortes da barra travada foram cortados (`cortado: true`): a barra marcada inteira (ou da rodada
+    // marcada), todos; a barra travada por uma PEÇA (marcada, ou com o corte registrado no setor), só os cortes daquela peça — os
+    // outros ficam na barra "em uso" e não contam como cortados; a barra que já vinha travada guarda as marcas dela
+    const cortouAPeca = (id) => marcadas.has(id) || coisa.perfis.pecas.has(id);
+    const inteira = (b) => marcadaInteira(b) || rodadas.has(Number(b.rodada)) || coisa.perfis.rodadas.has(Number(b.rodada));
+    const lista = barras.filter((b) => sim.has(b)).map((b) => {
+      const tudo = inteira(b);
+      return { ...b, cortes: (b.cortes || []).map((c) => ({ ...c, ...((tudo || c.cortado === true || cortouAPeca(Number(c.id))) ? { cortado: true } : {}) })), travada: true };
+    });
+    // a emenda cortada numa barra: as outras partes dela (em outras barras) também foram cortadas
+    const emendaCortada = new Set(); for (const b of lista) for (const c of b.cortes) if (c.emenda && c.cortado) emendaCortada.add(`${c.id}|${c.cm}`);
+    if (emendaCortada.size) for (const b of lista) for (const c of b.cortes) if (c.emenda && emendaCortada.has(`${c.id}|${c.cm}`)) c.cortado = true;
     for (const b of lista) for (const id of idsDe(b.cortes)) out.pecas.add(id);
-    out.barras.set(chaveMaterial(x.perfil), { nome: x.perfil, barra_m: Number(x.barra_m) || null, barras: lista });
+    out.barras.set(kp, { nome: x.perfil, barra_m: Number(x.barra_m) || null, barras: lista });
   }
   const daPeca = new Map(((retrato.pecas) || []).map((p) => [Number(p.id), p]));
   const comodo = (p) => (p && p.tecido && txt(p.tecido.comodo_plano) ? `${chaveMaterial(p.colecao)}|${chaveMaterial(p.cor)}|${chaveMaterial(p.tecido.comodo_plano)}` : null);
   const comodoNoRolo = new Map();
   for (const t of retrato.tecido || []) for (const l of t.larguras || []) for (const r of l.rolos || []) for (const f of r.faixas || []) {
     const idsF = idsDe(f.pecas);
-    if (!travar(f.travada === true || rolosMarcados.has(chaveDoRolo(l, r)), idsF, l.rolo_a_rolo ? r.rodada : f.rodada, 'tecido')) continue;
+    if (!travar(f.travada === true || rolosMarcados.has(chaveDoRolo(l, r, t)), idsF, l.rolo_a_rolo ? r.rodada : f.rodada, 'tecido', rolosSoltos.has(chaveDoRolo(l, r, t)))) continue;
     out.faixas.push({ colecao: t.colecao || null, cor: t.cor || null, largura_rolo: Number(l.largura_rolo), rolo: r, faixa: { ...f, pecas: (f.pecas || []).map((y) => ({ ...y })), travada: true } });
     const est = r.estoque && r.estoque.id != null ? Number(r.estoque.id) : null;
     if (est != null) out.uso.set(est, r2((out.uso.get(est) || 0) + (Number(f.comprimento_m) || 0)));
@@ -1108,6 +1174,14 @@ export function travadoDoPlano(retrato, marcas, porCoisa = null) {
     }
   }
   if (comodoNoRolo.size) for (const p of retrato.pecas || []) if (!out.tecidoPecas.has(Number(p.id)) && comodoNoRolo.has(comodo(p))) out.fixar.set(Number(p.id), comodoNoRolo.get(comodo(p)));
+  // 14/12/2026 (R3-08) — a peça com o tecido FORA do plano de rolos (Romana, painel, peça com emenda…) já cortada: não volta à
+  // lista "cortar à parte" nem à compra (a que já vinha cortada no plano emitido, a marcada, a da rodada marcada e a registrada)
+  for (const p of retrato.pecas || []) {
+    const id = Number(p.id);
+    const tp = p && p.tecido;
+    if (!tp || tp.fora_do_plano !== true || out.tecidoPecas.has(id)) continue;
+    if (travar(tp.travado === true, [id], tp.rodada, 'tecido')) { out.tecidoFora.add(id); out.pecas.add(id); }
+  }
   return out.pecas.size ? out : null;
 }
 
@@ -1497,6 +1571,8 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   // peças com tecido que NÃO entraram em plano nenhum (Romana, painel, cortina, peça com emenda…): cortar à parte
   const foraDoPlano = todas.filter((p) => p.tecido.rolo_m == null && (p.tecido.metros != null || p.tecido.corte_largura_cm != null));
   for (const p of foraDoPlano) { p.tecido.fora_do_plano = true; p.tecido.rodada = rodadaDe(p.parte); }
+  // 14/12/2026 (R3-08) — a peça fora do plano de rolos JÁ CORTADA fica marcada e sai do "cortar à parte" e da compra
+  if (travado && travado.tecidoFora instanceof Set && travado.tecidoFora.size) for (const p of foraDoPlano) if (travado.tecidoFora.has(Number(p.id))) p.tecido.travado = true;
   for (const t of tecido) {
     for (const l of t.larguras) {
       const parteDaRef = (x) => { const reg = registro.get(Number(x.id)); return reg ? reg.parte : (txt(x.parte) || SEM_PARTE); };
@@ -1595,6 +1671,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       }
     }
   }
+  if (travado && Array.isArray(travado.rolos_ambiguos) && travado.rolos_ambiguos.length) avisar(`JÁ CORTADO: a baixa do rolo ${travado.rolos_ambiguos.join(', ')} foi gravada antes de a chave do rolo a comprar levar o tecido, e o pedido tem esse rolo em mais de um tecido — ela NÃO foi aplicada a nenhum. Marque de novo, em «Já cortado», o rolo certo (com o tecido).`, ['partes', 'tecido']);
   if (cortesQueSairam) avisar(`JÁ CORTADO: ${cortesQueSairam} corte(s) de perfil das barras travadas não estão mais no pedido com a mesma medida (a peça mudou ou saiu): as barras continuam no plano como foram cortadas — confira na bancada.`, ['partes', 'perfis']);
   const sobraMinimaCm = Number(conf.consumo && conf.consumo.sobra_minima && conf.consumo.sobra_minima.perfil_cm) || 0;
   const grupos = [...porPerfil.values()].filter((g) => g.cortes.length || (g.travadas && g.travadas.length));
@@ -2404,7 +2481,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
         const g = porPerfil.get(chaveMaterial(x.perfil));
         return { perfil: x.perfil, barras: barrasDaRodada.map((b) => b.n), ...(x.de && g ? { de: deDaRodada(g, barrasDaRodada) } : {}) };
       }).filter((x) => x.barras.length),
-      fora_do_plano: foraDoPlano.filter((p) => rodadaDe(p.parte) === k).length,
+      fora_do_plano: foraDoPlano.filter((p) => rodadaDe(p.parte) === k && p.tecido.travado !== true).length,
       // as partes que ficam TODAS cortadas ao fim desta rodada — é a hora de liberar a montagem delas
       libera: partes.filter((p) => p.cortada_na_rodada === k).map((p) => p.parte),
     };
@@ -2422,7 +2499,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
         rolos_estoque: l.rolos.filter((r) => r.estoque).map((r) => ({ codigo: r.estoque.codigo, grupo: r.estoque.grupo || null, metros_rolo: r.metros_rolo != null ? r.metros_rolo : null, usado_m: r.usado_m })),
       } : {}),
     }))),
-    tecido_fora_do_plano: foraDoPlano.filter((p) => p.tecido.metros != null).reduce((acc, p) => {
+    tecido_fora_do_plano: foraDoPlano.filter((p) => p.tecido.metros != null && p.tecido.travado !== true).reduce((acc, p) => {
       const k = `${p.colecao || ''}|${p.cor || ''}|${p.tecido.largura_rolo_m || ''}`;
       let g = acc.find((x) => x.k === k);
       if (!g) { g = { k, colecao: p.colecao, cor: p.cor, largura_rolo: p.tecido.largura_rolo_m, metros: 0, pecas: 0 }; acc.push(g); }
@@ -2471,7 +2548,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     perfis,
     // 09/12/2026 — a MESMA SEQUÊNCIA das peças em todos os perfis: o perfil que dá a ordem (guia) e o custo em barras
     // 11/12/2026 — o JÁ CORTADO deste plano (barras e faixas travadas: ficam como foram cortadas)
-    travado: travado ? { pecas: travado.pecas.size, tecido_pecas: travado.tecidoPecas.size, barras: [...travado.barras.values()].reduce((n, x) => n + x.barras.length, 0), faixas: travado.faixas.length } : null,
+    travado: travado ? { pecas: travado.pecas.size, tecido_pecas: travado.tecidoPecas.size, barras: [...travado.barras.values()].reduce((n, x) => n + x.barras.length, 0), faixas: travado.faixas.length, ...(travado.tecidoFora && travado.tecidoFora.size ? { tecido_fora: travado.tecidoFora.size } : {}) } : null,
     // 12/12/2026 — os perfis CASADOS com o tecido: a ordem das barras segue os rolos do Corte do tecido
     perfis_casados: perfisCasados,
     // 12/12/2026 — REPLANEJAR SÓ OS PERFIS: o tecido deste plano é o da emissão `versao`, como estava (null = planejado agora)

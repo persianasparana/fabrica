@@ -213,7 +213,7 @@ test('baixa por ROLO e por BARRA: o rolo dá baixa no tecido das peças dele; a 
   const retrato = retratoDoPlano(montar({ cfg: cfg() }));
   const l = retrato.tecido[0].larguras[0];
   const r2 = l.rolos[1];
-  const chave = chaveDoRolo(l, r2);
+  const chave = chaveDoRolo(l, r2, retrato.tecido[0]); // 14/12/2026 (R3-03): a chave do rolo a comprar leva o tecido
   const doRolo2 = r2.faixas.flatMap((f) => f.pecas.map((x) => Number(x.id)));
   // as 4 primeiras barras de 3 perfis; do Tubo 32mm, só as 2 primeiras
   const barras = Object.fromEntries(retrato.perfis.map((x) => [x.perfil, x.perfil === 'Tubo 32mm' ? [1, 2] : [1, 2, 3, 4]]));

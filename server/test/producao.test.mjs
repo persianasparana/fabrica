@@ -815,8 +815,9 @@ test('11/12 — BAIXA DO CORTE: sem roteiro, o setor que corta exatamente aquilo
 
 test('11/12 — BAIXA DO CORTE: as marcas valem só na versão em vigor; o corpo é validado', () => {
   const g = { versao: 3, tecido: { rodadas: [2, '2', 'x'], pecas: [100] }, perfis: { rodadas: [1] }, por: 'Ana', em: T2 };
-  assert.deepEqual(marcasDaBaixa(g, 3).tecido, { rodadas: [2], pecas: [100], rolos: [] });
-  assert.deepEqual(marcasDaBaixa(g, 4).tecido, { rodadas: [], pecas: [], rolos: [] }, 'reemitido: o que foi cortado já está travado no plano');
+  // 14/12/2026: as marcas levam também o LIBERADO (R3-07) — vazio quando não há
+  assert.deepEqual(marcasDaBaixa(g, 3).tecido, { rodadas: [2], pecas: [100], rolos: [], liberar: { pecas: [], rolos: [] } });
+  assert.deepEqual(marcasDaBaixa(g, 4).tecido, { rodadas: [], pecas: [], rolos: [], liberar: { pecas: [], rolos: [] } }, 'reemitido: o que foi cortado já está travado no plano');
   assert.equal(marcasDaBaixa(null, 2).por, null);
   assert.ok(lerMarcasDaBaixa({ tecido: [1] }).erro);
   assert.ok(lerMarcasDaBaixa({ perfis: { pecas: 'PP1' } }).erro);

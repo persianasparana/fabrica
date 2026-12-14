@@ -686,9 +686,12 @@ export function usoDoEstoqueNoPlano(doc) {
     for (const l of t.larguras || []) {
       for (const r of l.rolos || []) {
         if (r.estoque && r.estoque.id != null && Number(r.usado_m) > 0) {
+          // 14/12/2026 (R3-01) — o já cortado que já saiu dos metros do rolo (sobra/baixa) não é reservado de novo
+          const m = r2(Number(r.usado_m) - (Number(r.descontado_m) || 0));
+          if (m <= 0.009) continue;
           const id = Number(r.estoque.id);
           const u = usos.get(id) || { rolo_id: id, codigo: r.estoque.codigo || null, metros: 0 };
-          u.metros = r2(u.metros + Number(r.usado_m));
+          u.metros = r2(u.metros + m);
           usos.set(id, u);
         } else if (r.a_comprar) { comprarRolos += 1; comprarMetros += Number(r.metros_rolo) || 0; }
       }
@@ -696,6 +699,43 @@ export function usoDoEstoqueNoPlano(doc) {
   }
   const lista = [...usos.values()];
   return { rolos: lista.length, metros: r2(lista.reduce((s, u) => s + u.metros, 0)), comprar: { rolos: comprarRolos, metros: r2(comprarMetros) }, usos: lista };
+}
+
+/**
+ * 14/12/2026 (R3-01) — o já cortado de cada rolo do estoque que JÁ SAIU dos metros dele: em cada rolo do plano com faixas
+ * travadas (cortadas), `descontado_m` = o menor entre o registrado (sobra/baixa — `descontado`: Map(rolo_id → m)) e o que as
+ * faixas travadas do rolo somam. `usoDoEstoqueNoPlano` reserva só o resto. Sem registro, o plano não muda. Muda `doc`.
+ */
+export function anotarDescontado(doc, descontado) {
+  if (!descontado || !descontado.size) return doc;
+  for (const t of (doc && doc.tecido) || []) for (const l of t.larguras || []) for (const r of l.rolos || []) {
+    if (!r.estoque || r.estoque.id == null) continue;
+    const reg = Number(descontado.get(Number(r.estoque.id))) || 0;
+    const cortado = (r.faixas || []).filter((f) => f.travada === true).reduce((s, f) => s + (Number(f.comprimento_m) || 0), 0);
+    const d = r2(Math.min(reg, cortado));
+    if (d > 0.009) r.descontado_m = d;
+  }
+  return doc;
+}
+
+/**
+ * Para a TRAVA do corte começado: o que cada rolo do estoque do plano EMITIDO ainda precisa reservado — o uso menos o já
+ * cortado (faixa travada, ou com todas as peças cortadas agora — `cortadas`) que já saiu dos metros do rolo (`descontado`).
+ * @returns [{ rolo_id, codigo, metros }] (o mesmo formato de `usoDoEstoqueNoPlano(doc).usos`)
+ */
+export function usoPendenteDoEstoque(doc, { cortadas = new Set(), descontado = new Map() } = {}) {
+  const usos = new Map();
+  for (const t of (doc && doc.tecido) || []) for (const l of t.larguras || []) for (const r of l.rolos || []) {
+    if (!r.estoque || r.estoque.id == null || !(Number(r.usado_m) > 0)) continue;
+    const id = Number(r.estoque.id);
+    const cortado = (r.faixas || []).filter((f) => f.travada === true || ((f.pecas || []).length && (f.pecas || []).every((x) => cortadas.has(Number(x.id)))))
+      .reduce((s, f) => s + (Number(f.comprimento_m) || 0), 0);
+    const d = Math.min(Math.max(Number(r.descontado_m) || 0, Number(descontado.get(id)) || 0), cortado);
+    const u = usos.get(id) || { rolo_id: id, codigo: r.estoque.codigo || null, metros: 0 };
+    u.metros = r2(u.metros + Math.max(0, Number(r.usado_m) - d));
+    usos.set(id, u);
+  }
+  return [...usos.values()];
 }
 
 /** O resumo do plano que fica ao lado do retrato (para listar as emissões sem abrir o JSON inteiro). */

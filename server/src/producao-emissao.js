@@ -12,10 +12,10 @@ import { HttpError } from './util.js';
 import { producaoDoPedido, filaDoPedido, carregarProducaoCfg, impressoesDoPedido, SEQUENCIAS } from './producao-pedido.js';
 import {
   retratoDoPlano, assinaturaDaFila, aplicarAndamento, diferencasDoPlano, linhasPlanejadas, compararConsumo,
-  validarApontamento, resumoDoPlano, usoDoEstoqueNoPlano, ETAPAS, chaveRenomeada,
+  validarApontamento, resumoDoPlano, usoDoEstoqueNoPlano, usoPendenteDoEstoque, ETAPAS, chaveRenomeada,
   tecidoDoPlanoMudou, corteDoTecidoComecou, pecaNoPlanoDeRolos, fraseDaTrava,
 } from './plano-emitido.js';
-import { gravarReservas, reservasDoPedido } from './tecido-estoque-db.js';
+import { gravarReservas, reservasDoPedido, descontadoDoPedido } from './tecido-estoque-db.js';
 
 const ORIGENS = ['emissao', 'impressao', 'apontamento', 'implantacao'];
 
@@ -109,7 +109,9 @@ export async function travaDoCorte(pedido, planoEmitido, planoAgora, exec = q) {
   // 11/12/2026 — a peça JÁ CORTADA (faixa travada no plano de agora) fica como foi cortada: não conta para a trava
   const jaCortadas = new Set(((planoAgora && planoAgora.pecas) || []).filter((p) => p.tecido && p.tecido.travado).map((p) => Number(p.id)));
   const pecaIds = ((planoEmitido && planoEmitido.pecas) || []).filter(pecaNoPlanoDeRolos).map((p) => Number(p.id)).filter((id) => !jaCortadas.has(id));
-  const usos = usoDoEstoqueNoPlano(planoEmitido).usos;
+  // 14/12/2026 (R3-01) — o rolo cujas mantas cortadas já saíram dos metros dele (sobra/baixa registrada) não conta como "sem
+  // reserva": a reserva que falta é só a do que ainda não foi cortado
+  const usos = usoPendenteDoEstoque(planoEmitido, { cortadas: jaCortadas, descontado: await descontadoDoPedido(pedido, exec) }).filter((u) => u.metros > 0.009);
   if (!pecaIds.length && !usos.length) return null;
   const [etapas, setores, cfg, reservas] = await Promise.all([
     pecaIds.length
@@ -194,6 +196,12 @@ export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', u
     await client.query('BEGIN');
     // uma emissão por vez por pedido (duas pessoas imprimindo juntas não criam duas "versão 1")
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`pcp:emissao:${codigo}`]);
+    // 14/12/2026 (R3-04) — a baixa do corte grava sob esta mesma trava; se ela foi gravada enquanto o plano era calculado (antes
+    // da trava), o plano calculado não a tem — nada é emitido
+    const { rows: cfAgora } = await client.query('SELECT corte_feito FROM pcp_pedido_info WHERE pedido = $1', [codigo]);
+    if (JSON.stringify((agora.info && agora.info.corte_feito) || null) !== JSON.stringify((cfAgora[0] && cfAgora[0].corte_feito) || null)) {
+      throw new HttpError(409, 'A baixa do corte deste pedido foi gravada enquanto o plano era calculado — o plano calculado não a tem, por isso NADA foi emitido. Emita de novo.', { codigo: 'baixa_mudou' });
+    }
     const { rows: ult } = await client.query('SELECT versao, plano, created_at FROM pcp_producao_emissoes WHERE pedido = $1 ORDER BY versao DESC LIMIT 1', [codigo]);
     if (ult[0]) {
       const dif = diferencasDoPlano(ult[0].plano, retrato);
@@ -229,7 +237,7 @@ export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', u
         ...(movidos.length ? { apontamentos_movidos: movidos } : {}),
         // a versão anterior usava rolos do estoque e o pedido já não tinha reserva: o tecido já teve baixa (ou a
         // sobra foi lançada) — a reemissão replaneja o pedido INTEIRO e reserva de novo
-        ...(usava && !tinhaReserva && reserva.reservas.length ? { aviso_estoque: 'O tecido deste pedido já teve BAIXA no estoque (ou a sobra dos rolos foi lançada) depois da versão anterior. Esta reemissão planejou o pedido INTEIRO de novo e reservou os rolos outra vez — se parte já foi cortada, confira as reservas na aba Estoque de tecido.' } : {}),
+        ...(usava && !tinhaReserva && reserva.reservas.length ? { aviso_estoque: 'O tecido deste pedido já teve BAIXA no estoque (ou a sobra dos rolos foi lançada) depois da versão anterior. Esta reemissão planejou de novo o que falta cortar e reservou os rolos para isso (o já cortado e marcado em «Já cortado» não é reservado de novo) — se parte foi cortada e não foi marcada, confira as reservas na aba Estoque de tecido.' } : {}),
       };
     }
     await client.query(

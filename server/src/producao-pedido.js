@@ -9,11 +9,11 @@ import { listaMateriaisDosPedidos } from './lista-materiais.js';
 import { planoCorteHabilitado } from './produtos-client.js';
 import { montarProducao, planoComoAVenda, resumoDasPartes, parteDoItem, comodoDoItem, travadoDoPlano } from './producao.js';
 import { marcasDaBaixa, cortadasPelasEtapas } from './corte-feito.js';
-import { rolosDisponiveisParaPedido, divisaoDoPedido } from './tecido-estoque-db.js';
+import { rolosDisponiveisParaPedido, divisaoDoPedido, descontadoDoPedido } from './tecido-estoque-db.js';
 import { producaoCfg, chaveDaConfirmacao } from './estrutura-peca.js';
 import { roteiroDaLinha } from './roteiro.js';
 import { linhaDoSku, semEstruturaLocal } from './nucleo-spec.js';
-import { tecidoEmitidoServe, ordemDoCorte } from './plano-emitido.js';
+import { tecidoEmitidoServe, ordemDoCorte, anotarDescontado } from './plano-emitido.js';
 
 /** itens, peças (com as etapas por setor) e setores do pedido — só leitura */
 export async function filaDoPedido(pedido) {
@@ -192,10 +192,12 @@ export async function producaoDoPedido(pedido, { compativel = false, manterTecid
     mantido = { versao: Number(em[0].versao), tecido: (em[0].plano && em[0].plano.tecido) || [], pecas: (em[0].plano && em[0].plano.pecas) || [], ordem: ordemDoCorte(em[0].plano) };
   }
   const travado = !compativel ? await travadoDoPedido(codigo, cortado, corteFeito, pecas, setores, cfgGravada.setores_de_corte) : null;
+  // 14/12/2026 (R3-01) — o que o pedido já cortou de cada rolo e já saiu dos metros dele (sobra/baixa registrada)
+  const descontado = travado ? await descontadoDoPedido(codigo) : new Map();
   // mantendo o tecido emitido, o Núcleo não precisa dos rolos do estoque (o plano do tecido que vier é descartado)
   let lista = await listaMateriaisDosPedidos([codigo], { rolos: !mantido }).catch((e) => ({ habilitado: false, motivo: e.message, data: null, avisos: [] }));
   if (mantido && lista && lista.data) lista = { ...lista, data: { ...lista.data, plano_tecido: [] } };
-  if (!mantido && travado && travado.tecidoPecas.size && lista && lista.data) lista = await tecidoDoQueFalta(codigo, pecas, lista, travado);
+  if (!mantido && travado && travado.tecidoPecas.size && lista && lista.data) lista = await tecidoDoQueFalta(codigo, pecas, lista, travado, descontado);
   const plano = planoCorteHabilitado()
     ? await calcularPlanoNucleo(codigo, planoComoAVenda({ itens, pecas, lista, estruturas })).catch(() => null)
     : null;
@@ -213,6 +215,7 @@ export async function producaoDoPedido(pedido, { compativel = false, manterTecid
     throw new HttpError(409, `Não dá para manter o tecido da versão ${mantido.versao}: a ordem das partes (ou a sequência do corte) mudou depois da emissão, e o Corte do tecido impresso segue a ordem de lá. Volte a ordem das partes como estava ou replaneje o pedido inteiro (Conferir com o plano de agora → Reemitir).`, { codigo: 'tecido_nao_serve', dados: { ordem_mudou: true } });
   }
   if (doc.travado) doc.travado.marcas_em = (cortado && cortado.marcas && cortado.marcas.em) || null;
+  anotarDescontado(doc, descontado); // a reserva da emissão é só o que falta cortar do rolo (R3-01)
   return {
     ...doc,
     gerado_em: new Date().toISOString(),
@@ -242,7 +245,29 @@ async function travadoDoPedido(codigo, cortado, corteFeito, pecas, setores, seto
   // 12/12/2026 — e a baixa por ROLO do tecido e por BARRA de cada perfil
   porCoisa.tecido.rolos = mb.tecido.rolos || [];
   porCoisa.perfis.barras = mb.perfis.barras || {};
+  // 14/12/2026 (R3-07) — o que o PCP liberou ("marcou errado") volta ao plano
+  porCoisa.tecido.liberar = mb.tecido.liberar || {};
+  porCoisa.perfis.liberar = mb.perfis.liberar || {};
+  // o BIPADO no setor (a bancada registrou) não volta ao plano por um "liberar" — a bipagem só se desfaz na bipagem
+  const bipadas = cortadasPelasEtapas(pecas.map((p) => ({ ...p, etapas: (p.etapas || []).filter((e) => !e.fim_manual) })), setores, setoresCorte);
+  porCoisa.tecido.bipadas = bipadas.tecido;
+  porCoisa.perfis.bipadas = bipadas.perfis;
   return travadoDoPlano(rows[0].plano, (cortado && cortado.marcas) || null, porCoisa);
+}
+
+/**
+ * 14/12/2026 (R3-01) — o que o pedido JÁ CORTOU de cada rolo do estoque, pelo plano em vigor e o já cortado (marcas e etapas):
+ * Map(rolo_id → metros). É o que a sobra registrada tira do rolo (a reemissão não reserva de novo essas mantas).
+ */
+export async function metrosCortadosPorRolo(pedido) {
+  const codigo = String(pedido || '').trim();
+  if (!codigo) return new Map();
+  const [{ pecas, setores }, cfg, { rows: info }] = await Promise.all([
+    filaDoPedido(codigo), carregarProducaoCfg(), q('SELECT cortado, corte_feito FROM pcp_pedido_info WHERE pedido = $1', [codigo]),
+  ]);
+  const ob = (x) => (x && typeof x === 'object' ? x : null);
+  const travado = await travadoDoPedido(codigo, ob(info[0] && info[0].cortado), ob(info[0] && info[0].corte_feito), pecas, setores, cfg.setores_de_corte);
+  return travado ? travado.uso : new Map();
 }
 
 /**
@@ -250,11 +275,12 @@ async function travadoDoPedido(codigo, cortado, corteFeito, pecas, setores, seto
  * as faixas já cortadas); a peça de um cômodo já começado num rolo do estoque vai para esse rolo (a escolha à mão vence).
  * Não deu = o plano sai sem o tecido novo e a emissão recusa (`estoque_incompleto`).
  */
-async function tecidoDoQueFalta(codigo, pecas, lista, travado) {
+async function tecidoDoQueFalta(codigo, pecas, lista, travado, descontado = new Map()) {
   const restantes = pecas.map((p) => Number(p.id)).filter((id) => !travado.tecidoPecas.has(id));
   try {
     const rolos = (await rolosDisponiveisParaPedido(codigo))
-      .map((r) => ({ ...r, metros: Math.round((Number(r.metros) - (travado.uso.get(Number(r.id)) || 0)) * 100) / 100 }))
+      // o rolo menos o que este pedido já cortou dele — menos a parte que a sobra/baixa já tirou dos metros (R3-01)
+      .map((r) => ({ ...r, metros: Math.round((Number(r.metros) - Math.max(0, (travado.uso.get(Number(r.id)) || 0) - (descontado.get(Number(r.id)) || 0))) * 100) / 100 }))
       .filter((r) => r.metros > 0.009);
     const divisao = new Map([...travado.fixar, ...(await divisaoDoPedido(codigo))]);
     const l2 = restantes.length ? await listaMateriaisDosPedidos([codigo], { rolos, pecaIds: restantes, divisao }) : { data: { plano_tecido: [] }, avisos: [] };

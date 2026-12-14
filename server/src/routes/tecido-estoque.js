@@ -30,6 +30,7 @@ import {
   divisaoDoPedido, gravarDivisao, registrarEtiquetas,
 } from '../tecido-estoque-db.js';
 import { consultarColecoesNucleo } from '../produtos-client.js';
+import { metrosCortadosPorRolo } from '../producao-pedido.js';
 
 const r = Router();
 r.use(requireAuth);
@@ -93,7 +94,8 @@ r.delete('/rolos/:id', requireCsrf, ESCREVER, ah(async (req, res) => {
 
 r.post('/rolos/:id/sobra', requireCsrf, ESCREVER, ah(async (req, res) => {
   const d = corpo(req);
-  res.json(await registrarSobra(req.params.id, { metros: d.metros, pedido: d.pedido }, quem(req)));
+  // R3-01 — a sobra é medida depois do corte: o que o pedido já cortou do rolo fica registrado como já descontado dele
+  res.json(await registrarSobra(req.params.id, { metros: d.metros, pedido: d.pedido }, quem(req), { cortadoNoRolo: metrosCortadosPorRolo }));
 }));
 
 r.post('/baixa-pedido', requireCsrf, ESCREVER, ah(async (req, res) => {

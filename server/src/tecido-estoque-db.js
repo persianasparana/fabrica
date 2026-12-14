@@ -119,6 +119,14 @@ export async function rolosDisponiveisParaPedido(pedido, tecidos = null) {
   return rolosParaONucleo(filtrarPorTecidos(rolos, tecidos));
 }
 
+/** 14/12/2026 (R3-01) — o que o pedido já cortou de cada rolo e já saiu dos metros dele: Map(rolo_id → metros). */
+export async function descontadoDoPedido(pedido, exec = q) {
+  const codigo = String(pedido ?? '').trim();
+  if (!codigo) return new Map();
+  const { rows } = await exec('SELECT rolo_id, metros FROM pcp_tecido_descontado WHERE pedido = $1', [codigo]);
+  return new Map(rows.map((x) => [Number(x.rolo_id), arred2(Number(x.metros))]));
+}
+
 /** As reservas de um pedido, rolo a rolo: [{ rolo_id, codigo, colecao, cor, largura_m, metros, versao, situacao }]. */
 export async function reservasDoPedido(pedido, exec = q) {
   const codigo = String(pedido ?? '').trim();
@@ -190,7 +198,13 @@ export async function gravarReservas(client, pedido, versao, usos) {
       [ids],
     );
     if (acima.length) {
-      throw new HttpError(409, `Reserva de tecido acima do que o rolo tem: ${acima.map((a) => `${a.codigo} tem ${fmtNum(Number(a.metros), 2)} m e ficaria com ${fmtNum(Number(a.reservado), 2)} m reservados — ${pedidosDe(a.reservas)}`).join('; ')}. Outro pedido já reservou esse tecido: recalcule o plano do ${codigo}.`);
+      // 14/12/2026 (Q3-03) — o excesso pode ser só deste pedido (sobra registrada ou metros editados num rolo que o plano usa):
+      // a mensagem diz isso, em vez de culpar "outro pedido" que não existe
+      const deOutros = acima.filter((a) => (a.reservas || []).some((x) => x.pedido !== codigo));
+      if (!deOutros.length) {
+        throw new HttpError(409, `O plano do ${codigo} conta com mais tecido do que o rolo tem: ${acima.map((a) => `${a.codigo} tem ${fmtNum(Number(a.metros), 2)} m e o plano usaria ${fmtNum(Number(a.reservado), 2)} m dele`).join('; ')}. Nenhum outro pedido reservou esse rolo — o que falta é o que ESTE pedido já cortou dele: marque em «Já cortado» (Visão geral) o que já saiu desse rolo (o já cortado não é reservado de novo) ou confira os metros do rolo no Estoque de tecido, e emita de novo.`, { codigo: 'rolo_sem_metros', dados: { rolos: acima.map((a) => a.codigo), outros_pedidos: false } });
+      }
+      throw new HttpError(409, `Reserva de tecido acima do que o rolo tem: ${acima.map((a) => `${a.codigo} tem ${fmtNum(Number(a.metros), 2)} m e ficaria com ${fmtNum(Number(a.reservado), 2)} m reservados — ${pedidosDe(a.reservas)}`).join('; ')}. Outro pedido já reservou esse tecido: recalcule o plano do ${codigo}.`, { codigo: 'rolo_sem_metros', dados: { rolos: acima.map((a) => a.codigo), outros_pedidos: true } });
     }
   }
   const reservas = [...porRolo].map(([rolo_id, metros]) => ({ rolo_id, codigo: codigos.get(rolo_id).codigo, metros }));
@@ -433,6 +447,7 @@ export async function soltarReservasDoPedido(pedido) {
   if (!ped) return [];
   return emTransacao(async (c) => {
     const { rows } = await c.query('DELETE FROM pcp_tecido_reservas WHERE pedido = $1 RETURNING rolo_id, metros', [ped]);
+    await c.query('DELETE FROM pcp_tecido_descontado WHERE pedido = $1', [ped]);
     return rows;
   });
 }
@@ -443,7 +458,7 @@ export async function soltarReservasDoPedido(pedido) {
  * Menos de 5 cm = esgotado.
  * @returns { data: rolo, antes, reservas_removidas: [{ pedido, metros }], avisos }
  */
-export async function registrarSobra(id, { metros, pedido = null } = {}, { userId = null, ip = null } = {}) {
+export async function registrarSobra(id, { metros, pedido = null } = {}, { userId = null, ip = null } = {}, { cortadoNoRolo = null } = {}) {
   const rid = idDoRolo(id);
   const n = lerMedida(metros, 'm');
   if (n == null) throw erroDeCampo('Informe os metros que sobraram no rolo (medidos)', 'metros');
@@ -466,6 +481,20 @@ export async function registrarSobra(id, { metros, pedido = null } = {}, { userI
       ped ? [rid, ped] : [rid],
     );
     if (ped && !removidas.length) avisos.push(`O rolo ${atual.codigo} não tinha reserva do pedido ${ped} — só os metros foram atualizados.`);
+    // 14/12/2026 (R3-01) — a sobra é medida DEPOIS do corte: o que o pedido já cortou deste rolo saiu dos metros dele. Fica
+    // registrado, para a reemissão não reservar de novo nem descontar outra vez essas mantas
+    const donos = [...new Set([...(ped ? [ped] : []), ...removidas.map((x) => x.pedido)])];
+    if (cortadoNoRolo) for (const dono of donos) {
+      let cortado = null;
+      try { cortado = Number((await cortadoNoRolo(dono)).get(rid)) || 0; } catch (e) {
+        avisos.push(`Não deu para conferir o que o pedido ${dono} já cortou deste rolo (${e.message}) — se a reemissão pedir os metros de novo, marque o já cortado e registre a sobra outra vez.`);
+        continue;
+      }
+      if (cortado > 0.009) {
+        await c.query(`INSERT INTO pcp_tecido_descontado (pedido, rolo_id, metros, origem, em) VALUES ($1, $2, $3, 'sobra', now())
+          ON CONFLICT (pedido, rolo_id) DO UPDATE SET metros = EXCLUDED.metros, origem = 'sobra', em = now()`, [dono, rid, arred2(cortado)]);
+      } else await c.query('DELETE FROM pcp_tecido_descontado WHERE pedido = $1 AND rolo_id = $2', [dono, rid]);
+    }
     const { rows } = await c.query(
       'UPDATE pcp_tecido_rolos SET metros = $2, situacao = $3, atualizado_em = now() WHERE id = $1 RETURNING *',
       [rid, m, situacaoPelosMetros(atual.situacao, m)],
@@ -512,6 +541,9 @@ export async function baixaPeloPlano(pedido, { userId = null, ip = null } = {}) 
       const b = baixaNoRolo(r, r.reservado);
       await c.query('UPDATE pcp_tecido_rolos SET metros = $2, situacao = $3, atualizado_em = now() WHERE id = $1', [r.id, b.depois, b.situacao]);
       await c.query('DELETE FROM pcp_tecido_reservas WHERE id = $1', [r.reserva_id]);
+      // R3-01 — o que a baixa tirou do rolo está consumido: a reemissão não reserva de novo (até o já cortado do rolo)
+      await c.query(`INSERT INTO pcp_tecido_descontado (pedido, rolo_id, metros, origem, em) VALUES ($1, $2, $3, 'baixa', now())
+        ON CONFLICT (pedido, rolo_id) DO UPDATE SET metros = pcp_tecido_descontado.metros + EXCLUDED.metros, origem = 'baixa', em = now()`, [codigo, r.id, b.baixado]);
       feitos.push({
         id: Number(r.id), codigo: r.codigo, colecao: r.colecao, cor: r.cor ?? '', largura_m: arred3(Number(r.largura_m)),
         versao: r.reserva_versao == null ? null : Number(r.reserva_versao),

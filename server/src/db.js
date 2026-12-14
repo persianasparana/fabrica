@@ -950,6 +950,17 @@ export async function migrate() {
       UNIQUE (rolo_id, pedido)
     )`);
   await q(`CREATE INDEX IF NOT EXISTS idx_tecido_reservas_pedido ON pcp_tecido_reservas (pedido)`);
+  // 14/12/2026 (R3-01) — o que o pedido JÁ CORTOU do rolo e já SAIU dos metros dele (sobra medida ou baixa pelo plano): na
+  // reemissão essas mantas não são reservadas de novo nem descontadas outra vez do rolo. Um registro por pedido × rolo.
+  await q(`
+    CREATE TABLE IF NOT EXISTS pcp_tecido_descontado (
+      pedido    VARCHAR(64) NOT NULL,
+      rolo_id   INT NOT NULL REFERENCES pcp_tecido_rolos(id) ON DELETE CASCADE,
+      metros    NUMERIC(10,2) NOT NULL CHECK (metros >= 0),
+      origem    VARCHAR(12) NOT NULL,
+      em        TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (pedido, rolo_id)
+    )`);
   // DIVISÃO À MÃO (07/12/2026): o rolo que o PCP escolheu para cada peça de um cômodo maior que um rolo. O plano de
   // corte (Núcleo v14.106, `rolo_fixo`) respeita; peça sem linha aqui = o plano escolhe. Some com a peça ou com o rolo.
   await q(`
