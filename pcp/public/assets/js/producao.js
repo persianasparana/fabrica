@@ -1585,6 +1585,49 @@
       ${fim()}`;
   }
 
+  // ── 14/12/2026 (2026.12.14d) — CLIENTE E ENDEREÇO DA INSTALAÇÃO: o quadro logo depois da identificação do documento 4
+  // (na 1ª folha, inteiro — `.ci` não se divide). Os dados completos do cliente vêm do Comercial, lidos NA HORA pelo servidor
+  // (`cliente_instalacao`): nome, CPF/CNPJ, telefones, e-mail, o contato no local, o endereço da instalação (o informado no
+  // pedido, ou o do cadastro do cliente — a regra do PDF do pedido), o empreendimento e a unidade, o consultor, a entrega
+  // prometida e as observações do pedido. Campo vazio não sai. Sem o Comercial, o que a Fábrica tem e o aviso.
+  // Servidor anterior (sem a chave): o documento de antes. O nome "Local de instalação" é de um campo da peça — aqui é ENDEREÇO.
+  function quadroDoCliente() {
+    const ci = estado.d && estado.d.cliente_instalacao;
+    if (!ci || typeof ci !== 'object') return '';
+    const tx = (v) => (v == null || String(v).trim() === '' ? '' : esc(String(v).trim()));
+    // cada pedaço ("(41) 3000-0000", um e-mail…) inteiro numa linha, o "·" preso ao da esquerda (a regra da ficha, 14c)
+    const juntos = (l) => { const v = l.filter(Boolean); return v.map((x, i) => `<span class="ci-pa">${x}${i < v.length - 1 ? '&nbsp;·' : ''}</span>`).join(' '); };
+    const lin = (rot, html) => (html ? `<div class="ci-l"><span class="rot">${esc(rot)}</span><span>${html}</span></div>` : '');
+    const c = ci.cliente || {};
+    const k = ci.contato || {};
+    const doc = c.documento && c.documento.texto ? c.documento : null;
+    const tels = juntos([tx(c.telefone), c.telefone_alt ? `${tx(c.telefone_alt)} <span class="sec2">(alternativo)</span>` : '']);
+    const contato = juntos([k.nome ? `<b>${tx(k.nome)}</b>${k.cargo ? ` — ${tx(k.cargo)}` : ''}` : tx(k.cargo), tx(k.celular), tx(k.email)]);
+    const end = ci.endereco && ci.endereco.texto ? ci.endereco : null;
+    const emp = ci.empreendimento || null;
+    const empNome = emp ? juntos([emp.nome ? `<b>${tx(emp.nome)}</b>` : '', emp.unidade ? `Unidade ${tx(emp.unidade)}` : '']) : '';
+    const aviso = (texto) => `<div class="ci-av"><span class="sinal">ATENÇÃO</span><span>${texto}</span></div>`;
+    const lugar = [
+      end ? `<div class="ci-r"><span class="rot">Endereço da instalação</span><span class="ci-o">${end.origem === 'pedido' ? 'informado no pedido' : 'do cadastro do cliente'}</span></div><div class="ci-end">${juntos(String(end.texto).split(' · ').map(tx))}</div>` : '',
+      empNome || (emp && emp.endereco) ? `<div class="ci-r"><span class="rot">Empreendimento</span></div><div class="ci-emp">${empNome}${emp.endereco ? `<div class="sec2">${juntos(String(emp.endereco).split(' · ').map(tx))}</div>` : ''}</div>` : '',
+      !ci.disponivel ? aviso('Dados completos do cliente indisponíveis agora — confira o endereço no pedido antes de sair.')
+        : (!end && !(emp && emp.endereco) ? aviso('Endereço da instalação não informado no pedido nem no cadastro do cliente — confira com o consultor antes de sair.') : ''),
+    ].join('');
+    const pe = [
+      ci.consultor ? `<span><span class="rot">Consultor</span>${tx(ci.consultor)}</span>` : '',
+      ci.data_entrega ? `<span><span class="rot">Entrega prometida</span><b>${esc(dataBR(ci.data_entrega))}</b></span>` : '',
+    ].join('');
+    return `<section class="ci">
+      <div class="ci-t">CLIENTE E ENDEREÇO DA INSTALAÇÃO</div>
+      <div class="ci-g">
+        <div>${lin('Cliente', c.nome ? `<b class="ci-nome">${tx(c.nome)}</b>` : '')}${lin('Nome fantasia', tx(c.nome_fantasia))}${doc ? lin(doc.rotulo, tx(doc.texto)) : ''}${lin('Telefone', tels)}${lin('E-mail', tx(c.email))}${lin('Contato no local', contato)}</div>
+        <div>${lugar}</div>
+      </div>
+      ${pe ? `<div class="ci-p">${pe}</div>` : ''}
+      ${ci.observacoes ? `<div class="ci-obs"><span class="rot">Observações do pedido</span><span class="ci-tx">${tx(ci.observacoes)}</span></div>` : ''}
+    </section>`;
+  }
+
   // ── 4 · ENTREGA E INSTALAÇÃO (por parte) — de quem é cada peça e o material que só sai na instalação ──
   function docEntrega() {
     const d = estado.d;
@@ -1690,6 +1733,7 @@
         ${visto(['Material separado por (almoxarifado)', 'Data', 'Conferido e recebido por (instalador)', 'Visto'])}`;
     }).join('');
     return `${bloco(estado.parte ? { sub: `${estado.parte} · romaneio e material de instalação` } : null)}
+      ${quadroDoCliente()}
       ${faixaDoPlano()}
       ${avisos(d.avisos)}
       ${comoFazer([

@@ -42,6 +42,8 @@ import {
 import { custoRealDoPedido, registroDeCusto } from '../custo-real-db.js';
 // 14/12/2026 — a especificação COMPLETA de cada peça no lote (documento 4 · Entrega e instalação), calculada na hora
 import { comEspecificacao } from '../especificacao-pedido.js';
+// 14/12/2026 (2026.12.14d) — o CLIENTE E O ENDEREÇO DA INSTALAÇÃO (documento 4), lidos do Comercial na hora
+import { lerClienteDaInstalacao, quadroDaInstalacao } from '../cliente-instalacao.js';
 import { situacaoDaBaixa, gravarBaixaDoCorte } from '../corte-feito-db.js';
 import {
   PRODUCAO_CFG_PADRAO, producaoCfg, materiaisDasEstruturas,
@@ -649,6 +651,9 @@ r.get(
   ah(async (req, res) => {
     const pedido = String(req.query.pedido || '').trim();
     if (!pedido) throw new HttpError(400, 'Parâmetro "pedido" obrigatório');
+    // 14/12/2026 (2026.12.14d) — o CLIENTE E O ENDEREÇO DA INSTALAÇÃO: a leitura no Comercial começa JÁ e corre enquanto o
+    // plano é calculado (timeout curto, cache de 60 s, nada gravado aqui; nunca rejeita). Entra no fim, fora do retrato
+    const clienteInst = lerClienteDaInstalacao(pedido).catch(() => ({ local: null, detalhe: null, motivo: 'erro' }));
     // pedido EMITIDO: os documentos mostram o retrato da emissão (com o andamento de agora); `ao_vivo=1`
     // recalcula e diz o que mudou em relação ao emitido. Pedido não emitido: o cálculo de agora.
     // 12/12/2026 — `manter_tecido=1` (com `ao_vivo=1`): o plano de agora com o tecido da emissão — só os perfis refeitos
@@ -661,6 +666,9 @@ r.get(
       ...lote, etiquetas: await etiquetasImpressas(pedido, doc).catch(() => null), cortado: await marcasDoCorte(pedido).catch(() => null),
       // 11/12/2026 — a BAIXA DO CORTE (tecido · perfis): marcas, setores, por rodada e total
       corte_feito: await situacaoDaBaixa(pedido).catch(() => null),
+      // 14/12/2026 (2026.12.14d) — os dados completos do cliente e o endereço da instalação (documento 4); sem o Comercial,
+      // o que a Fábrica tem e `disponivel: false` (`cliente-instalacao.js`)
+      cliente_instalacao: quadroDaInstalacao(await clienteInst, lote),
     });
   })
 );

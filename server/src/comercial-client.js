@@ -14,7 +14,9 @@ const base = () => (process.env.COMERCIAL_API_BASE || 'http://127.0.0.1:3010').r
 const chave = () => process.env.COMERCIAL_SERVICE_KEY || '';
 export const configurado = () => Boolean(base() && chave());
 
-export async function chamar(metodo, caminho, body) {
+// `timeoutMs` (14/12/2026): quem lê o Comercial no meio de outra resposta (o quadro do cliente na ficha de instalação)
+// espera menos; o padrão de sempre é 8 s
+export async function chamar(metodo, caminho, body, { timeoutMs = 8000 } = {}) {
   if (!configurado()) {
     throw new HttpError(503, 'Integração com o Comercial não configurada (COMERCIAL_API_BASE/COMERCIAL_SERVICE_KEY)');
   }
@@ -27,7 +29,7 @@ export async function chamar(metodo, caminho, body) {
         ...(body ? { 'Content-Type': 'application/json' } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
     throw new HttpError(502, `Comercial inacessível: ${err.message}`);
