@@ -849,3 +849,20 @@ test('11/12 — BAIXA DO CORTE na reemissão: o tecido trava só faixas e os per
   // marca antiga (as duas coisas juntas) continua valendo
   assert.ok(travadoDoPlano(em, { pecas: [100] }).barras.size > 0);
 });
+
+test('14/12 (R3-08) — peça com o tecido FORA do plano de rolos JÁ CORTADA: não volta ao "cortar à parte" nem à compra', () => {
+  const em = retratoDoPlano(montar({ lista: lista(true) }));
+  assert.equal(em.pecas.find((p) => p.id === 103).tecido.fora_do_plano, true, 'a Romana corta à parte');
+  const antes = montar({ lista: lista(true) }).compra.tecido_fora_do_plano.reduce((n, g) => n + g.pecas, 0);
+  assert.ok(antes >= 1);
+  // a baixa do tecido da Romana (peça marcada, ou o corte registrado no setor)
+  const t = travadoDoPlano(em, null, { tecido: { pecas: [103] } });
+  assert.ok(t && t.tecidoFora && t.tecidoFora.has(103));
+  const agora = montar({ lista: lista(true), travado: t });
+  assert.equal(agora.pecas.find((p) => p.id === 103).tecido.travado, true, 'JÁ CORTADA');
+  assert.equal(agora.compra.tecido_fora_do_plano.reduce((n, g) => n + g.pecas, 0), antes - 1, 'não vai à compra de novo');
+  // e continua cortada na versão seguinte, sem marca nova — até liberar
+  const v2 = retratoDoPlano(agora);
+  assert.ok(travadoDoPlano(v2, null).tecidoFora.has(103));
+  assert.equal(travadoDoPlano(v2, null, { tecido: { liberar: { pecas: [103] } } }), null);
+});
