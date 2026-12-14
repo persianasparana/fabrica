@@ -40,6 +40,8 @@ import {
   motivosDeDesvio, relatorioDeConsumo, relatorioDeConsumoCsv, situacaoDoPlanoEmitido,
 } from '../producao-emissao.js';
 import { custoRealDoPedido, registroDeCusto } from '../custo-real-db.js';
+// 14/12/2026 — a especificação COMPLETA de cada peça no lote (documento 4 · Entrega e instalação), calculada na hora
+import { comEspecificacao } from '../especificacao-pedido.js';
 import { situacaoDaBaixa, gravarBaixaDoCorte } from '../corte-feito-db.js';
 import {
   PRODUCAO_CFG_PADRAO, producaoCfg, materiaisDasEstruturas,
@@ -651,9 +653,12 @@ r.get(
     // recalcula e diz o que mudou em relação ao emitido. Pedido não emitido: o cálculo de agora.
     // 12/12/2026 — `manter_tecido=1` (com `ao_vivo=1`): o plano de agora com o tecido da emissão — só os perfis refeitos
     const doc = await producaoDoPedidoEmitida(pedido, { aoVivo: String(req.query.ao_vivo || '') === '1', manterTecido: String(req.query.manter_tecido || '') === '1' });
+    // 14/12/2026 — a ESPECIFICAÇÃO COMPLETA de cada peça (tudo o que a venda preencheu), do item como está AGORA: entra
+    // depois do plano — fora do retrato emitido e da comparação com o plano de agora (`especificacao-pedido.js`)
+    const lote = await comEspecificacao(doc, pedido);
     // as ETIQUETAS do pedido: em que sequência cada setor imprimiu e se essa ordem ainda é a deste plano
     res.json({
-      ...doc, etiquetas: await etiquetasImpressas(pedido, doc).catch(() => null), cortado: await marcasDoCorte(pedido).catch(() => null),
+      ...lote, etiquetas: await etiquetasImpressas(pedido, doc).catch(() => null), cortado: await marcasDoCorte(pedido).catch(() => null),
       // 11/12/2026 — a BAIXA DO CORTE (tecido · perfis): marcas, setores, por rodada e total
       corte_feito: await situacaoDaBaixa(pedido).catch(() => null),
     });
