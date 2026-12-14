@@ -706,7 +706,7 @@ grep -q "regra === 'sheer_folga_dobrada'" server/src/producao.js && grep -q "son
 grep -q "a migração única das Estruturas" server/test/producao.test.mjs \
   || { echo "ERRO: npm test nao cobre a regra do sheer"; exit 1; }
 grep -q "export const VERSAO = '2026.12.14a';" server/src/server.js \
-  || { echo "ERRO: server.js nao esta na versao 2026.12.14a no /healthz — rode git pull antes"; exit 1; }
+  || { echo "ERRO: server.js nao esta na versao 2026.12.14a no /healthz — se o git pull trouxe uma versao mais nova, rode deploy/aplicar-etiquetas-so-o-que-falta.sh (cumulativo); senao, rode git pull antes"; exit 1; }
 # ── o corte na ordem do tecido e imprimir só o que falta (14/12/2026, 2026.12.14a)
 grep -q "export function sequenciaDoTecido" server/src/producao.js && grep -qF "const naOrdemDoTecido = conf.perfis_casados_ordem === 'tecido';" server/src/producao.js \
   && grep -qF "export const ORDENS_DOS_CASADOS = ['rolo', 'tecido'];" server/src/estrutura-peca.js && grep -qF "perfis_casados_ordem: 'rolo'," server/src/estrutura-peca.js \
