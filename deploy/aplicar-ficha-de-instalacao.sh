@@ -750,7 +750,7 @@ grep -q "regra === 'sheer_folga_dobrada'" server/src/producao.js && grep -q "son
 grep -q "a migração única das Estruturas" server/test/producao.test.mjs \
   || { echo "ERRO: npm test nao cobre a regra do sheer"; exit 1; }
 grep -q "export const VERSAO = '2026.12.14c';" server/src/server.js \
-  || { echo "ERRO: server.js nao esta na versao 2026.12.14c no /healthz — rode git pull antes"; exit 1; }
+  || { echo "ERRO: server.js nao esta na versao 2026.12.14c no /healthz — se o git pull trouxe uma versao mais nova, rode deploy/aplicar-ficha-de-instalacao-cliente.sh (cumulativo); senao, rode git pull antes"; exit 1; }
 # ── a ficha de instalação: a especificação completa de cada peça no documento 4 (14/12/2026, 2026.12.14c)
 [ -f server/src/especificacao-peca.js ] || { echo "ERRO: server/src/especificacao-peca.js ausente — rode git pull antes"; exit 1; }
 [ -f server/src/especificacao-pedido.js ] || { echo "ERRO: server/src/especificacao-pedido.js ausente — rode git pull antes"; exit 1; }

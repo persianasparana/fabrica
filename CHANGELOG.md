@@ -7,7 +7,21 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 14/12/2026 — 2026.12.14c — pendente de deploy (`aplicar-ficha-de-instalacao.sh`): FICHA DE INSTALAÇÃO PARA IMPRIMIR
+## 14/12/2026 — 2026.12.14d — pendente de deploy (`aplicar-ficha-de-instalacao-cliente.sh`, leva a 14c): O CLIENTE E O ENDEREÇO DA INSTALAÇÃO NA FICHA
+- **Pedido do cliente:** *"esqueci de pedir uma coisa, na instalação, precisa ter os dados completos do cliente, endereço de
+  instalação e etc"*.
+- **Lote de produção → 4 · Entrega e instalação:** logo depois do cabeçalho, na 1ª folha (também ao imprimir uma parte só), o quadro
+  **CLIENTE E ENDEREÇO DA INSTALAÇÃO** — nome e nome fantasia, CPF/CNPJ, telefone e alternativo, e-mail, o contato no local (nome,
+  cargo, celular, e-mail), o endereço da instalação (o "outro endereço de entrega" informado no pedido ou, sem ele, o do cadastro do
+  cliente — a mesma regra do PDF do pedido do Comercial; o quadro diz de onde veio), o empreendimento e a unidade com o endereço
+  dele, o consultor, a entrega prometida e as observações do pedido. Campo vazio não sai.
+- Os dados são lidos do Comercial **na hora** (`GET /pedidos/:id`, X-Service-Key; timeout 3 s, cache de 60 s por pedido) — nada é
+  gravado na Fábrica. Sem o Comercial (fora do ar, sem a chave, pedido manual/legado): o nome guardado e a linha "Dados completos
+  do cliente indisponíveis agora — confira o endereço no pedido antes de sair".
+- API (aditivo): `cliente_instalacao` no `GET /api/pcp/pedido/producao` (fora do retrato do plano; o resto da resposta é o da 14c).
+  Sem migration; não muda preço; Comercial sem deploy. `npm test` 357.
+
+## 14/12/2026 — 2026.12.14c — pendente de deploy (vai no `aplicar-ficha-de-instalacao-cliente.sh`): FICHA DE INSTALAÇÃO PARA IMPRIMIR
 - **Pedido do cliente:** *"Preciso corrigir o documento que é gerado para a instalação pois só está as informações básicas das
   peças lá e preciso das informações completas de cada produto"* (08/12) e *"agora da ficha de instalação preciso finalizar o layout
   para imprimir o quanto antes"* (14/12).

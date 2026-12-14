@@ -12,7 +12,16 @@ outra branch no servidor (incidente 16/07/2026). Primeira instalação: `docs/DE
 | 03/08/2026 | `a9009df` | Plano de Corte via Núcleo — `aplicar-plano-corte-nucleo.sh` |
 | 21/07/2026 | `06f5dbe` | F3 BOM+custo na OC + seleção por SKU |
 
-**Pendente (14/12/2026, 3ª entrega): `aplicar-ficha-de-instalacao.sh`** (versão 2026.12.14c — a ficha de instalação para
+**Pendente (14/12/2026, 4ª entrega): `aplicar-ficha-de-instalacao-cliente.sh`** (versão 2026.12.14d — o cliente e o endereço da
+instalação na ficha: no 4 · Entrega e instalação, logo depois do cabeçalho, o quadro "CLIENTE E ENDEREÇO DA INSTALAÇÃO" — nome,
+CPF/CNPJ, telefones, e-mail, contato no local, o endereço da instalação (informado no pedido ou do cadastro do cliente), o
+empreendimento e a unidade, o consultor, a entrega e as observações do pedido —, lido do Comercial na hora, nada gravado. Sem
+migration; não muda preço; Comercial sem deploy). **Cumulativo: leva a 2026.12.14c abaixo** — depois do `git pull` o
+`aplicar-ficha-de-instalacao.sh` aborta e aponta este. A conferência do script diz se o `server/.env` tem `COMERCIAL_API_BASE` e
+`COMERCIAL_SERVICE_KEY` (sem mostrar valores) e se o Comercial responde (só aviso). Para imprimir: Lote de produção do pedido →
+aba "4 Entrega e instalação" → "Imprimir este documento" (A4, retrato).
+
+**Pendente (14/12/2026, 3ª entrega) — vai junto no `aplicar-ficha-de-instalacao-cliente.sh`: `aplicar-ficha-de-instalacao.sh`** (versão 2026.12.14c — a ficha de instalação para
 imprimir: no Lote de produção → 4 · Entrega e instalação, acima de cada grupo de peças, a linha com tudo o que a venda preencheu e
 a observação da peça; campo vazio ou zero não sai; o cômodo nunca dividido entre folhas. Sem migration; não muda preço; o plano
 emitido não precisa ser reemitido). **Cumulativo sobre a 2026.12.14b** — depois do `git pull` o `aplicar-etiquetas-so-o-que-falta.sh`
