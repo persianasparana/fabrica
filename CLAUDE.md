@@ -29,12 +29,12 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
 
 ## Estado atual (14/12/2026)
 - **Pendente de deploy (14/12/2026, 4ª entrega): FICHA DE INSTALAÇÃO COM O CLIENTE E O ENDEREÇO DA INSTALAÇÃO** —
-  `deploy/aplicar-ficha-de-instalacao-cliente.sh` (versão `2026.12.14d`; **cumulativo: leva a 14c abaixo**, que não chegou a ser
-  aplicada — o script dela aborta depois do `git pull` e aponta este; sem migration; não muda preço; nenhum outro módulo muda).
+  `deploy/aplicar-ficha-de-instalacao-cliente.sh` (versão `2026.12.14d`; cumulativo sobre a 14c, em produção desde 14/12/2026 20:47 —
+  o script dela aborta depois do `git pull` e aponta este; sem migration; não muda preço; nenhum outro módulo muda).
   Seção "Estado (14/12/2026)" abaixo, último item.
-- **Pendente de deploy (14/12/2026, 3ª entrega) — vai junto no `aplicar-ficha-de-instalacao-cliente.sh`: FICHA DE INSTALAÇÃO PARA
+- **Em produção desde 14/12/2026 20:47 (commit a0ca811; 3ª entrega): FICHA DE INSTALAÇÃO PARA
   IMPRIMIR — a especificação completa de cada peça no 4 · Entrega e instalação** — `deploy/aplicar-ficha-de-instalacao.sh` (versão
-  `2026.12.14c`; cumulativo sobre a 14b no ar; sem migration; não muda preço). Seção "Estado (14/12/2026)" abaixo.
+  `2026.12.14c`; cumulativo sobre a 14b; sem migration; não muda preço). Seção "Estado (14/12/2026)" abaixo.
 - **Em produção desde 14/12/2026 20:25 (commit 7878c82): ETIQUETAS SÓ DAS PEÇAS QUE AINDA NÃO FORAM BAIXADAS** —
   `deploy/aplicar-etiquetas-so-o-que-falta.sh` (versão `2026.12.14b`; sem migration; não muda preço). Seção "Estado (14/12/2026)".
 - **Em produção desde 14/12/2026 17:03 (commit 104d53d): O CORTE NA ORDEM DO TECIDO + IMPRIMIR SÓ O QUE FALTA** —
@@ -381,7 +381,7 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (14/12/2026) — EM PRODUÇÃO desde 14/12/2026 17:03 (commit 104d53d, `aplicar-corte-na-ordem-do-tecido.sh`, versão 2026.12.14a): **O CORTE NA ORDEM DO TECIDO + IMPRIMIR SÓ O QUE FALTA** (leva os limites por perfil e o replanejar depois do já cortado) — a 2026.12.14b (etiquetas só das peças que ainda não foram baixadas) em produção desde 14/12/2026 20:25 e, pendentes de deploy, a ficha de instalação para imprimir (2026.12.14c) e o cliente e o endereço da instalação nela (2026.12.14d, último item)
+## Estado (14/12/2026) — EM PRODUÇÃO desde 14/12/2026 17:03 (commit 104d53d, `aplicar-corte-na-ordem-do-tecido.sh`, versão 2026.12.14a): **O CORTE NA ORDEM DO TECIDO + IMPRIMIR SÓ O QUE FALTA** (leva os limites por perfil e o replanejar depois do já cortado) — a 2026.12.14b (etiquetas só das peças que ainda não foram baixadas) em produção desde 14/12/2026 20:25 a ficha de instalação para imprimir (2026.12.14c) em produção desde 14/12/2026 20:47 e, pendente de deploy, o cliente e o endereço da instalação nela (2026.12.14d, último item)
 Pedido do cliente (14/12), com o PED-2026/0025 já em corte (rolos R-0006 e R-0019 e as rodadas 1 e 2 dos perfis cortados):
 *"gerar o plano para impressão somente do que falta e, em vez de rodadas, sair na sequência de corte dos rolos, lembrando do corte
 das cabeças das peças: se bandô, os demais perfis seguem a sequência; se trilho plus, os demais seguem (...) preciso
@@ -430,7 +430,7 @@ peças."* Um deploy, três entregas:
   neste setor" no cartão, coluna "Baixa neste setor" na lista). Provado no estado real do PED-2026/0025: sem a caixa, 14 saídas
   byte a byte as da 14a (fora o `baixada` da prévia); com ela, Corte Perfil 194 de 350 e Corte Tecido RL 323 de 350, as baixadas =
   as do banco, posição/HTML iguais aos da impressão completa, nada emitido (API 30); navegador 22. `npm test` 324.
-- **2026.12.14c — PENDENTE DE DEPLOY (`aplicar-ficha-de-instalacao.sh`, cumulativo sobre a 14b): FICHA DE INSTALAÇÃO PARA IMPRIMIR.**
+- **2026.12.14c — EM PRODUÇÃO desde 14/12/2026 20:47 (commit a0ca811, `aplicar-ficha-de-instalacao.sh`, cumulativo sobre a 14b): FICHA DE INSTALAÇÃO PARA IMPRIMIR.**
   Pedido do cliente (08/12 e 14/12: *"agora da ficha de instalação preciso finalizar o layout para imprimir o quanto antes"*). O 4 ·
   Entrega e instalação ganha, acima de cada grupo de peças, a linha com TUDO o que a venda preencheu — trazido da trilha T4 por
   cherry-pick (`b764295`/`206c7b1`/`15c93ec`): `especificacao-peca.js` (puro; paridade com o `opcoes-da-peca.ts` do Comercial por fixtures),
@@ -442,7 +442,7 @@ peças."* Um deploy, três entregas:
   do pedido da T4 NÃO veio (fica para depois). Provado no estado real do 0025: o lote sem a chave = a 14b byte a byte (emitido,
   ao vivo, só os perfis); PDF A4 35 folhas, nada fora da folha, 108 blocos e nenhuma especificação partida, 0 erros de JS.
   `npm test` 342.
-- **2026.12.14d — PENDENTE DE DEPLOY (`aplicar-ficha-de-instalacao-cliente.sh`, cumulativo: leva a 14c): O CLIENTE E O ENDEREÇO DA
+- **2026.12.14d — PENDENTE DE DEPLOY (`aplicar-ficha-de-instalacao-cliente.sh`, cumulativo sobre a 14c no ar): O CLIENTE E O ENDEREÇO DA
   INSTALAÇÃO.** Pedido do cliente (14/12): *"esqueci de pedir uma coisa, na instalação, precisa ter os dados completos do cliente,
   endereço de instalação e etc"*. No 4 · Entrega e instalação, logo depois do bloco de identificação (na 1ª folha, também ao
   imprimir uma parte só; `section.ci`, nunca dividido), o quadro **CLIENTE E ENDEREÇO DA INSTALAÇÃO**: nome e nome fantasia,

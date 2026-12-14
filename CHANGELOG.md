@@ -7,7 +7,7 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 14/12/2026 — 2026.12.14d — pendente de deploy (`aplicar-ficha-de-instalacao-cliente.sh`, leva a 14c): O CLIENTE E O ENDEREÇO DA INSTALAÇÃO NA FICHA
+## 14/12/2026 — 2026.12.14d — pendente de deploy (`aplicar-ficha-de-instalacao-cliente.sh`, cumulativo sobre a 14c): O CLIENTE E O ENDEREÇO DA INSTALAÇÃO NA FICHA
 - **Pedido do cliente:** *"esqueci de pedir uma coisa, na instalação, precisa ter os dados completos do cliente, endereço de
   instalação e etc"*.
 - **Lote de produção → 4 · Entrega e instalação:** logo depois do cabeçalho, na 1ª folha (também ao imprimir uma parte só), o quadro
@@ -21,7 +21,7 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 - API (aditivo): `cliente_instalacao` no `GET /api/pcp/pedido/producao` (fora do retrato do plano; o resto da resposta é o da 14c).
   Sem migration; não muda preço; Comercial sem deploy. `npm test` 357.
 
-## 14/12/2026 — 2026.12.14c — pendente de deploy (vai no `aplicar-ficha-de-instalacao-cliente.sh`): FICHA DE INSTALAÇÃO PARA IMPRIMIR
+## 14/12/2026 — 2026.12.14c — em produção desde 14/12/2026 20:47 (`aplicar-ficha-de-instalacao.sh`, commit a0ca811): FICHA DE INSTALAÇÃO PARA IMPRIMIR
 - **Pedido do cliente:** *"Preciso corrigir o documento que é gerado para a instalação pois só está as informações básicas das
   peças lá e preciso das informações completas de cada produto"* (08/12) e *"agora da ficha de instalação preciso finalizar o layout
   para imprimir o quanto antes"* (14/12).

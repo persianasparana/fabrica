@@ -21,7 +21,7 @@ migration; não muda preço; Comercial sem deploy). **Cumulativo: leva a 2026.12
 `COMERCIAL_SERVICE_KEY` (sem mostrar valores) e se o Comercial responde (só aviso). Para imprimir: Lote de produção do pedido →
 aba "4 Entrega e instalação" → "Imprimir este documento" (A4, retrato).
 
-**Pendente (14/12/2026, 3ª entrega) — vai junto no `aplicar-ficha-de-instalacao-cliente.sh`: `aplicar-ficha-de-instalacao.sh`** (versão 2026.12.14c — a ficha de instalação para
+**Em produção desde 14/12/2026 20:47 (3ª entrega): `aplicar-ficha-de-instalacao.sh`** (versão 2026.12.14c — a ficha de instalação para
 imprimir: no Lote de produção → 4 · Entrega e instalação, acima de cada grupo de peças, a linha com tudo o que a venda preencheu e
 a observação da peça; campo vazio ou zero não sai; o cômodo nunca dividido entre folhas. Sem migration; não muda preço; o plano
 emitido não precisa ser reemitido). **Cumulativo sobre a 2026.12.14b** — depois do `git pull` o `aplicar-etiquetas-so-o-que-falta.sh`
