@@ -34,7 +34,7 @@ let etqAmostra = null;    // a peça da prévia do editor: { etiquetas: [...], i
 const ETQ = window.PCPEtiqueta;
 // 08/12/2026 — IMPRIMIR SÓ UMA PARTE: a escolha das peças (parte, ambiente, rolo do tecido, item, busca) — `etiquetas-selecao.js`
 const SEL = window.PCPEtqSelecao;
-let etqFiltro = null;            // { parte, ambiente, rolo, item, busca, naoImpressas } — as chaves de `SEL.opcoes`
+let etqFiltro = null;            // { parte, ambiente, rolo, item, busca, naoImpressas, naoBaixadas } — as chaves de `SEL.opcoes`
 let etqOpcoes = null;            // o que cada filtro oferece na prévia atual (cada lista restrita pelos outros filtros)
 let etqOpcoesTodas = null;       // as mesmas listas sem filtro — decidem quais filtros aparecem (o quadro não pula)
 let etqListasAbertas = new Set(); // setores com a lista de peças aberta
@@ -189,7 +189,9 @@ function etqHtmlSelects() {
       ${todas.itens.length > 1 ? sel('item', 'Item do pedido', ops.itens, 'Todos os itens') : ''}`;
 }
 
-/** o quadro "Imprimir só uma parte": parte, ambiente, rolo do tecido, item, busca e "só as que ainda não têm etiqueta" */
+/** o quadro "Imprimir só uma parte": parte, ambiente, rolo do tecido, item, busca, "só as que ainda não têm etiqueta" e —
+ *  14/12/2026 — "só as peças que ainda não foram baixadas neste setor" (a etapa concluída: a baixa do corte do lote ou a
+ *  bipagem do fim) */
 function etqHtmlFiltro() {
   const f = etqFiltro;
   return `<div class="card" id="etq-filtro" style="margin-bottom:14px">
@@ -201,6 +203,8 @@ function etqHtmlFiltro() {
         <input id="etq-f-busca" type="text" style="${ETQ_F_CAMPO};width:230px" value="${esc(f.busca)}" placeholder="código (PP961-1), ambiente…" oninput="etqBuscar(this.value)"></label>
       <label style="display:flex;align-items:center;gap:6px;font-size:12px;padding-bottom:6px;cursor:pointer">
         <input id="etq-f-nao" type="checkbox"${f.naoImpressas ? ' checked' : ''} onchange="etqFiltrar('naoImpressas', this.checked)"> só as que ainda não têm etiqueta</label>
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;padding-bottom:6px;cursor:pointer" title="Fica de fora, em cada setor, a peça que já tem a etapa CONCLUÍDA nele — a baixa do corte no Lote de produção (Já cortado) ou a bipagem do fim">
+        <input id="etq-f-baixa" type="checkbox"${f.naoBaixadas ? ' checked' : ''} onchange="etqFiltrar('naoBaixadas', this.checked)"> só as peças que ainda não foram baixadas neste setor</label>
       <button class="btn btn-outline" style="font-size:11px;margin-bottom:2px" onclick="etqLimparFiltro()">Limpar</button>
     </div>
     <div id="etq-filtro-resumo" style="font-size:12px;margin-top:8px"></div>
@@ -209,8 +213,9 @@ function etqHtmlFiltro() {
 
 function etqFiltrar(campo, valor) {
   if (!etqFiltro) etqFiltro = SEL.filtroVazio();
-  etqFiltro[campo] = campo === 'naoImpressas' ? !!valor : String(valor == null ? '' : valor);
-  if (campo !== 'naoImpressas' && campo !== 'busca') {
+  const caixa = campo === 'naoImpressas' || campo === 'naoBaixadas';
+  etqFiltro[campo] = caixa ? !!valor : String(valor == null ? '' : valor);
+  if (!caixa && campo !== 'busca') {
     etqAtualizarOpcoes();
     const box = document.getElementById('etq-f-selects');
     if (box) box.innerHTML = etqHtmlSelects();
@@ -242,7 +247,11 @@ function etqRenderSelecao() {
   const podeImp = ehAdmin() || podeEditar('etiquetas');
   const filtrado = SEL.ativo(etqFiltro);
   const sel = SEL.selecionadas(dados, etqFiltro);
-  const grupos = (dados.grupos || []).map((g) => ({ g, lista: SEL.doGrupo(g, sel, etqFiltro) }));
+  // 14/12/2026 — quantas das peças escolhidas já foram baixadas em cada setor (com a caixa marcada, elas não saem)
+  const grupos = (dados.grupos || []).map((g) => ({
+    g, lista: SEL.doGrupo(g, sel, etqFiltro),
+    baixadas: (g.etiquetas || []).filter((e) => e.baixada === true && (!filtrado || sel.has(Number(e.peca_id)))).length,
+  }));
   const nEtq = grupos.reduce((s, x) => s + x.lista.length, 0);
   const nSet = grupos.filter((x) => x.lista.length).length;
   const totalPecas = etqOpcoes ? etqOpcoes.total : 0;
@@ -268,15 +277,17 @@ function etqRenderSelecao() {
     let r;
     if (!filtrado) r = `<span style="color:var(--text3)">Sem filtro: “Imprimir tudo” sai o pedido inteiro (${totalPecas} peça(s) em cada setor) e “Imprimir só este setor”, o setor inteiro. Escolha uma parte, um ambiente, um rolo, uma rodada do corte dos perfis, um item ou busque uma peça para imprimir só elas — ou use o 🖨 de cada peça na lista do setor.</span>`;
     else if (!sel.size) r = '<b style="color:var(--red)">Nenhuma peça com este filtro.</b>';
-    else if (!nEtq) r = `<b style="color:var(--red)">As ${sel.size} peça(s) escolhida(s) já têm etiqueta impressa em todos os setores.</b> Desmarque “só as que ainda não têm etiqueta” para reimprimir.`;
+    else if (!nEtq) r = etqFiltro.naoBaixadas
+      ? `<b style="color:var(--red)">As ${sel.size} peça(s) escolhida(s) já foram baixadas${etqFiltro.naoImpressas ? ' ou já têm etiqueta impressa' : ''} em todos os setores.</b> Desmarque “só as peças que ainda não foram baixadas neste setor”${etqFiltro.naoImpressas ? ' ou “só as que ainda não têm etiqueta”' : ''} para imprimir assim mesmo.`
+      : `<b style="color:var(--red)">As ${sel.size} peça(s) escolhida(s) já têm etiqueta impressa em todos os setores.</b> Desmarque “só as que ainda não têm etiqueta” para reimprimir.`;
     else r = `<b>${sel.size}</b> de ${totalPecas} peça(s) escolhida(s) · <b>${nEtq}</b> etiqueta(s) em ${nSet} setor(es) — ${esc(SEL.descricao(etqFiltro, etqOpcoes))}`;
     resumo.innerHTML = r;
   }
-  box.innerHTML = grupos.map((x) => etqHtmlGrupo(x.g, x.lista, filtrado, podeImp)).join('');
+  box.innerHTML = grupos.map((x) => etqHtmlGrupo(x.g, x.lista, filtrado, podeImp, x.baixadas)).join('');
 }
 
 /** o cartão de um setor: a sequência, as primeiras etiquetas desenhadas, a ordem de saída e a lista das peças */
-function etqHtmlGrupo(g, lista, filtrado, podeImp) {
+function etqHtmlGrupo(g, lista, filtrado, podeImp, baixadas) {
   const cor = g.setor.cor || '#606060';
   const amostra = lista.slice(0, ETQ_PREVIA_MAX);
   const resto = lista.length - amostra.length;
@@ -302,7 +313,7 @@ function etqHtmlGrupo(g, lista, filtrado, podeImp) {
   return `<div class="card etq-setor" data-setor="${g.setor.id}" style="margin-bottom:14px;border-left:4px solid ${cor}">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
       <span class="st-prod" style="background:${cor}22;color:${cor};border:1px solid ${cor}66;font-size:12px">${esc(g.setor.nome)}</span>
-      <span style="font-size:11px;color:var(--text3)">${filtrado ? `${lista.length} de ${g.etiquetas.length}` : g.etiquetas.length} etiqueta(s) · modelo “${esc(g.modelo.nome)}” (${g.modelo.largura_mm}×${g.modelo.altura_mm} mm)${jaImpressas ? ` · ${jaImpressas} já impressa(s) antes` : ''}</span>
+      <span style="font-size:11px;color:var(--text3)">${filtrado ? `${lista.length} de ${g.etiquetas.length}` : g.etiquetas.length} etiqueta(s) · modelo “${esc(g.modelo.nome)}” (${g.modelo.largura_mm}×${g.modelo.altura_mm} mm)${jaImpressas ? ` · ${jaImpressas} já impressa(s) antes` : ''}${baixadas ? `<span class="etq-baixadas"> · ${baixadas} peça(s) já baixada(s) neste setor${etqFiltro && etqFiltro.naoBaixadas ? ' — fora desta impressão' : ''}</span>` : ''}</span>
       ${botaoSetor}
     </div>
     ${seletor}
@@ -320,9 +331,10 @@ function etqHtmlGrupo(g, lista, filtrado, podeImp) {
 function etqHtmlEtiqueta(e, g, sq, podeImp) {
   const pos = sq ? `${e.seq ? `<b>${e.seq}ª</b>` : (e.fora_do_plano ? '<b>fora do plano</b>' : '')}${e.onde ? ` · ${esc(e.onde)}` : ''}` : '';
   const ja = Number(e.impressa) > 0 ? `${pos ? ' · ' : ''}<span title="Esta peça já teve etiqueta impressa neste setor">já impressa ${Number(e.impressa)}×</span>` : '';
+  const bx = e.baixada === true ? `${pos || ja ? ' · ' : ''}<span title="Esta peça já tem a etapa concluída neste setor (baixa do corte ou bipagem)">baixada neste setor</span>` : '';
   return `<div style="position:relative">${etqHTML(e, g.modelo)}
     ${podeImp ? `<button class="btn btn-outline etq-imp-peca" title="Imprimir só esta peça (neste setor)" style="position:absolute;top:2px;right:10px;font-size:9px;padding:1px 6px" onclick="etqImprimirPeca(${e.peca_id}, ${g.setor.id})">🖨</button>` : ''}
-    ${pos || ja ? `<div class="etq-pos" style="font-size:11px;color:var(--text2);margin:-5px 8px 8px 2px">${pos}${ja}</div>` : ''}
+    ${pos || ja || bx ? `<div class="etq-pos" style="font-size:11px;color:var(--text2);margin:-5px 8px 8px 2px">${pos}${ja}${bx}</div>` : ''}
   </div>`;
 }
 
@@ -331,7 +343,7 @@ function etqHtmlLista(g, lista, podeImp) {
   const temParte = lista.some((e) => e.parte);
   const num = (v) => (v == null || v === '' ? '—' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 1 }));
   return `<div class="tbl-wrap etq-lista" data-setor="${g.setor.id}" style="margin-top:8px;max-height:420px;overflow:auto"><table style="font-size:11px">
-    <thead><tr><th>Ordem</th><th>Código</th><th>Item</th>${temParte ? '<th>Parte</th>' : ''}<th>Ambiente</th><th>No plano</th><th>Medida (cm)</th><th>Etiqueta neste setor</th>${podeImp ? '<th></th>' : ''}</tr></thead>
+    <thead><tr><th>Ordem</th><th>Código</th><th>Item</th>${temParte ? '<th>Parte</th>' : ''}<th>Ambiente</th><th>No plano</th><th>Medida (cm)</th><th>Etiqueta neste setor</th><th>Baixa neste setor</th>${podeImp ? '<th></th>' : ''}</tr></thead>
     <tbody>${lista.map((e) => `<tr data-peca="${e.peca_id}">
       <td>${e.seq ? `${e.seq}ª` : '—'}</td>
       <td><b>${esc(e.codigo)}</b></td>
@@ -341,6 +353,7 @@ function etqHtmlLista(g, lista, podeImp) {
       <td>${esc(e.onde || e.corte_tecido || '—')}</td>
       <td>${e.largura == null && e.altura == null ? '—' : `${num(e.largura)} × ${num(e.altura)}`}</td>
       <td>${Number(e.impressa) > 0 ? `impressa ${Number(e.impressa)}×` : '<span style="color:var(--text3)">ainda não</span>'}</td>
+      <td>${e.baixada === true ? 'baixada' : '<span style="color:var(--text3)">ainda não</span>'}</td>
       ${podeImp ? `<td><button class="btn btn-outline etq-imp-peca" style="font-size:9px;padding:1px 6px" title="Imprimir só esta peça (neste setor)" onclick="etqImprimirPeca(${e.peca_id}, ${g.setor.id})">🖨</button></td>` : ''}
     </tr>`).join('')}</tbody></table></div>`;
 }
@@ -394,7 +407,7 @@ async function etqImprimir(setorId) {
     const grupos = (etqDados.grupos || []).filter((g) => setorId == null || Number(g.setor.id) === Number(setorId));
     if (!grupos.some((g) => SEL.doGrupo(g, sel, etqFiltro).length)) { toast('Nada a imprimir com esta seleção.'); return; }
     titulo = SEL.descricao(etqFiltro, etqOpcoes);
-    body.selecao = { pecas: [...sel], nao_impressas: !!etqFiltro.naoImpressas, descricao: titulo };
+    body.selecao = { pecas: [...sel], nao_impressas: !!etqFiltro.naoImpressas, ...(etqFiltro.naoBaixadas ? { nao_baixadas: true } : {}), descricao: titulo };
   }
   await etqEnviarImpressao(body, titulo);
 }
@@ -428,6 +441,7 @@ async function etqEnviarImpressao(body, titulo) {
       toast(`Só uma parte: ${r.selecao.etiquetas} etiqueta(s) de ${r.selecao.pecas} peça(s)${r.selecao.descricao ? ` — ${r.selecao.descricao}` : ''}.`);
       if (r.selecao.fora) toast(`${r.selecao.fora} peça(s) escolhida(s) não estão mais no pedido — ficaram de fora. Gere a prévia de novo.`);
       if (r.selecao.ja_impressas) toast(`${r.selecao.ja_impressas} peça(s) já tinham etiqueta em todos os setores escolhidos — ficaram de fora.`);
+      if (r.selecao.ja_baixadas) toast(`${r.selecao.ja_baixadas} peça(s) já foram baixadas nos setores escolhidos — ficaram de fora.`);
     }
     etqAbrirImpressao(r.grupos || [], titulo);
     // a prévia é lida de novo: o plano pode ter sido emitido agora e o "já impressa" de cada peça mudou (o filtro fica)

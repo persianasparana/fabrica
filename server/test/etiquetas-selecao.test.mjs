@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import {
   lerSelecao, aplicarSelecao, contarImpressoes, vezesImpressa, gruposDoHistorico, coberturaDasEtiquetas,
-  descricaoSegura, SELECAO_MAX_PECAS, SELECAO_MAX_DESCRICAO,
+  descricaoSegura, SELECAO_MAX_PECAS, SELECAO_MAX_DESCRICAO, baixasPorPeca, foiBaixada,
 } from '../src/etiquetas-selecao.js';
 import { roloDaPeca, assinaturaDaSequencia } from '../src/sequencia-plano.js';
 
@@ -192,4 +192,90 @@ test('tela: "só as que ainda não têm etiqueta", a descrição e a escolha que
   const dois = previa();
   dois.grupos[1].etiquetas.push({ ...PECAS[0], peca_id: 9, pedido: 'PED-2', codigo: 'PP20-1' });
   assert.deepEqual(SEL.opcoes(dois).partes.map((o) => o.nome), ['PED-1 · PARTE 1', 'PED-1 · PARTE 2', 'PED-1 · PARTE 10', 'PED-2 · PARTE 1']);
+});
+
+// ─── 14/12/2026 — "só as peças que ainda não foram BAIXADAS neste setor" ─────────────────────────────────────────
+// Pedido do cliente: "na impressão das etiquetas, imprimir somente as que não foram baixadas na produção dos planos de
+// corte". Baixada = a etapa CONCLUÍDA no setor (`pcp_peca_etapas.fim`: a baixa do corte do lote ou a bipagem do fim).
+
+/** a prévia com as baixas: [setor, peça] → baixada */
+const comBaixas = (pares) => {
+  const p = previa();
+  for (const g of p.grupos) for (const e of g.etiquetas) e.baixada = pares.some(([s, id]) => s === g.setor.id && id === e.peca_id);
+  return p;
+};
+
+test('baixas: "nao_baixadas" é verdadeiro ou falso; sem ele, a seleção é a de sempre', () => {
+  for (const ruim of [{ pecas: [1], nao_baixadas: 'sim' }, { pecas: [1], nao_baixadas: 1 }, { pecas: [1], nao_baixadas: null }]) {
+    assert.ok(lerSelecao(ruim).erro, `deveria recusar ${JSON.stringify(ruim)}`);
+  }
+  assert.equal(lerSelecao({ pecas: [1], nao_baixadas: true }).selecao.nao_baixadas, true);
+  assert.equal(lerSelecao({ pecas: [1], nao_baixadas: false }).selecao.nao_baixadas, false);
+  assert.equal(lerSelecao({ pecas: [1] }).selecao.nao_baixadas, false);
+});
+
+test('baixas: em cada setor sai só a peça que ainda não foi baixada NELE, com a posição de sempre', () => {
+  // corte (setor 1): as peças 1, 3 e 2 já cortadas; montagem (setor 2): só a 2
+  const p = comBaixas([[1, 1], [1, 3], [1, 2], [2, 2]]);
+  const r = aplicarSelecao(p.grupos, { pecas: [1, 2, 3, 4, 5], nao_impressas: false, nao_baixadas: true });
+  assert.deepEqual(r.grupos.map((g) => [g.setor.id, g.etiquetas.map((e) => e.peca_id)]), [[1, [5, 4]], [2, [1, 3, 4, 5]]]);
+  assert.deepEqual(r.grupos[0].etiquetas.map((e) => `${e.seq}/${e.seq_total}`), ['3/5', '5/5'], 'a numeração é a da impressão completa');
+  assert.deepEqual(r.ja_baixadas, [2], 'a 2 está baixada nos dois setores: não sai em nenhum');
+  assert.deepEqual(r.ja_impressas, []);
+  assert.deepEqual(r.pecas.sort((a, b) => a - b), [1, 3, 4, 5]);
+  // num setor só (o corte): as 3 já cortadas ficam de fora
+  const so = aplicarSelecao([p.grupos[0]], { pecas: [1, 2, 3, 4, 5], nao_baixadas: true });
+  assert.deepEqual(so.grupos[0].etiquetas.map((e) => e.peca_id), [5, 4]);
+  assert.deepEqual(so.ja_baixadas.sort((a, b) => a - b), [1, 2, 3]);
+  // tudo baixado no setor = nada sai
+  const tudo = aplicarSelecao([comBaixas([1, 2, 3, 4, 5].map((id) => [1, id])).grupos[0]], { pecas: [1, 2, 3, 4, 5], nao_baixadas: true });
+  assert.equal(tudo.grupos.length, 0);
+  assert.equal(tudo.ja_baixadas.length, 5);
+});
+
+test('baixas: SEM a caixa nada muda — a baixa é ignorada e a resposta tem as chaves de sempre', () => {
+  const p = comBaixas([[1, 1], [1, 3], [2, 2]]);
+  for (const sel of [{ pecas: [1, 2, 3, 4, 5], nao_impressas: false }, { pecas: [1, 2, 3, 4, 5], nao_impressas: false, nao_baixadas: false }]) {
+    const r = aplicarSelecao(p.grupos, sel);
+    assert.deepEqual(Object.keys(r), ['grupos', 'pecas', 'fora', 'ja_impressas']);
+    assert.deepEqual(r.grupos.map((g) => g.etiquetas.map((e) => e.peca_id)), [[3, 1, 5, 2, 4], [1, 2, 3, 4, 5]]);
+  }
+});
+
+test('baixas: vale junto com "só as que ainda não têm etiqueta" (cada peça num motivo só)', () => {
+  const p = comBaixas([[1, 1], [2, 2]]);
+  p.grupos[0].etiquetas.find((e) => e.peca_id === 3).impressa = 1;   // a 3 já tem etiqueta no corte
+  p.grupos[1].etiquetas.find((e) => e.peca_id === 3).impressa = 1;   // e na montagem
+  p.grupos[0].etiquetas.find((e) => e.peca_id === 2).impressa = 1;   // a 2: etiqueta no corte, baixada na montagem
+  const r = aplicarSelecao(p.grupos, { pecas: [1, 2, 3], nao_impressas: true, nao_baixadas: true });
+  assert.deepEqual(r.grupos.map((g) => [g.setor.id, g.etiquetas.map((e) => e.peca_id)]), [[2, [1]]]);
+  assert.deepEqual(r.ja_impressas, [3], 'só por já ter etiqueta');
+  assert.deepEqual(r.ja_baixadas, [2], 'em algum setor, por já ter sido baixada');
+});
+
+test('baixas: baixasPorPeca / foiBaixada — a etapa concluída, por peça e setor', () => {
+  const b = baixasPorPeca([{ peca_id: '10', setor_id: '5' }, { peca_id: 10, setor_id: 1 }, { peca_id: 11, setor_id: 5 }, { peca_id: null, setor_id: 5 }]);
+  assert.equal(foiBaixada(b, 10, 5), true); assert.equal(foiBaixada(b, '10', '1'), true);
+  assert.equal(foiBaixada(b, 10, 2), false); assert.equal(foiBaixada(b, 11, 1), false);
+  assert.equal(foiBaixada(b, 99, 5), false); assert.equal(foiBaixada(null, 10, 5), false);
+  assert.equal(b.size, 2);
+});
+
+test('baixas: tela — a caixa nova, o que cada setor imprime, a descrição e o filtro vazio', () => {
+  const p = comBaixas([[1, 1], [1, 3], [2, 2]]);
+  const vazio = SEL.filtroVazio();
+  assert.equal(vazio.naoBaixadas, false);
+  assert.equal(SEL.ativo(vazio), false);
+  const f = { ...vazio, naoBaixadas: true };
+  assert.equal(SEL.ativo(f), true, 'só a caixa já é uma seleção (o setor inteiro menos as baixadas)');
+  const sel = SEL.selecionadas(p, f);
+  assert.equal(sel.size, 5, 'a caixa é de cada SETOR, não tira peça da escolha');
+  assert.deepEqual(SEL.doGrupo(p.grupos[0], sel, f).map((e) => e.peca_id), [5, 2, 4]);
+  assert.deepEqual(SEL.doGrupo(p.grupos[1], sel, f).map((e) => e.peca_id), [1, 3, 4, 5]);
+  assert.deepEqual(SEL.doGrupo(p.grupos[0], sel, vazio).map((e) => e.peca_id), [3, 1, 5, 2, 4], 'sem a caixa, todas');
+  const ops = SEL.opcoes(p);
+  assert.equal(SEL.descricao(f, ops), 'só as que ainda não foram baixadas no setor');
+  assert.equal(SEL.descricao({ ...f, naoImpressas: true, parte: ops.partes[0].valor }, ops), 'PARTE 1 · só as que ainda não têm etiqueta · só as que ainda não foram baixadas no setor');
+  assert.equal(SEL.limpar({ naoBaixadas: 'sim' }, ops).naoBaixadas, false);
+  assert.equal(SEL.limpar({ naoBaixadas: true }, ops).naoBaixadas, true);
 });

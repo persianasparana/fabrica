@@ -17,6 +17,12 @@
  *     `pcp_etiqueta_log`), para a prévia dizer "já impressa" e para o "só as que ainda não têm etiqueta";
  *   · `coberturaDasEtiquetas(linhas, …)` — para a Visão geral do lote: por setor, quantas peças do pedido já têm
  *     etiqueta e se a ordem em que CADA UMA foi impressa ainda é a do plano (impressões inteiras e parciais).
+ *
+ * 14/12/2026 — SÓ AS QUE AINDA NÃO FORAM BAIXADAS. Pedido do cliente: *"na impressão das etiquetas, imprimir somente as que
+ * não foram baixadas na produção dos planos de corte"*. `nao_baixadas` tira, em cada setor, a peça que já tem a etapa
+ * CONCLUÍDA NAQUELE setor (`pcp_peca_etapas.fim` — o que a baixa do corte do lote, "Já cortado", grava, e também a
+ * bipagem do fim): a mesma mecânica do `nao_impressas`, por setor; os dois valem juntos. `baixasPorPeca(linhas)` /
+ * `foiBaixada` dizem, na prévia, se a peça já foi baixada no setor (`baixada`).
  */
 import { SEQUENCIAS_DE_ETIQUETA, NOME_DA_SEQUENCIA, assinaturaDaSequencia } from './sequencia-plano.js';
 
@@ -37,7 +43,7 @@ export function descricaoSegura(v) {
 /**
  * A seleção que a tela mandou.
  * @returns { selecao: null }                                  — sem seleção (o pedido ou o setor inteiro, como sempre)
- *          { selecao: { pecas, nao_impressas, descricao } }   — as peças escolhidas (ids sem repetir)
+ *          { selecao: { pecas, nao_impressas, nao_baixadas, descricao } } — as peças escolhidas (ids sem repetir)
  *          { erro: 'mensagem' }                               — veio, mas não dá para usar (a rota responde 422)
  */
 export function lerSelecao(bruto) {
@@ -54,20 +60,25 @@ export function lerSelecao(bruto) {
   }
   if (!pecas.length) return { erro: 'Nenhuma peça escolhida.' };
   if (bruto.nao_impressas !== undefined && typeof bruto.nao_impressas !== 'boolean') return { erro: 'Seleção inválida: "nao_impressas" é verdadeiro ou falso.' };
-  return { selecao: { pecas, nao_impressas: bruto.nao_impressas === true, descricao: descricaoSegura(bruto.descricao) } };
+  if (bruto.nao_baixadas !== undefined && typeof bruto.nao_baixadas !== 'boolean') return { erro: 'Seleção inválida: "nao_baixadas" é verdadeiro ou falso.' };
+  return { selecao: { pecas, nao_impressas: bruto.nao_impressas === true, nao_baixadas: bruto.nao_baixadas === true, descricao: descricaoSegura(bruto.descricao) } };
 }
 
 /**
  * Separa, de cada grupo (setor), as etiquetas das peças escolhidas — na MESMA ordem e com a mesma posição no plano
  * (a peça 37 do corte continua "037/350"). Com `nao_impressas`, em cada setor só as peças que ainda não tiveram
- * etiqueta impressa NELE (`e.impressa`). Grupo que ficou sem etiqueta sai.
+ * etiqueta impressa NELE (`e.impressa`); com `nao_baixadas` (14/12/2026), só as que ainda não têm a etapa concluída
+ * NELE (`e.baixada`). Grupo que ficou sem etiqueta sai.
  * @returns { grupos, pecas: [ids que saem, sem repetir], fora: [ids escolhidos que não estão na prévia],
- *            ja_impressas: [ids escolhidos que ficaram de fora só por já terem etiqueta em todos os setores] }
+ *            ja_impressas: [ids escolhidos que ficaram de fora só por já terem etiqueta em todos os setores],
+ *            ja_baixadas: [ids escolhidos que ficaram de fora e, em algum setor, por já terem sido baixados nele]
+ *                         — só com `nao_baixadas` }
  */
 export function aplicarSelecao(grupos, sel) {
   const quer = new Set(((sel && sel.pecas) || []).map(Number));
   const existentes = new Set();
   const saem = new Set();
+  const porBaixa = new Set();
   const out = [];
   for (const g of grupos || []) {
     const etiquetas = [];
@@ -76,18 +87,44 @@ export function aplicarSelecao(grupos, sel) {
       existentes.add(id);
       if (!quer.has(id)) continue;
       if (sel.nao_impressas && Number(e.impressa) > 0) continue;
+      if (sel.nao_baixadas && e.baixada === true) { porBaixa.add(id); continue; }
       etiquetas.push(e);
       saem.add(id);
     }
     if (etiquetas.length) out.push({ ...g, etiquetas });
   }
   const escolhidas = [...quer];
+  const deFora = escolhidas.filter((id) => existentes.has(id) && !saem.has(id));
   return {
     grupos: out,
     pecas: [...saem],
     fora: escolhidas.filter((id) => !existentes.has(id)),
-    ja_impressas: sel && sel.nao_impressas ? escolhidas.filter((id) => existentes.has(id) && !saem.has(id)) : [],
+    ja_impressas: sel && sel.nao_impressas ? deFora.filter((id) => !porBaixa.has(id)) : [],
+    ...(sel && sel.nao_baixadas ? { ja_baixadas: deFora.filter((id) => porBaixa.has(id)) } : {}),
   };
+}
+
+/**
+ * 14/12/2026 — as peças já BAIXADAS em cada setor: as etapas CONCLUÍDAS (`pcp_peca_etapas` com `fim`) — a bipagem do
+ * fim ou a baixa do corte do lote ("Já cortado").
+ * @param linhas [{ peca_id, setor_id }] (só as etapas com `fim`)
+ * @returns Map(peca_id → Set(setor_id))
+ */
+export function baixasPorPeca(linhas) {
+  const out = new Map();
+  for (const r of linhas || []) {
+    const peca = Number(r && r.peca_id); const setor = Number(r && r.setor_id);
+    if (!(Number.isFinite(peca) && peca > 0 && Number.isFinite(setor) && setor > 0)) continue;
+    if (!out.has(peca)) out.set(peca, new Set());
+    out.get(peca).add(setor);
+  }
+  return out;
+}
+
+/** a peça já foi baixada (etapa concluída) no setor? (`baixasPorPeca`) */
+export function foiBaixada(baixas, pecaId, setorId) {
+  const s = baixas && baixas.get(Number(pecaId));
+  return !!(s && s.has(Number(setorId)));
 }
 
 /** os ids das peças de uma linha do histórico (`pecas` = [{ id, codigo }]) */

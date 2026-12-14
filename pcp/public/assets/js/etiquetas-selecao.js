@@ -10,7 +10,8 @@
  *   · `opcoes(dados)`             — o que cada filtro oferece, com quantas peças cada opção tem;
  *   · `selecionadas(dados, f)`    — as peças que os filtros escolhem (todos juntos: parte E ambiente E rolo…);
  *   · `doGrupo(g, sel, f)`        — as etiquetas de um setor que saem (com "só as que ainda não têm etiqueta", as que
- *                                   nunca foram impressas NESTE setor);
+ *                                   nunca foram impressas NESTE setor; com "só as peças que ainda não foram baixadas
+ *                                   neste setor" — 14/12/2026 —, as que ainda não têm a etapa concluída NELE: `baixada`);
  *   · `descricao(f, ops)`         — o filtro em palavras, para o histórico e o título da janela de impressão.
  * Quem imprime manda os ids ao servidor (`selecao.pecas`): sai o que se viu na prévia, na sequência do plano.
  */
@@ -28,12 +29,12 @@
 
   /** o filtro sem nada escolhido (imprime-se o pedido inteiro, como sempre) */
   function filtroVazio() {
-    return { parte: '', ambiente: '', rolo: '', rodada: '', item: '', busca: '', naoImpressas: false };
+    return { parte: '', ambiente: '', rolo: '', rodada: '', item: '', busca: '', naoImpressas: false, naoBaixadas: false };
   }
 
   /** algum filtro escolhido? (sem nenhum, a impressão é a de sempre: o pedido ou o setor inteiro) */
   function ativo(f) {
-    return !!(f && (f.parte || f.ambiente || f.rolo || f.rodada || f.item || txt(f.busca) || f.naoImpressas));
+    return !!(f && (f.parte || f.ambiente || f.rolo || f.rodada || f.item || txt(f.busca) || f.naoImpressas || f.naoBaixadas));
   }
 
   /** uma etiqueta por peça (as do primeiro setor que a tiver) — a parte, o cômodo e o rolo são da peça */
@@ -116,6 +117,7 @@
     if (out.item && !tem(ops && ops.itens, out.item)) out.item = '';
     out.busca = txt(out.busca);
     out.naoImpressas = out.naoImpressas === true;
+    out.naoBaixadas = out.naoBaixadas === true;
     return out;
   }
 
@@ -138,7 +140,7 @@
 
   /**
    * As peças que os filtros escolhem (Set de ids): parte E ambiente E rolo E item E busca. Sem filtro, todas.
-   * "Só as que ainda não têm etiqueta" não entra aqui — é de cada SETOR (`doGrupo`).
+   * "Só as que ainda não têm etiqueta" e "só as que ainda não foram baixadas" não entram aqui — são de cada SETOR (`doGrupo`).
    */
   function selecionadas(dados, f) {
     const termos = termosDaBusca(f && f.busca);
@@ -156,9 +158,12 @@
   }
 
   /** as etiquetas de um setor que saem: as peças escolhidas, na ordem do setor; com "só as que ainda não têm etiqueta",
-   *  as que nunca foram impressas NESTE setor */
+   *  as que nunca foram impressas NESTE setor; com "só as que ainda não foram baixadas", as que ainda não têm a etapa
+   *  concluída NESTE setor (`baixada`) */
   function doGrupo(g, sel, f) {
-    return ((g && g.etiquetas) || []).filter((e) => (!sel || sel.has(Number(e.peca_id))) && !(f && f.naoImpressas && Number(e.impressa) > 0));
+    return ((g && g.etiquetas) || []).filter((e) => (!sel || sel.has(Number(e.peca_id)))
+      && !(f && f.naoImpressas && Number(e.impressa) > 0)
+      && !(f && f.naoBaixadas && e.baixada === true));
   }
 
   /** o filtro em palavras ("PARTE 1 · ambiente Recepção · só as que ainda não têm etiqueta") — sem filtro, '' */
@@ -173,6 +178,7 @@
     if (f.item) partes.push(nome(ops && ops.itens, f.item) || 'item');
     if (txt(f.busca)) partes.push(`busca "${txt(f.busca)}"`);
     if (f.naoImpressas) partes.push('só as que ainda não têm etiqueta');
+    if (f.naoBaixadas) partes.push('só as que ainda não foram baixadas no setor');
     return partes.join(' · ');
   }
 

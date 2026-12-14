@@ -6,9 +6,10 @@
  *                                      cada campo (pt, quebra, linha_inteira, varias_linhas, destaque) desde 07/12/2026
  *   PUT  /modelos?id=N                 atualiza modelo              (admin, CSRF)
  *   DELETE /modelos?id=N               desativa modelo              (admin, CSRF)
- *   GET  /dados?pedidos=a,b[&setores=1,2][&seq=1:tecido,2:montagem]   prévia (sem registrar)
+ *   GET  /dados?pedidos=a,b[&setores=1,2][&seq=1:tecido,2:montagem]   prévia (sem registrar; cada etiqueta com
+ *                                      `baixada` — a peça já tem a etapa concluída no setor, 14/12/2026)
  *   POST /imprimir { pedidos:[], setor_ids?, peca_ids?, sequencias?: { [setorId]: tipo },
- *                    selecao?: { pecas: [ids], nao_impressas?: bool, descricao?: '' } }   gera códigos
+ *                    selecao?: { pecas: [ids], nao_impressas?: bool, nao_baixadas?: bool, descricao?: '' } }   gera códigos
  *        faltantes + registra log + devolve os dados de impressão (CSRF)
  *   GET  /log?pedido=x                 histórico recente (com a sequência em que cada impressão saiu e, na impressão
  *                                      de uma seleção, o que foi escolhido)
@@ -26,6 +27,9 @@
  * posição de cada peça ("037/350", rolo · faixa) é a mesma da impressão completa. A seleção NÃO emite o plano (vale o da
  * prévia: o emitido ou, sem ele, o calculado agora) — uma etiqueta de teste não pode reservar os rolos do estoque. Regra:
  * `etiquetas-selecao.js`.
+ *
+ * 14/12/2026 — SÓ AS QUE AINDA NÃO FORAM BAIXADAS: `selecao.nao_baixadas` tira, em cada setor, a peça que já tem a etapa
+ * CONCLUÍDA nele (a baixa do corte do lote ou a bipagem do fim) — a mesma mecânica do `nao_impressas`.
  */
 import { Router } from 'express';
 import { requireAuth, requireAdmin, requireCsrf, requirePerm, audit } from '../auth.js';
@@ -162,8 +166,9 @@ r.get('/dados', requirePerm('etiquetas', 'ver'), ah(async (req, res) => {
   const pedidos = parseLista(req.query.pedidos || req.query.pedido);
   if (!pedidos.length) throw new HttpError(422, 'Informe ?pedidos=');
   const setorIds = req.query.setores ? parseLista(req.query.setores).map(Number) : null;
-  // a prévia mostra a sequência do plano (o emitido; sem emissão, o calculado agora) — não emite nem registra nada
-  const { detalhe: _d, ...dados } = await ordenarEtiquetasPeloPlano(await dadosEtiquetas(pedidos, { setorIds }), { escolhas: lerEscolhas(req.query.seq) });
+  // a prévia mostra a sequência do plano (o emitido; sem emissão, o calculado agora) — não emite nem registra nada.
+  // 14/12/2026 — e, em cada etiqueta, se a peça já foi baixada no setor (`baixada`)
+  const { detalhe: _d, ...dados } = await ordenarEtiquetasPeloPlano(await dadosEtiquetas(pedidos, { setorIds, baixas: true }), { escolhas: lerEscolhas(req.query.seq) });
   res.json(dados);
 }));
 
@@ -228,29 +233,35 @@ async function imprimirSelecao(req, res, { pedidos, setorIds, sel }) {
      WHERE i.id = pp.item_id AND i.pedido = ANY($1) AND pp.id = ANY($2::bigint[]) AND pp.cod_barras IS NULL`,
     [pedidos, sel.pecas]
   );
-  const { detalhe, ...dados } = await ordenarEtiquetasPeloPlano(await dadosEtiquetas(pedidos, { setorIds }), {
+  // 14/12/2026 — "só as que ainda não foram baixadas": cada etiqueta diz se a peça já tem a etapa concluída no setor
+  const { detalhe, ...dados } = await ordenarEtiquetasPeloPlano(await dadosEtiquetas(pedidos, { setorIds, ...(sel.nao_baixadas ? { baixas: true } : {}) }), {
     escolhas: lerEscolhas(req.body && req.body.sequencias), emitir: false, soEmitido: false,
     userId: req.session.user.id, userNome: req.session.user.full_name,
   });
   const escolha = aplicarSelecao(dados.grupos || [], sel);
+  const jaBaixadas = sel.nao_baixadas ? escolha.ja_baixadas.length : 0;
   if (!escolha.grupos.length) {
     if (escolha.fora.length === sel.pecas.length) throw new HttpError(422, 'Nenhuma das peças escolhidas está nos pedidos e setores da prévia — gere a prévia de novo.');
+    if (jaBaixadas) throw new HttpError(422, `Nada a imprimir: as peças escolhidas já foram baixadas (etapa concluída) nos setores escolhidos${sel.nao_impressas ? ' ou já têm etiqueta impressa neles' : ''}. Desmarque "só as peças que ainda não foram baixadas neste setor" para imprimir assim mesmo.`);
     if (sel.nao_impressas) throw new HttpError(422, 'Nada a imprimir: as peças escolhidas já têm etiqueta impressa em todos os setores escolhidos. Desmarque "só as que ainda não têm etiqueta" para reimprimir.');
     throw new HttpError(422, 'Nada a imprimir com essa seleção (nenhum setor com modelo de etiqueta para estas peças).');
   }
   const avisos = [...(dados.avisos || [])];
   if (escolha.fora.length) avisos.push(`${escolha.fora.length} peça(s) escolhida(s) não estão mais nos pedidos da prévia — ficaram de fora. Gere a prévia de novo.`);
   if (escolha.ja_impressas.length) avisos.push(`${escolha.ja_impressas.length} peça(s) escolhida(s) já tinham etiqueta impressa em todos os setores escolhidos — ficaram de fora ("só as que ainda não têm etiqueta").`);
+  if (jaBaixadas) avisos.push(`${jaBaixadas} peça(s) escolhida(s) já foram baixadas (etapa concluída) nos setores escolhidos${sel.nao_impressas ? ' ou já tinham etiqueta neles' : ''} — ficaram de fora ("só as peças que ainda não foram baixadas neste setor").`);
   const unicas = new Map();
   for (const g of escolha.grupos) for (const e of g.etiquetas) if (!unicas.has(e.peca_id)) unicas.set(e.peca_id, e);
   // no histórico, só os pedidos que tiveram etiqueta nesta impressão (a prévia pode ter outros)
   const pedidosQueSaem = pedidos.filter((p) => [...unicas.values()].some((e) => e.pedido === p));
+  // no histórico, a seleção como sempre e, com "só as que ainda não foram baixadas", a marca dela (`nao_baixadas`)
+  const selHist = { descricao: sel.descricao || null, pecas: unicas.size, nao_impressas: sel.nao_impressas, ...(sel.nao_baixadas ? { nao_baixadas: true } : {}) };
   const { reimpressao } = await registrarImpressao(pedidosQueSaem.length ? pedidosQueSaem : pedidos, [...unicas.values()], {
     setorIds, userId: req.session.user.id, userNome: req.session.user.full_name,
     detalhe: detalhe ? {
       ...detalhe, grupos: gruposDoHistorico(detalhe.grupos, escolha.grupos), completo: false,
-      selecao: { descricao: sel.descricao || null, pecas: unicas.size, nao_impressas: sel.nao_impressas },
-    } : { completo: false, selecao: { descricao: sel.descricao || null, pecas: unicas.size, nao_impressas: sel.nao_impressas } },
+      selecao: selHist,
+    } : { completo: false, selecao: selHist },
   });
   await audit(req.session.user.id, 'pcp', 'etiqueta.imprimir.selecao', { entityType: 'pcp_etiqueta' });
   res.json({
@@ -258,6 +269,7 @@ async function imprimirSelecao(req, res, { pedidos, setorIds, sel }) {
     selecao: {
       pecas: unicas.size, etiquetas: escolha.grupos.reduce((s, g) => s + g.etiquetas.length, 0), descricao: sel.descricao || null,
       fora: escolha.fora.length, ja_impressas: escolha.ja_impressas.length,
+      ...(sel.nao_baixadas ? { ja_baixadas: jaBaixadas } : {}),
     },
   });
 }

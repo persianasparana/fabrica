@@ -19,7 +19,7 @@
 import { q } from './db.js';
 import { tuboDaPeca, pecaDeRolo } from './etiquetas-modelo.js';
 import { partesDosPedidos } from './producao-pedido.js';
-import { contarImpressoes, vezesImpressa } from './etiquetas-selecao.js';
+import { contarImpressoes, vezesImpressa, baixasPorPeca, foiBaixada } from './etiquetas-selecao.js';
 
 // o dicionário de campos, os campos do plano e o tubo da peça moram no módulo PURO (07/12/2026)
 export { CAMPOS_ETIQUETA, CAMPOS_DO_PLANO, modeloUsaPlano, tuboDaPeca, pecaDeRolo } from './etiquetas-modelo.js';
@@ -97,9 +97,11 @@ export async function gerarCodigosFaltantes(pedidos) {
  * sequência do plano de produção (corte do tecido, corte dos perfis, montagem) é
  * `etiquetas-sequencia.js ordenarEtiquetasPeloPlano`, chamado pelas rotas logo depois.
  * @param pedidos lista de códigos de pedido (PED-… ou nº da fila)
- * @param opts { setorIds: [..] | null, pecaIds: [..] | null }
+ * @param opts { setorIds: [..] | null, pecaIds: [..] | null, baixas: bool } — `baixas` (14/12/2026): cada etiqueta diz
+ *             se a peça já foi BAIXADA no setor dela (`baixada`: etapa concluída) — a prévia e o "só as que ainda não
+ *             foram baixadas"; sem ele, a etiqueta é a de sempre
  */
-export async function dadosEtiquetas(pedidos, { setorIds = null, pecaIds = null } = {}) {
+export async function dadosEtiquetas(pedidos, { setorIds = null, pecaIds = null, baixas = false } = {}) {
   const lista = [...new Set((pedidos || []).map((p) => String(p).trim()).filter(Boolean))];
   const avisos = [];
 
@@ -132,7 +134,10 @@ export async function dadosEtiquetas(pedidos, { setorIds = null, pecaIds = null 
   // e quantas vezes ela já teve etiqueta impressa em cada setor: a tela escolhe as etiquetas por parte, ambiente… e
   // "só as que ainda não têm etiqueta"
   const pedidosDasPecas = [...new Set(pecas.map((p) => p.pedido))];
-  const [partes, impressoes] = await Promise.all([partesDosPedidos(pedidosDasPecas), impressoesDosPedidos(pedidosDasPecas)]);
+  const [partes, impressoes, baixadas] = await Promise.all([
+    partesDosPedidos(pedidosDasPecas), impressoesDosPedidos(pedidosDasPecas),
+    baixas ? baixasDasPecas(pecas.map((p) => Number(p.peca_id))) : null,
+  ]);
   const etiquetaDe = (p, setor) => {
     const setorNome = setor.nome;
     const spec = p.spec_nucleo && typeof p.spec_nucleo === 'object' ? p.spec_nucleo : null;
@@ -182,6 +187,8 @@ export async function dadosEtiquetas(pedidos, { setorIds = null, pecaIds = null 
       // vezes a peça já teve etiqueta impressa NESTE setor
       ...partesDaPeca(partes, p),
       impressa: vezesImpressa(impressoes, p.peca_id, setor.id),
+      // 14/12/2026 — a peça já foi BAIXADA neste setor (etapa concluída: a baixa do corte do lote ou a bipagem do fim)
+      ...(baixadas ? { baixada: foiBaixada(baixadas, p.peca_id, setor.id) } : {}),
     };
   };
 
@@ -218,6 +225,16 @@ async function impressoesDosPedidos(pedidos) {
     [pedidos]
   );
   return contarImpressoes(rows);
+}
+
+/** 14/12/2026 — as etapas CONCLUÍDAS das peças, por setor (`baixasPorPeca`): a baixa do corte do lote e a bipagem do fim */
+async function baixasDasPecas(ids) {
+  if (!ids.length) return new Map();
+  const { rows } = await q(
+    'SELECT peca_id, setor_id FROM pcp_peca_etapas WHERE peca_id = ANY($1::bigint[]) AND fim IS NOT NULL',
+    [ids]
+  );
+  return baixasPorPeca(rows);
 }
 
 /**
