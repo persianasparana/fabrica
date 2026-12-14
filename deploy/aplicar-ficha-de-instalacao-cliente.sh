@@ -1726,8 +1726,8 @@ COM_KEY_ENV="$(grep -E '^COMERCIAL_SERVICE_KEY=' server/.env 2>/dev/null | tail 
 if [ -n "$COM_BASE_ENV" ]; then echo "   COMERCIAL_API_BASE: definido no server/.env"; else echo "   COMERCIAL_API_BASE: NAO definido no server/.env (vale o padrao http://127.0.0.1:3010)"; fi
 if [ -z "$COM_KEY_ENV" ]; then
   echo "AVISO: COMERCIAL_SERVICE_KEY NAO definida no server/.env — o quadro do cliente sai so com o nome guardado e a linha"
-  echo "       'Dados completos do cliente indisponiveis agora'. Defina-a (IDENTICA ao SERVICE_API_KEY do .env do Comercial) e"
-  echo "       reinicie: pm2 restart fabrica-server"
+  echo "       'Dados completos do cliente indisponiveis agora'. Defina-a (IDENTICA ao SERVICE_API_KEY_PCP — ou SERVICE_API_KEY"
+  echo "       legada — do .env do Comercial: a mesma chave da liberacao de pedidos) e reinicie: pm2 restart fabrica-server"
 else
   echo "   COMERCIAL_SERVICE_KEY: definida no server/.env (o valor nao e mostrado)"
   COM_URL="${COM_BASE_ENV:-http://127.0.0.1:3010}"
@@ -1745,7 +1745,8 @@ else
       else echo "AVISO: o Comercial nao achou o pedido da fila (HTTP 404) — confira COMERCIAL_API_BASE no server/.env"; fi ;;
     401|403)
       echo "AVISO: o Comercial RECUSOU a chave (HTTP $COD_CLI) — COMERCIAL_SERVICE_KEY do server/.env tem de ser IDENTICA ao"
-      echo "       SERVICE_API_KEY do .env do Comercial. Ate acertar, o quadro sai com 'Dados completos do cliente indisponiveis'." ;;
+      echo "       SERVICE_API_KEY_PCP (ou SERVICE_API_KEY legada) do .env do Comercial — a mesma chave da liberacao de pedidos."
+      echo "       Ate acertar, o quadro sai com 'Dados completos do cliente indisponiveis'." ;;
     *)
       echo "AVISO: o Comercial nao respondeu em ${COM_URL} (HTTP ${COD_CLI:-000}) — o quadro sai com 'Dados completos do cliente"
       echo "       indisponiveis agora' ate ele voltar. Confira: pm2 status agenda-api" ;;
