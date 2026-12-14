@@ -12,12 +12,13 @@ outra branch no servidor (incidente 16/07/2026). Primeira instalação: `docs/DE
 | 03/08/2026 | `a9009df` | Plano de Corte via Núcleo — `aplicar-plano-corte-nucleo.sh` |
 | 21/07/2026 | `06f5dbe` | F3 BOM+custo na OC + seleção por SKU |
 
-**Pendente (12/12/2026): `aplicar-perfis-casados-revisao.sh`** (versão 2026.12.12b — a revisão dos perfis casados: a rodada do
-tecido já cortado, as barras já cortadas na sequência "pedido inteiro" e o "só os perfis" com a ordem das partes mudada;
-**cumulativo sobre a 2026.12.12a**, `aplicar-perfis-casados.sh`, em produção desde 12/12/2026 12:01 — depois do `git pull` ele
-aborta e aponta este). O próprio script lista (só leitura) os planos emitidos com "só os perfis" e os de sequência "pedido
-inteiro" com barras já cortadas, e diz o que fazer; detalhe no `CLAUDE.md` § Estado (12/12/2026) → Revisão. As entregas de 07/12
-a 12/12 (12a) estão em produção (linhas em `REGISTRO-DEPLOYS.md`).
+**Pendente (14/12/2026): `aplicar-corte-na-ordem-do-tecido.sh`** (versão 2026.12.14a — o corte na ordem do tecido e imprimir
+só o que falta: o Corte do tecido e o Corte dos perfis saem só com o que falta cortar e, nos Parâmetros, "A ordem das peças nos
+perfis casados" = "Na ordem EXATA do Corte do tecido"; leva junto a sobra mínima e a perda tolerável por perfil e o replanejar
+depois do já cortado; tabela `pcp_tecido_descontado` no boot). **Cumulativo sobre a 2026.12.12b**, `aplicar-perfis-casados-revisao.sh`,
+em produção desde 12/12/2026 18:59 — depois do `git pull` ele aborta e aponta este. O próprio script mostra (só leitura) o plano em
+vigor e a baixa gravada do PED-2026/0025 e diz os passos para imprimir o que falta; detalhe no `CLAUDE.md` § Estado (14/12/2026).
+As entregas de 07/12 a 12/12 (12a e 12b) estão em produção (linhas em `REGISTRO-DEPLOYS.md`).
 
 Pendente (histórico): `e981f14 fix(auth)` (só na branch de federação), a revisão de 16/11/2026
 (`SESSION_SECRET` obrigatória — **confira que o `server/.env` tem a chave antes de reiniciar**) e a

@@ -7,7 +7,22 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 12/12/2026 — 2026.12.12c — em preparação: SOBRA MÍNIMA E PERDA TOLERÁVEL POR PERFIL (ainda sem versão e sem script de deploy)
+## 14/12/2026 — 2026.12.14a — pendente de deploy (`aplicar-corte-na-ordem-do-tecido.sh`): O CORTE NA ORDEM DO TECIDO + IMPRIMIR SÓ O QUE FALTA
+- **Pedido do cliente**, com o PED-2026/0025 já em corte: *"gerar o plano para impressão somente do que falta e, em vez de rodadas,
+  sair na sequência de corte dos rolos, lembrando do corte das cabeças das peças (...) para descer para a produção e conseguir
+  casar as peças"*.
+- **Imprimir só o que falta:** o Corte do tecido e o Corte dos perfis não imprimem mais o que já foi cortado (os rolos, as faixas
+  e as barras com baixa); uma nota no alto diz o que ficou de fora e, na tela, a caixa "imprimir só o que falta" mostra tudo.
+- **Perfis na ordem exata do tecido:** Planejado × consumido → Parâmetros → "A ordem das peças nos perfis casados" = "Na ordem
+  EXATA do Corte do tecido — rolo, faixa, peça": em todos os perfis as peças saem na ordem em que saem dos rolos (a cabeça de cada
+  peça — bandô, trilho plus ou tubo — e os demais perfis dela juntos), sem adiantar peça de outro rolo; com a sequência do corte
+  "Pedido inteiro", sem rodadas. Custa poucas barras (PED-2026/0025: 185 a cortar contra 181). O padrão ("Por rolo") é o de antes.
+- **Vão juntos:** a sobra mínima e a perda tolerável por perfil (abaixo) e o replanejar depois do já cortado — o tecido já cortado
+  que saiu do rolo não é reservado de novo, a baixa do corte grava só as mudanças (com a versão do plano), "marcou errado" pode ser
+  liberado, as barras já cortadas ficam com o número do papel e o material de agora, e o "Replanejar só os perfis" mantém o tecido
+  emitido. Tabela nova no boot (`pcp_tecido_descontado`); não muda preço. `npm test` 318.
+
+## 12/12/2026 — SOBRA MÍNIMA E PERDA TOLERÁVEL POR PERFIL (a "2026.12.12c" — vai no deploy da 2026.12.14a)
 - **Decisão do cliente:** *"sim quero um limite de sobra por perfil, preciso dessa lista dos perfis nos parâmetros para definir a
   sobra mínima de cada um além da porcentagem de perda tolerável."* Planejado × consumido → **Parâmetros** → cartão **"Perfis —
   sobra mínima e perda tolerável"**: a lista dos perfis (os materiais de barra das Estruturas e dos planos emitidos), com a barra
@@ -34,7 +49,7 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
   Testes que passavam sem provar foram refeitos (margens no pedido sintético; a perda comparada com a conta da própria página).
   `npm test` 298 (`test/perfis-limites.test.mjs`, 22 casos).
 
-## 12/12/2026 (revisão) — os perfis casados: a rodada do tecido já cortado, as barras cortadas no "pedido inteiro" e a ordem das partes (pendente de deploy, `aplicar-perfis-casados-revisao.sh`, versão 2026.12.12b)
+## 12/12/2026 (revisão) — os perfis casados: a rodada do tecido já cortado, as barras cortadas no "pedido inteiro" e a ordem das partes (em produção desde 12/12/2026 18:59, `aplicar-perfis-casados-revisao.sh`, versão 2026.12.12b)
 - **Revisão adversarial da 12a** (baterias com o ciclo do cliente e e2e no banco). No modo por partes (o do PED-2026/0025) a
   sequência e as barras cortadas estavam certas. Corrigido: (a) com **todos os rolos de uma rodada cortados**, as barras das peças
   desses rolos saíam com a rodada seguinte (o FIM DA RODADA não liberava a parte delas) — e o plano emitido assim é replanejado

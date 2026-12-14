@@ -1,4 +1,4 @@
-// 14/12/2026 — A BAIXA DO CORTE E O ESTOQUE DEPOIS DO JÁ CORTADO (trilha T1a da 2026.12.12c, achados R3-01/03/05/07/11).
+// 14/12/2026 — A BAIXA DO CORTE E O ESTOQUE DEPOIS DO JÁ CORTADO (trilha T1a, publicada na 2026.12.14a; achados R3-01/03/05/07/11).
 // Retratos sintéticos e pequenos (as funções puras); os imports são dinâmicos para que, no código de antes, só estes casos
 // falhem (a função nova não existe) e o resto da suíte rode.
 import test from 'node:test';

@@ -27,13 +27,11 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
 - Coordenação entre conversas: docs no repo `compras` (`PLANO-INTEGRACAO-ERP.md`,
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
-## Estado atual (09/12/2026)
-- **Em preparação (12/12/2026): 2026.12.12c — SOBRA MÍNIMA E PERDA TOLERÁVEL POR PERFIL** (por cima da 12b; ainda sem versão nem
-  script de deploy — `VERSAO` e os `?v=` sobem na etapa da publicação; sem migration; não muda preço, tecido nem o plano emitido;
-  sem nenhum limite cadastrado o plano sai byte a byte o da 12b). Parâmetros → cartão "Perfis — sobra mínima e perda tolerável":
-  cada perfil com a sua sobra mínima e o teto da perda; acima do teto o perfil sai no encaixe de menor perda (quando ele perde
-  menos, no % do papel) e o Corte dos perfis diz por quê. Revisão adversarial de 14/12 corrigida (7 achados). Seção "Estado
-  (12/12/2026) — 2026.12.12c (em preparação)" abaixo.
+## Estado atual (14/12/2026)
+- **Pendente de deploy (14/12/2026): O CORTE NA ORDEM DO TECIDO + IMPRIMIR SÓ O QUE FALTA** —
+  `deploy/aplicar-corte-na-ordem-do-tecido.sh` (versão `2026.12.14a`; cumulativo sobre a 12b no ar — o script dela aborta depois
+  do `git pull` e aponta este; tabela `pcp_tecido_descontado` no boot; não muda preço). Leva junto a sobra mínima e a perda
+  tolerável POR PERFIL (a antiga "2026.12.12c") e o replanejar depois do já cortado (T1a/T1b). Seção "Estado (14/12/2026)" abaixo.
 - **Novo (10/12/2026): RECARREGAR UM PEDIDO JÁ NA FILA** — `server/bin/recarregar-pedido.js --pedido PED-… [--aplicar]`
   (`src/recarregar-pedido.js`, teste `test/recarregar-pedido.test.mjs`): relê o pedido no Comercial e atualiza NO LUGAR os campos
   descritivos dos itens (ambiente/cômodo e grupo, atributos, observações, cor do perfil e acionamento quando vierem, a spec da
@@ -42,7 +40,7 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   bipagens nem plano emitido: depois, Lote de produção → "Conferir com o plano de agora" → "Reemitir". Par do script do Comercial
   `backend/scripts/levar-orcamento-ao-pedido.js` (o duplicado de um orçamento levado ao pedido). Sem deploy: roda depois do
   `git pull` (o `routes/comercial.js` só passou a exportar `atributosDoItemComercial`, a mesma regra da liberação).
-- **Pendente de deploy (12/12/2026, revisão): REVISÃO DOS PERFIS CASADOS** — `deploy/aplicar-perfis-casados-revisao.sh` (versão
+- **Em produção desde 12/12/2026 18:59 (commit add3038): REVISÃO DOS PERFIS CASADOS** — `deploy/aplicar-perfis-casados-revisao.sh` (versão
   `2026.12.12b`; cumulativo sobre a 12a abaixo — o script dela aborta depois do `git pull` e aponta este; sem migration; não muda
   preço nem o tecido emitido). A rodada do tecido já cortado, as barras já cortadas na sequência "pedido inteiro" (casado ou não) e
   o "só os perfis" com a ordem das partes mudada. Seção "Estado (12/12/2026)" → "Revisão (2026.12.12b)" abaixo.
@@ -374,12 +372,50 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (12/12/2026) — 2026.12.12c (em preparação): **SOBRA MÍNIMA E PERDA TOLERÁVEL POR PERFIL**
+## Estado (14/12/2026) — PENDENTE DE DEPLOY (`aplicar-corte-na-ordem-do-tecido.sh`, versão 2026.12.14a): **O CORTE NA ORDEM DO TECIDO + IMPRIMIR SÓ O QUE FALTA** (leva os limites por perfil e o replanejar depois do já cortado)
+Pedido do cliente (14/12), com o PED-2026/0025 já em corte (rolos R-0006 e R-0019 e as rodadas 1 e 2 dos perfis cortados):
+*"gerar o plano para impressão somente do que falta e, em vez de rodadas, sair na sequência de corte dos rolos, lembrando do corte
+das cabeças das peças: se bandô, os demais perfis seguem a sequência; se trilho plus, os demais seguem (...) preciso
+prioritariamente gerar o novo plano de corte com a sequência dos tecidos para descer para a produção e conseguir casar as
+peças."* Um deploy, três entregas:
+- **Imprimir só o que falta** (página `producao.js`: `soOQueFalta`, `semOJaCortado`, `notaDoJaCortado`): no Corte do tecido e no
+  Corte dos perfis o rolo/faixa e a barra já cortados (`travada`) e a peça fora do plano já cortada saem do papel (contas e
+  números recontados só com o que falta); a nota "SÓ O QUE FALTA CORTAR" diz o que ficou de fora; a caixa `#cx-so-falta` (só na
+  tela) mostra tudo. Sem nada cortado, ou com a caixa desmarcada, o documento é byte a byte o de antes (7/7 documentos × 911c45c,
+  nas duas situações). É só a página: o lote, o retrato e a emissão não mudam.
+- **Perfis na ordem EXATA do tecido** (`producao.js sequenciaDoTecido`; parâmetro `perfis_casados_ordem: 'rolo' | 'tecido'`, padrão
+  `'rolo'` = o de antes; 422 com outro valor; Parâmetros → "A ordem das peças nos perfis casados"): com os perfis casados ligados,
+  TODOS os perfis cortam as peças na ordem do documento Corte do tecido — o tecido já cortado com perfis por cortar primeiro,
+  depois rolo → faixa → peça —, sem o melhor encaixe dentro do rolo e sem adiantar peça de outro rolo (`perfis_casados_janela`
+  não vale); a barra fecha onde a peça seguinte não cabe e pode passar de um rolo ao seguinte. Lote: `perfis_casados.ordem:
+  'tecido'` (chave só nesse modo; `puxadas` 0). Documento: quadro "NA ORDEM DO TECIDO" e a linha no COMO FAZER; o quadro "A
+  SEQUÊNCIA" sai (a cabeça não ordena as peças). Sem a opção: lote, retrato, linhas planejadas, custo e comparação byte a byte os
+  da 911c45c (420/420).
+- **Leva junto:** a sobra mínima e a perda tolerável POR PERFIL (seção abaixo, a antiga "2026.12.12c") e o replanejar depois do já
+  cortado — T1a (`pcp_tecido_descontado` no boot: o já cortado que saiu do rolo não é reservado de novo; a chave do rolo a comprar
+  com o tecido; a baixa do corte com a versão e só as mudanças, sob a trava da emissão; liberar o "marcou errado"; peça fora do
+  plano já cortada; barra em uso), T1b (as barras cortadas seguem o material de agora e ficam com o nº do papel; rodada válida; o
+  "só os perfis" com o tecido emitido, sem recusar a ordem mudada) e o ajuste T1 (`pecasProtegidas`; rodada travada desmarcada =
+  422) — detalhe em `docs/API.md` (corte-feito, emitir, sobra, baixa-pedido).
+- Provado na réplica com o estado de produção do PED-2026/0025 (Núcleo v14.107): pedido inteiro + ordem do tecido → reemitir →
+  Corte do tecido 22 folhas e Corte dos perfis 16 folhas A4, sem "RODADA", nada já cortado como "a cortar" (as 13 faixas e as 135
+  barras fora; 323 peças de tecido e 185 barras a cortar), em cada perfil as peças na ordem do tecido (776 peça × perfil
+  conferidas), cortes nas barras + já cortados = cortes das peças (776 + 624 = 1.400), nada fora da folha; por rodadas de parte
+  também. Custo: 185 barras a cortar contra 181 na ordem por rolo (Bandô, Base, Rolete e Tubo 32: +1 cada). `npm test` 318.
+- ⚠ **Para quem for mexer:** (a) a ordem do tecido é a de `gruposDoTecido` — a MESMA travessia do documento Corte do tecido: se a
+  ordem do documento mudar, os perfis mudam junto; (b) "só o que falta" é filtro da PÁGINA (o servidor devolve tudo): documento
+  novo de corte que precise dele entra no `RENDER` com `soOQueFalta`; (c) as etiquetas seguem saindo para todas as peças,
+  inclusive as já cortadas (a aba Etiquetas filtra por parte, rolo, item e peça, não pelo já cortado).
+- ⚠ **Pendências:** os valores dos limites por perfil (nenhum nasce cadastrado); o aviso "Divisão à mão — … fixada(s) no rolo
+  R-0006 pedem … m" sai também quando o rolo é o já cortado (Visão geral e Lista de compra; não muda o plano); a ordem do tecido
+  custa algumas barras (o PCP escolhe nos Parâmetros).
+
+## Estado (12/12/2026) — vai no deploy da 2026.12.14a (`aplicar-corte-na-ordem-do-tecido.sh`): **SOBRA MÍNIMA E PERDA TOLERÁVEL POR PERFIL**
 Decisão do cliente (12/12), revisando o lote do PED-2026/0025: *"sim quero um limite de sobra por perfil, preciso dessa lista dos
 perfis nos parâmetros para definir a sobra mínima de cada um além da porcentagem de perda tolerável."* A **perda tolerável** é o
 TETO da perda do perfil — a ponta da barra, a serra e os retalhos (o que NÃO volta ao estoque) — em % do comprimento das barras
 dele. A arrumação especial dos perfis (casar com o tecido, a ordem para a serra, a mesma sequência pelo perfil-guia) só vale para
-o perfil enquanto ele fica dentro do teto. Ainda sem versão e sem script de deploy (etapa da publicação); sem migration; não muda
+o perfil enquanto ele fica dentro do teto. Publicada na 2026.12.14a (`aplicar-corte-na-ordem-do-tecido.sh`); sem migration; não muda
 preço, tecido nem o plano emitido; **sem nenhum limite cadastrado o plano sai byte a byte o da 12b**. Revisão adversarial de
 14/12 corrigida na mesma entrega (abaixo).
 - **Cadastro** (`estrutura-peca.js`): `producao_cfg.perfis_limites` = `{ <chave do material da barra, chaveMaterial>: { nome,
@@ -476,10 +512,10 @@ preço, tecido nem o plano emitido; **sem nenhum limite cadastrado o plano sai b
   na ordem para a serra pela medida SEM a mesma sequência o perfil que sai também avisa a Montagem (`ordemComumDaSerra`; o papel
   diz que todos os perfis cortam nessa ordem). Antigo (12b), não mexido: a
   conferência não acusa a sobra mínima GERAL que mudou só o retalho de perfis SEM limite (sem nenhum limite, a conferência é a de
-  antes). Versão: na publicação, `VERSAO` → 2026.12.12c e os `?v=` de `producao.js` (producao.html), `producao-cadastros.js` e
-  `manual.js` (index.html) e `custo-real.js` (custo-real.html).
+  antes). Versão: publicada como 2026.12.14a (os `?v=` de `producao.js`, `producao-cadastros.js`, `manual.js` e `custo-real.js` em
+  `20261214a`).
 
-## Estado (12/12/2026) — EM PRODUÇÃO desde 12/12/2026 12:01 (commit dccdcda, `aplicar-perfis-casados.sh`, versão 2026.12.12a; a revisão 2026.12.12b — `aplicar-perfis-casados-revisao.sh` — pendente de deploy, no fim desta seção): **OS PERFIS CASADOS COM O TECIDO + BAIXA POR ROLO E POR BARRA + REPLANEJAR SÓ OS PERFIS**
+## Estado (12/12/2026) — EM PRODUÇÃO desde 12/12/2026 12:01 (commit dccdcda, `aplicar-perfis-casados.sh`, versão 2026.12.12a; a revisão 2026.12.12b — `aplicar-perfis-casados-revisao.sh` — em produção desde 12/12/2026 18:59, commit add3038, no fim desta seção): **OS PERFIS CASADOS COM O TECIDO + BAIXA POR ROLO E POR BARRA + REPLANEJAR SÓ OS PERFIS**
 Relato do cliente (12/12), com o PED-2026/0025 (fotos das fichas e o PDF do Corte do tecido v12): *"tivemos uma falta de
 «casamento» entre o corte de tecidos e o corte dos perfis (…) duas fichas concluídas de corte de tecido, rolo 19 e rolo 6 (…) se os
 perfis não estiverem cortados a montagem não consegue montar a peça cortada pelo tecido (…) dar baixa nessas peças já produzidas
@@ -525,7 +561,7 @@ só 8 tinham os perfis nas barras 1–14 cortadas; para liberar cada rolo de tec
 - ⚠ **Pendente (decisão do cliente):** a ordem para a serra (medidas iguais seguidas, 11/12) e o casamento com o tecido disputam a
   ordem; com o casado ligado vale o casado (dentro de cada rolo as medidas iguais ficam juntas). Mais trocas de medida no batente
   (na réplica, 68 × 40).
-- **Revisão (2026.12.12b — pendente de deploy, `aplicar-perfis-casados-revisao.sh`):** revisão adversarial feita enquanto a 12a
+- **Revisão (2026.12.12b — em produção desde 12/12/2026 18:59, `aplicar-perfis-casados-revisao.sh`):** revisão adversarial feita enquanto a 12a
   ia ao ar — baterias de 220 + 3 × 200 pedidos sintéticos no formato do PED-2026/0025 com o ciclo do cliente (v12 → baixa por rolo e
   barra → só os perfis → baixa → só os perfis) e o e2e no banco (emissão pelo código anterior, baixa, só os perfis). No modo POR
   PARTES (o do PED-2026/0025) nada de errado na sequência nem nas barras cortadas. Corrigido:
