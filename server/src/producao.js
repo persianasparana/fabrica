@@ -1176,9 +1176,13 @@ export function travadoDoPlano(retrato, marcas, porCoisa = null) {
   const daPeca = new Map(((retrato.pecas) || []).map((p) => [Number(p.id), p]));
   const comodo = (p) => (p && p.tecido && txt(p.tecido.comodo_plano) ? `${chaveMaterial(p.colecao)}|${chaveMaterial(p.cor)}|${chaveMaterial(p.tecido.comodo_plano)}` : null);
   const comodoNoRolo = new Map();
-  for (const t of retrato.tecido || []) for (const l of t.larguras || []) for (const r of l.rolos || []) for (const f of r.faixas || []) {
+  // 14/12/2026 (T1-R01) — QUAIS faixas do retrato ficam travadas ("<chave do rolo>#<índice da faixa>"): o "só os perfis" mantém o
+  // tecido emitido e tira a marca da faixa liberada (o retrato dela ainda diz travada)
+  out.faixasTravadas = new Set();
+  for (const t of retrato.tecido || []) for (const l of t.larguras || []) for (const r of l.rolos || []) for (const [fi, f] of (r.faixas || []).entries()) {
     const idsF = idsDe(f.pecas);
     if (!travar(f.travada === true || rolosMarcados.has(chaveDoRolo(l, r, t)), idsF, l.rolo_a_rolo ? r.rodada : f.rodada, 'tecido', rolosSoltos.has(chaveDoRolo(l, r, t)))) continue;
+    out.faixasTravadas.add(`${chaveDoRolo(l, r, t)}#${fi}`);
     out.faixas.push({ colecao: t.colecao || null, cor: t.cor || null, largura_rolo: Number(l.largura_rolo), rolo: r, faixa: { ...f, pecas: (f.pecas || []).map((y) => ({ ...y })), travada: true } });
     const est = r.estoque && r.estoque.id != null ? Number(r.estoque.id) : null;
     if (est != null) out.uso.set(est, r2((out.uso.get(est) || 0) + (Number(f.comprimento_m) || 0)));
@@ -1617,13 +1621,18 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   if (tecidoEmitido && Array.isArray(tecidoEmitido.tecido)) {
     tecido.splice(0, tecido.length, ...JSON.parse(JSON.stringify(tecidoEmitido.tecido)));
     const cortadas = travado && travado.tecidoPecas instanceof Set ? travado.tecidoPecas : new Set();
+    // 14/12/2026 (T1-R01) — a faixa travada é a que o já cortado de AGORA trava (o liberado volta a cortar, o bipado fica): o retrato
+    // emitido diz travada também a faixa que o PCP liberou depois ("marcou errado"). Sem nada travado (travado null), nenhuma.
+    const chaves = travado == null ? new Set() : (travado.faixasTravadas instanceof Set ? travado.faixasTravadas : null);
     for (const pe of tecidoEmitido.pecas || []) {
       const reg = registro.get(Number(pe.id));
-      if (reg && pe.tecido && typeof pe.tecido === 'object') { const tp = JSON.parse(JSON.stringify(pe.tecido)); delete tp.travado; Object.assign(reg.tecido, tp); }
+      if (reg && pe.tecido && typeof pe.tecido === 'object') { const tp = JSON.parse(JSON.stringify(pe.tecido)); delete tp.travado; delete reg.tecido.travado; Object.assign(reg.tecido, tp); }
     }
-    for (const t of tecido) for (const l of t.larguras || []) for (const r of l.rolos || []) for (const f of r.faixas || []) {
+    for (const t of tecido) for (const l of t.larguras || []) for (const r of l.rolos || []) for (const [fi, f] of (r.faixas || []).entries()) {
       const idsF = (f.pecas || []).map((x) => Number(x.id));
-      if (f.travada !== true && idsF.some((id) => cortadas.has(id))) f.travada = true;
+      if (chaves) {
+        if (chaves.has(`${chaveDoRolo(l, r, t)}#${fi}`)) f.travada = true; else if (f.travada === true) delete f.travada;
+      } else if (f.travada !== true && idsF.some((id) => cortadas.has(id))) f.travada = true;
       if (f.travada === true) for (const id of idsF) { const reg = registro.get(id); if (reg) reg.tecido.travado = true; }
     }
   } else if (travado && travado.faixas && travado.faixas.length) juntarTecidoTravado(tecido, travado, registro);

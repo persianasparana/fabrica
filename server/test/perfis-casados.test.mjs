@@ -514,3 +514,27 @@ test('T1b R2-07 — sem casar: a peça com o perfil-guia já cortado vem no COME
     assert.ok(pos.length > 0 && Math.max(...pos) <= 0.5, `${x.perfil}: as peças da guia cortada saem na 1ª metade da rodada (posições ${pos.map((v) => v.toFixed(2)).join(', ')})`);
   }
 });
+
+test('T1-R01 — só os perfis depois de LIBERAR um rolo travado: a faixa liberada não volta a JÁ CORTADA (a da peça bipada fica)', async () => {
+  const { chaveDoRolo } = await import('../src/producao.js');
+  const emitido = retratoDoPlano(montar({ cfg: cfg({ perfis_casados_com_tecido: false }) }));
+  // a reemissão depois do corte do rolo 1: o retrato novo traz as faixas dele JÁ CORTADAS
+  const v2 = JSON.parse(JSON.stringify(emitido));
+  const t0 = v2.tecido[0]; const l = t0.larguras[0]; const r = l.rolos[0];
+  const doRolo = r.faixas.flatMap((f) => f.pecas.map((x) => Number(x.id)));
+  for (const f of r.faixas) f.travada = true;
+  for (const p of v2.pecas) if (doRolo.includes(Number(p.id))) p.tecido.travado = true;
+  const chave = chaveDoRolo(l, r, t0);
+  const listaSem = { ...P.lista, data: { ...P.lista.data, plano_tecido: [] } };
+  const soPerfis = (travado) => retratoDoPlano(montar({ cfg: cfg(), lista: listaSem, travado, tecidoEmitido: { versao: 13, tecido: v2.tecido, pecas: v2.pecas } }));
+  const faixas = (x) => x.tecido[0].larguras[0].rolos[0].faixas;
+  assert.ok(faixas(soPerfis(travadoDoPlano(v2, null, {}))).every((f) => f.travada === true), 'sem liberar, o rolo continua JÁ CORTADO');
+  // liberado ("marcou errado"): as faixas e as peças dele voltam a cortar
+  const agora = soPerfis(travadoDoPlano(v2, null, { tecido: { liberar: { rolos: [chave] } } }));
+  assert.ok(faixas(agora).every((f) => f.travada !== true), 'nenhuma faixa do rolo liberado fica JÁ CORTADA');
+  for (const p of agora.pecas) if (doRolo.includes(Number(p.id))) assert.notEqual(p.tecido.travado, true, `peça ${p.id}: o tecido volta a cortar`);
+  // com uma peça bipada no corte do tecido: só a faixa dela fica cortada
+  const bip = doRolo[0];
+  const comB = soPerfis(travadoDoPlano(v2, null, { tecido: { liberar: { rolos: [chave] }, bipadas: [bip] } }));
+  for (const f of faixas(comB)) assert.equal(f.travada === true, f.pecas.some((x) => Number(x.id) === bip), `faixa ${f.n}`);
+});

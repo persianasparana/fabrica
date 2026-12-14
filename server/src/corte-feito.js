@@ -101,12 +101,13 @@ export function aplicarMudancas(gravado, mud, travados = null) {
       rodadas: num(menos(uniao(g.rodadas, ma.rodadas), de.rodadas)),
       pecas: num(menos(uniao(g.pecas, ma.pecas), de.pecas)),
     };
-    // desmarcar o que não estava marcado: se está travado no plano, é liberar
-    const libPecas = (de.pecas || []).filter((id) => !(g.pecas || []).includes(id) && tv[c].pecas.has(Number(id)));
+    // desmarcar o que está TRAVADO no plano (cortado antes da reemissão) é liberar — esteja ou não nas marcas desta versão: a
+    // ÚLTIMA ação do operador vale (14/12/2026, T1-R03: marcar de novo e desmarcar não deixava o travado como cortado)
+    const libPecas = (de.pecas || []).filter((id) => tv[c].pecas.has(Number(id)));
     const lib = { pecas: num(menos(uniao(gl.pecas, libPecas), ma.pecas)) };
     if (c === 'tecido') {
       novo.rolos = menos(uniao(g.rolos, ma.rolos), de.rolos);
-      const libRolos = (de.rolos || []).filter((k) => !(g.rolos || []).includes(k) && tv.tecido.rolos.has(k));
+      const libRolos = (de.rolos || []).filter((k) => tv.tecido.rolos.has(k));
       lib.rolos = menos(uniao(gl.rolos, libRolos), ma.rolos);
     } else {
       const barras = {}; const libB = {};
@@ -115,7 +116,7 @@ export function aplicarMudancas(gravado, mud, travados = null) {
         const tem = num(menos(uniao((g.barras || {})[pf], (ma.barras || {})[pf]), (de.barras || {})[pf]));
         if (tem.length) barras[pf] = tem;
         const trav = tv.perfis.barras.get(chaveMaterial(pf)) || new Set();
-        const soltar = ((de.barras || {})[pf] || []).filter((n) => !((g.barras || {})[pf] || []).includes(n) && trav.has(Number(n)));
+        const soltar = ((de.barras || {})[pf] || []).filter((n) => trav.has(Number(n)));
         const l = num(menos(uniao((gl.barras || {})[pf], soltar), (ma.barras || {})[pf]));
         if (l.length) libB[pf] = l;
       }
@@ -132,10 +133,12 @@ export function aplicarMudancas(gravado, mud, travados = null) {
  * travada (tecido) ou com corte cortado numa barra travada (perfis), os rolos com faixa travada e as barras travadas.
  */
 export function travadosDoPlano(retrato) {
-  const out = { tecido: { pecas: new Set(), rolos: new Set() }, perfis: { pecas: new Set(), barras: new Map() } };
+  const out = { tecido: { pecas: new Set(), rolos: new Set(), rodadas: new Set() }, perfis: { pecas: new Set(), barras: new Map(), rodadas: new Set() } };
   for (const t of (retrato && retrato.tecido) || []) for (const l of t.larguras || []) for (const r of l.rolos || []) for (const f of r.faixas || []) {
     if (f.travada !== true) continue;
     out.tecido.rolos.add(chaveDoRolo(l, r, t));
+    const rod = l.rolo_a_rolo ? r.rodada : f.rodada;
+    if (rod != null) out.tecido.rodadas.add(Number(rod));
     for (const x of f.pecas || []) out.tecido.pecas.add(Number(x.id));
   }
   for (const p of (retrato && retrato.pecas) || []) if (p.tecido && p.tecido.fora_do_plano === true && p.tecido.travado === true) out.tecido.pecas.add(Number(p.id));
@@ -144,7 +147,44 @@ export function travadosDoPlano(retrato) {
     const k = chaveMaterial(x.perfil);
     if (!out.perfis.barras.has(k)) out.perfis.barras.set(k, new Set());
     out.perfis.barras.get(k).add(Number(b.n));
+    if (b.rodada != null) out.perfis.rodadas.add(Number(b.rodada));
     for (const c of b.cortes || []) out.perfis.pecas.add(Number(c.id));
+  }
+  return out;
+}
+
+/**
+ * 14/12/2026 (T1-R03) — a RODADA desmarcada que tem rolo/barra TRAVADO no plano em vigor (cortado antes da reemissão): a rodada
+ * não diz QUAIS deles não foram cortados. Não estava marcada nesta versão = `recusar` (422: desmarque os rolos/barras ou as peças);
+ * estava = a marca sai e o travado de antes FICA (`avisar`).
+ */
+export function rodadasTravadasDesmarcadas(gravado, mud, travados) {
+  const out = { recusar: [], avisar: [] };
+  for (const c of COISAS) {
+    const tv = (travados && travados[c] && travados[c].rodadas) || new Set();
+    const marcadas = new Set(((gravado && gravado[c] && gravado[c].rodadas) || []).map(Number));
+    for (const n of ((mud && mud.desmarcar && mud.desmarcar[c] && mud.desmarcar[c].rodadas) || []).map(Number)) {
+      if (tv.has(n)) out[marcadas.has(n) ? 'avisar' : 'recusar'].push({ coisa: c, rodada: n });
+    }
+  }
+  return out;
+}
+
+/**
+ * 14/12/2026 (T1-R02) — as peças com PROVA de corte, que um "liberar" não desfaz: a BIPADA no setor de corte daquela coisa (a
+ * bancada registrou) e a que JÁ SEGUIU ADIANTE (etapa num setor que não é de corte, ou embalada — o mesmo "progrediu" que recusa
+ * desfazer a baixa dela). A faixa/barra com uma delas fica travada inteira — no plano e na baixa.
+ * @returns { tecido: [ids], perfis: [ids] }
+ */
+export function pecasProtegidas(pecas, setores, setoresCorte = null) {
+  const st = setoresDaBaixa(setores, setoresCorte);
+  const out = { tecido: [], perfis: [] };
+  for (const p of pecas || []) {
+    const etapas = p.etapas || [];
+    const progrediu = !!p.conclusao || etapas.some((e) => (e.inicio || e.fim) && !st.corta.has(Number(e.setor_id)));
+    for (const c of COISAS) {
+      if (progrediu || etapas.some((e) => e.fim && !e.fim_manual && st.corta.has(Number(e.setor_id)) && st.serve(Number(e.setor_id), c))) out[c].push(Number(p.id));
+    }
   }
   return out;
 }
@@ -267,8 +307,16 @@ export function baixaDoCorte({ retrato, marcas, pecas, setores, setoresCorte = n
   // as barras de cada peça: o perfil, o nº, a rodada e se já estava travada (cortada antes da reemissão)
   const barrasDe = new Map();
   const perfisDoPlano = [];
-  // as peças com os perfis BIPADOS no setor: a barra delas não é liberada (como na reemissão — `travadoDoPlano`)
-  const bipPerfis = new Set((pecas || []).filter((p) => (p.etapas || []).some((e) => e.fim && !e.fim_manual && st.corta.has(Number(e.setor_id)) && st.serve(Number(e.setor_id), 'perfis'))).map((p) => Number(p.id)));
+  // as peças com os perfis BIPADOS no setor — ou que JÁ SEGUIRAM ADIANTE (T1-R02): a barra delas não é liberada (como na
+  // reemissão — `travadoDoPlano`); idem a faixa do tecido: as peças da faixa com uma delas continuam cortadas
+  const prot = pecasProtegidas(pecas, setores, setoresCorte);
+  const bipPerfis = new Set(prot.perfis);
+  const protTecido = new Set(prot.tecido);
+  const naFaixaProtegida = new Set(protTecido);
+  for (const t of (retrato && retrato.tecido) || []) for (const l of t.larguras || []) for (const r of l.rolos || []) for (const f of r.faixas || []) {
+    const idsF = (f.pecas || []).map((x) => Number(x.id));
+    if (idsF.some((id) => protTecido.has(id))) for (const id of idsF) naFaixaProtegida.add(id);
+  }
   for (const x of (retrato && retrato.perfis) || []) {
     const kp = chaveMaterial(x.perfil);
     const marc = barrasMarcadas.get(kp) || new Set();
@@ -288,12 +336,13 @@ export function baixaDoCorte({ retrato, marcas, pecas, setores, setoresCorte = n
       // outras peças dela); barra travada de um plano anterior a esta regra (sem marca nenhuma): conta para a peça que já tem
       // o corte dos perfis registrado (a baixa dela fica) e não para as outras
       const legado = b.travada === true && !(b.cortes || []).some((c) => c.cortado !== undefined);
-      const soltaDeFato = solta.has(Number(b.n)) && !(b.cortes || []).some((c) => bipPerfis.has(Number(c.id)));
+      const protegida = (b.cortes || []).some((c) => bipPerfis.has(Number(c.id)));
+      const soltaDeFato = solta.has(Number(b.n)) && !protegida;
       for (const c of b.cortes || []) {
         const id = Number(c.id);
         if (!id) continue;
         if (!barrasDe.has(id)) barrasDe.set(id, []);
-        barrasDe.get(id).push({ rodada: b.rodada == null ? null : Number(b.rodada), travadaBarra: b.travada === true && !soltaDeFato, cortado: c.cortado === true, legado, marcada: marc.has(Number(b.n)) });
+        barrasDe.get(id).push({ rodada: b.rodada == null ? null : Number(b.rodada), travadaBarra: b.travada === true && !soltaDeFato, cortado: c.cortado === true, legado, marcada: marc.has(Number(b.n)), protegida: b.travada === true && protegida, solta: solta.has(Number(b.n)) });
       }
     }
   }
@@ -320,9 +369,13 @@ export function baixaDoCorte({ retrato, marcas, pecas, setores, setoresCorte = n
     const bipado = (coisa) => etapas.some((e) => e.fim && !e.fim_manual && st.corta.has(Number(e.setor_id)) && st.serve(Number(e.setor_id), coisa));
     // a barra travada conta como cortada para ESTA peça (R3-11) — e não conta se a peça foi liberada (R3-07)
     const temPerfisRegistrado = etapas.some((e) => e.fim && st.corta.has(Number(e.setor_id)) && st.serve(Number(e.setor_id), 'perfis'));
-    const bs = (barrasDe.get(id) || []).map((b) => ({ ...b, travada: b.travadaBarra && !pecasSoltas.perfis.has(id) && (b.cortado || (b.legado && temPerfisRegistrado)) }));
+    const bs = (barrasDe.get(id) || []).map((b) => ({ ...b, travada: b.travadaBarra && (!pecasSoltas.perfis.has(id) || b.protegida) && (b.cortado || (b.legado && temPerfisRegistrado)) }));
     const t = pp && pp.tecido ? pp.tecido : null;
-    const tecidoSolto = pecasSoltas.tecido.has(id) || (roloDaPeca.has(id) && rolosSoltos.has(roloDaPeca.get(id)));
+    const liberouTecido = pecasSoltas.tecido.has(id) || (roloDaPeca.has(id) && rolosSoltos.has(roloDaPeca.get(id)));
+    const tecidoSolto = liberouTecido && !naFaixaProtegida.has(id);
+    // (T1-R02) o liberar que não vale — a faixa/barra tem peça bipada no corte ou que já seguiu adiante: a tela diz por quê
+    if (liberouTecido && !tecidoSolto && t && t.travado === true) recusas.push({ peca: id, coisa: 'tecido', motivo: 'liberada, mas a faixa dela tem peça bipada no corte ou que já seguiu adiante — a faixa fica cortada' });
+    if (bs.some((b) => b.protegida && (b.solta || pecasSoltas.perfis.has(id)))) recusas.push({ peca: id, coisa: 'perfis', motivo: 'liberada, mas a barra dela tem peça bipada no corte ou que já seguiu adiante — a barra fica cortada' });
     // MARCADO pelo PCP (a peça, ou a rodada inteira do documento daquela coisa)
     const naRodada = (b) => b.rodada != null && rodadas.perfis.has(b.rodada);
     const pelaRodada = {

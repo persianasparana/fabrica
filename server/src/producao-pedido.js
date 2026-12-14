@@ -8,7 +8,7 @@ import { calcularPlanoNucleo } from './ordem-corte-nucleo.js';
 import { listaMateriaisDosPedidos } from './lista-materiais.js';
 import { planoCorteHabilitado } from './produtos-client.js';
 import { montarProducao, planoComoAVenda, resumoDasPartes, parteDoItem, comodoDoItem, travadoDoPlano } from './producao.js';
-import { marcasDaBaixa, cortadasPelasEtapas } from './corte-feito.js';
+import { marcasDaBaixa, cortadasPelasEtapas, pecasProtegidas } from './corte-feito.js';
 import { rolosDisponiveisParaPedido, divisaoDoPedido, descontadoDoPedido } from './tecido-estoque-db.js';
 import { producaoCfg, chaveDaConfirmacao } from './estrutura-peca.js';
 import { roteiroDaLinha } from './roteiro.js';
@@ -297,8 +297,9 @@ async function travadoDoPedido(codigo, cortado, corteFeito, pecas, setores, seto
   // 14/12/2026 (R3-07) — o que o PCP liberou ("marcou errado") volta ao plano
   porCoisa.tecido.liberar = mb.tecido.liberar || {};
   porCoisa.perfis.liberar = mb.perfis.liberar || {};
-  // o BIPADO no setor (a bancada registrou) não volta ao plano por um "liberar" — a bipagem só se desfaz na bipagem
-  const bipadas = cortadasPelasEtapas(pecas.map((p) => ({ ...p, etapas: (p.etapas || []).filter((e) => !e.fim_manual) })), setores, setoresCorte);
+  // o BIPADO no setor (a bancada registrou) não volta ao plano por um "liberar" — a bipagem só se desfaz na bipagem; nem a peça
+  // que JÁ SEGUIU ADIANTE (etapa noutro setor ou embalada — T1-R02: a baixa dela fica, e o corte dela não é planejado de novo)
+  const bipadas = pecasProtegidas(pecas, setores, setoresCorte);
   porCoisa.tecido.bipadas = bipadas.tecido;
   porCoisa.perfis.bipadas = bipadas.perfis;
   const travado = travadoDoPlano(rows[0].plano, (cortado && cortado.marcas) || null, porCoisa);

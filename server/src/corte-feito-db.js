@@ -3,7 +3,7 @@
 import { pool, q } from './db.js';
 import { HttpError } from './util.js';
 import { filaDoPedido, carregarProducaoCfg } from './producao-pedido.js';
-import { baixaDoCorte, marcasDaBaixa, lerMudancasDaBaixa, aplicarMudancas, travadosDoPlano, COISAS } from './corte-feito.js';
+import { baixaDoCorte, marcasDaBaixa, lerMudancasDaBaixa, aplicarMudancas, travadosDoPlano, rodadasTravadasDesmarcadas, COISAS } from './corte-feito.js';
 import { rolosDoTecido } from './producao.js';
 import { diferencasDoPlano } from './plano-emitido.js';
 import { ehPedidoComercial } from './comercial-client.js';
@@ -109,7 +109,15 @@ export async function gravarBaixaDoCorte(pedido, corpo, { userId = null, userNom
       const fora = novasPecas.filter((id) => !doPedido.has(id));
       if (fora.length) throw new HttpError(422, `${fora.length} peça(s) não são deste pedido.`);
     }
-    const marcas = aplicarMudancas(gravado, mud, travadosDoPlano(em.plano));
+    const tvs = travadosDoPlano(em.plano);
+    // 14/12/2026 (T1-R03) — a RODADA desmarcada com rolo/barra cortado antes da reemissão: não diz quais não foram cortados
+    const rod = rodadasTravadasDesmarcadas(gravado, mud, tvs);
+    const doc = (c) => (c === 'tecido' ? 'corte do tecido' : 'corte dos perfis');
+    if (rod.recusar.length) {
+      throw new HttpError(422, `Rodada ${rod.recusar.map((r) => `${r.rodada} do ${doc(r.coisa)}`).join(', ')}: tem rolo/barra cortado ANTES da reemissão — desmarcar a rodada não diz qual não foi cortado. Desmarque os rolos/barras (ou as peças) que não foram cortados. Nada foi gravado.`, { codigo: 'rodada_travada', dados: { rodadas: rod.recusar } });
+    }
+    for (const r of rod.avisar) avisos.push(`Rodada ${r.rodada} do ${doc(r.coisa)} desmarcada: os rolos/barras dela cortados ANTES da reemissão continuam como cortados — para dizer que algum não foi, desmarque o rolo/barra.`);
+    const marcas = aplicarMudancas(gravado, mud, tvs);
     const [{ pecas, setores }, cfg] = await Promise.all([filaDoPedido(codigo), carregarProducaoCfg()]);
     const b = baixaDoCorte({ retrato: em.plano, marcas, pecas, setores, setoresCorte: cfg.setores_de_corte });
     // 12/12/2026 — a barra marcada tem de existir no plano EM VIGOR (o papel da bancada é desta versão)
