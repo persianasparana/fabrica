@@ -314,9 +314,17 @@ export function diferencasDoPlano(emitido, agora) {
   // mínima geral do plano e não há teto. Como as margens, a mudança só é dita quando muda o plano DAQUELE perfil (barras, ordem dos
   // cortes, o que é retalho ou a arrumação) — limite mexido que não muda nada no papel não pede reemissão
   const sobraGeral = (d) => Number(((d && d.folgas) || {}).sobra_minima_perfil_cm) || 0;
-  const limitesDe = (x, d) => ({ sobra: x && x.limites ? Number(x.limites.sobra_minima_cm) || 0 : sobraGeral(d), teto: x && x.limites && x.limites.teto != null ? Number(x.limites.teto) : null });
+  // (revisão de 14/12) `propria` = a sobra mínima é a do PERFIL (Parâmetros → Perfis); sem ela vale a GERAL — a mudança da geral
+  // não é "limite do perfil" (antes a frase dizia "os limites do perfil X mudaram: sobra mínima 50 → 80" quando só a geral mudou)
+  const limitesDe = (x, d) => ({
+    sobra: x && x.limites ? Number(x.limites.sobra_minima_cm) || 0 : sobraGeral(d),
+    propria: !!(x && x.limites && x.limites.sobra_minima_origem === 'perfil'),
+    teto: x && x.limites && x.limites.teto != null ? Number(x.limites.teto) : null,
+  });
   const ordemDosCortes = (x) => JSON.stringify(x.barras.map((y) => y.cortes.map((c) => [c.cm, c.id])));
   const retalhosDe = (x) => JSON.stringify(x.barras.map((y) => !!y.retalho));
+  const comLimites = [...PA.values(), ...PB.values()].some((x) => x.limites);
+  let geralMudouOPlano = false;
   for (const k of new Set([...PA.keys(), ...PB.keys()])) {
     const a = PA.get(k); const b = PB.get(k);
     const ta = a ? `${a.n_barras} barra(s), ${a.cortes} corte(s)` : 'não tinha';
@@ -328,13 +336,22 @@ export function diferencasDoPlano(emitido, agora) {
       const la = limitesDe(a, emitido); const lb = limitesDe(b, agora);
       // (a arrumação: o encaixe de menor perda — o perfil passou do teto — ou a do plano; sem limite = a do plano)
       const menorDe = (x) => !!(x.limites && x.limites.arrumacao === 'menor_perda');
-      const mudouOPlano = ta !== tb || outraOrdem || retalhosDe(a) !== retalhosDe(b) || menorDe(a) !== menorDe(b);
+      // (revisão de 14/12) o perfil que passou a ficar ACIMA do teto (ou deixou de ficar) na mesma arrumação: o papel muda o aviso
+      const acimaDe = (x) => !!(x.limites && x.limites.acima_do_teto);
+      const mudouOPlano = ta !== tb || outraOrdem || retalhosDe(a) !== retalhosDe(b) || menorDe(a) !== menorDe(b) || acimaDe(a) !== acimaDe(b);
       const partes = [];
-      if (la.sobra !== lb.sobra) partes.push(`sobra mínima ${cmBR(la.sobra)} → ${cmBR(lb.sobra)} cm`);
+      if (la.sobra !== lb.sobra && (la.propria || lb.propria)) partes.push(`sobra mínima ${cmBR(la.sobra)}${la.propria ? '' : ' (a geral)'} → ${cmBR(lb.sobra)} cm${lb.propria ? '' : ' (a geral)'}`);
       if (la.teto !== lb.teto) partes.push(`perda tolerável ${la.teto == null ? 'sem teto' : `${cmBR(la.teto)}%`} → ${lb.teto == null ? 'sem teto' : `${cmBR(lb.teto)}%`}`);
-      if (mudouOPlano && partes.length) itens.push(`Os limites do perfil ${k} mudaram: ${partes.join(' · ')}${menorDe(a) !== menorDe(b) ? ` (agora ${menorDe(b) ? 'no encaixe de menor perda' : 'de volta à arrumação do plano'})` : ''}.`);
+      const como = menorDe(a) !== menorDe(b) ? ` (agora ${menorDe(b) ? 'no encaixe de menor perda' : 'de volta à arrumação do plano'})`
+        : (acimaDe(a) !== acimaDe(b) ? ` (agora ${acimaDe(b) ? 'ACIMA do teto — o documento avisa' : 'dentro do teto'})` : '');
+      if (mudouOPlano && partes.length) itens.push(`Os limites do perfil ${k} mudaram: ${partes.join(' · ')}${como}.`);
+      // a sobra mínima GERAL (o perfil sem a sua dos dois lados) mudou junto com o plano deste perfil: dita uma vez, abaixo
+      if (mudouOPlano && !la.propria && !lb.propria && la.sobra !== lb.sobra) geralMudouOPlano = true;
     }
   }
+  // (revisão de 14/12) a sobra mínima GERAL dos perfis mudou e mudou o plano de algum perfil que tem limite (sem a sobra própria):
+  // dito uma vez, como a sobra geral. Sem limite nenhum no plano, a conferência é a de antes (a sobra geral não é dita — pendência)
+  if (comLimites && geralMudouOPlano) itens.push(`A sobra mínima geral dos perfis mudou: ${cmBR(sobraGeral(emitido))} → ${cmBR(sobraGeral(agora))} cm (vale para os perfis sem sobra mínima própria).`);
   // materiais
   let materiais = 0;
   for (const destino of ['producao', 'instalacao']) {

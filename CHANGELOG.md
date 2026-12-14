@@ -23,7 +23,16 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
   "Perfis do pedido — sobra mínima e perda"; "Conferir com o plano de agora" diz "Os limites do perfil X mudaram" quando isso muda
   o plano daquele perfil.
 - Sem limite nenhum cadastrado (como nasce), o plano sai byte a byte o da 12b. Sem migration; não muda preço, tecido nem o plano
-  emitido (conferir e reemitir). `npm test` 289 (`test/perfis-limites.test.mjs`).
+  emitido (conferir e reemitir).
+- **Revisão adversarial (14/12) — corrigido na mesma entrega:** o "encaixe de menor perda" passa a ser medido no mesmo % do teto
+  (era em metros: o perfil saía da ordem dos rolos e ficava com a perda MAIOR) e o perfil só sai da arrumação quando ele perde
+  menos; o teto aceita até 2 casas e sai no papel como foi digitado ("2,55%", não "2,6% — acima do teto de 2,6%"); na Visão geral,
+  com barras já cortadas, a perda das barras a cortar aparece ao lado do teto (antes "1,8% · teto 1,7% · dentro do teto"); "Conferir
+  com o plano de agora" diz "A sobra mínima geral dos perfis mudou" em vez de atribuir a mudança ao perfil; nos Parâmetros, salvar
+  um cartão não descarta mais o que estava digitado nos outros (volta marcado, "ainda não salvo"); a ordem para a serra diz quem
+  saiu dela também quando reordenada ("não vale neste plano" quando nenhum perfil ficou nela) e, pela medida, avisa a Montagem.
+  Testes que passavam sem provar foram refeitos (margens no pedido sintético; a perda comparada com a conta da própria página).
+  `npm test` 298 (`test/perfis-limites.test.mjs`, 22 casos).
 
 ## 12/12/2026 (revisão) — os perfis casados: a rodada do tecido já cortado, as barras cortadas no "pedido inteiro" e a ordem das partes (pendente de deploy, `aplicar-perfis-casados-revisao.sh`, versão 2026.12.12b)
 - **Revisão adversarial da 12a** (baterias com o ciclo do cliente e e2e no banco). No modo por partes (o do PED-2026/0025) a

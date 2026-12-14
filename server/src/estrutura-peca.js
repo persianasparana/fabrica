@@ -184,6 +184,12 @@ const vazioOuNumero = (v, [min, max]) => {
   const n = typeof v === 'number' ? v : (typeof v === 'string' ? Number(v.trim().replace(',', '.')) : NaN);
   return Number.isFinite(n) && n >= min && n <= max ? { valor: n } : { invalido: true };
 };
+/** (revisão de 14/12) o TETO da perda aceita até 2 casas decimais e é IMPRESSO com as casas que tem — "2,55%" sai 2,55 (antes o
+ * papel arredondava: "a perda seria de 2,6% — acima do teto de 2,6%"). A perda é impressa com 1 casa e é ela, como o papel a
+ * imprime, que se compara com o teto (perda 2,6% × teto 2,55% = acima; 2,5% = dentro). Mais casas que isso não dizem nada no papel:
+ * o PUT recusa (422) e um valor gravado à mão no banco vale arredondado a 2 casas */
+export const CASAS_DO_TETO = 2;
+const temMaisCasas = (n, casas) => Math.abs(Math.round(n * 10 ** casas) - n * 10 ** casas) > 1e-6;
 /** a chave de um perfil nos limites: o material da barra sem acento/caixa (a mesma `chaveMaterial` do plano) */
 const chaveDoLimite = (k, v) => chaveMaterial(k) || chaveMaterial(v && v.nome);
 
@@ -202,7 +208,8 @@ export function limitesDosPerfis(bruto) {
     const s = vazioOuNumero(v.sobra_minima_cm, FAIXA_SOBRA_DO_PERFIL_CM);
     const t = vazioOuNumero(v.perda_max_pct, FAIXA_PERDA_DO_PERFIL_PCT);
     const sobra = s.valor != null ? s.valor : null;
-    const teto = t.valor != null ? t.valor : null;
+    // (o PUT recusa o teto com mais de 2 casas; um gravado à mão no banco vale arredondado a 2 casas — as que o papel imprime)
+    const teto = t.valor != null ? Math.round(t.valor * 10 ** CASAS_DO_TETO + 1e-9) / 10 ** CASAS_DO_TETO : null;
     if (sobra == null && teto == null) continue;
     out[chave] = { nome: (txt(v.nome) || txt(k)).slice(0, 120), sobra_minima_cm: sobra, perda_max_pct: teto };
   }
@@ -225,8 +232,12 @@ export function conferirLimitesDosPerfis(novos) {
     if (vazioOuNumero(v.sobra_minima_cm, FAIXA_SOBRA_DO_PERFIL_CM).invalido) {
       return { campo: `perfis_limites.${chaveDoLimite(k, v)}.sobra_minima_cm`, mensagem: `Sobra mínima do perfil «${nome}» (cm): informe um número de ${br(FAIXA_SOBRA_DO_PERFIL_CM[0])} a ${br(FAIXA_SOBRA_DO_PERFIL_CM[1])}, ou deixe vazio (vale a sobra mínima geral)` };
     }
-    if (vazioOuNumero(v.perda_max_pct, FAIXA_PERDA_DO_PERFIL_PCT).invalido) {
+    const t = vazioOuNumero(v.perda_max_pct, FAIXA_PERDA_DO_PERFIL_PCT);
+    if (t.invalido) {
       return { campo: `perfis_limites.${chaveDoLimite(k, v)}.perda_max_pct`, mensagem: `Perda tolerável do perfil «${nome}» (%): informe um número de ${br(FAIXA_PERDA_DO_PERFIL_PCT[0])} a ${br(FAIXA_PERDA_DO_PERFIL_PCT[1])}, ou deixe vazio (sem teto)` };
+    }
+    if (t.valor != null && temMaisCasas(t.valor, CASAS_DO_TETO)) {
+      return { campo: `perfis_limites.${chaveDoLimite(k, v)}.perda_max_pct`, mensagem: `Perda tolerável do perfil «${nome}» (%): no máximo ${CASAS_DO_TETO} casas decimais — ex.: 2,5 ou 2,55` };
     }
   }
   return null;

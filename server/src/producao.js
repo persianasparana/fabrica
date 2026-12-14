@@ -1924,6 +1924,16 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   // que não mudam. O perfil-guia da mesma sequência (os outros seguem as barras DELE) que volta: a sequência é refeita a partir do
   // encaixe de menor perda dele. Perfil sem limite: nada muda (sem nenhum limite cadastrado, o plano sai byte a byte o de antes).
   const decisaoDoTeto = new Map(); // grupo → { perda, especial, arrumacao, voltou, guia_refeita, acima }
+  // (revisão de 14/12) a "MENOR PERDA" é medida como o TETO mede: o % do papel (1 casa); no empate, o % exato, depois menos
+  // barras e menos metros. Comparar metros de perda (a conta de antes) escolhia, entre planos de números de barras diferentes, o
+  // de % MAIOR — o perfil saía da arrumação e ficava mais longe do teto (casado 12 barras 2,1% → "menor perda" 11 barras 2,2%)
+  const perdeMenosQue = (p, e, q, f) => {
+    if (p.pct_papel !== q.pct_papel) return p.pct_papel < q.pct_papel;
+    const a = p.perda_d * q.total_d; const b = q.perda_d * p.total_d; // o % exato, em inteiros
+    if (a !== b) return a < b;
+    if (e.n_barras !== f.n_barras) return e.n_barras < f.n_barras;
+    return p.perda_d < q.perda_d;
+  };
   const menores = new Map();
   const menorPerdaDe = (g) => {
     if (!menores.has(g)) {
@@ -1933,12 +1943,16 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       let m = null;
       for (const e of cands) {
         const p = perdaDasBarras(e.barras, barraMDe(g), S);
-        if (!m || p.perda_d < m.p.perda_d || (p.perda_d === m.p.perda_d && e.n_barras < m.e.n_barras)) m = { e, p };
+        if (!m || perdeMenosQue(p, e, m.p, m.e)) m = { e, p };
       }
       menores.set(g, m);
     }
     return menores.get(g);
   };
+  // o perfil só deixa a arrumação do plano quando o encaixe de menor perda perde MENOS — no % que o papel imprime e que se compara
+  // com o teto: com o mesmo % (ou maior) ele sairia da ordem dos rolos / da serra / da sequência sem ganho nenhum na medida do teto
+  // (fica na arrumação e o documento avisa que nenhum encaixe deste perfil perde menos)
+  const trocaPelaMenorPerda = (m, p) => m.p.pct_papel < p.pct_papel;
   const perdaNoPlano = (g, e) => perdaDasBarras(e.barras, barraMDe(g), sobraMinDe(g));
   const passaDoTeto = (p, teto) => teto != null && p.pct_papel > teto + 1e-9;
   // a arrumação especial do perfil no plano (antes do teto): 'casado' | 'serra' | 'sequencia' | 'melhor_encaixe'
@@ -1960,7 +1974,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
         const e = plano.encaixes.get(g); const p = acimaNo(g, e);
         if (!p) continue;
         const m = menorPerdaDe(g);
-        if (m.p.perda_d < p.perda_d) { forcadas.set(g, m.e); especiais.set(g, p); guiasRefeitas.add(g); }
+        if (trocaPelaMenorPerda(m, p)) { forcadas.set(g, m.e); especiais.set(g, p); guiasRefeitas.add(g); }
       }
       if (forcadas.size) {
         const r = seguir(plano.guia.niveis.map((n) => n.chaves), evitaRetalho, plano.guiaArrumada === true, serraP === 'reordenar' ? 'reordenar' : null, forcadas);
@@ -1974,7 +1988,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       const e = atual.encaixes.get(g); const p = acimaNo(g, e);
       if (!p) continue;
       const m = menorPerdaDe(g);
-      if (!(m.p.perda_d < p.perda_d)) continue;
+      if (!trocaPelaMenorPerda(m, p)) continue;
       if (!novo) novo = { ...atual, encaixes: new Map(atual.encaixes) };
       const menor = daRodada(copia(m.e));
       novo.encaixes.set(g, menor); novo.mais = (Number(novo.mais) || 0) + menor.n_barras - e.n_barras;
@@ -1997,7 +2011,24 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   const antesDoTeto = planoPerfis;
   planoPerfis = comTeto(planoPerfis, { casadoP: !!casado, serraP: modoSerra, registrar: true });
   // a ordem para a serra: as barras e as trocas de medida do plano que ficou (o teto pode ter devolvido perfis ao menor encaixe)
-  if (planoPerfis !== antesDoTeto && serraDosPerfis.ligada) serraDosPerfis = { ...serraDosPerfis, barras: somaDasBarras(planoPerfis.encaixes), trocas: trocasDe(planoPerfis) };
+  // (revisão de 14/12) com a ordem para a serra aplicada (pela medida ou reordenada): os perfis que SAÍRAM dela pela perda
+  // (`fora_pela_perda`) e quantos ficaram nela (`na_ordem` — nenhum = a ordem para a serra não vale neste plano: o documento não
+  // pode dizer "ordenadas para a serra"); e a comparação "custou N barra(s) a mais" / "o batente muda T vezes (seriam T0)" é com o
+  // plano SEM a ordem para a serra e com o MESMO teto (`barras_sem_com_teto`, `trocas_sem_com_teto`) — as trocas dos perfis que
+  // voltaram ao encaixe de menor perda entravam de um lado só da conta. `barras_sem`/`trocas_sem`/`barras_pela_medida` seguem
+  // sendo os números da ESCOLHA do modo (feita antes do teto)
+  if (planoPerfis !== antesDoTeto && serraDosPerfis.ligada) {
+    serraDosPerfis = { ...serraDosPerfis, barras: somaDasBarras(planoPerfis.encaixes), trocas: trocasDe(planoPerfis) };
+    if (modoSerra === 'medida' || modoSerra === 'reordenar') {
+      const sairam = grupos.filter((g) => { const x = decisaoDoTeto.get(g); return !!(x && x.voltou && !x.guia_refeita); });
+      const semSerra = comTeto(normal, { casadoP: false, serraP: null });
+      serraDosPerfis = {
+        ...serraDosPerfis,
+        barras_sem_com_teto: somaDasBarras(semSerra.encaixes), trocas_sem_com_teto: trocasDe(semSerra),
+        ...(sairam.length ? { fora_pela_perda: sairam.map((g) => g.nome), na_ordem: grupos.filter((g) => g.cortes.length && !sairam.includes(g)).length } : {}),
+      };
+    }
+  }
   // (o plano sem casar, com o MESMO teto — a conta do que casar custou compara planos que respeitam os limites)
   const semCasar = casado ? comTeto(semCasarAntes, { casadoP: false, serraP: modoSerraAntes }) : planoPerfis;
   const { guia, encaixes } = planoPerfis;
@@ -2054,15 +2085,27 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   // barras a cortar (a conta do papel), a arrumação que ficou e, quando o perfil voltou ao encaixe de menor perda (ou passa do
   // teto), o MOTIVO em palavras — o documento imprime
   const pctTxt = (v) => String(Math.round(Number(v) * 10) / 10).replace('.', ',');
-  const EM_PALAVRAS = { casado: 'casado com o tecido', serra: 'na ordem para a serra', sequencia: 'na mesma sequência dos outros perfis', melhor_encaixe: 'no melhor encaixe' };
-  const SAIU_DE = { casado: ' e NÃO segue a ordem dos rolos do tecido', serra: ' e NÃO segue a ordem para a serra', sequencia: ' e NÃO segue a sequência dos outros perfis', melhor_encaixe: '' };
+  // (revisão de 14/12) o TETO sai com as casas que tem (até 2 — "2,55%" não vira "2,6%"); a perda, com 1 casa (a do papel)
+  const tetoTxt = (v) => String(Math.round(Number(v) * 100) / 100).replace('.', ',');
+  const EM_PALAVRAS ={ casado: 'casado com o tecido', serra: 'na ordem para a serra', sequencia: 'na mesma sequência dos outros perfis', melhor_encaixe: 'no melhor encaixe' };
+  // (revisão de 14/12) a ORDEM que o perfil deixa ao voltar ao encaixe de menor perda: a dos rolos do tecido (casado), a sequência
+  // dos outros perfis, a ORDEM DE MEDIDA comum a todos (a ordem para a serra pela medida: "em cada rodada as peças saem em ordem
+  // de medida e todos os perfis cortam nessa ordem", diz o papel — com a mesma sequência é a ordem do perfil-guia; sem ela, cada
+  // perfil pela medida dele, que nas peças do mesmo produto é a mesma ordem) ou só a ordem para a serra do próprio perfil (as
+  // barras de menor consumo REORDENADAS — cada perfil nas barras dele). As três primeiras são ordens COMUNS — a montagem junta os
+  // cortes de cada peça por elas: o aviso vai também ao documento de Montagem
+  const ordemComumDaSerra = modoSerra === 'medida';
+  const DEIXOU = { casado: 'ordem_dos_rolos', sequencia: 'sequencia', serra: ordemComumDaSerra ? 'ordem_de_medida' : 'ordem_para_a_serra' };
+  const deixouDe = (x) => (x && x.voltou && !x.guia_refeita ? DEIXOU[x.arrumacao] || null : null);
+  const SAIU_DE = { ordem_dos_rolos: ' e NÃO segue a ordem dos rolos do tecido', sequencia: ' e NÃO segue a sequência dos outros perfis', ordem_de_medida: ' e NÃO segue a ordem de medida dos outros perfis', ordem_para_a_serra: ' e NÃO segue a ordem para a serra' };
+  const ORDENS_COMUNS = new Set(['ordem_dos_rolos', 'sequencia', 'ordem_de_medida']);
   const maiuscula = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
   const aindaAcima = '. Mesmo assim passa do teto: confira o teto ou as medidas deste perfil';
   const motivoDoTeto = (x, teto) => {
     if (teto == null) return null;
-    if (x.guia_refeita) return `Como perfil-guia da sequência, a perda seria de ${pctTxt(x.especial.pct_papel)}% — acima do teto de ${pctTxt(teto)}%: o perfil passou ao encaixe de menor perda (${pctTxt(x.perda.pct_papel)}%) e os outros perfis seguem a sequência dele nesse encaixe${x.acima ? aindaAcima : ''}.`;
-    if (x.voltou) return `${maiuscula(EM_PALAVRAS[x.arrumacao] || 'na arrumação do plano')}, a perda seria de ${pctTxt(x.especial.pct_papel)}% — acima do teto de ${pctTxt(teto)}%: o perfil voltou ao encaixe de menor perda (${pctTxt(x.perda.pct_papel)}%)${SAIU_DE[x.arrumacao] || ''}${x.acima ? aindaAcima : ''}.`;
-    if (x.acima) return `A perda é de ${pctTxt(x.perda.pct_papel)}% — acima do teto de ${pctTxt(teto)}% — e nenhum encaixe deste perfil perde menos: ficou ${EM_PALAVRAS[x.arrumacao] || 'no encaixe de menor perda'}.`;
+    if (x.guia_refeita) return `Como perfil-guia da sequência, a perda seria de ${pctTxt(x.especial.pct_papel)}% — acima do teto de ${tetoTxt(teto)}%: o perfil passou ao encaixe de menor perda (${pctTxt(x.perda.pct_papel)}%) e os outros perfis seguem a sequência dele nesse encaixe${x.acima ? aindaAcima : ''}.`;
+    if (x.voltou) return `${maiuscula(EM_PALAVRAS[x.arrumacao] || 'na arrumação do plano')}, a perda seria de ${pctTxt(x.especial.pct_papel)}% — acima do teto de ${tetoTxt(teto)}%: o perfil voltou ao encaixe de menor perda (${pctTxt(x.perda.pct_papel)}%)${SAIU_DE[deixouDe(x)] || ''}${x.acima ? aindaAcima : ''}.`;
+    if (x.acima) return `A perda é de ${pctTxt(x.perda.pct_papel)}% — acima do teto de ${tetoTxt(teto)}% — e nenhum encaixe deste perfil perde menos: ficou ${EM_PALAVRAS[x.arrumacao] || 'no encaixe de menor perda'}.`;
     return null;
   };
   const limitesDoPerfil = (g) => {
@@ -2077,6 +2120,8 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       arrumacao: x.voltou ? 'menor_perda' : x.arrumacao,
       ...(x.voltou ? { arrumacao_especial: x.arrumacao, perda_especial: x.especial.pct_papel } : {}),
       ...(x.guia_refeita ? { guia_refeita: true } : {}),
+      // (revisão de 14/12) a ordem que ele deixou: 'ordem_dos_rolos' | 'sequencia' | 'ordem_de_medida' | 'ordem_para_a_serra'
+      ...(deixouDe(x) ? { deixou: deixouDe(x) } : {}),
       acima_do_teto: x.acima,
       motivo: motivoDoTeto(x, teto),
     };
@@ -2127,12 +2172,13 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     };
   }).sort((a, b) => (b.guia_da_sequencia ? 1 : 0) - (a.guia_da_sequencia ? 1 : 0) || b.n_barras - a.n_barras || a.perfil.localeCompare(b.perfil, 'pt-BR'));
   // 12/12/2026 — o perfil acima do teto da perda (que voltou ao encaixe de menor perda, ou que nem nele cabe no teto): o aviso diz
-  // por quê; quem deixou a ordem dos rolos do tecido ou a sequência dos outros perfis avisa também a montagem (ela junta os cortes
-  // de cada peça pela ordem das barras)
+  // por quê; quem deixou uma ORDEM COMUM — a dos rolos do tecido, a sequência dos outros perfis ou a ordem de medida comum a todos
+  // (revisão de 14/12: a ordem para a serra pela medida, com o perfil-guia, também é a sequência de todos) — avisa também a
+  // montagem (ela junta os cortes de cada peça pela ordem das barras)
   for (const x of perfis) {
     const l = x.limites;
     if (!l || !l.motivo) continue;
-    const saiu = l.arrumacao === 'menor_perda' && !l.guia_refeita && (l.arrumacao_especial === 'casado' || l.arrumacao_especial === 'sequencia');
+    const saiu = l.arrumacao === 'menor_perda' && !l.guia_refeita && ORDENS_COMUNS.has(l.deixou);
     avisar(`PERDA DO PERFIL «${x.perfil}»: ${l.motivo}`, saiu ? ['partes', 'perfis', 'montagem'] : ['partes', 'perfis']);
   }
   // 08/12/2026 — a barra de um corte é a de OUTRO corte, de nome que não é parecido: foi assim que "Base Duo" (sheer)

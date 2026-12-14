@@ -236,17 +236,68 @@ async function pcdParametros() {
         ${campo('pc-serra-limite', 'Barras a mais aceitas para juntar as medidas (%)', c.perfis_serra_limite_pct != null ? c.perfis_serra_limite_pct : 10, 'Ex.: 10 = aceita até 10% de barras a mais que o plano de menor consumo. 0 = só quando não custa barra.')}
         <div class="form-group"><label style="display:flex;gap:8px;align-items:center;text-transform:none"><input type="checkbox" id="pc-motivo" ${k.exigir_motivo ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--red)"> Exigir o motivo fora da tolerância</label></div>
       </div></div>
-    <div style="display:flex;gap:8px;align-items:center"><button class="btn btn-red" onclick="pcdSalvarParametros()">Salvar parâmetros</button><span style="font-size:11px;color:var(--text3)">Valem para os planos emitidos daqui em diante; plano já emitido não muda sozinho (reemita o pedido).</span></div>
+    <div style="display:flex;gap:8px;align-items:center"><button class="btn btn-red" onclick="pcdSalvarParametros()">Salvar parâmetros</button><span style="font-size:11px;color:var(--text3)">Valem para os planos emitidos daqui em diante; plano já emitido não muda sozinho (reemita o pedido). Os <b>caminhos das linhas</b> e os <b>limites dos perfis</b> têm o seu próprio botão de salvar.</span></div>
     ${cartaoPerfis}`;
+  // (revisão de 14/12) o que a tela mostra agora = o gravado: o que for digitado depois é "por salvar" (pcdDigitadoFora)
+  PCD.paramRender = pcdCamposDosParametros();
 }
+// (revisão de 14/12) os três botões de salvar dos Parâmetros — os parâmetros gerais, os caminhos das linhas e os limites dos perfis —
+// recarregam a tela: o que estava DIGITADO e ainda não salvo nos OUTROS cartões é guardado antes e devolvido depois, marcado "por
+// salvar" (antes voltava ao valor gravado, sem aviso). O campo é reconhecido pelo id ou pela classe + perfil/linha/setor.
+function pcdChaveDoCampo(el) {
+  if (el.id) return `#${el.id}`;
+  const tr = el.closest('tr[data-chave]');
+  return [el.className, tr ? tr.dataset.chave : '', el.dataset.linha || '', el.dataset.setor || '', el.type === 'checkbox' ? el.value : ''].join('|');
+}
+function pcdCamposDosParametros() {
+  const m = new Map();
+  for (const el of document.querySelectorAll('#consumo-conteudo input, #consumo-conteudo select, #consumo-conteudo textarea')) {
+    m.set(pcdChaveDoCampo(el), { el, valor: el.type === 'checkbox' ? el.checked : el.value });
+  }
+  return m;
+}
+/** o digitado e ainda não salvo FORA do cartão que está sendo salvo (`doCartao(el)` = o campo é desse cartão) */
+function pcdDigitadoFora(doCartao) {
+  const desenhado = PCD.paramRender || new Map();
+  const out = [];
+  for (const [chave, { el, valor }] of pcdCamposDosParametros()) {
+    if (doCartao(el)) continue;
+    const d = desenhado.get(chave);
+    if (d && d.valor !== valor) out.push({ chave, valor });
+  }
+  return out;
+}
+/** devolve o digitado depois de redesenhar: o campo fica marcado; diz quantos voltaram (e quantos não existem mais na tela) */
+function pcdDevolverDigitado(lista) {
+  const agora = pcdCamposDosParametros();
+  let voltaram = 0;
+  for (const { chave, valor } of lista) {
+    const c = agora.get(chave);
+    if (!c) continue;
+    if (c.el.type === 'checkbox') c.el.checked = valor; else c.el.value = valor;
+    c.el.style.outline = '2px solid var(--amber)';
+    c.el.title = 'Digitado e ainda NÃO salvo — use o botão de salvar deste cartão';
+    voltaram += 1;
+  }
+  return { voltaram, perdidos: lista.length - voltaram };
+}
+const pcdFraseDoDigitado = (r) => (r.voltaram || r.perdidos
+  ? ` ${r.voltaram ? `O que estava digitado em outro cartão (${r.voltaram} campo(s), marcados) continua na tela e AINDA NÃO FOI SALVO.` : ''}${r.perdidos ? ` ${r.perdidos} campo(s) digitado(s) não existem mais na tela.` : ''}`
+  : '');
+const pcdDoCartaoPerfis = (el) => !!el.closest('#pc-perfis-limites');
+const pcdDoCartaoLinhas = (el) => !!el.closest('#pc-linhas');
+const pcdDosParametrosGerais = (el) => !pcdDoCartaoPerfis(el) && !pcdDoCartaoLinhas(el);
 // 12/12/2026 — os LIMITES POR PERFIL: só vai ao servidor a linha MEXIDA (o valor ≠ o que veio). Os dois campos vazios = o perfil
 // sem limite próprio. Número inválido = a tela não manda nada e diz o perfil e o campo (o servidor também recusa com 422).
 async function pcdSalvarLimitesPerfis() {
-  const lido = (el, nome, campo, min, max) => {
+  // (revisão de 14/12) o teto da perda aceita até 2 casas decimais e sai no papel com as casas que tem ("2,55%"); mais que isso a
+  // tela recusa (o servidor também, com 422)
+  const lido = (el, nome, campo, min, max, casas) => {
     const t = el.value.trim();
     if (t === '') return null;
     const v = Number(t.replace(',', '.'));
     if (!Number.isFinite(v) || v < min || v > max) throw new Error(`${campo} do perfil «${nome}»: informe um número de ${min} a ${max}, ou deixe vazio`);
+    if (casas != null && Math.abs(Math.round(v * 10 ** casas) - v * 10 ** casas) > 1e-6) throw new Error(`${campo} do perfil «${nome}»: no máximo ${casas} casas decimais — ex.: 2,5 ou 2,55`);
     return v;
   };
   const perfis = {};
@@ -256,17 +307,19 @@ async function pcdSalvarLimitesPerfis() {
       if (s.value.trim() === (s.dataset.original || '').trim() && t.value.trim() === (t.dataset.original || '').trim()) continue;
       const nome = tr.dataset.nome;
       const sobra = lido(s, nome, 'Sobra mínima (cm)', 0, 600);
-      const teto = lido(t, nome, 'Perda tolerável (%)', 0, 100);
+      const teto = lido(t, nome, 'Perda tolerável (%)', 0, 100, 2);
       perfis[tr.dataset.chave] = sobra == null && teto == null ? null : { nome, sobra_minima_cm: sobra, perda_max_pct: teto };
     }
   } catch (e) { toast(e.message); return; }
   if (!Object.keys(perfis).length) { toast('Nenhum limite de perfil foi alterado.'); return; }
   const botao = document.getElementById('pc-perfis-salvar');
   if (botao) botao.disabled = true;
+  const digitado = pcdDigitadoFora(pcdDoCartaoPerfis);
   try {
     await api('pcp/producao/cfg', { method: 'PUT', body: { perfis_limites: perfis } });
-    toast('Limites dos perfis salvos — valem para os planos emitidos daqui em diante.');
     await pcdParametros();
+    const r = pcdDevolverDigitado(digitado);
+    toast(`Limites dos perfis salvos — valem para os planos emitidos daqui em diante.${pcdFraseDoDigitado(r)}`);
     const card = document.getElementById('pc-perfis-limites');
     if (card) card.scrollIntoView({ block: 'nearest' });
   } catch (e) { toast('Erro ao salvar os limites: ' + e.message); if (botao) botao.disabled = false; }
@@ -280,10 +333,11 @@ async function pcdSalvarLinhas() {
   if (!Object.keys(linhas).length) { toast('Nenhum caminho foi alterado.'); return; }
   const botao = document.getElementById('pc-linhas-salvar');
   if (botao) botao.disabled = true;
+  const digitado = pcdDigitadoFora(pcdDoCartaoLinhas);
   try {
     await api('pcp/producao/roteiro-linhas', { method: 'PUT', body: { linhas } });
-    toast('Caminhos das linhas salvos.');
     await pcdParametros();
+    toast(`Caminhos das linhas salvos.${pcdFraseDoDigitado(pcdDevolverDigitado(digitado))}`);
   } catch (e) { toast('Erro ao salvar os caminhos: ' + e.message); if (botao) botao.disabled = false; }
 }
 
@@ -319,11 +373,12 @@ async function pcdSalvarParametros() {
       },
     };
   } catch (e) { toast(e.message); return; }
+  const digitado = pcdDigitadoFora(pcdDosParametrosGerais);
   try {
     await api('pcp/producao/cfg', { method: 'PUT', body: corpo });
-    toast('Parâmetros da produção salvos.');
     EP_PALAVRAS_INSTALACAO = null; // o editor da Estrutura relê as palavras
     await pcdParametros();
+    toast(`Parâmetros da produção salvos.${pcdFraseDoDigitado(pcdDevolverDigitado(digitado))}`);
   } catch (e) { toast('Erro ao salvar: ' + e.message); }
 }
 
