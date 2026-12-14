@@ -92,6 +92,80 @@
   };
 
   const peca = (id) => estado.porId.get(Number(id)) || null;
+  // 14/12/2026 — IMPRESSÃO SÓ DO QUE FALTA (pedido do cliente com o PED-2026/0025: "gerar o plano para impressão somente do que
+  // falta"): com o JÁ CORTADO no plano (barras de perfil e faixas de tecido travadas, peça fora do plano já cortada), o Corte do
+  // tecido e o Corte dos perfis mostram — e imprimem — só o que falta cortar; o já cortado vira uma linha de resumo. As barras e os
+  // rolos ficam com os números do plano (a baixa por barra/rolo usa esses números). Na tela dá para ver tudo de novo (só na tela).
+  const foraCortada = (id) => { const p = peca(id); return !!(p && p.tecido && p.tecido.travado); };
+  const temJaCortado = (d) => !!(d && ((d.perfis || []).some((x) => (x.barras || []).some((b) => b.travada))
+    || (d.tecido || []).some((t) => (t.larguras || []).some((l) => (l.rolos || []).some((r) => (r.faixas || []).some((f) => f.travada))))
+    || (d.tecido_fora_do_plano || []).some(foraCortada)));
+  /** o lote SEM o já cortado: { d, cortado: { perfis[{perfil, nums, todas}], rolos[{rotulo, faixas, todas}], faixas, pecas_tecido, fora } } */
+  function semOJaCortado(d) {
+    const cortado = { perfis: [], rolos: [], faixas: 0, pecasTecido: new Set(), fora: 0 };
+    const perfis = (d.perfis || []).map((x) => {
+      const barras = (x.barras || []).filter((b) => !b.travada);
+      const jc = (x.barras || []).length - barras.length;
+      if (!jc) return x;
+      cortado.perfis.push({ perfil: x.perfil, nums: (x.barras || []).filter((b) => b.travada).map((b) => b.n), todas: !barras.length });
+      if (!barras.length) return null;
+      const { barras_travadas: _bt, ...resto } = x;
+      const cortes = barras.reduce((n, b) => n + (b.cortes || []).filter((c) => !(Number(c.emenda) > 1)).length, 0);
+      return { ...resto, barras, n_barras: barras.length, cortes, ja_cortadas: jc };
+    }).filter(Boolean);
+    const somaFaixas = (r) => (r.faixas || []).reduce((m, f) => m + (Number(f.comprimento_m) || 0), 0);
+    const tecido = (d.tecido || []).map((t) => {
+      const larguras = (t.larguras || []).map((l) => {
+        let mexeu = false;
+        const rolos = (l.rolos || []).map((r) => {
+          const faixas = (r.faixas || []).filter((f) => !f.travada);
+          const jc = (r.faixas || []).length - faixas.length;
+          if (!jc) return r;
+          mexeu = true; cortado.faixas += jc;
+          for (const f of r.faixas) if (f.travada) for (const pr of f.pecas || []) cortado.pecasTecido.add(Number(pr.id));
+          cortado.rolos.push({ rotulo: r.estoque && r.estoque.codigo ? r.estoque.codigo : `${r.n != null ? `rolo ${r.n}` : 'faixas'} de ${num(l.largura_rolo)} m`, faixas: jc, todas: !faixas.length });
+          return faixas.length ? { ...r, faixas, usado_m: null, ja_cortadas: jc } : null;
+        }).filter(Boolean);
+        if (!mexeu) return l;
+        const fx = rolos.flatMap((r) => r.faixas || []);
+        const est = rolos.filter((r) => r.estoque); const comp = rolos.filter((r) => r.a_comprar);
+        const m2 = (v) => Math.round(v * 100) / 100;
+        return {
+          ...l, rolos, n_rolos_a_cortar: rolos.filter((r) => r.n != null).length || rolos.length, metros: m2(rolos.reduce((n, r) => n + somaFaixas(r), 0)), faixas: fx.length,
+          pecas: new Set(fx.flatMap((f) => (f.pecas || []).map((x) => Number(x.id)))).size,
+          ponta_m: rolos.every((r) => r.ponta_m != null) ? m2(rolos.reduce((n, r) => n + Number(r.ponta_m), 0)) : l.ponta_m,
+          n_rolos_estoque: est.length, metros_estoque: m2(est.reduce((n, r) => n + (r.usado_m != null ? Number(r.usado_m) : somaFaixas(r)), 0)),
+          n_rolos_comprar: comp.length, metros_comprar: comp.length === (l.n_rolos_comprar || 0) ? l.metros_comprar : m2(comp.reduce((n, r) => n + (Number(r.metros_rolo) || somaFaixas(r)), 0)),
+        };
+      }).filter((l) => (l.rolos || []).length);
+      return larguras.length ? { ...t, larguras } : null;
+    }).filter(Boolean);
+    const fora = (d.tecido_fora_do_plano || []).filter((id) => { const c = foraCortada(id); if (c) cortado.fora += 1; return !c; });
+    return { d: { ...d, perfis, tecido, tecido_fora_do_plano: fora }, cortado: { ...cortado, pecas_tecido: cortado.pecasTecido.size } };
+  }
+  /** o documento de corte (`fn`) só com o que falta — salvo quando o PCP pediu para ver tudo, ou não há nada cortado */
+  const soOQueFalta = (fn) => () => {
+    const d = estado.d;
+    if (estado.mostrarTudo || !temJaCortado(d)) return fn();
+    const f = semOJaCortado(d);
+    estado.d = f.d; estado.jaCortado = f.cortado;
+    try { return fn(); } finally { estado.d = d; estado.jaCortado = null; }
+  };
+  /** a nota do já cortado no Corte do tecido / dos perfis (vazia quando o plano não tem nada cortado) */
+  function notaDoJaCortado(oQue) {
+    const jc = estado.jaCortado;
+    const caixa = (marcada) => `<label class="no-print" style="display:inline-flex;gap:6px;align-items:center;margin-left:6px;font-weight:600"><input type="checkbox" id="cx-so-falta"${marcada ? ' checked' : ''}> imprimir só o que falta cortar</label>`;
+    if (!jc) return temJaCortado(estado.d) ? `<div class="nt instr no-print"><span class="sinal">JÁ CORTADO</span><div>Mostrando <b>também o que já foi cortado</b> (marcado JÁ CORTADA).${caixa(false)}</div></div>` : '';
+    const lista = (nums) => faixasDeNumeros(nums);
+    const juntos = (l) => (l.length <= 1 ? l.join('') : `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}`); // (já escapados)
+    const doTecido = jc.rolos.length || jc.fora
+      ? `${jc.rolos.length ? `rolo(s) ${juntos(jc.rolos.map((r) => `<b>${esc(r.rotulo)}</b>${r.todas ? '' : ` (${r.faixas} faixa(s))`}`))} — ${jc.faixas} faixa(s), ${jc.pecas_tecido} peça(s)` : ''}${jc.fora ? `${jc.rolos.length ? '; ' : ''}${jc.fora} peça(s) fora do plano de rolos` : ''}` : '';
+    const dosPerfis = jc.perfis.length ? jc.perfis.map((x) => `${esc(x.perfil)} <b>barra(s) ${lista(x.nums)}</b>${x.todas ? ' (todas)' : ''}`).join(' · ') : '';
+    const texto = oQue === 'tecido'
+      ? (doTecido ? `Já cortado — fora desta impressão: ${doTecido}.` : 'Nenhum tecido deste plano foi cortado ainda.')
+      : (dosPerfis ? `Já cortado — fora desta impressão: ${dosPerfis}.` : 'Nenhuma barra deste plano foi cortada ainda.');
+    return `<div class="nt instr"><span class="sinal">SÓ O QUE FALTA CORTAR</span><div>Esta impressão traz <b>só o que falta cortar</b>. ${texto} ${oQue === 'tecido' ? 'Os rolos e as faixas' : 'As barras'} ficam com os números do plano.${caixa(true)}</div></div>`;
+  }
   /** "PP961-1" ou, sem etiqueta, "Item 3 · #2" */
   const idDaPeca = (p) => `<span class="etq">${p && p.etiqueta ? esc(p.etiqueta) : `Item ${p && p.item_seq != null ? p.item_seq : '?'} · #${p && p.numero != null ? p.numero : '?'}`}</span>`;
 
@@ -955,18 +1029,23 @@
 
   function docTecido() {
     const d = estado.d;
-    if (!d.tecido.length) {
+    if (!d.tecido.length && !(estado.jaCortado && (d.tecido_fora_do_plano || []).length)) {
+      // (14/12) só o que falta, com TODO o tecido do plano já cortado: o documento diz isso (não "sem plano de corte")
+      if (estado.jaCortado) return `${bloco()}${faixaDoPlano()}${avisos(d.avisos)}${notaDoJaCortado('tecido')}${atencao('Todo o tecido deste plano já foi cortado: não há rolo nem faixa a cortar.')}${fim()}`;
       return `${bloco()}${faixaDoPlano()}${avisos(d.avisos)}${atencao('Este pedido não tem plano de corte de tecido: o Núcleo de Produtos não respondeu, ou nenhuma peça entra no aproveitamento de rolo.')}${fim()}`;
     }
     const larguras = d.tecido.flatMap((t) => t.larguras.map((l) => ({ t, l })));
-    const totRolos = larguras.every(({ l }) => l.n_rolos != null) ? larguras.reduce((s, { l }) => s + l.n_rolos, 0) : null;
+    // (14/12) com a impressão só do que falta, os rolos A CORTAR (o "ROLO n de N" do cartão segue com o total do plano)
+    const nRolosDe = (l) => (l.n_rolos_a_cortar != null ? l.n_rolos_a_cortar : l.n_rolos);
+    const aCortar = (l) => (l.n_rolos_a_cortar != null ? ' a cortar' : '');
+    const totRolos = larguras.every(({ l }) => l.n_rolos != null) ? larguras.reduce((s, { l }) => s + nRolosDe(l), 0) : null;
     const totMetros = larguras.reduce((s, { l }) => s + l.metros, 0);
     const totPontas = larguras.every(({ l }) => l.ponta_m != null) ? larguras.reduce((s, { l }) => s + l.ponta_m, 0) : null;
     const porLargura = larguras.slice(0, larguras.length > 2 ? 4 : 2).map(({ t, l }) => kpi(`Rolo de ${num(l.largura_rolo)} m${d.tecido.length > 1 ? ` · ${t.colecao}` : ''}`,
-      l.rolos_fisicos ? `${l.n_rolos}<small> rolo(s): ${l.n_rolos_estoque} do estoque${l.n_rolos_comprar ? ` · ${l.n_rolos_comprar} a comprar` : ''}</small>`
-        : (l.n_rolos != null ? `${l.n_rolos}<small> rolo(s) de ${num(l.metros_rolo, 0)} m</small>` : `${num(l.metros)}<small> m</small>`),
+      l.rolos_fisicos ? `${nRolosDe(l)}<small> rolo(s)${aCortar(l)}: ${l.n_rolos_estoque} do estoque${l.n_rolos_comprar ? ` · ${l.n_rolos_comprar} a comprar` : ''}</small>`
+        : (l.n_rolos != null ? `${nRolosDe(l)}<small> rolo(s)${aCortar(l)} de ${num(l.metros_rolo, 0)} m</small>` : `${num(l.metros)}<small> m</small>`),
       `${num(l.metros)} m no plano · ${l.faixas} faixa(s) · ${l.pecas} peça(s)`)).join('');
-    const doPedido = larguras.length <= 2 ? kpi('Tecido do pedido', totRolos != null ? `${totRolos}<small> rolo(s)</small>` : `${num(totMetros)}<small> m</small>`, `${num(totMetros)} m no plano · ${d.resumo.pecas} peça(s)`)
+    const doPedido = larguras.length <= 2 ? kpi(estado.jaCortado ? 'Tecido a cortar' : 'Tecido do pedido', totRolos != null ? `${totRolos}<small> rolo(s)</small>` : `${num(totMetros)}<small> m</small>`, `${num(totMetros)} m no plano · ${estado.jaCortado ? larguras.reduce((n, { l }) => n + (Number(l.pecas) || 0), 0) : d.resumo.pecas} peça(s)`)
       + (totPontas != null ? kpi('Sobra nas pontas dos rolos', `${num(totPontas)}<small> m</small>`, 'volta ao estoque') : '') : '';
     const cartoes = porLargura + doPedido;
     const cabDaTabela = `<thead><tr><th class="c">Faixa</th><th class="n">Puxar do rolo</th><th style="width:100px">Etiqueta</th><th class="n" style="width:98px">Largura de corte<span class="th2">atravessada no rolo · cm</span></th><th class="n" style="width:98px">Altura de corte<span class="th2">no comprimento do rolo · cm</span></th><th>${temPartes() ? 'Parte · cômodo' : 'Ambiente'}</th><th class="c" style="width:46px">Feito</th></tr></thead>`;
@@ -975,7 +1054,7 @@
     const cartaoDoRolo = (l, r, t) => `<section class="rolo">
         <div class="rolo-cab"><span class="g">${r.n != null ? `ROLO ${r.n} <span class="sec2" style="font-weight:600">de ${l.n_rolos != null ? l.n_rolos : l.rolos.length}</span>` : 'FAIXAS'}</span>${etiquetaDoRolo(r)}
           <span class="d">largura ${num(l.largura_rolo)} m${l.largura_util_m ? ` (útil ${m23(l.largura_util_m)} m — ${cmM(l.esquadro_largura_cm)} cm de esquadro nas laterais)` : ''} · ${r.faixas.length} faixa(s) · puxar ao todo ${num(r.usado_m != null ? r.usado_m : r.faixas.reduce((n, f) => n + f.comprimento_m, 0))} m${temPartes() && (r.partes || []).length ? ` · peças de ${r.partes.map((x) => pb(x.parte)).join(' ')}` : ''}</span>
-          <span class="dir">${r.excede ? 'FAIXA MAIOR QUE O ROLO' : (r.ponta_m != null ? `sobra no rolo ${num(r.ponta_m)} m` : '')}</span></div>
+          <span class="dir">${r.excede ? 'FAIXA MAIOR QUE O ROLO' : (r.ponta_m != null ? `sobra no rolo ${num(r.ponta_m)} m` : '')}${r.ja_cortadas ? ` · ${r.ja_cortadas} faixa(s) já cortada(s)` : ''}</span></div>
         ${comodosDoRolo(r, t)}
         <div class="rolo-dz">${desenhoDoRolo(l, r)}</div>
         <table>${cabDaTabela}<tbody>${r.faixas.map(linhasDaFaixa).join('')}</tbody></table>
@@ -995,7 +1074,10 @@
     let blocos; let blocoFora = '';
     if (rodadas.length) {
       const prioridade = new Map(d.partes.map((pt) => [pt.parte, pt.rodada]));
-      const comCorte = rodadas.filter((r) => (r.tecido || []).length || r.fora_do_plano > 0);
+      // (14/12) só o que falta: a rodada sem rolo nem peça fora do plano por cortar não sai (está na nota do já cortado)
+      const restaNoTecido = (r) => !estado.jaCortado || larguras.some(({ l }) => l.rolos.some((x) => (l.rolo_a_rolo ? x.rodada === r.n : x.faixas.some((f) => f.rodada === r.n))))
+        || fora.some((p) => prioridade.get(p.parte) === r.n);
+      const comCorte = rodadas.filter((r) => ((r.tecido || []).length || r.fora_do_plano > 0) && restaNoTecido(r));
       blocos = comCorte.map((r, i) => {
         let nRolos = 0; let metros = 0;
         const porLarg = larguras.map(({ t, l }) => {
@@ -1011,14 +1093,14 @@
           ${porLarg}
           ${foraDaRodada.length ? `<div class="sub"><span class="g">PEÇAS FORA DO PLANO</span><span class="d">cortar à parte, cada uma no seu rolo</span><span class="dir">${foraDaRodada.length} peça(s)</span></div>${tabelaDeFora(foraDaRodada)}` : ''}
           ${fimDaRodada(r, 'tecido')}`;
-      }).join('') + notaDasRodadasSem(rodadas, comCorte, 'tecido');
+      }).join('') + notaDasRodadasSem(estado.jaCortado ? rodadas.filter(restaNoTecido) : rodadas, comCorte, 'tecido');
     } else {
       // pedido inteiro: cada largura começa numa folha nova só em pedido grande; pedido pequeno sai corrido
       let primeira = true;
       blocos = larguras.map(({ t, l }) => {
         const quebra = primeira || !grande ? '' : ' quebra'; primeira = false;
         return `<div class="sec${quebra}"><span class="g">ROLO DE ${num(l.largura_rolo)} m</span><span class="d">${esc(t.colecao || '')}${t.cor ? ` · ${esc(t.cor)}` : ''}</span>
-            <span class="dir">${l.rolos_fisicos ? `${l.n_rolos} rolo(s): ${l.n_rolos_estoque} do estoque${l.n_rolos_comprar ? ` + ${l.n_rolos_comprar} a comprar` : ''} · ` : (l.n_rolos != null ? `${l.n_rolos} rolo(s) de ${num(l.metros_rolo, 0)} m · ` : '')}${num(l.metros)} m · ${l.pecas} peça(s)</span></div>
+            <span class="dir">${l.rolos_fisicos ? `${nRolosDe(l)} rolo(s)${aCortar(l)}: ${l.n_rolos_estoque} do estoque${l.n_rolos_comprar ? ` + ${l.n_rolos_comprar} a comprar` : ''} · ` : (l.n_rolos != null ? `${nRolosDe(l)} rolo(s)${aCortar(l)} de ${num(l.metros_rolo, 0)} m · ` : '')}${num(l.metros)} m · ${l.pecas} peça(s)</span></div>
           ${notaDoRolo(l)}
           ${l.rolos.map((r) => cartaoDoRolo(l, r, t)).join('')}`;
       }).join('');
@@ -1028,7 +1110,7 @@
     const parecidos = d.tecido.flatMap((t) => t.nomes_parecidos || []);
     return `${bloco(rodadas.length ? { sub: 'Em rodadas: os rolos que liberam cada parte, na ordem de entrega' } : null)}
       ${faixaDoPlano()}
-      ${avisos(d.avisos)}
+      ${avisos(d.avisos)}${notaDoJaCortado('tecido')}
       ${parecidos.length ? atencao(`Cômodos de nomes parecidos em larguras de rolo diferentes: ${parecidos.map((g) => esc((g.comodos || []).map((c) => `${c.ambiente} (${num(c.largura_rolo)} m)`).join(' × '))).join(' · ')}. Se for o mesmo cômodo, corrija o Ambiente da peça na fila e emita o plano de novo.`) : ''}
       <div class="kpis">${cartoes}</div>
       ${comoFazer([
@@ -1119,7 +1201,11 @@
   // 12/12/2026 — o perfil que passou do TETO da perda (Parâmetros → Perfis) voltou ao encaixe de menor perda: sai da arrumação
   // especial (casado com o tecido, a sequência, a ordem para a serra) — o papel diz, para a montagem não procurar a peça na ordem
   const saiuPelaPerda = (x) => !!(x && x.limites && x.limites.arrumacao === 'menor_perda' && !x.limites.guia_refeita);
+  // 14/12/2026 — os perfis na ORDEM EXATA do Corte do tecido (Parâmetros → a ordem das peças nos perfis casados): a ordem não vem do
+  // perfil de cima, vem das linhas do Corte do tecido — todos os perfis na mesma ordem
+  const naOrdemDoTecido = () => !!(estado.d && estado.d.perfis_casados && estado.d.perfis_casados.ordem === 'tecido');
   const papelNaSequencia = (x) => (saiuPelaPerda(x) ? `<b>encaixe de menor perda</b> — ${FORA_DA_ORDEM[x.limites.deixou] || 'em vez do encaixe do plano'} (perda acima do teto)`
+    : naOrdemDoTecido() && (x.guia_da_sequencia || x.segue_sequencia) ? 'na <b>ordem do Corte do tecido</b>'
     : (x.guia_da_sequencia ? `<b>dá a sequência das peças</b>${x.limites && x.limites.guia_refeita ? ' (no encaixe de menor perda)' : ''}`
       : (x.ordena_as_pecas_sem ? `dá a ordem das peças sem <b>${esc(x.ordena_as_pecas_sem)}</b>; nas outras, segue a sequência`
         : (x.segue_sequencia ? `na sequência de <b>${esc(x.segue_sequencia)}</b>` : ''))));
@@ -1206,7 +1292,8 @@
   /** o resumo do pedido POR RODADA (totais de cada rodada) e as barras de cada perfil em cada rodada */
   const RODADAS_POR_QUADRO = 8;
   function resumoPorRodada(rodadas) {
-    const comCorte = (rodadas || []).filter((r) => (r.perfis || []).length);
+    const comCorte = (rodadas || []).filter((r) => (r.perfis || []).length
+      && (!estado.jaCortado || r.perfis.some((y) => { const x = perfilDe(y.perfil); return !!(x && x.barras.some((b) => b.rodada === r.n)); })));
     if (!comCorte.length) return '';
     const linhas = comCorte.map((r) => {
       const contas = r.perfis.map((y) => { const x = perfilDe(y.perfil); return x ? { ...contaDasBarras(x, x.barras.filter((b) => b.rodada === r.n)), perfil: x.perfil } : null; }).filter(Boolean);
@@ -1280,6 +1367,7 @@
   }
   function docPerfis() {
     const d = estado.d;
+    if (!d.perfis.length && estado.jaCortado) return `${bloco()}${faixaDoPlano()}${avisos(d.avisos)}${notaDoJaCortado('perfis')}${atencao('Todas as barras de perfil deste plano já foram cortadas: não há barra a cortar.')}${fim()}`;
     if (!d.perfis.length) {
       return `${bloco()}${faixaDoPlano()}${avisos(d.avisos)}${atencao('Este pedido não tem cortes de perfil: as peças não têm Estrutura do Produto no PCP e o plano de corte por peça não veio do Núcleo de Produtos.')}${fim()}`;
     }
@@ -1325,17 +1413,19 @@
     const rodadas = rodadasDoCorte();
     let blocos;
     if (rodadas.length) {
-      const comCorte = rodadas.filter((r) => (r.perfis || []).length);
+      // (14/12) só o que falta: a rodada sem barra por cortar não sai (está na nota do já cortado)
+      const restaNosPerfis = (r) => !estado.jaCortado || (r.perfis || []).some((y) => { const x = perfilDe(y.perfil); return !!(x && x.barras.some((b) => b.rodada === r.n)); });
+      const comCorte = rodadas.filter((r) => (r.perfis || []).length && restaNosPerfis(r));
       blocos = comCorte.map((r, i) => {
-        const daRodada = r.perfis.map((y) => { const x = perfilDe(y.perfil); return x ? { y, x, barras: x.barras.filter((b) => b.rodada === r.n) } : null; }).filter(Boolean);
-        const contas = daRodada.map((z) => ({ ...contaDasBarras(z.x, z.barras), perfil: z.x.perfil, nums: faixasDeNumeros(z.barras.map((b) => b.n)), de: z.x.n_barras }));
+        const daRodada = r.perfis.map((y) => { const x = perfilDe(y.perfil); return x ? { y, x, barras: x.barras.filter((b) => b.rodada === r.n) } : null; }).filter((z) => z && (!estado.jaCortado || z.barras.length));
+        const contas = daRodada.map((z) => ({ ...contaDasBarras(z.x, z.barras), perfil: z.x.perfil, nums: faixasDeNumeros(z.barras.map((b) => b.n)), de: z.x.n_barras + (z.x.ja_cortadas || 0) }));
         const t = somaDasContas(contas);
         // 09/12/2026 — cada perfil é um BLOCO que não se divide na folha (.perfil-bl): a quebra de página cai ENTRE um
         // perfil e outro; o perfil maior que uma folha começa numa folha nova
         const porPerfil = daRodada.map(({ y, x, barras }, j) => {
           const k = contas[j];
           return `<div class="perfil-bl"><div class="sub"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m${regraDoPerfil(x) ? ` · ${regraDoPerfil(x)}` : ''}${sobraNoCabecalho(x)}${papelNaSequencia(x) ? ` · ${papelNaSequencia(x)}` : ''}</span>
-              <span class="dir">barra(s) ${k.nums} de ${x.n_barras}</span></div>
+              <span class="dir">barra(s) ${k.nums} de ${x.n_barras + (x.ja_cortadas || 0)}</span></div>
             ${faixaDaConta(k)}
             ${deDoPerfil('de' in y ? y : x) ? `<div class="sec2" style="margin:-2px 0 4px">${deDoPerfil('de' in y ? y : x)}</div>` : ''}<div class="barras">${cabDasBarras}${linhasDasBarras(x, barras)}</div></div>`;
         });
@@ -1348,12 +1438,12 @@
           ? `<div class="rd-ini">${cab}${resumoDaRodada}${porPerfil[0]}</div>${porPerfil.slice(1).join('')}`
           : `${cab}${resumoDaRodada}${porPerfil.join('')}`;
         return `${ini}${fimDaRodada(r, 'perfis')}`;
-      }).join('') + notaDasRodadasSem(rodadas, comCorte, 'perfis');
+      }).join('') + notaDasRodadasSem(estado.jaCortado ? rodadas.filter(restaNosPerfis) : rodadas, comCorte, 'perfis');
     } else {
       // cada perfil começa numa folha nova só em pedido grande
       const folhaPorPerfil = totBarras > 30;
       blocos = d.perfis.map((x, i) => `<div class="perfil-bl"><div class="sec${i && folhaPorPerfil ? ' quebra' : ''}"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m${regraDoPerfil(x) ? ` · ${regraDoPerfil(x)}` : ''}${sobraNoCabecalho(x)}${papelNaSequencia(x) ? ` · ${papelNaSequencia(x)}` : ''}</span>
-          <span class="dir">${x.n_barras} barra(s) · ${x.cortes} corte(s) · ${num(contaDe.get(x).metros)} m · sobra ${num(contaDe.get(x).sobra)} m</span></div>
+          <span class="dir">${x.ja_cortadas ? `barra(s) ${faixasDeNumeros(x.barras.map((b) => b.n))} · ` : ''}${x.n_barras} barra(s) · ${x.cortes} corte(s) · ${num(contaDe.get(x).metros)} m · sobra ${num(contaDe.get(x).sobra)} m</span></div>
         ${deDoPerfil(x) ? `<div class="sec2" style="margin:-2px 0 4px">${deDoPerfil(x)}</div>` : ''}<div class="barras">${cabDasBarras}${linhasDasBarras(x, x.barras)}</div></div>`).join('');
     }
     const formulas = (d.itens_por_formula || []).length ? `<h2>Itens por fórmula (sem medida de barra)</h2>
@@ -1364,7 +1454,7 @@
       : (d.perfis.every((x) => x.origem === 'nucleo') ? 'As medidas são as do <b>plano de corte do Núcleo de Produtos</b>.' : 'As medidas vêm da <b>Estrutura do Produto</b> (PCP) e, nas peças sem Estrutura, do Núcleo de Produtos.');
     return `${bloco(rodadas.length ? { sub: 'Em rodadas: as barras que liberam cada parte, na ordem de entrega' } : null)}
       ${faixaDoPlano()}
-      ${avisos(d.avisos)}
+      ${avisos(d.avisos)}${notaDoJaCortado('perfis')}
       <div class="kpis">
         ${kpi('Barras', totBarras, `${d.perfis.length} perfil(is)`)}
         ${kpi('Cortes', totCortes, `${d.resumo.pecas} peça(s)`)}
@@ -1373,7 +1463,9 @@
       </div>
       ${comoFazer([
     rodadas.length ? `<b>Siga as rodadas na ordem</b>, junto com o corte do tecido: cada rodada tem as barras que liberam uma parte. Dentro dela, <b>um perfil por vez</b>${seqDosPerfis() ? `, começando por <b>${esc(seqDosPerfis().guia)}</b>` : ''}.` : (seqDosPerfis() ? `<b>Um perfil por vez</b>, começando por <b>${esc(seqDosPerfis().guia)}</b>.` : '<b>Um perfil por vez.</b> Cada linha é uma barra: corte da esquerda para a direita, do maior para o menor.'),
-    ...(d.perfis_casados && d.perfis_casados.ligado && d.perfis_casados.barras != null
+    ...(d.perfis_casados && d.perfis_casados.ligado && d.perfis_casados.barras != null && naOrdemDoTecido()
+      ? [`<b>Na ordem do tecido:</b> em <b>todos os perfis</b> as peças saem na <b>mesma ordem do Corte do tecido</b> — rolo, faixa, peça: a cabeça de cada peça (bandô, trilho plus ou tubo) e os demais perfis dela. A divisória “peças do rolo N” marca onde começa cada rolo: corte cada perfil até a mesma divisória e as peças daquele rolo ficam com todos os perfis. Junte os cortes pela etiqueta.${excecaoDaPerda('casado', 'fora da ordem do tecido')}`]
+      : d.perfis_casados && d.perfis_casados.ligado && d.perfis_casados.barras != null
       ? [`<b>Casados com o tecido:</b> todos os perfis saem na <b>ordem do corte do tecido</b> — a divisória “peças do rolo N” marca onde começa cada rolo. Corte cada perfil até a mesma divisória: as peças daquele rolo ficam com todos os perfis para a montagem. Junte os cortes da mesma etiqueta.${excecaoDaPerda('casado', 'fora da ordem dos rolos')}`]
       : (seqDosPerfis() ? [`<b>A mesma sequência de peças em todos os perfis:</b> os outros perfis saem na ordem das peças de <b>${esc(seqDosPerfis().guia)}</b> — a peça das primeiras barras dele está nas primeiras barras de cada perfil. Junte os cortes da mesma etiqueta para a montagem.${excecaoDaPerda(null, 'fora da sequência')}`] : [])),
     `Cada linha é uma <b>barra</b>: corte da esquerda para a direita. <b>Marque a etiqueta</b> da peça no corte${temPartes() ? ' e separe pela <b>parte</b> (o número no quadro), junto com o tecido' : ''}.`,
@@ -1384,9 +1476,9 @@
       ${notaDaBarra}
       ${notaDaPerda}
       ${d.retalho_dos_perfis && d.retalho_dos_perfis.ligado ? ((r) => `<div class="nt instr"><span class="sinal">SOBRA MÍNIMA</span><div>O plano arruma os cortes para que cada sobra seja quase zero ou de pelo menos ${(r.por_perfil || []).length ? `a sobra mínima${Number(r.sobra_minima_cm) > 0 ? ` (<b>${cm(r.sobra_minima_cm)} cm</b>; ` : ' ('}do perfil: ${r.por_perfil.map((y) => `${esc(y.perfil)} <b>${cm(y.sobra_minima_cm)} cm</b>`).join(', ')})` : `<b>${cm(r.sobra_minima_cm)} cm</b>`} (volta ao estoque), sem barra a mais. Retalho neste plano: <b>${num(r.retalho_m)} m</b>${r.retalho_sem_m > r.retalho_m ? ` — sem a arrumação seriam ${num(r.retalho_sem_m)} m` : ''}${r.barras < r.barras_sem ? `, e ${r.barras_sem - r.barras} barra(s) a menos` : ''}.</div></div>`)(d.retalho_dos_perfis) : ''}
-      ${d.perfis_casados && d.perfis_casados.ligado && d.perfis_casados.barras != null ? ((pc) => `<div class="nt instr"><span class="sinal">CASADOS COM O TECIDO</span><div>As barras seguem a <b>ordem do corte do tecido</b>, rolo a rolo (a divisória em cada perfil diz o rolo): cortadas as barras de um rolo, as peças dele têm <b>todos os perfis</b> e a montagem pode começar. ${pc.tecido_cortado ? `Primeiro as <b>${pc.tecido_cortado} peça(s) com o tecido JÁ CORTADO</b>. ` : ''}A sobra de uma barra pode levar peças de até ${pc.janela} rolo(s) à frente${pc.puxadas ? ` (${pc.puxadas} peça(s) adiantadas assim)` : ''} — nunca deixa peça para depois do rolo dela. ${pc.barras > pc.barras_sem_casar ? `Casar custa <b>${pc.barras - pc.barras_sem_casar} barra(s) a mais</b> que a sequência pelo perfil de cima — já estão nesta conta e na lista de compra.` : 'Neste pedido, casar com o tecido não custou barra a mais.'}${excecaoDaPerda('casado', 'fora da ordem dos rolos')}${d.tecido_mantido ? ` <b>O corte do tecido é o da versão ${d.tecido_mantido.versao}</b>, como estava — só os perfis foram replanejados.` : ''}</div></div>`)(d.perfis_casados) : ''}
+      ${d.perfis_casados && d.perfis_casados.ligado && d.perfis_casados.barras != null && naOrdemDoTecido() ? ((pc) => `<div class="nt instr"><span class="sinal">NA ORDEM DO TECIDO</span><div>As barras seguem a <b>ordem exata do Corte do tecido</b>: em cada perfil as peças estão na mesma ordem das linhas do Corte do tecido (rolo → faixa → peça), sem adiantar peça de outro rolo — cortadas as barras de um rolo, as peças dele têm <b>todos os perfis</b>. ${pc.tecido_cortado ? `Primeiro as <b>${pc.tecido_cortado} peça(s) com o tecido JÁ CORTADO</b>. ` : ''}Uma barra pode terminar no rolo seguinte (a divisória marca). ${pc.barras > pc.barras_sem_casar ? `Seguir a ordem do tecido custa <b>${pc.barras - pc.barras_sem_casar} barra(s) a mais</b> que a sequência pelo perfil de cima — já estão nesta conta e na lista de compra.` : 'Neste pedido, seguir a ordem do tecido não custou barra a mais.'}${excecaoDaPerda('casado', 'fora da ordem do tecido')}${d.tecido_mantido ? ` <b>O corte do tecido é o da versão ${d.tecido_mantido.versao}</b>, como estava — só os perfis foram replanejados.` : ''}</div></div>`)(d.perfis_casados) : d.perfis_casados && d.perfis_casados.ligado && d.perfis_casados.barras != null ? ((pc) => `<div class="nt instr"><span class="sinal">CASADOS COM O TECIDO</span><div>As barras seguem a <b>ordem do corte do tecido</b>, rolo a rolo (a divisória em cada perfil diz o rolo): cortadas as barras de um rolo, as peças dele têm <b>todos os perfis</b> e a montagem pode começar. ${pc.tecido_cortado ? `Primeiro as <b>${pc.tecido_cortado} peça(s) com o tecido JÁ CORTADO</b>. ` : ''}A sobra de uma barra pode levar peças de até ${pc.janela} rolo(s) à frente${pc.puxadas ? ` (${pc.puxadas} peça(s) adiantadas assim)` : ''} — nunca deixa peça para depois do rolo dela. ${pc.barras > pc.barras_sem_casar ? `Casar custa <b>${pc.barras - pc.barras_sem_casar} barra(s) a mais</b> que a sequência pelo perfil de cima — já estão nesta conta e na lista de compra.` : 'Neste pedido, casar com o tecido não custou barra a mais.'}${excecaoDaPerda('casado', 'fora da ordem dos rolos')}${d.tecido_mantido ? ` <b>O corte do tecido é o da versão ${d.tecido_mantido.versao}</b>, como estava — só os perfis foram replanejados.` : ''}</div></div>`)(d.perfis_casados) : ''}
       ${d.serra_dos_perfis && d.serra_dos_perfis.ligada ? quadroDaSerra(d.serra_dos_perfis) : ''}
-      ${seqDosPerfis() ? `<div class="nt instr"><span class="sinal">A SEQUÊNCIA</span><div>${ordemDosNiveis(seqDosPerfis())} (${seqDosPerfis().origem === 'parametro' ? 'escolhido nos Parâmetros' : 'o que custa menos barras a mais'}); ${seqDosPerfis().perfis_que_seguem} perfil(is) seguem a mesma ordem${porRodadasNaSeq() ? ', rodada por rodada' : ''}. ${seqDosPerfis().barras_a_mais > 0 ? `Seguir a ordem custa <b>${seqDosPerfis().barras_a_mais} barra(s) a mais</b> que o melhor encaixe de cada perfil — já estão nesta conta e na lista de compra.` : 'Neste pedido, seguir a ordem não custou barra a mais.'}${d.perfis.some((x) => x.guia_da_sequencia && x.limites && x.limites.guia_refeita) ? ' A perda do perfil que dá a sequência passava do teto: ele saiu no <b>encaixe de menor perda</b> e os outros seguem a ordem das peças nesse encaixe.' : ''}${excecaoDaPerda(null, 'fora da sequência')}</div></div>` : ''}
+      ${seqDosPerfis() && !naOrdemDoTecido() ? `<div class="nt instr"><span class="sinal">A SEQUÊNCIA</span><div>${ordemDosNiveis(seqDosPerfis())} (${seqDosPerfis().origem === 'parametro' ? 'escolhido nos Parâmetros' : 'o que custa menos barras a mais'}); ${seqDosPerfis().perfis_que_seguem} perfil(is) seguem a mesma ordem${porRodadasNaSeq() ? ', rodada por rodada' : ''}. ${seqDosPerfis().barras_a_mais > 0 ? `Seguir a ordem custa <b>${seqDosPerfis().barras_a_mais} barra(s) a mais</b> que o melhor encaixe de cada perfil — já estão nesta conta e na lista de compra.` : 'Neste pedido, seguir a ordem não custou barra a mais.'}${d.perfis.some((x) => x.guia_da_sequencia && x.limites && x.limites.guia_refeita) ? ' A perda do perfil que dá a sequência passava do teto: ele saiu no <b>encaixe de menor perda</b> e os outros seguem a ordem das peças nesse encaixe.' : ''}${excecaoDaPerda(null, 'fora da sequência')}</div></div>` : ''}
       <div class="nt instr"><span class="sinal">A MEDIDA</span><div>${fonte} A medida de cada corte já é a <b>final</b>, em cm — não é preciso descontar nada; a regra de cada perfil está no resumo abaixo.</div></div>
       <h2>Resumo por perfil</h2>
       <table><thead><tr><th>Perfil · como a medida é calculada</th><th class="n">Cortes</th><th class="n">Metros</th><th class="n">Barras</th><th class="n">Sobra</th><th class="n">Perda</th><th style="width:116px">Aproveitamento</th><th class="so-print" style="width:${detalhado ? 74 : 110}px">${detalhado ? 'REAL barras usadas' : 'REAL: barras usadas (só se diferente)'}</th>${detalhado ? '<th class="so-print" style="width:74px">REAL sobras guardadas</th>' : ''}</tr></thead><tbody>${resumo}</tbody>
@@ -1713,7 +1805,7 @@
       ${fim()}`;
   }
 
-  const RENDER = { partes: docPartes, separacao: docSeparacao, tecido: docTecido, perfis: docPerfis, montagem: docMontagem, entrega: docEntrega, consumo: docConsumo, compra: docCompra };
+  const RENDER = { partes: docPartes, separacao: docSeparacao, tecido: soOQueFalta(docTecido), perfis: soOQueFalta(docPerfis), montagem: docMontagem, entrega: docEntrega, consumo: docConsumo, compra: docCompra };
 
   // ── CONTROLE DE IMPRESSÃO — cada documento registra a sua (os que saem por parte, também por parte) ──
   function avisoDeImpressao() {
@@ -2016,6 +2108,7 @@
       estado.parte = '';
       await aposMudarOPlano();
     });
+    liga('#cx-so-falta', async (el) => { estado.mostrarTudo = !el.checked; render(); });
     liga('#sel-sequencia', async (el) => {
       el.disabled = true;
       await api('pcp/pedido/producao/sequencia', { method: 'PUT', body: { pedido: estado.pedido, sequencia: el.value || null } });

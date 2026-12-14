@@ -43,7 +43,7 @@ import { custoRealDoPedido, registroDeCusto } from '../custo-real-db.js';
 import { situacaoDaBaixa, gravarBaixaDoCorte } from '../corte-feito-db.js';
 import {
   PRODUCAO_CFG_PADRAO, producaoCfg, materiaisDasEstruturas,
-  ORDENS_DAS_ETIQUETAS, DOCUMENTOS_DO_SETOR, chaveMaterial, papelDoCorte,
+  ORDENS_DAS_ETIQUETAS, ORDENS_DOS_CASADOS, DOCUMENTOS_DO_SETOR, chaveMaterial, papelDoCorte,
   gruposDeNomesParecidos, chaveDoParDistinto, textoDaMudanca, planoDoDesfazer, validarMudancasEmMassa, previaDoConjunto,
   mudancasPosteriores, deParaDosRenomes, deParaDoDesfazer, marcadosParaJuntar,
   conferirLimitesDosPerfis, juntarLimitesDosPerfis, PERFIS_LIMITES_MAX,
@@ -956,6 +956,7 @@ r.put('/producao/cfg', requireAdmin, requireCsrf, ah(async (req, res) => {
   if (d.perfis_serra !== undefined && typeof d.perfis_serra !== 'boolean') throw new HttpError(422, 'perfis_serra: envie true (as medidas iguais seguidas na serra) ou false (a ordem de sempre)');
   if (d.perfis_evita_retalho !== undefined && typeof d.perfis_evita_retalho !== 'boolean') throw new HttpError(422, 'perfis_evita_retalho: envie true (o plano evita retalho — sobra abaixo da sobra mínima — sem barra a mais) ou false (o encaixe de sempre)');
   if (d.perfis_casados_com_tecido !== undefined && typeof d.perfis_casados_com_tecido !== 'boolean') throw new HttpError(422, 'perfis_casados_com_tecido: envie true (o corte dos perfis segue o corte do tecido, rolo a rolo) ou false (a sequência pelo perfil de cima, como até 11/12)');
+  if (d.perfis_casados_ordem !== undefined && !ORDENS_DOS_CASADOS.includes(d.perfis_casados_ordem)) throw new HttpError(422, 'perfis_casados_ordem: envie "rolo" (por rolo, no melhor encaixe do perfil de cima) ou "tecido" (na ordem exata do Corte do tecido: rolo, faixa, peça)');
   if (d.perfil_guia !== undefined && (typeof d.perfil_guia !== 'string' || d.perfil_guia.trim().length > 300)) throw new HttpError(422, 'Perfis que dão a sequência: informe os nomes dos materiais da barra, em ordem de prioridade e separados por vírgula (até 300 caracteres), ou deixe vazio (automático)');
   if (d.consumo && d.consumo.nivel !== undefined && !['pedido', 'detalhado'].includes(d.consumo.nivel)) throw new HttpError(422, 'O nível do planejado × consumido deve ser "pedido" (resumido) ou "detalhado" (rolo a rolo e parte a parte)');
   // número fora da faixa NÃO vira o padrão em silêncio: recusa dizendo o campo

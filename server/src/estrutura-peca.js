@@ -72,6 +72,10 @@ export const PRODUCAO_CFG_PADRAO = Object.freeze({
   // ligado a ordem para a serra não se aplica. false = as rodadas por parte de antes (`producao.js sequenciaCasada`)
   perfis_casados_com_tecido: true,
   perfis_casados_janela: 3,
+  // 14/12/2026 — A ORDEM DAS PEÇAS nos perfis casados: 'rolo' (o de sempre — dentro do rolo o melhor encaixe do perfil de cima e a
+  // sobra completada com os próximos rolos) ou 'tecido' (a ordem EXATA do Corte do tecido — rolo, faixa, peça — em todos os perfis:
+  // pedido do cliente de 14/12, "sair na sequência de corte dos rolos"; `producao.js sequenciaDoTecido`)
+  perfis_casados_ordem: 'rolo',
   // 12/12/2026 — OS LIMITES POR PERFIL (decisão do cliente: "um limite de sobra por perfil (...) a sobra mínima de cada um além da
   // porcentagem de perda tolerável"): chave = o material da barra (`chaveMaterial`) → { nome, sobra_minima_cm, perda_max_pct }.
   // `sobra_minima_cm` vazio (null) = a sobra mínima geral (`consumo.sobra_minima.perfil_cm`); `perda_max_pct` vazio = sem teto. A
@@ -114,6 +118,8 @@ const num = (v, padrao, { min = -Infinity, max = Infinity } = {}) => {
 export const NIVEIS_DO_CONSUMO = ['pedido', 'detalhado'];
 /** a ordem das etiquetas: 'plano' (a do documento que o setor segue) ou 'pedido' (a dos itens) */
 export const ORDENS_DAS_ETIQUETAS = ['plano', 'pedido'];
+/** 14/12/2026 — a ordem das peças nos perfis casados com o tecido: por rolo (o de sempre) ou a ordem exata do Corte do tecido */
+export const ORDENS_DOS_CASADOS = ['rolo', 'tecido'];
 /** o documento que um setor pode seguir (a MESMA lista de `sequencia-plano.js SEQUENCIAS_DE_ETIQUETA`) */
 export const DOCUMENTOS_DO_SETOR = ['tecido', 'perfis', 'montagem', 'pedido'];
 
@@ -152,6 +158,7 @@ export function producaoCfg(bruto) {
     perfis_serra_limite_pct: num(o.perfis_serra_limite_pct, p.perfis_serra_limite_pct, { min: 0, max: 100 }),
     perfis_casados_com_tecido: o.perfis_casados_com_tecido === undefined ? p.perfis_casados_com_tecido : o.perfis_casados_com_tecido === true,
     perfis_casados_janela: Math.round(num(o.perfis_casados_janela, p.perfis_casados_janela, { min: 0, max: 10 })),
+    perfis_casados_ordem: ORDENS_DOS_CASADOS.includes(o.perfis_casados_ordem) ? o.perfis_casados_ordem : p.perfis_casados_ordem,
     perfis_limites: limitesDosPerfis(o.perfis_limites),
     barras_sem_cor_palavras: semCor,
     setores_de_corte: Array.isArray(o.setores_de_corte)

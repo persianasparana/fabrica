@@ -633,6 +633,24 @@ export function sequenciaCasada({ grupos = [], medidas = new Map(), niveis = [],
 }
 
 /**
+ * 14/12/2026 — OS PERFIS NA ORDEM EXATA DO CORTE DO TECIDO (pedido do cliente com o PED-2026/0025: "em vez de rodadas, sair na
+ * sequência de corte dos rolos, lembrando do corte das cabeças das peças: se bandô, os demais perfis seguem a sequência; se
+ * trilho plus, os demais seguem; se tubo, os demais seguem" — para casar as peças na montagem). Parâmetro
+ * `perfis_casados_ordem: 'tecido'` (o padrão 'rolo' é a `sequenciaCasada`). A sequência das peças é a do documento Corte do tecido
+ * — os grupos na ordem (antes de tudo o tecido JÁ CORTADO), e em cada grupo a ordem das faixas e das peças —, sem o melhor encaixe
+ * dentro do rolo e sem adiantar peça de outro rolo: em TODOS os perfis as peças saem na ordem em que saem dos rolos; o perfil de
+ * cima de cada peça (a cabeça: bandô, trilho plus ou tubo) é cortado nessa ordem e os demais perfis dela também. A barra fecha onde
+ * a peça seguinte não cabe (`encaixarNaSequencia[SemRetalho]`) e pode passar de um rolo ao seguinte.
+ * @param grupos [{ ids }] na ordem do corte do tecido  @param medidas Map(id → …) — só as peças com corte de perfil a fazer
+ * @returns o mesmo formato de `sequenciaCasada` (`puxadas` = 0)
+ */
+export function sequenciaDoTecido(grupos = [], medidas = new Map()) {
+  const ids = []; const grupoDe = new Map();
+  grupos.forEach((g, gi) => { for (const id of (g && g.ids) || []) { const n = Number(id); if (medidas.has(n) && !grupoDe.has(n)) { grupoDe.set(n, gi); ids.push(n); } } });
+  return { ids, grupoDe, puxadas: 0 };
+}
+
+/**
  * As MARGENS DE PRODUÇÃO do lote: o eco do Núcleo (`parametros.folgas_producao` da lista de materiais, v14.104)
  * ou, com o Núcleo anterior, só a serra dos parâmetros do PCP.
  * `faixa_esquadro_cm` é o CORTE ENTRE MANTAS (o nome da chave é o da v14.104 — o Núcleo v14.105 deu à margem o
@@ -2050,8 +2068,11 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     const primeiro = ordemDosCandidatos(candidatos)[0];
     const guiaC = mesma ? (porParametro || { niveis: [{ chaves: [primeiro.chave], materiais: [primeiro.material] }], origem: 'automatico' }) : null;
     const janela = conf.perfis_casados_janela != null ? Number(conf.perfis_casados_janela) : JANELA_CASADA_PADRAO;
+    // 14/12/2026 — `perfis_casados_ordem: 'tecido'`: a ordem EXATA do Corte do tecido (rolo → faixa → peça) em todos os perfis
+    const naOrdemDoTecido = conf.perfis_casados_ordem === 'tecido';
     const cache = new Map();
     const seqDe = (niveis) => {
+      if (naOrdemDoTecido) { if (!cache.has('tecido')) cache.set('tecido', sequenciaDoTecido(gruposSeq, medidas)); return cache.get('tecido'); }
       const k = JSON.stringify(niveis);
       if (!cache.has(k)) {
         const gTopo = grupos.find((g) => niveis[0].includes(chaveMaterial(g.material)));
@@ -2081,7 +2102,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     return {
       guia: guiaC, encaixes: encs, mais,
       casado: {
-        janela, puxadas, rodada_atual: rodadaAtual, tecido_cortado: g0.size,
+        janela, puxadas, rodada_atual: rodadaAtual, tecido_cortado: g0.size, ...(naOrdemDoTecido ? { ordem: 'tecido' } : {}),
         grupos: gruposSeq.map((g) => ({ chave: g.chave, rotulo: rotuloDoGrupo(g), rodada: g.rodada, pecas: g.ids.length, ...(g.cortado ? { cortado: true } : {}) })),
       },
     };
