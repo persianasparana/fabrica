@@ -28,10 +28,13 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (14/12/2026)
-- **Pendente de deploy (14/12/2026): O CORTE NA ORDEM DO TECIDO + IMPRIMIR SÓ O QUE FALTA** —
-  `deploy/aplicar-corte-na-ordem-do-tecido.sh` (versão `2026.12.14a`; cumulativo sobre a 12b no ar — o script dela aborta depois
-  do `git pull` e aponta este; tabela `pcp_tecido_descontado` no boot; não muda preço). Leva junto a sobra mínima e a perda
-  tolerável POR PERFIL (a antiga "2026.12.12c") e o replanejar depois do já cortado (T1a/T1b). Seção "Estado (14/12/2026)" abaixo.
+- **Pendente de deploy (14/12/2026, 2ª entrega): ETIQUETAS SÓ DAS PEÇAS QUE AINDA NÃO FORAM BAIXADAS** —
+  `deploy/aplicar-etiquetas-so-o-que-falta.sh` (versão `2026.12.14b`; cumulativo sobre a 14a no ar — o script dela aborta depois
+  do `git pull` e aponta este; sem migration; não muda preço). Seção "Estado (14/12/2026)" abaixo, último item.
+- **Em produção desde 14/12/2026 17:03 (commit 104d53d): O CORTE NA ORDEM DO TECIDO + IMPRIMIR SÓ O QUE FALTA** —
+  `deploy/aplicar-corte-na-ordem-do-tecido.sh` (versão `2026.12.14a`; tabela `pcp_tecido_descontado` no boot; não muda preço).
+  Levou junto a sobra mínima e a perda tolerável POR PERFIL (a antiga "2026.12.12c") e o replanejar depois do já cortado
+  (T1a/T1b). Seção "Estado (14/12/2026)" abaixo.
 - **Novo (10/12/2026): RECARREGAR UM PEDIDO JÁ NA FILA** — `server/bin/recarregar-pedido.js --pedido PED-… [--aplicar]`
   (`src/recarregar-pedido.js`, teste `test/recarregar-pedido.test.mjs`): relê o pedido no Comercial e atualiza NO LUGAR os campos
   descritivos dos itens (ambiente/cômodo e grupo, atributos, observações, cor do perfil e acionamento quando vierem, a spec da
@@ -372,7 +375,7 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (14/12/2026) — PENDENTE DE DEPLOY (`aplicar-corte-na-ordem-do-tecido.sh`, versão 2026.12.14a): **O CORTE NA ORDEM DO TECIDO + IMPRIMIR SÓ O QUE FALTA** (leva os limites por perfil e o replanejar depois do já cortado)
+## Estado (14/12/2026) — EM PRODUÇÃO desde 14/12/2026 17:03 (commit 104d53d, `aplicar-corte-na-ordem-do-tecido.sh`, versão 2026.12.14a): **O CORTE NA ORDEM DO TECIDO + IMPRIMIR SÓ O QUE FALTA** (leva os limites por perfil e o replanejar depois do já cortado) — e, pendente de deploy, as etiquetas só das peças que ainda não foram baixadas (2026.12.14b, último item)
 Pedido do cliente (14/12), com o PED-2026/0025 já em corte (rolos R-0006 e R-0019 e as rodadas 1 e 2 dos perfis cortados):
 *"gerar o plano para impressão somente do que falta e, em vez de rodadas, sair na sequência de corte dos rolos, lembrando do corte
 das cabeças das peças: se bandô, os demais perfis seguem a sequência; se trilho plus, os demais seguem (...) preciso
@@ -404,11 +407,23 @@ peças."* Um deploy, três entregas:
   também. Custo: 185 barras a cortar contra 181 na ordem por rolo (Bandô, Base, Rolete e Tubo 32: +1 cada). `npm test` 318.
 - ⚠ **Para quem for mexer:** (a) a ordem do tecido é a de `gruposDoTecido` — a MESMA travessia do documento Corte do tecido: se a
   ordem do documento mudar, os perfis mudam junto; (b) "só o que falta" é filtro da PÁGINA (o servidor devolve tudo): documento
-  novo de corte que precise dele entra no `RENDER` com `soOQueFalta`; (c) as etiquetas seguem saindo para todas as peças,
-  inclusive as já cortadas (a aba Etiquetas filtra por parte, rolo, item e peça, não pelo já cortado).
+  novo de corte que precise dele entra no `RENDER` com `soOQueFalta`; (c) as etiquetas saem para todas as peças, inclusive as
+  já cortadas — a não ser com a caixa "só as peças que ainda não foram baixadas neste setor" (2026.12.14b, abaixo).
 - ⚠ **Pendências:** os valores dos limites por perfil (nenhum nasce cadastrado); o aviso "Divisão à mão — … fixada(s) no rolo
   R-0006 pedem … m" sai também quando o rolo é o já cortado (Visão geral e Lista de compra; não muda o plano); a ordem do tecido
   custa algumas barras (o PCP escolhe nos Parâmetros).
+- **2026.12.14b — PENDENTE DE DEPLOY (`aplicar-etiquetas-so-o-que-falta.sh`, cumulativo sobre a 14a): ETIQUETAS SÓ DAS PEÇAS QUE
+  AINDA NÃO FORAM BAIXADAS.** Pedido do cliente (14/12): *"na impressão das etiquetas, imprimir somente as que não foram baixadas na
+  produção dos planos de corte"*. Aba Etiquetas → "Imprimir só uma parte" → caixa **"só as peças que ainda não foram baixadas neste
+  setor"** (desmarcada = nada muda): a mesma mecânica do `nao_impressas`, POR SETOR — fica de fora a peça com a etapa CONCLUÍDA
+  naquele setor (`pcp_peca_etapas.fim`: a baixa do corte do lote ou a bipagem do fim); combina com os outros filtros; numeração da
+  impressão completa; não emite plano. Servidor: `etiquetas-selecao.js` (`lerSelecao` aceita `nao_baixadas`; `aplicarSelecao` →
+  `ja_baixadas`; `baixasPorPeca`/`foiBaixada`), `etiquetas.js dadosEtiquetas({ baixas })` (só a prévia e a seleção com a caixa
+  leem as etapas — sem a caixa a etiqueta não ganha chave nenhuma) e a rota (`selecao.nao_baixadas`, `selecao.ja_baixadas`, 422
+  "já foram baixadas"); tela: `etiquetas-selecao.js` (`naoBaixadas` no filtro), `etiquetas.js` (a caixa, "N peça(s) já baixada(s)
+  neste setor" no cartão, coluna "Baixa neste setor" na lista). Provado no estado real do PED-2026/0025: sem a caixa, 14 saídas
+  byte a byte as da 14a (fora o `baixada` da prévia); com ela, Corte Perfil 194 de 350 e Corte Tecido RL 323 de 350, as baixadas =
+  as do banco, posição/HTML iguais aos da impressão completa, nada emitido (API 30); navegador 22. `npm test` 324.
 
 ## Estado (12/12/2026) — vai no deploy da 2026.12.14a (`aplicar-corte-na-ordem-do-tecido.sh`): **SOBRA MÍNIMA E PERDA TOLERÁVEL POR PERFIL**
 Decisão do cliente (12/12), revisando o lote do PED-2026/0025: *"sim quero um limite de sobra por perfil, preciso dessa lista dos

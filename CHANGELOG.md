@@ -7,7 +7,17 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 14/12/2026 — 2026.12.14a — pendente de deploy (`aplicar-corte-na-ordem-do-tecido.sh`): O CORTE NA ORDEM DO TECIDO + IMPRIMIR SÓ O QUE FALTA
+## 14/12/2026 — 2026.12.14b — pendente de deploy (`aplicar-etiquetas-so-o-que-falta.sh`): ETIQUETAS SÓ DAS PEÇAS QUE AINDA NÃO FORAM BAIXADAS
+- **Pedido do cliente:** *"na impressão das etiquetas, imprimir somente as que não foram baixadas na produção dos planos de corte"*.
+- **Aba Etiquetas → "Imprimir só uma parte" → caixa "só as peças que ainda não foram baixadas neste setor"** (desmarcada = tudo como
+  antes): em cada setor fica de fora a peça que já tem a etapa concluída nele — a baixa do corte do lote ("Já cortado") ou a bipagem
+  do fim. Combina com parte, ambiente, rolo, rodada, item, busca e "só as que ainda não têm etiqueta"; a numeração é a da impressão
+  completa e imprimir a seleção não emite plano. Cada setor diz quantas peças já foram baixadas nele; a lista das peças ganhou a
+  coluna "Baixa neste setor". PED-2026/0025 (estado real): Corte Perfil 194 de 350, Corte Tecido RL 323 de 350.
+- API (aditivo): `selecao.nao_baixadas` no `POST /api/pcp/etiquetas/imprimir` (resposta `selecao.ja_baixadas`) e `baixada` em cada
+  etiqueta de `GET /api/pcp/etiquetas/dados`. Sem migration; não muda preço. Cumulativo sobre a 2026.12.14a. `npm test` 324.
+
+## 14/12/2026 — 2026.12.14a — em produção desde 14/12/2026 17:03 (`aplicar-corte-na-ordem-do-tecido.sh`, commit 104d53d): O CORTE NA ORDEM DO TECIDO + IMPRIMIR SÓ O QUE FALTA
 - **Pedido do cliente**, com o PED-2026/0025 já em corte: *"gerar o plano para impressão somente do que falta e, em vez de rodadas,
   sair na sequência de corte dos rolos, lembrando do corte das cabeças das peças (...) para descer para a produção e conseguir
   casar as peças"*.

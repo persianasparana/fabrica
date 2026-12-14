@@ -12,7 +12,13 @@ outra branch no servidor (incidente 16/07/2026). Primeira instalação: `docs/DE
 | 03/08/2026 | `a9009df` | Plano de Corte via Núcleo — `aplicar-plano-corte-nucleo.sh` |
 | 21/07/2026 | `06f5dbe` | F3 BOM+custo na OC + seleção por SKU |
 
-**Pendente (14/12/2026): `aplicar-corte-na-ordem-do-tecido.sh`** (versão 2026.12.14a — o corte na ordem do tecido e imprimir
+**Pendente (14/12/2026, 2ª entrega): `aplicar-etiquetas-so-o-que-falta.sh`** (versão 2026.12.14b — etiquetas só das peças que
+ainda não foram baixadas: aba Etiquetas → "Imprimir só uma parte" → caixa "só as peças que ainda não foram baixadas neste setor";
+em cada setor fica de fora a peça com a etapa concluída nele — a baixa do corte do lote ou a bipagem do fim. Sem migration; não
+muda preço). **Cumulativo sobre a 2026.12.14a** — depois do `git pull` o `aplicar-corte-na-ordem-do-tecido.sh` aborta e aponta
+este. O script mostra (só leitura) quantas peças já foram baixadas por setor nos PED-2026/0025 e 0026.
+
+**Em produção desde 14/12/2026 17:03 (commit 104d53d): `aplicar-corte-na-ordem-do-tecido.sh`** (versão 2026.12.14a — o corte na ordem do tecido e imprimir
 só o que falta: o Corte do tecido e o Corte dos perfis saem só com o que falta cortar e, nos Parâmetros, "A ordem das peças nos
 perfis casados" = "Na ordem EXATA do Corte do tecido"; leva junto a sobra mínima e a perda tolerável por perfil e o replanejar
 depois do já cortado; tabela `pcp_tecido_descontado` no boot). **Cumulativo sobre a 2026.12.12b**, `aplicar-perfis-casados-revisao.sh`,
