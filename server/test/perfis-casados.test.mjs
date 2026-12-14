@@ -397,3 +397,120 @@ test('revisão 12/12 — transição da 2026.12.12a: a barra do tecido cortado e
     }
   }
 });
+
+// ── T1b (14/12/2026) — o já cortado dos PERFIS depois de renomear/juntar/cor, o nº da barra e o "só os perfis" ─────────────
+const cortesDe = (x) => x.barras.reduce((s, b) => s + b.cortes.length, 0);
+const comNome = (plano, de, para) => { const p2 = JSON.parse(JSON.stringify(plano)); for (const a of p2.ambientes) for (const p of a.pecas) for (const l of p.plano.linhas) if (l.comp === de) l.comp = para; return p2; };
+
+test('T1b R3-02/R7-03 — material renomeado DEPOIS do corte: a barra cortada vai para o nome novo e nenhum corte é planejado de novo', () => {
+  const v12 = retratoDoPlano(montar({ cfg: cfg() }));
+  const travado = travadoDoPlano(v12, null, { tecido: {}, perfis: { barras: { 'Base Duo': [1, 2, 3] } } });
+  const d = montar({ cfg: cfg(), plano: comNome(P.plano, 'Base Duo', 'Base Sheer Nova'), travado });
+  assert.equal(d.perfis.some((x) => x.perfil === 'Base Duo'), false, 'nenhuma fila no nome antigo');
+  const nova = d.perfis.find((x) => x.perfil === 'Base Sheer Nova');
+  assert.equal(cortesDe(nova), P.pecas.length, 'cortes nas barras = cortes que as peças levam (nenhum em dobro)');
+  for (const n of [1, 2, 3]) { const b = nova.barras.find((y) => y.n === n); assert.ok(b && b.travada, `a barra cortada ${n} fica com o nº ${n}`); assert.equal(b.perfil_antes, 'Base Duo'); }
+  // o Tubo 32mm (a MESMA medida da base) não perde corte nenhum
+  assert.equal(cortesDe(d.perfis.find((x) => x.perfil === 'Tubo 32mm')), P.pecas.length);
+});
+
+test('T1b R3-02 — 2ª cor de perfil DEPOIS do corte: as barras cortadas vão para a fila da cor e nenhum corte é planejado de novo', () => {
+  const v12 = retratoDoPlano(montar({ cfg: cfg() }));
+  const travado = travadoDoPlano(v12, null, { tecido: {}, perfis: { barras: { 'Base Duo': [1, 2, 3, 4] } } });
+  const itens = P.itens.map((it, i) => (i % 2 ? { ...it, cor_perfil: 'Preto' } : it));
+  const d = montarProducao({ pedido: 'PED-X', itens, pecas: P.pecas, plano: P.plano, lista: P.lista, setores: SETORES, porPartes: true, cfg: cfg(), travado });
+  const bases = d.perfis.filter((x) => /^Base Duo/.test(x.perfil));
+  assert.ok(bases.length >= 2 && !bases.some((x) => x.perfil === 'Base Duo'), 'separado por cor');
+  assert.equal(bases.reduce((s, x) => s + cortesDe(x), 0), P.pecas.length, 'nenhum corte em dobro');
+  assert.equal(bases.reduce((s, x) => s + x.barras.filter((b) => b.travada).length, 0), 4, 'as 4 barras cortadas continuam');
+});
+
+test('T1b Q1-01 — o nº da barra JÁ CORTADA não muda no replanejamento; as novas usam os números livres', () => {
+  const v12 = retratoDoPlano(montar({ cfg: cfg() }));
+  const bv = v12.perfis.find((x) => x.perfil === 'Bandô Vision');
+  const ult = bv.barras[bv.barras.length - 1].n; // uma barra da última rodada, cortada fora da ordem
+  const marcar = [1, 2, 4, ult];
+  const d = montar({ cfg: cfg(), travado: travadoDoPlano(v12, null, { tecido: {}, perfis: { barras: { 'Bandô Vision': marcar } } }) });
+  const x = d.perfis.find((y) => y.perfil === 'Bandô Vision');
+  for (const n of marcar) {
+    const antes = bv.barras.find((b) => b.n === n); const agora = x.barras.find((b) => b.n === n);
+    assert.ok(agora && agora.travada, `a barra ${n} continua cortada com o nº ${n}`);
+    assert.equal(JSON.stringify(agora.cortes.map((c) => [c.id, c.cm])), JSON.stringify(antes.cortes.map((c) => [c.id, c.cm])));
+  }
+  const ns = x.barras.map((b) => b.n);
+  assert.equal(new Set(ns).size, ns.length, 'nenhum nº repetido');
+  assert.equal(cortesDe(x), P.pecas.length);
+});
+
+test('T1b R2-03 — barra cortada numa rodada que deixou de existir (partes juntadas) fica numa rodada de agora e a parte é liberada', () => {
+  const c = cfg({ perfis_casados_com_tecido: false }); // a rodada da barra = a menor parte dela (há barras só da última parte)
+  const v12 = retratoDoPlano(montar({ cfg: c }));
+  const ultimaRodada = Math.max(...v12.rodadas.map((r) => r.n));
+  const bv = v12.perfis.find((x) => x.perfil === 'Bandô Vision');
+  const daUltima = bv.barras.filter((b) => b.rodada === ultimaRodada).map((b) => b.n);
+  assert.ok(daUltima.length > 0);
+  const travado = travadoDoPlano(v12, null, { tecido: {}, perfis: { barras: { 'Bandô Vision': daUltima } } });
+  const itens = P.itens.map((it) => (it.grupo_pedido === `PARTE ${ultimaRodada}` ? { ...it, grupo_pedido: `PARTE ${ultimaRodada - 1}` } : it));
+  const d = montarProducao({ pedido: 'PED-X', itens, pecas: P.pecas, plano: P.plano, lista: P.lista, setores: SETORES, porPartes: true, cfg: c, travado });
+  const x = d.perfis.find((y) => y.perfil === 'Bandô Vision');
+  const ns = new Set(d.rodadas.map((r) => r.n));
+  for (const b of x.barras) assert.ok(ns.has(b.rodada), `barra ${b.n}: rodada ${b.rodada} existe`);
+  for (const p of d.partes) assert.ok(d.rodadas.some((r) => (r.libera || []).includes(p.parte)), `${p.parte} é liberada em alguma rodada`);
+});
+
+test('T1b R2-02/Q1-03 — só os perfis com uma peça mudada de parte (recarregar) ou uma parte NOVA: o tecido emitido fica byte a byte', () => {
+  const v12 = retratoDoPlano(montar({ cfg: cfg() }));
+  const em = { versao: 12, tecido: v12.tecido, pecas: v12.pecas, sequencia: v12.sequencia, partes: v12.partes };
+  const semTecido = { ...P.lista, data: { ...P.lista.data, plano_tecido: [] } };
+  for (const [nome, mudar] of [['peça mudou de parte', (it, i) => (i === 3 ? { ...it, grupo_pedido: 'PARTE 1' } : it)], ['parte nova', (it, i) => (i === 3 ? { ...it, grupo_pedido: 'PARTE 1 - NOVA' } : it)]]) {
+    const itens = P.itens.map(mudar);
+    const d = montarProducao({ pedido: 'PED-X', itens, pecas: P.pecas, plano: P.plano, lista: semTecido, setores: SETORES, porPartes: true, cfg: cfg(), tecidoEmitido: em });
+    const r = retratoDoPlano(d);
+    assert.equal(JSON.stringify(r.tecido), JSON.stringify(v12.tecido), `${nome}: rolos, faixas, números e rodadas do tecido iguais ao papel`);
+    for (const p of r.pecas) { const e = v12.pecas.find((y) => y.id === p.id); for (const k of ['rolo_n', 'faixa_n', 'rodada']) assert.equal(p.tecido[k], e.tecido[k], `${nome}: peça ${p.id} ${k}`); }
+    // as partes da emissão ficam com as rodadas delas; a parte nova vem depois
+    for (const pa of v12.partes) if (d.partes.some((x) => x.parte === pa.parte)) assert.equal(d.partes.find((x) => x.parte === pa.parte).rodada, pa.rodada, `${nome}: ${pa.parte} na rodada ${pa.rodada}`);
+  }
+});
+
+test('T1b R1-03/Q4-01 — o consumo apontado acompanha: perfil juntado com o material de outra barra e renomear DESFEITO', async () => {
+  const { destinoDosPerfis, renomesDesde } = await import('../src/plano-emitido.js');
+  const peca = (id, cm, comp, perfil) => ({ id, cortes: [{ cm, comp, perfil, qtd: 1 }] });
+  const antes = { perfis: [{ perfil: 'Rolete Duo', barras: [{ n: 1, cortes: [{ id: 1, cm: 100 }] }] }, { perfil: 'Tubo Rolete Duo', barras: [{ n: 1, cortes: [{ id: 2, cm: 90 }] }] }],
+    pecas: [peca(1, 100, 'Rolete Duo', 'Rolete Duo'), peca(2, 90, 'Tubo Rolete Duo', 'Tubo Rolete Duo')] };
+  const agora = { perfis: [{ perfil: 'Tubo Rolete Duo', barras: [{ n: 1, cortes: [{ id: 1, cm: 100 }, { id: 2, cm: 90 }] }] }],
+    pecas: [peca(1, 100, 'Rolete da Base Duo', 'Tubo Rolete Duo'), peca(2, 90, 'Tubo Rolete Duo', 'Tubo Rolete Duo')] };
+  assert.deepEqual([...destinoDosPerfis(antes, agora)], [['rolete duo', 'tubo rolete duo']], 'vai para a linha do MATERIAL da barra, não para o nome do corte');
+  const t = new Date('2026-12-14T12:00:00Z');
+  const regs = [{ mudanca: { tipo: 'perfil', nome: 'A', novo_nome: 'B' }, created_at: new Date(t - 3600e3), desfeita_em: new Date(+t + 3600e3) }];
+  assert.deepEqual(renomesDesde(regs, t), [{ tipo: 'perfil', nome: 'B', novo_nome: 'A' }], 'o renomear desfeito depois da emissão volta o nome');
+  assert.deepEqual(renomesDesde([{ ...regs[0], created_at: new Date(+t + 60e3) }], t), [{ tipo: 'perfil', nome: 'A', novo_nome: 'B' }, { tipo: 'perfil', nome: 'B', novo_nome: 'A' }]);
+});
+
+test('T1b Q1-02 — as mesmas barras em OUTRAS RODADAS não são "iguais"', async () => {
+  const { diferencasDoPlano } = await import('../src/plano-emitido.js');
+  const v12 = retratoDoPlano(montar({ cfg: cfg() }));
+  const outra = JSON.parse(JSON.stringify(v12));
+  const x = outra.perfis[0]; x.barras[x.barras.length - 1].rodada = 1;
+  outra.rodadas[0].libera = [...outra.rodadas[0].libera, 'PARTE 9'];
+  const dif = diferencasDoPlano(v12, outra);
+  assert.equal(dif.iguais, false);
+  assert.ok(dif.itens.some((t) => /outras rodadas/.test(t)) && dif.itens.some((t) => /libera para a montagem mudou/.test(t)));
+  assert.equal(diferencasDoPlano(v12, JSON.parse(JSON.stringify(v12))).iguais, true, 'sem mudança: igual');
+});
+
+test('T1b R2-07 — sem casar: a peça com o perfil-guia já cortado vem no COMEÇO da rodada nos outros perfis (não no fim)', () => {
+  // (a mesma sequência pura: sem a ordem para a serra e sem a arrumação sem retalho, que reordenam as barras de todas as peças)
+  const c = producaoCfg({ perfis_casados_com_tecido: false, perfis_serra: false, perfis_mesma_sequencia: true });
+  const v12 = retratoDoPlano(montar({ cfg: c }));
+  const guia = v12.perfis.find((x) => x.guia_da_sequencia);
+  assert.ok(guia, 'há perfil-guia');
+  const cortadas = guia.barras.filter((b) => b.rodada === 1).slice(0, 3);
+  const ids = new Set(cortadas.flatMap((b) => b.cortes.map((cc) => Number(cc.id))));
+  const d = montar({ cfg: c, travado: travadoDoPlano(v12, null, { tecido: {}, perfis: { barras: { [guia.perfil]: cortadas.map((b) => b.n) } } }) });
+  for (const x of d.perfis.filter((y) => y.perfil !== guia.perfil && y.segue_sequencia)) {
+    const daRodada1 = x.barras.filter((b) => b.rodada === 1 && !b.travada);
+    const pos = []; daRodada1.forEach((b, i) => { for (const cc of b.cortes) if (ids.has(Number(cc.id))) pos.push(i / Math.max(1, daRodada1.length - 1)); });
+    assert.ok(pos.length > 0 && Math.max(...pos) <= 0.5, `${x.perfil}: as peças da guia cortada saem na 1ª metade da rodada (posições ${pos.map((v) => v.toFixed(2)).join(', ')})`);
+  }
+});
