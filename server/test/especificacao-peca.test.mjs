@@ -23,29 +23,29 @@ const ROT = (() => {
   return r;
 })();
 
-// o item 1 do PED-2026/0025 (Neodent) como está no PCP — rolô manual, bandô Vision, campos do formulário da venda
-const NEODENT = {
+// o item 1 do PED-2026/0025 como está no PCP — rolô manual, bandô Vision, campos do formulário da venda
+const ITEM_0025 = {
   produto: 'Cortina Rolô', colecao: 'SHEAR ELEGANCE TRADICIONAL', cor_tecido: 'OFF WHITE', cor_perfil: 'Branco', acionamento: 'Manual',
   observacoes: 'Sentido esquerda para direita',
   atributos: { janela: 'Vão Alumínio', acabamento: 'Com bandô Vision', afastamento: 0, enrolamento: 'Padrão', cor_componentes: 'Branco', lado_do_comando: 'Direito', peca_lado_a_lado: true, altura_do_comando: 1.9, local_de_instalacao: 'Livre', tipo_do_local_de_instalacao: 'Perfil de alumínio.' },
   spec_nucleo: { v: 1, tipo: 'Cortina Rolô', colecao: 'SHEAR ELEGANCE TRADICIONAL', cor: 'OFF WHITE', acabamento: 'Com bandô Vision', acionamento: 'Manual', produto_sku: 'soft_sheer', cotacao: { produto: '__auto', tubo_equiparado: null }, nucleoTuboAuto: 32, nucleoProdutoNome: 'Rolô Soft Sheer (Sheer Stripe) (tubo 32)' },
 };
 
-test('peça da Neodent: tudo o que a venda preencheu, na ordem da instalação', () => {
-  const e = texto(especificacaoDaPeca({ item: NEODENT, medidas: { comando: 150 }, produtoNome: 'Rolô Soft Sheer (Sheer Stripe) (tubo 32)' }));
+test('peça do PED-2026/0025: tudo o que a venda preencheu, na ordem da instalação', () => {
+  const e = texto(especificacaoDaPeca({ item: ITEM_0025, medidas: { comando: 150 }, produtoNome: 'Rolô Soft Sheer (Sheer Stripe) (tubo 32)' }));
   assert.deepEqual(e, [
     'Tecido: SHEAR ELEGANCE TRADICIONAL · OFF WHITE', 'Acionamento: Manual', 'Acabamento: Com bandô Vision', 'Cor do perfil: Branco',
     'Janela: Vão Alumínio', 'Enrolamento: Padrão', 'Cor dos componentes: Branco', 'Lado do comando: Direito',
     'Peça lado a lado: Sim', 'Altura do comando: 1,90 m', 'Local de instalação: Livre', 'Tipo do local de instalação: Perfil de alumínio.',
     'Altura do comando (PCP): 1,50 m', 'Obs.: Sentido esquerda para direita',
   ]);
-  const obs = especificacaoDaPeca({ item: NEODENT }).find((x) => x.rotulo === 'Obs.');
+  const obs = especificacaoDaPeca({ item: ITEM_0025 }).find((x) => x.rotulo === 'Obs.');
   assert.equal(obs.destaque, true);
 });
 
 test('rolô motorizado: motor e controle ESCOLHIDOS pelo nome; sem nome (Núcleo fora) o código não sai', () => {
-  const item = { ...NEODENT, acionamento: 'Motorizado', atributos: { acabamento: 'Com bandô Vision' }, observacoes: null,
-    spec_nucleo: { ...NEODENT.spec_nucleo, acionamento: 'Motorizado', nucleoMotorSku: 'm6', nucleoEmissorSku: 'a3', nucleoTrilhoPlus: true } };
+  const item = { ...ITEM_0025, acionamento: 'Motorizado', atributos: { acabamento: 'Com bandô Vision' }, observacoes: null,
+    spec_nucleo: { ...ITEM_0025.spec_nucleo, acionamento: 'Motorizado', nucleoMotorSku: 'm6', nucleoEmissorSku: 'a3', nucleoTrilhoPlus: true } };
   assert.deepEqual(texto(especificacaoDaPeca({ item, rotulos: ROT })), [
     'Tecido: SHEAR ELEGANCE TRADICIONAL · OFF WHITE', 'Acionamento: Motorizado', 'Motor: Udinesse B (RF) 35, tubo 47',
     'Controle: Udinesse Controle 6 canais', 'Com trilho plus (barra estabilizadora)', 'Acabamento: Com bandô Vision', 'Cor do perfil: Branco',
@@ -107,8 +107,8 @@ test('tubo equiparado, valores do formulário e a pergunta "precisa dos nomes do
   assert.equal(valorDoAtributo('qualquer', 2.125), '2,125');
   assert.equal(valorDoAtributo('lista', ['a', 'b']), 'a, b');
   assert.equal(valorDoAtributo('obj', { x: 1 }), '');
-  assert.equal(precisaDosRotulos([NEODENT.spec_nucleo]), false);
-  assert.equal(precisaDosRotulos([NEODENT.spec_nucleo, { nucleoMotorSku: 'm6' }]), true);
+  assert.equal(precisaDosRotulos([ITEM_0025.spec_nucleo]), false);
+  assert.equal(precisaDosRotulos([ITEM_0025.spec_nucleo, { nucleoMotorSku: 'm6' }]), true);
   assert.equal(precisaDosRotulos([{ nucleoEmissorSku: '__sem' }]), false);
   assert.deepEqual(especificacaoDaPeca({ item: null }), []);
 });
@@ -125,12 +125,12 @@ test('R4-06: a medida do comando da peça não some quando a PH 50mm tem o coman
 });
 
 test('R4-06: a altura do comando da venda e a medida do PCP — iguais saem uma vez; diferentes, as duas (a do PCP dita)', () => {
-  const igual = texto(especificacaoDaPeca({ item: { ...NEODENT, atributos: { altura_do_comando: 1.5 } }, medidas: { comando: 150 } }));
+  const igual = texto(especificacaoDaPeca({ item: { ...ITEM_0025, atributos: { altura_do_comando: 1.5 } }, medidas: { comando: 150 } }));
   assert.deepEqual(igual.filter((t) => /comando/i.test(t)), ['Altura do comando: 1,50 m']);
-  const dif = texto(especificacaoDaPeca({ item: NEODENT, medidas: { comando: 150 } }));
+  const dif = texto(especificacaoDaPeca({ item: ITEM_0025, medidas: { comando: 150 } }));
   assert.ok(dif.includes('Altura do comando: 1,90 m') && dif.includes('Altura do comando (PCP): 1,50 m'), dif.join(' | '));
   // outra medida do PCP com o mesmo nome de um campo da venda e valor diferente também não some
-  const furos = texto(especificacaoDaPeca({ item: { ...NEODENT, atributos: { furos: '2' } }, medidas: { furos: '3' } }));
+  const furos = texto(especificacaoDaPeca({ item: { ...ITEM_0025, atributos: { furos: '2' } }, medidas: { furos: '3' } }));
   assert.ok(furos.includes('Furos: 2') && furos.includes('Furos (PCP): 3'), furos.join(' | '));
 });
 
@@ -148,7 +148,7 @@ test('perfil de afastamento: a cópia legível do formulário não repete a opç
   const semBox = { ...item, atributos: { ...item.atributos, acabamento: 'Com bandô Vision' }, spec_nucleo: { ...item.spec_nucleo, acabamento: 'Com bandô Vision' } };
   assert.deepEqual(texto(especificacaoDaPeca({ item: semBox })).filter((t) => /afastamento/i.test(t)), []);
   // o campo "afastamento" do FORMULÁRIO (sem o perfil escolhido) continua saindo — quando diz alguma coisa (0 = nada a fazer)
-  assert.ok(texto(especificacaoDaPeca({ item: { ...NEODENT, atributos: { ...NEODENT.atributos, afastamento: 5 } } })).includes('Afastamento: 5'));
+  assert.ok(texto(especificacaoDaPeca({ item: { ...ITEM_0025, atributos: { ...ITEM_0025.atributos, afastamento: 5 } } })).includes('Afastamento: 5'));
 });
 
 // ── 14/12/2026 (2026.12.14c) — o LAYOUT da ficha de instalação para imprimir: o papel do instalador sem ruído.
@@ -156,7 +156,7 @@ test('perfil de afastamento: a cópia legível do formulário não repete a opç
 // "0,00", "0,00 m") não sai; sim/não sai "Sim"/"Não"; nenhum valor cru de programa ("true", "false", "null",
 // "undefined", "[object Object]"). O que vale diferente de zero continua saindo, inclusive a medida do PCP.
 test('ficha de instalação sem ruído: vazio e ZERO não saem; Sim/Não com maiúscula; nenhum true/false/null cru', () => {
-  const item = { ...NEODENT, observacoes: '  ', atributos: {
+  const item = { ...ITEM_0025, observacoes: '  ', atributos: {
     acabamento: 'Com bandô Vision', afastamento: 0, furos: '0,00', medida_extra: '0', vazio: '', espacos: '   ', nulo: null,
     peca_lado_a_lado: true, campo_b: false, campo_c: 'true', campo_d: 'false', campo_e: 'sim', campo_f: 'não', campo_g: 'nao',
     campo_h: 'null', campo_i: 'undefined', campo_j: '[object Object]', altura_do_comando: 0, lado_do_comando: 'Direito' } };
@@ -167,7 +167,7 @@ test('ficha de instalação sem ruído: vazio e ZERO não saem; Sim/Não com mai
   }
   assert.ok(!e.some((t) => /\b(true|false|null|undefined)\b|\[object|(^|\D)0,00(\D|$)|: 0$/.test(t)), e.join(' | '));
   // diferente de zero continua saindo (a medida do PCP também)
-  const n = texto(especificacaoDaPeca({ item: { ...NEODENT, atributos: { afastamento: 5, furos: '2' } }, medidas: { comando: 150 } }));
+  const n = texto(especificacaoDaPeca({ item: { ...ITEM_0025, atributos: { afastamento: 5, furos: '2' } }, medidas: { comando: 150 } }));
   assert.ok(n.includes('Afastamento: 5') && n.includes('Furos: 2') && n.includes('Altura do comando: 1,50 m'), n.join(' | '));
   // o Sim/Não vale também no valorDoAtributo (o mesmo texto em qualquer documento que o use)
   assert.equal(valorDoAtributo('qualquer', true), 'Sim');
