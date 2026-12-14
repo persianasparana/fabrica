@@ -18,7 +18,7 @@
  */
 import crypto from 'node:crypto';
 import { chaveMaterial, PRODUCAO_CFG_PADRAO } from './estrutura-peca.js';
-import { andamentoDasPecas, oQueAPecaCorta, oQueOSetorCorta, setoresDasPecas, setoresDeCorte } from './producao.js';
+import { andamentoDasPecas, oQueAPecaCorta, oQueOSetorCorta, setoresDasPecas, setoresDeCorte, parearCortes, nomeEVezes } from './producao.js';
 
 const r2 = (v) => Math.round(Number(v) * 100) / 100;
 const r3 = (v) => Math.round(Number(v) * 1000) / 1000;
@@ -323,6 +323,7 @@ export function diferencasDoPlano(emitido, agora) {
   });
   const ordemDosCortes = (x) => JSON.stringify(x.barras.map((y) => y.cortes.map((c) => [c.cm, c.id])));
   const retalhosDe = (x) => JSON.stringify(x.barras.map((y) => !!y.retalho));
+  const rodadasDasBarras = (x) => ((x.barras || []).every((y) => y.rodada != null) ? JSON.stringify(x.barras.map((y) => Number(y.rodada))) : null);
   const comLimites = [...PA.values(), ...PB.values()].some((x) => x.limites);
   let geralMudouOPlano = false;
   for (const k of new Set([...PA.keys(), ...PB.keys()])) {
@@ -332,6 +333,9 @@ export function diferencasDoPlano(emitido, agora) {
     const outraOrdem = !!(a && b && ta === tb && ordemDosCortes(a) !== ordemDosCortes(b));
     if (ta !== tb) itens.push(`Perfil ${k}: ${ta} → ${tb}.`);
     else if (outraOrdem) itens.push(`Perfil ${k}: as mesmas barras, com os cortes em outra ordem.`);
+    // 14/12/2026 (Q1-02) — as mesmas barras em OUTRAS RODADAS (o papel diz em que rodada cada barra sai e o que ela libera): sem isto o
+    // plano da 2026.12.12a com o tecido já cortado rotulado numa rodada posterior era "igual" e não se reemitia
+    else if (a && b && rodadasDasBarras(a) && rodadasDasBarras(b) && rodadasDasBarras(a) !== rodadasDasBarras(b)) itens.push(`Perfil ${k}: as mesmas barras, em outras rodadas do corte.`);
     if (a && b && (a.limites || b.limites)) {
       const la = limitesDe(a, emitido); const lb = limitesDe(b, agora);
       // (a arrumação: o encaixe de menor perda — o perfil passou do teto — ou a do plano; sem limite = a do plano)
@@ -400,6 +404,13 @@ export function diferencasDoPlano(emitido, agora) {
   if (BA.size !== BB.size || [...BA].some((t) => !BB.has(t))) {
     itens.push(`O aviso do MATERIAL DA BARRA mudou (${BA.size} → ${BB.size}): ${BB.size ? 'o plano de agora avisa que um corte sai das barras de outro de nome diferente' : 'o papel emitido traz um aviso que não vale mais'} — reemita para o papel acompanhar.`);
   }
+  // 14/12/2026 (Q1-02) — o que cada RODADA libera para a montagem (o "FIM DA RODADA n" do papel)
+  const liberaDe = (d) => (Array.isArray(d && d.rodadas) && d.rodadas.length && d.rodadas.every((r) => Array.isArray(r.libera)) ? d.rodadas.map((r) => `${Number(r.n)}:${r.libera.join(' e ')}`) : null);
+  const LIA = liberaDe(emitido); const LIB = liberaDe(agora);
+  if (LIA && LIB && LIA.join('|') !== LIB.join('|')) {
+    const muda = LIB.filter((x) => !LIA.includes(x)).map((x) => { const [n, ps] = x.split(/:(.*)/s); return `rodada ${n} → ${ps || 'nenhuma parte'}`; });
+    itens.push(`O que cada rodada do corte libera para a montagem mudou${muda.length ? ` (${muda.slice(0, 4).join('; ')}${muda.length > 4 ? '…' : ''})` : ''}.`);
+  }
   // 11/12/2026 — o JÁ CORTADO: barras e faixas que passaram a (ou deixaram de ser) TRAVADAS
   const travados = (d) => ({
     b: ((d && d.perfis) || []).reduce((s, x) => s + (x.barras || []).filter((y) => y.travada).length, 0),
@@ -438,6 +449,66 @@ export function chaveRenomeada(etapa, chave, mudancas) {
     }
   }
   return c;
+}
+
+/**
+ * 14/12/2026 (R1-03, R3-02) — os RENOMES de Materiais das estruturas que mudaram os nomes DEPOIS de uma emissão, na ordem em que
+ * aconteceram: a mudança feita depois dela (de → para) e a DESFEITA depois dela (para → de, ao contrário) — antes, o desfazer de
+ * um renomear já reemitido não entrava em lugar nenhum e o apontamento ficava no nome desfeito ("fora das linhas").
+ * @param regs [{ mudanca, created_at, desfeita_em }]  @param desde Date | string
+ * @returns [{ tipo, nome, novo_nome }]
+ */
+export function renomesDesde(regs, desde) {
+  const t0 = new Date(desde).getTime();
+  const ev = [];
+  for (const r of regs || []) {
+    const lista = (r.mudanca && Array.isArray(r.mudanca.mudancas) ? r.mudanca.mudancas : [r.mudanca]).filter((m) => m && m.novo_nome !== undefined && txt(m.nome) && txt(m.novo_nome));
+    if (!lista.length) continue;
+    const criada = new Date(r.created_at).getTime(); const desfeita = r.desfeita_em ? new Date(r.desfeita_em).getTime() : null;
+    if (criada > t0) ev.push({ t: criada, ms: lista.map((m) => ({ tipo: m.tipo, nome: m.nome, novo_nome: m.novo_nome })) });
+    if (desfeita != null && desfeita > t0) ev.push({ t: desfeita, ms: [...lista].reverse().map((m) => ({ tipo: m.tipo, nome: m.novo_nome, novo_nome: m.nome })) });
+  }
+  return ev.sort((a, b) => a.t - b.t).flatMap((e) => e.ms);
+}
+
+/**
+ * 14/12/2026 (R3-02, R1-03, Q4-01) — para onde foram os PERFIS do plano emitido que não existem mais no plano de agora (o material
+ * renomeado, juntado a outro — inclusive com o material da barra de outro corte —, separado ou não por cor, ou o renomear
+ * desfeito): os cortes de cada peça são reconhecidos pelo nome, o material e a medida (`parearCortes`), e o perfil vai para o
+ * material de agora da MAIORIA dos cortes dele. É pelo que o consumo apontado acompanha a reemissão.
+ * @returns Map(chave do perfil antes → chave do perfil agora)
+ */
+export function destinoDosPerfis(antes, agora, renomes = []) {
+  const kDe = (d) => new Set(((d && d.perfis) || []).map((x) => chaveMaterial(x.perfil)));
+  const KA = kDe(antes); const KB = kDe(agora);
+  const sumiram = [...KA].filter((k) => !KB.has(k));
+  const out = new Map();
+  if (!sumiram.length) return out;
+  // a fila de barras de um corte: o material, ou o material — cor (quando o plano separa por cor: a fila que tem o corte)
+  const temCorte = (d, k, id, cm) => ((d && d.perfis) || []).some((x) => chaveMaterial(x.perfil) === k && (x.barras || []).some((b) => (b.cortes || []).some((c) => Number(c.id) === id && Math.abs(Number(c.cm) - cm) < 0.05)));
+  const filaDe = (d, K, material, id, cm) => {
+    const b = chaveMaterial(material);
+    if (K.has(b)) return b;
+    return [...K].find((k) => k.startsWith(`${b} — `) && temCorte(d, k, id, cm)) || null;
+  };
+  const cortes = (p) => ((p && p.cortes) || []).filter((c) => c && c.cm != null).map((c) => { const comp = nomeEVezes(c.comp).nome || txt(c.perfil); return { cm: Number(c.cm), comp, material: txt(c.perfil) || comp }; });
+  const pecasB = new Map(((agora && agora.pecas) || []).map((p) => [Number(p.id), p]));
+  const conta = new Map(sumiram.map((k) => [k, new Map()]));
+  for (const pa of (antes && antes.pecas) || []) {
+    const id = Number(pa.id);
+    const ca = cortes(pa); const cb = cortes(pecasB.get(id));
+    if (!ca.length || !cb.length) continue;
+    const par = parearCortes(ca, cb, renomes);
+    ca.forEach((a, i) => {
+      const ka = filaDe(antes, KA, a.material, id, a.cm);
+      if (!ka || !conta.has(ka) || !par.has(i)) return;
+      const b = cb[par.get(i)];
+      const kb = filaDe(agora, KB, b.material, id, b.cm);
+      if (kb) conta.get(ka).set(kb, (conta.get(ka).get(kb) || 0) + 1);
+    });
+  }
+  for (const [ka, m] of conta) if (m.size) out.set(ka, [...m.entries()].sort((x, y) => y[1] - x[1])[0][0]);
+  return out;
 }
 
 // ── AS LINHAS PLANEJADAS ───────────────────────────────────────────────────────────────────────

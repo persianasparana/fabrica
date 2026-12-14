@@ -329,7 +329,7 @@
         ? `<div class="sec2" style="margin-top:6px"><b>Rolos cortados</b> (o rolo inteiro — as peças dele têm baixa no tecido):</div><div>${cf.rolos.map((r) => `<label style="margin-right:12px;white-space:nowrap;display:inline-block"><input type="checkbox" class="cf-rolo" value="${esc(r.chave)}"${r.marcado ? ' checked' : ''}> ${r.codigo ? `<b>${esc(r.codigo)}</b> · ` : ''}rolo ${r.n != null ? r.n : '?'}${r.largura_rolo ? ` · ${num(r.largura_rolo)} m` : ''}${porRodadas() && r.rodada != null ? ` · rodada ${nRodada(r.rodada)}` : ''} <span class="sec2">${r.com_baixa}/${r.pecas}${r.pecas && r.com_baixa >= r.pecas ? ' ✓' : ''}</span></label>`).join('')}</div>`
         : '';
       const barrasHtml = coisa === 'perfis' && cf && Array.isArray(cf.perfis) && cf.perfis.length
-        ? `<div class="sec2" style="margin-top:6px"><b>Barras cortadas</b> de cada perfil — os números do <b>Corte dos perfis</b> desta versão (ex.: 1 a 14, 16). A peça só tem baixa nos perfis quando <b>todas</b> as barras dela, em todos os perfis, estão cortadas.</div>${cf.perfis.map((x) => `<div style="display:flex;gap:8px;align-items:center;margin-top:3px"><span style="min-width:170px;font-size:12px">${esc(x.perfil)} <span class="sec2">(${x.n_barras} barra(s)${x.travadas ? ` · ${x.travadas} já travada(s)` : ''})</span></span><input type="text" class="cf-barras" data-perfil="${esc(x.perfil)}" data-max="${Number(x.n_barras) || 0}" value="${esc(faixasDeNumeros(x.marcadas || []))}" placeholder="ex.: 1 a 14" style="flex:1;font-family:inherit;font-size:12px;padding:4px 8px;border:1px solid var(--linha);border-radius:4px"></div>`).join('')}`
+        ? `<div class="sec2" style="margin-top:6px"><b>Barras cortadas</b> de cada perfil — os números do <b>Corte dos perfis</b> desta versão (ex.: 1 a 14, 16). A peça só tem baixa nos perfis quando <b>todas</b> as barras dela, em todos os perfis, estão cortadas.</div>${cf.perfis.map((x) => `<div style="display:flex;gap:8px;align-items:center;margin-top:3px"><span style="min-width:170px;font-size:12px">${esc(x.perfil)} <span class="sec2">(${x.n_barras} barra(s)${x.travadas ? ` · ${x.travadas} já travada(s)` : ''})</span></span><input type="text" class="cf-barras" data-perfil="${esc(x.perfil)}" data-max="${Number(x.numeros ? x.numeros[x.numeros.length - 1] : x.n_barras) || 0}" value="${esc(faixasDeNumeros(x.marcadas || []))}" placeholder="ex.: 1 a 14" style="flex:1;font-family:inherit;font-size:12px;padding:4px 8px;border:1px solid var(--linha);border-radius:4px"></div>`).join('')}`
         : '';
       return `<div style="flex:1;min-width:320px;border:1px solid var(--linha);border-radius:4px;padding:8px 10px">
         <div style="font-weight:800;font-size:12px;letter-spacing:.3px">${esc(titulo)}</div>
@@ -2094,7 +2094,8 @@
     estado.d = d;
     estado.porId = new Map((d.pecas || []).map((p) => [Number(p.id), p]));
     estado.rodadas = d.sequencia === 'partes'
-      ? (d.rodadas || []).filter((r) => (r.tecido || []).length || (r.perfis || []).length || r.fora_do_plano > 0 || (r.libera || []).length) : [];
+      // (14/12 — só os perfis) a rodada que o papel do tecido emitido numerava fica (`manter`), mesmo vazia: o nº das rodadas não muda
+      ? (d.rodadas || []).filter((r) => (r.tecido || []).length || (r.perfis || []).length || r.fora_do_plano > 0 || (r.libera || []).length || r.manter === true) : [];
     estado.ordem = null;
     montarQuadros(d.partes);
     if (estado.parte && !d.partes.some((p) => p.parte === estado.parte)) estado.parte = '';

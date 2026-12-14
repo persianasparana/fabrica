@@ -13,7 +13,8 @@ import { rolosDisponiveisParaPedido, divisaoDoPedido, descontadoDoPedido } from 
 import { producaoCfg, chaveDaConfirmacao } from './estrutura-peca.js';
 import { roteiroDaLinha } from './roteiro.js';
 import { linhaDoSku, semEstruturaLocal } from './nucleo-spec.js';
-import { tecidoEmitidoServe, ordemDoCorte, anotarDescontado } from './plano-emitido.js';
+import { tecidoEmitidoServe, ordemDoCorte, anotarDescontado, renomesDesde } from './plano-emitido.js';
+const txt = (v) => String(v == null ? '' : v).trim();
 
 /** itens, peças (com as etapas por setor) e setores do pedido — só leitura */
 export async function filaDoPedido(pedido) {
@@ -189,14 +190,25 @@ export async function producaoDoPedido(pedido, { compativel = false, manterTecid
     if (!serve.ok) {
       throw new HttpError(409, `Não dá para manter o tecido da versão ${Number(em[0].versao)}: ${serve.itens.join('; ')}. O tecido tem de ser replanejado junto (Reemitir).`, { codigo: 'tecido_nao_serve', dados: serve });
     }
-    mantido = { versao: Number(em[0].versao), tecido: (em[0].plano && em[0].plano.tecido) || [], pecas: (em[0].plano && em[0].plano.pecas) || [], ordem: ordemDoCorte(em[0].plano) };
+    const pl = em[0].plano || {};
+    mantido = {
+      versao: Number(em[0].versao), tecido: pl.tecido || [], pecas: pl.pecas || [], ordem: ordemDoCorte(pl),
+      // (R2-02, Q2-03, Q3-01) a sequência, a ordem das partes, as rodadas e os avisos do papel emitido
+      sequencia: pl.sequencia || null, partes: pl.partes || null, rodadas: pl.rodadas || null, avisos: pl.avisos || [],
+    };
   }
   const travado = !compativel ? await travadoDoPedido(codigo, cortado, corteFeito, pecas, setores, cfgGravada.setores_de_corte) : null;
   // 14/12/2026 (R3-01) — o que o pedido já cortou de cada rolo e já saiu dos metros dele (sobra/baixa registrada)
   const descontado = travado ? await descontadoDoPedido(codigo) : new Map();
   // mantendo o tecido emitido, o Núcleo não precisa dos rolos do estoque (o plano do tecido que vier é descartado)
   let lista = await listaMateriaisDosPedidos([codigo], { rolos: !mantido }).catch((e) => ({ habilitado: false, motivo: e.message, data: null, avisos: [] }));
-  if (mantido && lista && lista.data) lista = { ...lista, data: { ...lista.data, plano_tecido: [] } };
+  if (mantido && lista && lista.data) {
+    // 14/12/2026 (Q3-01) — o plano do tecido que o Núcleo fez agora é DESCARTADO (vale o emitido): os avisos dele também (eram avisos
+    // de compra de um plano que não existe — "compre 3 rolos do mesmo lote" com a compra de 1 rolo); valem os avisos do tecido EMITIDO
+    const tecidos = [...(lista.data.plano_tecido || []), ...(mantido.tecido || [])];
+    const doEmitido = ((mantido.avisos || []).map((a) => txt(a && typeof a === 'object' ? a.texto : a))).filter((t) => ehAvisoDoTecido(t, mantido.tecido || []));
+    lista = { ...lista, avisos: [...semAvisosDoTecido(lista.avisos, tecidos), ...doEmitido], data: { ...lista.data, plano_tecido: [] } };
+  }
   if (!mantido && travado && travado.tecidoPecas.size && lista && lista.data) lista = await tecidoDoQueFalta(codigo, pecas, lista, travado, descontado);
   const plano = planoCorteHabilitado()
     ? await calcularPlanoNucleo(codigo, planoComoAVenda({ itens, pecas, lista, estruturas })).catch(() => null)
@@ -209,11 +221,11 @@ export async function producaoDoPedido(pedido, { compativel = false, manterTecid
     travado,
     tecidoEmitido: mantido,
   });
-  // 12/12/2026 (revisão) — "só os perfis" com a ordem das partes (ou a sequência do corte) mudada depois da emissão: o Corte do
-  // tecido impresso segue a ordem de lá; aqui os rolos seriam renumerados — não dá para manter o tecido como está
-  if (mantido && ordemDoCorte(doc) !== mantido.ordem) {
-    throw new HttpError(409, `Não dá para manter o tecido da versão ${mantido.versao}: a ordem das partes (ou a sequência do corte) mudou depois da emissão, e o Corte do tecido impresso segue a ordem de lá. Volte a ordem das partes como estava ou replaneje o pedido inteiro (Conferir com o plano de agora → Reemitir).`, { codigo: 'tecido_nao_serve', dados: { ordem_mudou: true } });
-  }
+  // 14/12/2026 (R2-02, Q1-03, Q2-03, Q3-02) — "só os perfis" com as partes, a ordem delas ou a sequência mudadas depois da emissão: o
+  // tecido EMITIDO fica como está no papel (rolos, faixas, números e rodadas — montarProducao segue a ordem da emissão); os perfis,
+  // a montagem e a entrega são replanejados. Antes: 409 "volte a ordem das partes" (impossível depois de separar uma parte no
+  // Comercial). O que mudou e não vale para o corte em andamento é DITO no documento
+  if (mantido) notasDoTecidoMantido(doc, mantido, ordemPartesDoPedido(info[0]), doPedido, cfgGravada.sequencia_de_corte);
   if (doc.travado) doc.travado.marcas_em = (cortado && cortado.marcas && cortado.marcas.em) || null;
   anotarDescontado(doc, descontado); // a reserva da emissão é só o que falta cortar do rolo (R3-01)
   return {
@@ -230,13 +242,50 @@ export async function producaoDoPedido(pedido, { compativel = false, manterTecid
   };
 }
 
+const ordemPartesDoPedido = (info) => (info && Array.isArray(info.ordem_partes) ? info.ordem_partes : null);
+
+/**
+ * 14/12/2026 (Q2-03, R2-02, Q1-03) — o documento do "só os perfis": as rodadas que o papel do tecido emitido numerava ficam na lista
+ * (`manter` — a tela não as tira, e o nº de cada rodada continua o do papel) e os avisos do que NÃO vale para o corte em andamento:
+ * a ordem das partes ou a sequência mudada (só na reemissão completa), a parte nova (vem depois, nas rodadas seguintes) e o que
+ * cada rodada libera, quando difere do papel do tecido.
+ */
+function notasDoTecidoMantido(doc, mantido, ordemAgora, seqDoPedido, seqDaFabrica) {
+  const avisar = (texto, docs) => { if (!(doc.avisos || []).some((a) => a.texto === texto)) (doc.avisos = doc.avisos || []).push({ texto, docs }); };
+  const v = mantido.versao;
+  const antes = Array.isArray(mantido.rodadas) ? mantido.rodadas : [];
+  const temAlgo = (r) => (r.tecido || []).length || (r.perfis || []).length || Number(r.fora_do_plano) > 0 || (r.libera || []).length;
+  const numeradas = new Set(antes.filter(temAlgo).map((r) => Number(r.n)));
+  for (const r of doc.rodadas || []) if (numeradas.has(Number(r.n))) r.manter = true;
+  // o que cada rodada libera: o papel do tecido × agora
+  const lib = new Map(antes.map((r) => [Number(r.n), (r.libera || []).join(' e ')]));
+  const difs = (doc.rodadas || []).filter((r) => lib.has(Number(r.n)) && lib.get(Number(r.n)) !== (r.libera || []).join(' e '))
+    .map((r) => `rodada ${r.n}: o papel diz ${lib.get(Number(r.n)) || 'nenhuma parte'}; agora ${(r.libera || []).join(' e ') || 'nenhuma parte'}`);
+  if (difs.length) avisar(`O Corte do tecido impresso (versão ${v}) continua valendo — rolos, faixas e rodadas não mudam —, mas o «FIM DA RODADA» dele não diz mais tudo o que cada rodada libera para a montagem: ${difs.slice(0, 4).join('; ')}${difs.length > 4 ? '…' : ''}. Vale o que está nos documentos de perfis e de montagem desta versão.`, ['partes', 'tecido']);
+  const daEmissao = (mantido.partes || []).map((x) => txt(x.parte));
+  const novas = (doc.partes || []).map((x) => x.parte).filter((n) => !daEmissao.includes(n));
+  if (novas.length) avisar(`Parte(s) nova(s) depois da emissão (${novas.join(', ')}): o tecido delas está nos rolos do Corte do tecido impresso (versão ${v}), como foi planejado; os perfis e a montagem delas vêm nas rodadas seguintes às do papel.`, ['partes', 'perfis', 'montagem']);
+  const ordemNova = Array.isArray(ordemAgora) && ordemAgora.length ? ordemAgora.filter((n) => daEmissao.includes(n)) : null;
+  const seqAgora = seqDoPedido || seqDaFabrica || null;
+  const mudouOrdem = ordemNova && ordemNova.join('|') !== daEmissao.filter((n) => ordemNova.includes(n)).join('|');
+  const mudouSeq = mantido.sequencia && seqAgora && ((seqAgora === 'pedido') !== (mantido.sequencia === 'pedido'));
+  if (mudouOrdem || mudouSeq) avisar(`${mudouOrdem ? 'A ordem das partes' : 'A sequência do corte'} mudou depois da emissão, mas NÃO vale para este corte: o tecido está sendo cortado pelo papel da versão ${v} e os perfis seguem as rodadas dele. A ordem nova só vale com «Conferir com o plano de agora → Reemitir» (o pedido inteiro): os rolos e as faixas AINDA NÃO CORTADOS são planejados de novo e o Corte do tecido tem de ser reimpresso.`, ['partes', 'tecido', 'perfis']);
+}
+
+/** 14/12/2026 (Q3-01) — o aviso do plano do TECIDO de um tecido do pedido ("<coleção> · <cor> (pedido …): …", do Núcleo) */
+function ehAvisoDoTecido(texto, tecidos) {
+  const t = txt(texto);
+  return (tecidos || []).some((x) => { const r = `${txt(x.colecao)}${txt(x.cor) ? ` · ${txt(x.cor)}` : ''}`; return !!r && (t.startsWith(`${r} (pedido `) || t.startsWith(`${r}: `)); });
+}
+const semAvisosDoTecido = (avisos, tecidos) => (avisos || []).filter((a) => !ehAvisoDoTecido(a, tecidos));
+
 /**
  * o JÁ CORTADO do pedido: o plano emitido em vigor + as marcas antigas do PCP (`cortado`, as duas coisas juntas) + a BAIXA
  * DO CORTE por coisa (`corte_feito` da versão em vigor) + as peças com o corte REGISTRADO no setor (bipagem ou baixa à mão).
  * null = nada travado (ou o plano ainda não foi emitido).
  */
 async function travadoDoPedido(codigo, cortado, corteFeito, pecas, setores, setoresCorte) {
-  const { rows } = await q('SELECT versao, plano FROM pcp_producao_emissoes WHERE pedido = $1 ORDER BY versao DESC LIMIT 1', [codigo]);
+  const { rows } = await q('SELECT versao, plano, created_at FROM pcp_producao_emissoes WHERE pedido = $1 ORDER BY versao DESC LIMIT 1', [codigo]);
   if (!rows.length) return null;
   const mb = marcasDaBaixa(corteFeito, rows[0].versao);
   const pelasEtapas = cortadasPelasEtapas(pecas, setores, setoresCorte);
@@ -252,7 +301,14 @@ async function travadoDoPedido(codigo, cortado, corteFeito, pecas, setores, seto
   const bipadas = cortadasPelasEtapas(pecas.map((p) => ({ ...p, etapas: (p.etapas || []).filter((e) => !e.fim_manual) })), setores, setoresCorte);
   porCoisa.tecido.bipadas = bipadas.tecido;
   porCoisa.perfis.bipadas = bipadas.perfis;
-  return travadoDoPlano(rows[0].plano, (cortado && cortado.marcas) || null, porCoisa);
+  const travado = travadoDoPlano(rows[0].plano, (cortado && cortado.marcas) || null, porCoisa);
+  // 14/12/2026 (R3-02) — os renomes de Materiais das estruturas depois da emissão (e os desfeitos): ajudam a reconhecer o corte já
+  // cortado no plano de agora quando dois cortes da peça têm a mesma medida
+  if (travado && travado.barras.size) {
+    const { rows: regs } = await q('SELECT mudanca, created_at, desfeita_em FROM pcp_estrutura_mudancas WHERE created_at > $1 OR desfeita_em > $1 ORDER BY id', [rows[0].created_at]);
+    travado.renomes = renomesDesde(regs, rows[0].created_at).filter((m) => m.tipo === 'perfil');
+  }
+  return travado;
 }
 
 /**
@@ -288,7 +344,8 @@ async function tecidoDoQueFalta(codigo, pecas, lista, travado, descontado = new 
     return {
       ...lista,
       data: { ...lista.data, plano_tecido: l2.data.plano_tecido || [] },
-      avisos: [...new Set([...(lista.avisos || []), ...(l2.avisos || [])])],
+      // (Q3-01) os avisos do tecido do cálculo inteiro (descartado) saem: valem os do que falta cortar
+      avisos: [...new Set([...semAvisosDoTecido(lista.avisos, lista.data.plano_tecido || []), ...(l2.avisos || [])])],
       ...(l2.estoque_incompleto ? { estoque_incompleto: l2.estoque_incompleto } : {}),
     };
   } catch (e) {

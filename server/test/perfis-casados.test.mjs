@@ -287,10 +287,14 @@ test('revisão 12/12 — só os perfis: a ordem das partes (ou a sequência) mud
   const invertida = retratoDoPlano(montar({ cfg: cfg(), ordemPartes: ['PARTE 4', 'PARTE 3', 'PARTE 2', 'PARTE 1'] }));
   assert.notEqual(ordemDoCorte(v12), ordemDoCorte(invertida), 'ordem das partes trocada');
   assert.notEqual(ordemDoCorte(v12), ordemDoCorte(retratoDoPlano(montar({ cfg: cfg({ sequencia_de_corte: 'pedido' }) }))), 'sequência trocada');
-  // a recusa existe porque, com a ordem trocada, a cópia do tecido emitido seria renumerada (o papel deixaria de valer)
-  const d = montar({ cfg: cfg(), ordemPartes: ['PARTE 4', 'PARTE 3', 'PARTE 2', 'PARTE 1'], lista: { ...P.lista, data: { ...P.lista.data, plano_tecido: [] } }, tecidoEmitido: { versao: 12, tecido: v12.tecido, pecas: v12.pecas } });
-  const { tecidoDoPlanoMudou } = await import('../src/plano-emitido.js');
-  assert.equal(tecidoDoPlanoMudou(v12, retratoDoPlano(d)).mudou, true);
+  // 14/12/2026 (R2-02) — com a ordem trocada, o "só os perfis" MANTÉM o tecido emitido como está no papel (rolos, faixas, números e
+  // rodadas) e segue a ordem da emissão — antes a cópia era renumerada (e por isso havia a recusa "volte a ordem das partes")
+  for (const em of [{ versao: 12, tecido: v12.tecido, pecas: v12.pecas, sequencia: v12.sequencia, partes: v12.partes }, { versao: 12, tecido: v12.tecido, pecas: v12.pecas }]) {
+    const d = montar({ cfg: cfg(), ordemPartes: ['PARTE 4', 'PARTE 3', 'PARTE 2', 'PARTE 1'], lista: { ...P.lista, data: { ...P.lista.data, plano_tecido: [] } }, tecidoEmitido: em });
+    const { tecidoDoPlanoMudou } = await import('../src/plano-emitido.js');
+    assert.equal(tecidoDoPlanoMudou(v12, retratoDoPlano(d)).mudou, false, 'o tecido emitido não muda');
+    assert.equal(JSON.stringify(retratoDoPlano(d).tecido), JSON.stringify(v12.tecido), 'byte a byte');
+  }
 });
 
 test('revisão 12/12 — casados SEM rodadas (pedido inteiro) com barras já cortadas: as cortadas primeiro, a mesma sequência, o tecido cortado na frente', async () => {

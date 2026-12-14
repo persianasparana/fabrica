@@ -116,8 +116,8 @@ export async function gravarBaixaDoCorte(pedido, corpo, { userId = null, userNom
     for (const k of ['marcar', 'desmarcar']) for (const [perfil, ns] of Object.entries(mud[k].perfis.barras)) {
       const p = b.perfis.find((x) => x.chave === chaveMaterial(perfil));
       if (!p) throw new HttpError(422, `O perfil «${perfil}» não está no plano em vigor (versão ${em.versao}).`);
-      const alem = ns.filter((n) => n > p.n_barras);
-      if (alem.length) throw new HttpError(422, `«${p.perfil}» tem ${p.n_barras} barra(s) no plano em vigor (versão ${em.versao}): ${alem.join(', ')} não existe(m).`);
+      const alem = ns.filter((n) => (p.numeros ? !p.numeros.includes(n) : n > p.n_barras));
+      if (alem.length) throw new HttpError(422, `«${p.perfil}» tem ${p.n_barras} barra(s) no plano em vigor (versão ${em.versao}${p.numeros ? `: nº ${p.numeros[0]} a ${p.numeros[p.numeros.length - 1]}, as já cortadas no nº do papel` : ''}): ${alem.join(', ')} não existe(m).`);
     }
     const out = {
       pedido: codigo, versao: Number(em.versao), simulado: !!simular,

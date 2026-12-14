@@ -274,8 +274,13 @@ export function baixaDoCorte({ retrato, marcas, pecas, setores, setoresCorte = n
     const marc = barrasMarcadas.get(kp) || new Set();
     const solta = barrasSoltas.get(kp) || new Set();
     const travadasN = (x.barras || []).filter((b) => b.travada === true).map((b) => Number(b.n));
+    // 14/12/2026 (Q1-01) — com a barra já cortada no nº do papel, os números do plano podem ir além do nº de barras: `numeros`
+    // (só quando não são 1…n) é o que existe neste plano
+    const nums = (x.barras || []).map((b) => Number(b.n));
+    const contiguo = nums.every((n, i) => [...nums].sort((a, b) => a - b)[i] === i + 1);
     perfisDoPlano.push({
       perfil: x.perfil, chave: kp, n_barras: (x.barras || []).length, travadas: travadasN.length, marcadas: (x.barras || []).map((b) => Number(b.n)).filter((n) => marc.has(n)),
+      ...(contiguo ? {} : { numeros: [...nums].sort((a, b) => a - b) }),
       ...(travadasN.length ? { travadas_n: travadasN, liberadas: travadasN.filter((n) => solta.has(n)) } : {}),
     });
     for (const b of x.barras || []) {

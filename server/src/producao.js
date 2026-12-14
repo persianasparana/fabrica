@@ -1157,6 +1157,22 @@ export function travadoDoPlano(retrato, marcas, porCoisa = null) {
     for (const b of lista) for (const id of idsDe(b.cortes)) out.pecas.add(id);
     out.barras.set(kp, { nome: x.perfil, barra_m: Number(x.barra_m) || null, barras: lista });
   }
+  // 14/12/2026 (R3-02) — os cortes de perfil de cada peça das barras travadas COMO ESTAVAM no plano emitido (nome do corte e
+  // material da barra): é por eles que o corte já cortado é reconhecido no plano de agora quando o material foi renomeado,
+  // juntado a outro ou ganhou a cor — a barra segue o material de agora e o corte não é planejado de novo
+  if (out.barras.size) {
+    out.cortesAntes = new Map();
+    for (const p of retrato.pecas || []) {
+      const id = Number(p.id);
+      if (!out.pecas.has(id) || !Array.isArray(p.cortes)) continue;
+      out.cortesAntes.set(id, p.cortes.filter((c) => c && c.cm != null).flatMap((c) => {
+        const comp = nomeEVezes(c.comp).nome || txt(c.perfil);
+        const qn = Number(c.qtd);
+        const vezes = c.qtd === 0 ? 0 : (Number.isFinite(qn) && qn > 0 ? Math.min(QTD_MAX_DO_CORTE, Math.ceil(qn)) : 1);
+        return Array.from({ length: vezes }, () => ({ cm: Number(c.cm), comp, material: txt(c.perfil) || comp }));
+      }));
+    }
+  }
   const daPeca = new Map(((retrato.pecas) || []).map((p) => [Number(p.id), p]));
   const comodo = (p) => (p && p.tecido && txt(p.tecido.comodo_plano) ? `${chaveMaterial(p.colecao)}|${chaveMaterial(p.cor)}|${chaveMaterial(p.tecido.comodo_plano)}` : null);
   const comodoNoRolo = new Map();
@@ -1183,6 +1199,39 @@ export function travadoDoPlano(retrato, marcas, porCoisa = null) {
     if (travar(tp.travado === true, [id], tp.rodada, 'tecido')) { out.tecidoFora.add(id); out.pecas.add(id); }
   }
   return out.pecas.size ? out : null;
+}
+
+/**
+ * 14/12/2026 (R3-02) — o MESMO corte de perfil de uma peça antes (no plano emitido) e agora (no plano de agora), quando o material
+ * da barra foi renomeado, juntado a outro ou ganhou a cor depois do corte. Casa, em ordem: o mesmo nome do corte e o mesmo
+ * material; o mesmo nome do corte (o material da barra mudou); o mesmo material (o corte foi renomeado); o nome (ou material)
+ * de antes levado pelos RENOMES de Materiais das estruturas feitos depois da emissão; e, por fim, o corte que SUMIU da peça com
+ * o que APARECEU nela (renomeado sem registro) — sempre com a mesma medida. Corte sem par = a peça mudou (fica o aviso de sempre).
+ * @param antes [{ cm, comp, material }]  @param agora [{ cm, comp, material }]  @param renomes [{ nome, novo_nome }] (em ordem)
+ * @returns Map(índice em `antes` → índice em `agora`)
+ */
+export function parearCortes(antes, agora, renomes = []) {
+  const par = new Map(); const usados = new Set();
+  const k = (v) => chaveMaterial(v);
+  const mesmaMedida = (a, b) => Math.abs(Number(a.cm) - Number(b.cm)) < 0.05;
+  const depois = (nome) => { let n = k(nome); for (const r of renomes || []) if (r && n === k(r.nome) && txt(r.novo_nome)) n = k(r.novo_nome); return n; };
+  const nomesAntes = new Set((antes || []).flatMap((a) => [k(a.comp), k(a.material)]));
+  const nomesAgora = new Set((agora || []).flatMap((b) => [k(b.comp), k(b.material)]));
+  const passos = [
+    (a, b) => k(a.comp) === k(b.comp) && k(a.material) === k(b.material),
+    (a, b) => k(a.comp) === k(b.comp),
+    (a, b) => k(a.material) === k(b.material),
+    (a, b) => (depois(a.comp) !== k(a.comp) && depois(a.comp) === k(b.comp)) || (depois(a.material) !== k(a.material) && depois(a.material) === k(b.material)),
+    (a, b) => !nomesAgora.has(k(a.comp)) && !nomesAgora.has(k(a.material)) && !nomesAntes.has(k(b.comp)) && !nomesAntes.has(k(b.material)),
+  ];
+  for (const ok of passos) {
+    (antes || []).forEach((a, i) => {
+      if (par.has(i)) return;
+      const j = (agora || []).findIndex((b, jj) => !usados.has(jj) && mesmaMedida(a, b) && ok(a, b));
+      if (j >= 0) { par.set(i, j); usados.add(j); }
+    });
+  }
+  return par;
 }
 
 /** as faixas TRAVADAS (já cortadas) voltam ao plano do tecido, no rolo em que foram cortadas, antes das novas */
@@ -1409,10 +1458,21 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   // por rodadas — primeiro os rolos e as barras que têm peça da 1ª parte, depois os que têm da 2ª… Ao fim da
   // rodada k todas as peças das partes 1…k estão cortadas (um rolo/barra entra na rodada da MENOR parte que
   // ele tem). O plano e o consumo são os mesmos; só a ordem muda.
-  const prioridade = prioridadeDasPartes(todas.map((p) => p.parte), ordemPartes);
+  // 14/12/2026 (R2-02, Q1-03, Q2-03, Q3-02) — REPLANEJAR SÓ OS PERFIS: o Corte do tecido impresso continua valendo como está, com as
+  // RODADAS dele — a sequência e a ordem das partes são as da EMISSÃO (a parte que sumiu guarda o nº da rodada dela, sem peça; a
+  // parte NOVA — separada no Comercial e relida, por exemplo — entra depois, nas rodadas seguintes). A ordem das partes (ou a
+  // sequência) mudada depois da emissão vale só na reemissão completa
+  const mantem = !!(tecidoEmitido && Array.isArray(tecidoEmitido.tecido));
+  const daEmissao = mantem && Array.isArray(tecidoEmitido.partes)
+    ? [...tecidoEmitido.partes].filter((x) => x && txt(x.parte)).sort((a, b) => (Number(a.rodada) || 0) - (Number(b.rodada) || 0)).map((x) => txt(x.parte)) : null;
+  const prioridadeDeAgora = prioridadeDasPartes(todas.map((p) => p.parte), ordemPartes);
+  const prioridade = daEmissao && daEmissao.length ? [...daEmissao, ...prioridadeDeAgora.filter((n) => !daEmissao.includes(n))] : prioridadeDeAgora;
+  const partesFantasmas = new Set(daEmissao ? daEmissao.filter((n) => !prioridadeDeAgora.includes(n)) : []);
   const rodadaDaParte = new Map(prioridade.map((n, i) => [n, i + 1]));
   const rodadaDe = (parte) => rodadaDaParte.get(parte) || prioridade.length || 1;
-  const porRodadas = pp.ativo && prioridade.length > 1 && conf.sequencia_de_corte !== 'pedido';
+  const porRodadas = mantem && tecidoEmitido.sequencia
+    ? tecidoEmitido.sequencia === 'partes' && prioridade.length > 1
+    : pp.ativo && prioridade.length > 1 && conf.sequencia_de_corte !== 'pedido';
 
   // ── CORTE DO TECIDO — pedido inteiro, por tecido → largura do rolo → rolo → faixa → peças
   let alturaPeloPlano = 0;
@@ -1575,6 +1635,8 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   if (travado && travado.tecidoFora instanceof Set && travado.tecidoFora.size) for (const p of foraDoPlano) if (travado.tecidoFora.has(Number(p.id))) p.tecido.travado = true;
   for (const t of tecido) {
     for (const l of t.larguras) {
+      // (só os perfis) o tecido emitido fica como foi impresso: rolos, faixas, números e rodadas — nada é recalculado nem renumerado
+      if (mantem) continue;
       const parteDaRef = (x) => { const reg = registro.get(Number(x.id)); return reg ? reg.parte : (txt(x.parte) || SEM_PARTE); };
       const rodadaDasPecas = (pecasDaLista) => Math.min(...pecasDaLista.map((x) => rodadaDe(parteDaRef(x))), prioridade.length || 1);
       for (const r of l.rolos) {
@@ -1623,6 +1685,7 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   // perfil SEM COR (tubo de alumínio natural…): serve a qualquer cor, fica numa fila de barras só
   const palavrasSemCor = Array.isArray(conf.barras_sem_cor_palavras) ? conf.barras_sem_cor_palavras : [];
   const semCor = (material) => { const n = chaveMaterial(material); return palavrasSemCor.some((w) => w && n.includes(w)); };
+  const cortesAgora = new Map(); // (R3-02) id da peça → os cortes de barra dela agora: { cm, comp, material, k (a fila de barras) }
   for (const p of todas) {
     for (const c of p.cortes) {
       const material = txt(c.perfil) || nomeEVezes(c.comp).nome;
@@ -1639,6 +1702,8 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       const qn = Number(c.qtd);
       const vezes = c.qtd === 0 ? 0 : (Number.isFinite(qn) && qn > 0 ? Math.min(QTD_MAX_DO_CORTE, Math.ceil(qn)) : 1);
       for (let i = 0; i < vezes; i += 1) g.cortes.push({ cm: c.cm, id: p.id });
+      if (!cortesAgora.has(Number(p.id))) cortesAgora.set(Number(p.id), []);
+      for (let i = 0; i < vezes; i += 1) cortesAgora.get(Number(p.id)).push({ cm: c.cm, comp: nomeEVezes(c.comp).nome || material, material, k });
       if (Number(c.barra_m) > 0) { g.barras_m.add(Number(c.barra_m)); if (g.barra_m == null) g.barra_m = Number(c.barra_m); }
       const como = c.regra || c.formula || null;
       if (como) g.regras.set(como, (g.regras.get(como) || 0) + 1);
@@ -1658,19 +1723,50 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   // 11/12/2026 — o JÁ CORTADO dos perfis: as barras TRAVADAS ficam como foram cortadas e os cortes delas saem das filas; o
   // plano refaz só o que sobra (corte travado que não está mais no pedido = aviso; a barra continua, como foi cortada)
   let cortesQueSairam = 0;
+  let barrasQueMudaram = 0; const materiaisQueMudaram = new Set();
   if (travado && travado.barras instanceof Map) {
+    // 14/12/2026 (R3-02) — a barra já cortada segue o MATERIAL DE AGORA: material renomeado, juntado a outro (ou com o material da
+    // barra trocado) ou separado por cor depois do corte — cada corte travado é reconhecido no plano de agora pela peça, o nome do
+    // corte e a medida (`parearCortes`), sai da fila em que está agora e a barra vai para a fila da maioria dos cortes dela. Antes,
+    // a barra ficava no nome antigo e os mesmos cortes eram planejados de novo no nome novo (corte em dobro). Sem renome = como antes.
+    const antes = travado.cortesAntes instanceof Map ? travado.cortesAntes : new Map();
+    const pares = new Map();
+    const destino = (id, cm, kAntes) => {
+      const ca = antes.get(id); const cn = cortesAgora.get(id);
+      if (!ca || !cn) return null;
+      if (!pares.has(id)) pares.set(id, { par: parearCortes(ca, cn, travado.renomes || []), usados: new Set() });
+      const pp = pares.get(id);
+      // o corte de antes: o desta medida que saía da barra deste material (ainda não usado)
+      const daBarra = (a) => chaveMaterial(a.material) === kAntes || kAntes.startsWith(`${chaveMaterial(a.material)} — `);
+      let i = ca.findIndex((a, ii) => !pp.usados.has(ii) && Math.abs(a.cm - Number(cm)) < 0.05 && daBarra(a));
+      if (i < 0) i = ca.findIndex((a, ii) => !pp.usados.has(ii) && Math.abs(a.cm - Number(cm)) < 0.05);
+      if (i < 0 || !pp.par.has(i)) return null;
+      pp.usados.add(i);
+      return cn[pp.par.get(i)].k;
+    };
     for (const [k, tb] of travado.barras) {
-      if (!porPerfil.has(k)) porPerfil.set(k, { nome: tb.nome, material: tb.nome, cores: new Set(), cortes: [], barra_m: tb.barra_m, barras_m: new Set(), regras: new Map(), origens: new Set(['travado']), de: new Map(), dePorPeca: new Map() });
-      const g = porPerfil.get(k);
-      g.travadas = tb.barras; g.nTravados = 0;
-      for (const b of tb.barras) for (const c of b.cortes) {
-        if (c.emenda && Number(c.emenda) !== 1) continue; // a emenda conta uma vez
-        g.nTravados += 1;
-        const i = g.cortes.findIndex((x) => Number(x.id) === Number(c.id) && Math.abs(Number(x.cm) - Number(c.cm)) < 0.05);
-        if (i >= 0) g.cortes.splice(i, 1); else cortesQueSairam += 1;
+      for (const b of tb.barras) {
+        const alvos = b.cortes.map((c) => (c.emenda && Number(c.emenda) !== 1 ? null : destino(Number(c.id), c.cm, k)));
+        const conta = new Map(); for (const x of alvos) if (x) conta.set(x, (conta.get(x) || 0) + 1);
+        const maior = Math.max(0, ...conta.values());
+        const kb = !conta.size ? k : (conta.get(k) === maior ? k : [...conta.keys()].find((x) => conta.get(x) === maior));
+        if (!porPerfil.has(kb)) porPerfil.set(kb, { nome: tb.nome, material: tb.nome, cores: new Set(), cortes: [], barra_m: tb.barra_m, barras_m: new Set(), regras: new Map(), origens: new Set(['travado']), de: new Map(), dePorPeca: new Map() });
+        const g = porPerfil.get(kb);
+        if (!g.travadas) { g.travadas = []; g.nTravados = 0; }
+        g.travadas.push(kb === k ? b : { ...b, perfil_antes: tb.nome });
+        if (kb !== k) { barrasQueMudaram += 1; materiaisQueMudaram.add(`«${tb.nome}» → «${g.nome}»`); }
+        b.cortes.forEach((c, i) => {
+          if (c.emenda && Number(c.emenda) !== 1) return; // a emenda conta uma vez
+          g.nTravados += 1;
+          // o corte sai da fila em que ele está AGORA (a do material de agora; sem par, a do nome de antes)
+          const fila = porPerfil.get(alvos[i] || k);
+          const j = fila ? fila.cortes.findIndex((x) => Number(x.id) === Number(c.id) && Math.abs(Number(x.cm) - Number(c.cm)) < 0.05) : -1;
+          if (j >= 0) fila.cortes.splice(j, 1); else cortesQueSairam += 1;
+        });
       }
     }
   }
+  if (barrasQueMudaram) avisar(`JÁ CORTADO: ${barrasQueMudaram} barra(s) já cortada(s) passaram para o material de agora (${[...materiaisQueMudaram].slice(0, 4).join('; ')}${materiaisQueMudaram.size > 4 ? '…' : ''}) — o material foi renomeado ou juntado depois do corte; os cortes delas não são planejados de novo.`, ['partes', 'perfis']);
   if (travado && Array.isArray(travado.rolos_ambiguos) && travado.rolos_ambiguos.length) avisar(`JÁ CORTADO: a baixa do rolo ${travado.rolos_ambiguos.join(', ')} foi gravada antes de a chave do rolo a comprar levar o tecido, e o pedido tem esse rolo em mais de um tecido — ela NÃO foi aplicada a nenhum. Marque de novo, em «Já cortado», o rolo certo (com o tecido).`, ['partes', 'tecido']);
   if (cortesQueSairam) avisar(`JÁ CORTADO: ${cortesQueSairam} corte(s) de perfil das barras travadas não estão mais no pedido com a mesma medida (a peça mudou ou saiu): as barras continuam no plano como foram cortadas — confira na bancada.`, ['partes', 'perfis']);
   const sobraMinimaCm = Number(conf.consumo && conf.consumo.sobra_minima && conf.consumo.sobra_minima.perfil_cm) || 0;
@@ -1703,6 +1799,12 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     if (porRodadas) { e.barras.sort((a, b) => a.rodada - b.rodada || a.n - b.n); e.barras.forEach((b, i) => { b.n = i + 1; }); }
     return e;
   };
+  // 14/12/2026 (R2-03) — a barra já cortada guarda a rodada da emissão; com as partes mudadas depois (menos rodadas), ela ficava numa
+  // rodada que não existe mais: sumia do Corte dos perfis e a parte dela nunca era "liberada". Fora das rodadas de agora = a rodada
+  // das peças dela agora (a menor, como as barras novas)
+  const nRodadas = prioridade.length || 1;
+  const naRodadaDeAgora = (b) => (!porRodadas || (Number(b.rodada) >= 1 && Number(b.rodada) <= nRodadas) ? b
+    : { ...b, rodada: Math.min(...(b.cortes || []).map((c) => rodadaDaPeca(c.id)), nRodadas) });
   // o melhor encaixe de cada perfil (o de sempre: o maior corte primeiro, na primeira barra em que couber)
   const ffd = new Map(grupos.map((g) => [g, encaixarBarras(g.cortes, barraMDe(g) * 100, margensDaBarra)]));
   // 10/12/2026 — SOBRA MÍNIMA ("tivemos muita perda"): com a sobra mínima de perfil nos Parâmetros, o plano arruma os
@@ -1815,6 +1917,13 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     const blocos = (porRodadas ? prioridade.map((_, i) => i + 1) : [null]).map((r) => ({ rodada: r, ids: [] }));
     const blocoDe = (r) => blocos[porRodadas ? Math.min(Math.max(Number(r) || 1, 1), blocos.length) - 1 : 0];
     const naSequencia = new Set();
+    // 14/12/2026 (R2-07) — a peça que já teve o corte da GUIA cortado (barra travada) entra na sequência na ordem das barras cortadas
+    // da guia, no começo da rodada dela — antes ia para o fim da rodada, e os outros perfis dela (os que faltam) ficavam para o fim
+    for (const g of grupos.filter(ehDaGuia)) {
+      for (const b of [...(g.travadas || [])].sort((x, y) => Number(x.n) - Number(y.n))) {
+        for (const c of b.cortes || []) { const id = Number(c.id); if (!naSequencia.has(id)) { naSequencia.add(id); blocoDe(naRodadaDeAgora(b).rodada).ids.push(id); } }
+      }
+    }
     niveis.forEach((chaves, i) => {
       const ordem = new Map();
       for (const g of grupos.filter((x) => chaves.includes(chaveMaterial(x.material)))) {
@@ -2143,9 +2252,25 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     for (const [g, e] of encs) {
       if (!g.travadas || !g.travadas.length) continue;
       const barras = travadasPrimeiro
-        ? [...g.travadas.map((b) => ({ ...b })), ...e.barras]
-        : [...g.travadas.map((b) => comRodadaDoRolo({ ...b })), ...e.barras].sort((a, b) => (Number(a.rodada) || 0) - (Number(b.rodada) || 0) || (a.travada ? 0 : 1) - (b.travada ? 0 : 1));
-      barras.forEach((b, i) => { b.n = i + 1; });
+        ? [...g.travadas.map((b) => naRodadaDeAgora({ ...b })), ...e.barras]
+        : [...g.travadas.map((b) => comRodadaDoRolo(naRodadaDeAgora({ ...b }))), ...e.barras].sort((a, b) => (Number(a.rodada) || 0) - (Number(b.rodada) || 0) || (a.travada ? 0 : 1) - (b.travada ? 0 : 1));
+      // 14/12/2026 (Q1-01) — o Nº DA BARRA JÁ CORTADA É FÍSICO (está no papel e escrito na barra): ela fica com o nº do plano emitido;
+      // as barras novas recebem, na ordem do plano, os números que nenhuma barra cortada usa, a partir do 1 (nenhum nº de barra
+      // cortada vai para uma barra nova; nenhum nº fica vago enquanto houver barra nova). Antes, todas eram renumeradas 1, 2, 3…
+      // e a barra cortada nº 10 virava a 29. Duas barras cortadas com o mesmo nº (dois materiais juntados num só depois do corte):
+      // a primeira fica com ele e a outra ganha um nº livre — `n_antes` diz o nº do papel (com `perfil_antes`, o material de lá)
+      const usados = new Set(); const repetidas = new Set();
+      for (const b of barras) {
+        if (!b.travada) continue;
+        const n = Number(b.n);
+        if (Number.isInteger(n) && n > 0 && !usados.has(n)) usados.add(n); else repetidas.add(b);
+      }
+      let prox = 1;
+      const livre = () => { while (usados.has(prox)) prox += 1; usados.add(prox); return prox; };
+      for (const b of barras) {
+        if (!b.travada) b.n = livre();
+        else if (repetidas.has(b)) { b.n_antes = b.n != null ? Number(b.n) : null; b.n = livre(); }
+      }
       const cortado = g.travadas.reduce((s, b) => s + b.cortes.reduce((t, c) => t + (c.emenda && Number(c.emenda) !== 1 ? 0 : Number(c.cm) || 0), 0), 0);
       encs.set(g, { ...e, barras, n_barras: barras.length, metros_cm: r1(e.metros_cm + cortado), sobra_cm: r1(e.sobra_cm + g.travadas.reduce((s, b) => s + (Number(b.sobra_cm) || 0), 0)) });
     }
@@ -2421,7 +2546,8 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     const rt = p.tecido.rodada != null ? p.tecido.rodada : 0;
     p.rodada_do_corte = Math.max(rt, rodadaDosPerfis.get(p.id) || 0) || rodadaDe(p.parte);
   }
-  const nomesDasPartes = prioridade;
+  // (só os perfis) a parte da emissão que não tem mais peça só guarda o nº da rodada dela — não é parte do pedido
+  const nomesDasPartes = partesFantasmas.size ? prioridade.filter((n) => !partesFantasmas.has(n)) : prioridade;
   const partes = nomesDasPartes.map((nome) => {
     const daParte = todas.filter((p) => p.parte === nome);
     const comodos = [];

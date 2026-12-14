@@ -12,7 +12,7 @@ import { HttpError } from './util.js';
 import { producaoDoPedido, filaDoPedido, carregarProducaoCfg, impressoesDoPedido, SEQUENCIAS } from './producao-pedido.js';
 import {
   retratoDoPlano, assinaturaDaFila, aplicarAndamento, diferencasDoPlano, linhasPlanejadas, compararConsumo,
-  validarApontamento, resumoDoPlano, usoDoEstoqueNoPlano, usoPendenteDoEstoque, ETAPAS, chaveRenomeada,
+  validarApontamento, resumoDoPlano, usoDoEstoqueNoPlano, usoPendenteDoEstoque, ETAPAS, chaveRenomeada, renomesDesde, destinoDosPerfis,
   tecidoDoPlanoMudou, corteDoTecidoComecou, pecaNoPlanoDeRolos, fraseDaTrava,
 } from './plano-emitido.js';
 import { gravarReservas, reservasDoPedido, descontadoDoPedido } from './tecido-estoque-db.js';
@@ -229,7 +229,7 @@ export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', u
       const reserva = await gravarReservas(client, codigo, versao, usoDoEstoque.usos);
       // 09/12/2026 — o consumo apontado com um nome que foi RENOMEADO em Materiais das estruturas depois da emissão
       // anterior passa para o nome novo (senão vira "fora das linhas" e o custo real volta ao planejado)
-      const movidos = await moverApontamentosRenomeados(client, codigo, ult[0].created_at);
+      const movidos = await moverApontamentosRenomeados(client, codigo, ult[0].created_at, { antes: ult[0].plano, agora: retrato });
       await marcasAplicadas(client, codigo, versao, agora);
       await client.query('COMMIT');
       return {
@@ -260,28 +260,32 @@ export async function emitirPlano(pedido, { motivo = null, origem = 'emissao', u
  * passam para a chave do nome novo. Se a linha nova já tem apontamento (dois nomes juntados num só), os números SOMAM
  * (consumido e sobra) e as observações se juntam. @returns [{ etapa, de, para, somado }]
  */
-async function moverApontamentosRenomeados(client, pedido, desde) {
+async function moverApontamentosRenomeados(client, pedido, desde, { antes = null, agora = null } = {}) {
+  // 14/12/2026 (R1-03) — os renomes feitos E os DESFEITOS depois da emissão anterior, na ordem (o desfazer volta o nome)
   const { rows: regs } = await client.query(
-    'SELECT mudanca FROM pcp_estrutura_mudancas WHERE desfeita_em IS NULL AND created_at > $1 ORDER BY id', [desde]);
-  const renomes = [];
-  for (const r of regs) {
-    const lista = r.mudanca && Array.isArray(r.mudanca.mudancas) ? r.mudanca.mudancas : [r.mudanca];
-    for (const m of lista) if (m && m.novo_nome !== undefined) renomes.push(m);
-  }
-  if (!renomes.length) return [];
+    'SELECT mudanca, created_at, desfeita_em FROM pcp_estrutura_mudancas WHERE created_at > $1 OR desfeita_em > $1 ORDER BY id', [desde]);
+  const renomes = renomesDesde(regs, desde);
+  // 14/12/2026 (R1-03, Q4-01) — e o PERFIL que sumiu do plano vai para o perfil de agora que ficou com os cortes dele (o juntar com
+  // o material da barra de outro corte: o apontamento ia para o nome do corte, que não é linha do plano)
+  const perfis = antes && agora ? destinoDosPerfis(antes, agora, renomes.filter((m) => m.tipo === 'perfil')) : new Map();
+  if (!renomes.length && !perfis.size) return [];
   const { rows: aps } = await client.query(
-    'SELECT id, etapa, chave, consumido, sobra, motivo_id, obs FROM pcp_consumo_real WHERE pedido = $1 ORDER BY id FOR UPDATE', [pedido]);
+    'SELECT id, etapa, chave, planejado, consumido, sobra, motivo_id, obs FROM pcp_consumo_real WHERE pedido = $1 ORDER BY id FOR UPDATE', [pedido]);
   const porChave = new Map(aps.map((a) => [`${a.etapa}|${a.chave}`, a]));
   const movidos = [];
   for (const a of aps) {
-    const nova = chaveRenomeada(a.etapa, a.chave, renomes);
+    const kp = a.etapa === 'perfis' && String(a.chave).startsWith('perfil|') ? String(a.chave).slice(7) : null;
+    const nova = kp != null && perfis.has(kp) ? `perfil|${perfis.get(kp)}` : chaveRenomeada(a.etapa, a.chave, renomes);
     if (nova === a.chave || !porChave.has(`${a.etapa}|${a.chave}`)) continue;
     const alvo = porChave.get(`${a.etapa}|${nova}`);
     if (alvo && Number(alvo.id) !== Number(a.id)) {
       const soma = (x, y) => (x == null && y == null ? null : Number(x || 0) + Number(y || 0));
       const obs = [alvo.obs, a.obs].map((x) => String(x || '').trim()).filter(Boolean).join(' · ') || null;
-      await client.query('UPDATE pcp_consumo_real SET consumido = $2, sobra = $3, motivo_id = COALESCE(motivo_id, $4), obs = $5, updated_at = now() WHERE id = $1',
-        [alvo.id, soma(alvo.consumido, a.consumido), soma(alvo.sobra, a.sobra), a.motivo_id, obs]);
+      // (Q4-01) o planejado também soma: as duas linhas viraram uma — comparada com a linha de agora, não é "de outra versão" se o
+      // plano dela é a soma das duas
+      await client.query('UPDATE pcp_consumo_real SET consumido = $2, sobra = $3, motivo_id = COALESCE(motivo_id, $4), obs = $5, planejado = $6, updated_at = now() WHERE id = $1',
+        [alvo.id, soma(alvo.consumido, a.consumido), soma(alvo.sobra, a.sobra), a.motivo_id, obs, soma(alvo.planejado, a.planejado)]);
+      alvo.planejado = soma(alvo.planejado, a.planejado);
       await client.query('DELETE FROM pcp_consumo_real WHERE id = $1', [a.id]);
       alvo.consumido = soma(alvo.consumido, a.consumido); alvo.sobra = soma(alvo.sobra, a.sobra);
       porChave.delete(`${a.etapa}|${a.chave}`);
