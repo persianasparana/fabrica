@@ -462,7 +462,7 @@
 # ── cumulativo: o cabeçalho do aplicar-estoque-de-tecido.sh ──
 # Deploy — ESTOQUE DE TECIDO do PCP + PLANO DE CORTE POR ROLO FÍSICO (07/12/2026).
 #
-# Pedido do cliente (04/12, com o pedido 2026/1453 / PED-2026/0025 — Neodent, 350 peças em 8 partes): "preciso que as
+# Pedido do cliente (04/12, com o pedido 2026/1453 / PED-2026/0025, 350 peças em 8 partes): "preciso que as
 #   peças desses ambientes estejam dentro do mesmo rolo (...) em rolos diferentes pode dar diferença de tonalidade e
 #   até mesmo da faixa"; "um controle de rolos que vou usar na produção, pois os rolos que vieram para essa produção
 #   são de quantidades diferentes"; no sheer, "a faixa de tecido é 10 cm e a faixa de tela é 6 cm". Decisões dele: o
