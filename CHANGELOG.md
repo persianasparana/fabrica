@@ -7,7 +7,7 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 15/12/2026 — 2026.12.15b — pendente de deploy (`aplicar-proximo-corte-e-previsao.sh`, cumulativo sobre a 15a): A VISÃO GERAL DO LOTE — O PRÓXIMO CORTE PARA CASAR AS PEÇAS, A PREVISÃO RODADA A RODADA E O LAYOUT
+## 15/12/2026 — 2026.12.15b — pendente de deploy (`aplicar-proximo-corte-e-previsao.sh`, cumulativo sobre a 15a): A VISÃO GERAL DO LOTE — O PRÓXIMO CORTE PARA CASAR AS PEÇAS, A PREVISÃO RODADA A RODADA E O LAYOUT + 2ª PARTE: O QUE FALTA E A BAIXA DA EMBALAGEM À MÃO
 - **Pedido do cliente** (Visão geral do lote do PED-2026/0025): *"me indique os próximos tecidos que eu deveria cortar e os próximos
   perfis para casar mais as peças. fora esse problema no layout, tipo como ficaria as previsões de conclusão conforme as rodadas são
   concluídas"*.
@@ -27,6 +27,28 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
   ("Conferir com o plano de agora" não muda); o resto é byte a byte o da 15a.
 - Sem migration; não muda preço, consumo, plano emitido, barras nem etiquetas; não precisa reemitir. `npm test` 384 (`proximo-corte`
   9, `previsao` 8, `visao-geral-layout` 2 — todos falham na 15a).
+- **2ª parte (mesma versão, mesmo script)** — pedido do cliente: *"e as contagens do que falta de cada um"* e *"a baixa da embalagem
+  eu preciso fazer manual devido ainda não ter um computador na embalagem"* (*"pode ser por peça também"*).
+  - **O que falta:** por parte (coluna "O que falta" do Sincronismo por parte), por rodada ("faltam N" na previsão) e no pedido —
+    cortar o tecido, cortar os perfis, montar, fechar, embalar —, só nas etapas por onde as peças passam; sai também no papel. É a
+    mesma conta da previsão, agora peça a peça (o caminho de cada peça até a Embalagem); embalar = a baixa da peça (a coluna
+    Embaladas).
+  - **Dar baixa da embalagem (à mão):** na Visão geral, o botão de cada parte abre a lista das peças ainda não embaladas, todas
+    marcadas — desmarque as que não foram embaladas —; o campo "Baixa da embalagem por etiqueta" aceita etiquetas digitadas ou
+    bipadas (Enter). Antes de gravar, o resumo: quantas peças, as etapas fechadas junto (Montagem, Fechamento…) por setor e as
+    puladas (já embalada, de outro pedido, etiqueta desconhecida, repetida). Grava como a bipagem: início e fim de cada etapa que
+    faltava, com o nome de quem deu a baixa e a hora, marcadas à mão; a peça recebe a baixa; a saída de materiais no Compras e o
+    ciclo do pedido no Comercial (EMBALADO com o pedido inteiro embalado) como na bipagem. Repetir não muda nada. "Desfazer esta
+    baixa" volta exatamente o que ela gravou — nunca a bipagem nem o "Já cortado" — e avisa o que fica (o Compras e o Comercial).
+  - **Roteiro de produção (aviso):** a Estrutura com o roteiro que a bipagem não consegue seguir até a Embalagem (dependência
+    circular entre Corte Perfil e Corte Tecido RL, setor que não existe, sem a Embalagem) aparece na Visão geral do pedido, com o que
+    fazer em PCP → Estrutura do Produto → Roteiro; a conferência do deploy lista todas (`server/bin/conferir-roteiros.js`). Nenhum
+    cadastro muda sozinho.
+  - **API (aditivo):** `falta`, `roteiro_producao` e `baixas_embalagem` no fim do `GET /api/pcp/pedido/producao` (o resto byte a
+    byte o de antes); rotas novas `POST /api/pcp/pedido/producao/baixa-embalagem` (`simular: true` = só o resumo), `GET …?pedido=` e
+    `POST …/:id/desfazer`. Os efeitos da bipagem saíram da rota para `bipagem-efeitos.js` (a bipagem segue igual).
+  - Migration no boot: a tabela `pcp_baixas_manuais`. Não muda preço, consumo, plano emitido nem etiquetas. `npm test` 395
+    (`caminho-producao` 5, `baixa-embalagem` 5, `previsao` 9).
 
 ## 15/12/2026 — 2026.12.15a — em produção desde 15/12/2026 14:26 (`aplicar-rodadas-so-o-que-falta.sh`, commit cb62c83): AS RODADAS SÓ DO QUE FALTA CORTAR + CADA RODADA FECHA AS SUAS BARRAS
 - **Relato do cliente** (Corte dos perfis do PED-2026/0025): *"a sequência do corte está embaralhada em algumas rodadas e a rodada 4

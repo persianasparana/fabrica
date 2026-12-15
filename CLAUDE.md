@@ -29,10 +29,12 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
 
 ## Estado atual (15/12/2026)
 - **Pendente de deploy (15/12/2026, 2ª entrega): A VISÃO GERAL DO LOTE — O PRÓXIMO CORTE PARA CASAR AS PEÇAS, A PREVISÃO RODADA A
-  RODADA E O LAYOUT** — `deploy/aplicar-proximo-corte-e-previsao.sh` (versão `2026.12.15b`; cumulativo sobre a 15a — o script dela
-  aborta depois do `git pull` e aponta este; sem migration; não muda preço, consumo, plano emitido, barras nem etiquetas; não precisa
+  RODADA E O LAYOUT; 2ª PARTE: O QUE FALTA, A BAIXA DA EMBALAGEM À MÃO (POR PARTE E POR ETIQUETA) E O AVISO DO ROTEIRO** —
+  `deploy/aplicar-proximo-corte-e-previsao.sh` (versão `2026.12.15b`; cumulativo sobre a 15a — o script dela aborta depois do `git pull`
+  e aponta este; tabela nova `pcp_baixas_manuais` no boot; não muda preço, consumo, plano emitido, barras nem etiquetas; não precisa
   reemitir). Para a previsão sair com datas: capacidade de cada setor em PCP → Planejamento de carga (ou a bipagem dos últimos 10 dias
-  úteis). Seção "Estado (15/12/2026, 2ª entrega)" abaixo.
+  úteis). Depois do deploy (cadastro, do cliente): o ROTEIRO das Estruturas que a conferência lista (a bipagem não segue até a
+  Embalagem) e o status do setor Embalagem como final. Seção "Estado (15/12/2026, 2ª entrega)" abaixo.
 - **Em produção desde 15/12/2026 14:26 (commit cb62c83): AS RODADAS SÓ DO QUE FALTA CORTAR + CADA RODADA FECHA AS SUAS BARRAS** —
   `deploy/aplicar-rodadas-so-o-que-falta.sh` (versão `2026.12.15a`; cumulativo sobre a 14d; sem migration; não muda preço, consumo de
   tecido nem o tecido emitido). O plano já emitido não muda sozinho: Lote de produção → "Conferir com o plano de agora" → "Replanejar
@@ -318,6 +320,11 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
   (15/12/2026): o próximo corte para casar as peças (o AGORA do tecido e dos perfis na ordem do papel, "casa N", esperando o par) e a
   previsão de conclusão rodada a rodada (dias úteis, ritmo pela capacidade do setor ou pela bipagem); chaves `proximo_corte` e
   `previsao` do lote, ao vivo e fora do retrato do plano.
+- `server/src/caminho-producao.js` (puro) — o CAMINHO de cada peça até a Embalagem e os roteiros que a bipagem não segue (15/12/2026,
+  2ª parte); `baixa-embalagem.js` (puro) + `baixa-embalagem-db.js` (banco, `pcp_baixas_manuais`) — a **BAIXA DA EMBALAGEM À MÃO**
+  (por parte e por etiqueta, com o desfazer; tela `pcp/public/assets/js/producao-embalagem.js`); `bipagem-efeitos.js` — os efeitos
+  da bipagem (status do item, Compras na 1ª etapa, ciclo no Comercial), da rota `/bip` e da baixa à mão; `roteiro-producao.js` +
+  `bin/conferir-roteiros.js` — o aviso do roteiro (Visão geral e conferência do deploy).
 - `server/src/custo-real.js` (puro) + `custo-real-db.js` (banco + Núcleo) — o **CUSTO REAL DA MATÉRIA-PRIMA** do pedido (08/12/2026,
   só administrador): usado × custo do Núcleo + perdas; tela `pcp/public/custo-real.html`.
 - `server/src/tecido-estoque.js` (puro) + `tecido-estoque-db.js` (banco) + `routes/tecido-estoque.js` — o **ESTOQUE DE
@@ -339,7 +346,8 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
   `producao.test.mjs`, `estrutura-peca.test.mjs`, `producao-estrutura.test.mjs` e `plano-emitido.test.mjs` — as
   suítes sem banco (com `sequencia-plano.test.mjs`, `entrega.test.mjs`, `tecido-estoque.test.mjs`,
   `rolos-fisicos.test.mjs`, `etiqueta-modelo.test.mjs`, `etiqueta-desenho.test.mjs` e, desde 15/12, `proximo-corte.test.mjs`,
-  `previsao.test.mjs` e `visao-geral-layout.test.mjs` — `npm test`, 384 casos em 15/12/2026);
+  `previsao.test.mjs`, `visao-geral-layout.test.mjs`, `caminho-producao.test.mjs` e `baixa-embalagem.test.mjs` — `npm test`, 395
+  casos em 15/12/2026);
   `npm run check` = `node --check` nos módulos principais.
 - `pcp/public/assets/js/` — `app.js` (fila/editar pedido/estrutura), `comercial.js`
   (análise/liberação), `ordem-corte-plano.js` (FFD/desenho/CSV), `ficha-producao.js`,
@@ -395,7 +403,7 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (15/12/2026, 2ª entrega) — PENDENTE DE DEPLOY (`aplicar-proximo-corte-e-previsao.sh`, versão 2026.12.15b; cumulativo sobre a 15a): **A VISÃO GERAL DO LOTE — O PRÓXIMO CORTE PARA CASAR AS PEÇAS, A PREVISÃO RODADA A RODADA E O LAYOUT**
+## Estado (15/12/2026, 2ª entrega) — PENDENTE DE DEPLOY (`aplicar-proximo-corte-e-previsao.sh`, versão 2026.12.15b; cumulativo sobre a 15a): **A VISÃO GERAL DO LOTE — O PRÓXIMO CORTE PARA CASAR AS PEÇAS, A PREVISÃO RODADA A RODADA E O LAYOUT** + **2ª PARTE: O QUE FALTA, A BAIXA DA EMBALAGEM À MÃO E O AVISO DO ROTEIRO**
 Pedido do cliente (15/12), na Visão geral do lote do PED-2026/0025: *"Preciso melhorar essa parte do planejamento do lote, onde me
 indique os próximos tecidos que eu deveria cortar e os próximos perfiz para casar mais as peças. fora esse problema no layout, tipo
 como ficaria as previsoes de conclusao conforme as rodadas sao concluidas."*
@@ -448,6 +456,71 @@ como ficaria as previsoes de conclusao conforme as rodadas sao concluidas."*
 - ⚠ **Pendências/limites (decisão do cliente):** a previsão não enxerga os outros pedidos da fila (para isso, o Planejamento de carga);
   feriados não contam; em produção nenhum setor tem capacidade cadastrada — sem ela vale a bipagem (só o que é bipado; a baixa do Já
   cortado não conta); o roteiro das Estruturas de rolô só tem os setores de corte (a previsão supõe Montagem → Fechamento → Embalagem).
+
+- **2ª PARTE (15/12/2026, a mesma versão `2026.12.15b` e o mesmo script) — O QUE FALTA, A BAIXA DA EMBALAGEM À MÃO E O AVISO DO
+  ROTEIRO.** Pedido do cliente (15/12), na mesma Visão geral: *"e as contagens do que falta de cada um"* e *"a baixa da embalagem eu
+  preciso fazer manual devido ainda não ter um computador na embalagem"*. Decisões dele: um "Dar baixa da embalagem" POR PARTE no
+  Sincronismo por parte (a lista das peças da parte, desmarcando as que não foram embaladas), registrando como a bipagem (início e fim
+  da Embalagem, com o nome e a hora), as etapas anteriores sem bipagem (Montagem, Fechamento) fechadas JUNTO, e *"a baixa da
+  embalagem, pode ser por peça também"* (por etiqueta).
+- **O CAMINHO DE CADA PEÇA** (`server/src/caminho-producao.js`, puro — a regra ÚNICA de "por quais setores a peça passa": a previsão,
+  as contagens e a baixa contam as MESMAS etapas): o corte (o setor que corta cada coisa que a peça tem para cortar — `setoresDaBaixa`,
+  a mesma regra da baixa do Já cortado) e, depois dele, até a Embalagem: o roteiro da Estrutura quando ele chega à Embalagem; senão os
+  setores da fábrica que não são de corte (Montagem → Fechamento → Embalagem); roteiro só de células (PH50, PH25mm…) = a célula + a
+  Embalagem (nunca um setor por onde a peça não passa). A Embalagem (`setorDaEmbalagem`): o setor de nome "Embala…" › o de status
+  final › o último que não é de corte. A etapa Embalagem só está FEITA com a BAIXA da peça (a coluna Embaladas) — em produção o status
+  do setor Embalagem («Em embalagem») NÃO é final e o fim dele na bipagem não dá baixa. Correção junto: a previsão usava o fluxo do
+  pedido inteiro — com a 1ª etapa na Montagem, a peça de roteiro só de corte saía da conta; agora é peça a peça.
+- **O QUE FALTA** (`previsao.js unidadesDoLote` → `contagens`; chave `falta` do lote): por parte (coluna "O que falta" do Sincronismo
+  por parte), por rodada ("faltam N" em cada célula da previsão) e no pedido ("O QUE FALTA NO PEDIDO", em cima do Sincronismo): cortar
+  o tecido, cortar os perfis, montar, fechar, embalar — só as etapas por onde as peças passam; no papel também. No PED-2026/0025 (cópia
+  de produção, plano v3): 323 a cortar o tecido, 194 os perfis, 350 a montar, a fechar e a embalar; as rodadas somam o total.
+- **DAR BAIXA DA EMBALAGEM** (`baixa-embalagem.js` puro · `baixa-embalagem-db.js` · tela `pcp/public/assets/js/producao-embalagem.js`
+  — `window.PCPEmbalagem`, carregado antes de `producao.js`): o botão "Dar baixa da embalagem" de cada parte abre a lista das peças NÃO
+  embaladas, todas marcadas (etiqueta, item, cômodo, medida, as etapas que faltam; "desmarcar todas"); o campo "Baixa da embalagem por
+  etiqueta" (na Visão geral e no diálogo) aceita etiquetas digitadas ou bipadas — Enter acrescenta, o leitor de código de barras
+  funciona. Antes de gravar, o RESUMO (`simular: true`): quantas peças, as etapas fechadas junto por setor, as puladas (já embalada,
+  de outro pedido, etiqueta desconhecida, repetida). Grava numa transação, sob a MESMA trava por pedido da emissão e do Já cortado
+  (`pcp:emissao:<pedido>`): em cada peça, as etapas do caminho sem fim recebem o início (se faltar) e o fim no mesmo instante, por quem
+  deu a baixa, `*_manual`; a peça recebe a baixa (`conclusao` = hoje, `concluida_por`), o item é sincronizado e o status do item vai ao
+  do último setor (como a bipagem); a dependência do roteiro NÃO é conferida (a baixa registra o que já aconteceu, como a do Já
+  cortado); auditoria por peça (`embalagem.baixa_manual`). Repetir não muda nada (peça embalada = pulada). Depois da transação, os
+  EFEITOS DA BIPAGEM, que saíram da rota `/bip` para `server/src/bipagem-efeitos.js` (a bipagem segue igual — só reorganizada): a saída
+  de materiais no Compras na 1ª etapa da peça (idempotente por peça) e o ciclo do pedido no Comercial (outbox; EMBALADO quando o pedido
+  inteiro fica embalado). **DESFAZER** (`POST …/baixa-embalagem/:id/desfazer` — logo depois de gravar e na lista "Baixas da embalagem
+  dadas à mão"): volta EXATAMENTE o que aquela baixa gravou (`pcp_baixas_manuais.detalhe`: a etapa que ela criou é apagada, a que ela
+  completou volta ao início/fim de antes, a peça é reaberta, o status do item volta se ainda é o que ela pôs) — nunca a etapa da
+  bipagem nem a do Já cortado; o que mudou depois (outra baixa, a bipagem) fica. NÃO volta a saída de materiais no Compras nem o status
+  do pedido no Comercial (a resposta diz, `fica.texto`).
+- **ROTEIRO DE PRODUÇÃO** (aviso, sem mudar cadastro — `caminho-producao.js problemasDoRoteiro` puro, `roteiro-producao.js`,
+  `bin/conferir-roteiros.js`): dependência circular, setor que não existe e roteiro que não chega à Embalagem (a bipagem recusa os
+  setores que não estão nele), com a sugestão escrita ("«Corte Perfil» e «Corte Tecido RL» sem depender um do outro; «Montagem»
+  depende dos dois; «Fechamento» depende de «Montagem»; «Embalagem» depende de «Fechamento»"). Na Visão geral do pedido afetado
+  (`roteiro_producao`, as Estruturas agrupadas pelo mesmo problema) e na conferência do deploy (saída 0 nada · 1 há o que acertar ·
+  2 erro). No cadastro de produção (retrato de 04/12): 34 Estruturas — 3 sem roteiro, 31 que a bipagem não segue até a Embalagem
+  (26 com «Corte Perfil» ↔ «Corte Tecido RL» circular — numa delas, a Intermediária Bandô Vision 32mm — Lisa, o roteiro tem também a
+  célula «PH50»: conferir —; as 4 PH 50mm e a PH 25mm sem a Embalagem), e as linhas cortina e fixa citando o setor «Corte», que não
+  existe. As peças do PED-2026/0025 não estão ligadas às Estruturas (itens sem `produto_id`: a bipagem aceita qualquer setor nelas) — o
+  aviso diz isso.
+- **API (aditivo):** o lote ganha no FIM `falta {etapas[], total, partes[], rodadas[]}`, `roteiro_producao` e `baixas_embalagem[]`
+  (fora do retrato do plano); o resto é byte a byte o de antes (provado no estado real: normal, `ao_vivo=1`, `ao_vivo=1&manter_tecido=1`).
+  Rotas novas: `POST /api/pcp/pedido/producao/baixa-embalagem`, `GET …?pedido=` e `POST …/:id/desfazer` (`docs/API.md`). Banco (boot):
+  `pcp_baixas_manuais` (pedido, tipo, descrição, peças, etapas, `detalhe` JSONB, por, em, `desfeita_*`) + índice por pedido.
+- Provado no estado real (cópia `tmp_r4`, PED-2026/0025 v3, Comercial falso; 39 verificações): baixa da PARTE 3 desmarcando 2 → 36
+  peças, 174 etapas fechadas à mão, as 6 etapas da bipagem/Já cortado intactas, as outras partes intactas, nenhuma etapa em célula,
+  auditoria 36; Visão geral (embaladas 36, faltam 2) e próximo corte coerentes; repetir = 0 peças; por etiqueta (as 2 que faltavam +
+  uma desconhecida, uma repetida e uma já embalada) → a PARTE 3 concluída para a Logística (`/api/integracao/pedidos`, 38/38);
+  desfazer as duas = o banco igual ao de antes (2ª vez = 409); o pedido inteiro → EMBALADO no Comercial e desfeito de novo. Playwright
+  1366 px (27): diálogo, resumo, gravar, desfazer, campo por etiqueta com Enter, o papel (O QUE FALTA impresso; botão e campo fora),
+  0 erros de JS. `npm test` 395 (`caminho-producao` 5 e `baixa-embalagem` 5 — não rodam na 15b de antes —, `previsao` 9 — 3 falham nela).
+- ⚠ **Para quem for mexer:** (a) "por quais setores a peça passa" é UMA regra (`caminhoDaPeca`) — previsão, contagens e baixa a
+  usam; (b) efeito novo da bipagem entra em `bipagem-efeitos.js` (a baixa à mão o herda); (c) o desfazer reconhece o que a baixa
+  gravou pelo instante dela (`fim = em`, o `now()` da transação, texto com a precisão inteira) — não arredonde esse campo; (d) chave
+  nova do planejamento entra no FIM da resposta do lote e fora do retrato.
+- ⚠ **Pendências (decisão/cadastro do cliente):** (1) o ROTEIRO das Estruturas (a lista da conferência) e o caminho das linhas cortina
+  e fixa; (2) o status do setor Embalagem como FINAL (para a bipagem dar baixa — sem isso só a baixa à mão embala); (3) o desfazer não
+  estorna a saída de materiais no Compras nem volta o status do pedido no Comercial (avisa); (4) a baixa à mão não confere a
+  dependência do roteiro (decisão: registra o que já aconteceu).
 
 ## Estado (15/12/2026) — EM PRODUÇÃO desde 15/12/2026 14:26 (commit cb62c83, `aplicar-rodadas-so-o-que-falta.sh`, versão 2026.12.15a; cumulativo sobre a 14d): **AS RODADAS SÓ DO QUE FALTA CORTAR + CADA RODADA FECHA AS SUAS BARRAS**
 Relato do cliente (15/12), no "2 Corte dos perfis" do PED-2026/0025 em produção: *"revise a parte do layout de corte de perfil pois

@@ -24,7 +24,30 @@
 #     pedido (sem os outros pedidos da fila); feriados não contam.
 #   · API (aditivo): GET /api/pcp/pedido/producao ganha `proximo_corte` e `previsao` no fim — dado ao vivo, FORA do retrato do
 #     plano ("Conferir com o plano de agora" não muda); o resto da resposta é byte a byte o da 15a.
-#   Sem migration; não muda preço, consumo, plano emitido, barras nem etiquetas; não precisa reemitir. npm test 384.
+#   Sem migration; não muda preço, consumo, plano emitido, barras nem etiquetas; não precisa reemitir.
+#   2ª PARTE (15/12/2026, mesma versão 2026.12.15b) — pedido do cliente: "e as contagens do que falta de cada um" e "a baixa da
+#   embalagem eu preciso fazer manual devido ainda não ter um computador na embalagem" ("pode ser por peça também").
+#   · O QUE FALTA: na Visão geral, por parte (coluna "O que falta" do Sincronismo), por rodada ("faltam N" em cada célula da
+#     previsão) e no pedido inteiro — falta cortar o tecido, cortar os perfis, montar, fechar, embalar —, nas etapas por onde as
+#     peças passam: a MESMA conta da previsão (`caminho-producao.js`: o caminho de cada peça até a Embalagem). Embalar = a baixa da
+#     peça (a coluna Embaladas). Correção junto: o fluxo da previsão era do pedido inteiro — depois da 1ª etapa na Montagem a
+#     peça de roteiro só de corte saía da conta; agora é peça a peça.
+#   · DAR BAIXA DA EMBALAGEM (à mão): na Visão geral, o botão de cada parte abre a lista das peças não embaladas (todas marcadas;
+#     desmarque as que não foram) e o campo "Baixa da embalagem por etiqueta" aceita etiquetas digitadas ou bipadas (Enter). Antes
+#     de gravar, o RESUMO: quantas peças, as etapas fechadas junto por setor, as puladas (já embalada, de outro pedido,
+#     desconhecida, repetida). Grava como a bipagem: em cada peça, as etapas do caminho que faltam recebem o início (se faltar) e o
+#     fim agora, com o nome de quem deu a baixa, marcadas à mão — nunca um setor por onde a peça não passa (célula de outro
+#     produto); a peça recebe a baixa (conclusão); efeitos da bipagem: a saída de materiais no Compras na 1ª etapa da peça e o
+#     ciclo do pedido no Comercial (EMBALADO com o pedido inteiro embalado). Mesma trava por pedido da emissão e do Já cortado;
+#     repetir não muda nada. DESFAZER volta EXATAMENTE o que aquela baixa gravou (tabela nova pcp_baixas_manuais, criada no boot;
+#     nunca a etapa da bipagem nem a do Já cortado). Rotas novas: POST /api/pcp/pedido/producao/baixa-embalagem (simular: true =
+#     só o resumo), GET ...?pedido= e POST .../:id/desfazer — quem edita a fila ou a bipagem.
+#   · ROTEIRO DE PRODUÇÃO (aviso, sem mudar cadastro): a Estrutura com dependência circular (no cadastro de 04/12, 26 das 34:
+#     "Corte Perfil depende de Corte Tecido RL" e o contrário), setor que não existe ou que não chega à Embalagem — aviso na
+#     Visão geral do pedido afetado (o que fazer em PCP → Estrutura do Produto → Roteiro) e a lista nesta conferência
+#     (server/bin/conferir-roteiros.js, só lê).
+#   · API (aditivo): o lote ganha `falta`, `roteiro_producao` e `baixas_embalagem` no fim; o resto da resposta é byte a byte o de
+#     antes (a bipagem foi só reorganizada: `bipagem-efeitos.js`). Não muda preço, consumo, plano emitido nem etiquetas. npm test 395.
 #   CUMULATIVO sobre a 2026.12.15a (aplicar-rodadas-so-o-que-falta.sh — em produção desde 15/12/2026 14:26): depois do git pull
 #   o aplicar-rodadas-so-o-que-falta.sh aborta na guarda da versão e aponta este.
 # Uso: cd /var/www/fabrica && git pull --ff-only origin claude/unified-server-status-7633oz && bash deploy/aplicar-proximo-corte-e-previsao.sh
@@ -851,7 +874,7 @@ grep -qF "export function preverConclusao({" server/src/previsao.js && grep -qF 
   && grep -qF "WHERE e.fim IS NOT NULL AND e.fim_manual IS NOT TRUE AND e.setor_id = ANY(" server/src/previsao-db.js \
   || { echo "ERRO: previsao.js / previsao-db.js sem a previsao de conclusao rodada a rodada — rode git pull antes"; exit 1; }
 grep -qF "import { planejamentoDoLote } from '../previsao-db.js';" server/src/routes/pcp.js \
-  && grep -qF "res.json({ ...resposta, proximo_corte: plan.proximo_corte, previsao: plan.previsao });" server/src/routes/pcp.js \
+  && grep -qF "res.json({ ...resposta, proximo_corte: plan.proximo_corte, previsao: plan.previsao, falta: plan.falta, roteiro_producao: plan.roteiro_producao, baixas_embalagem: baixas });" server/src/routes/pcp.js \
   || { echo "ERRO: routes/pcp.js nao devolve o proximo corte e a previsao no lote — rode git pull antes"; exit 1; }
 grep -qF "function quadroDoProximoCorte() {" pcp/public/assets/js/producao.js && grep -qF "function quadroDaPrevisao() {" pcp/public/assets/js/producao.js \
   && grep -qF ".pc-cols { display: grid; grid-template-columns: 1fr 1fr;" pcp/public/producao.html && grep -qF "table.pv td.pv-a {" pcp/public/producao.html \
@@ -860,6 +883,41 @@ grep -qF "test/proximo-corte.test.mjs test/previsao.test.mjs test/visao-geral-la
   && grep -qF "node --check src/proximo-corte.js && node --check src/previsao.js && node --check src/previsao-db.js" server/package.json \
   && grep -qF "toda função da página fecha cada <div>, <table> e <section> que abre" server/test/visao-geral-layout.test.mjs \
   || { echo "ERRO: npm test / npm run check nao cobrem o proximo corte, a previsao e o layout da Visao geral (server/package.json)"; exit 1; }
+# ── a 2ª parte da 15b: o que falta, a baixa da embalagem à mão e o aviso do roteiro (15/12/2026, 2026.12.15b)
+[ -f server/src/caminho-producao.js ] || { echo "ERRO: server/src/caminho-producao.js ausente — rode git pull antes"; exit 1; }
+[ -f server/src/baixa-embalagem.js ] || { echo "ERRO: server/src/baixa-embalagem.js ausente — rode git pull antes"; exit 1; }
+[ -f server/src/baixa-embalagem-db.js ] || { echo "ERRO: server/src/baixa-embalagem-db.js ausente — rode git pull antes"; exit 1; }
+[ -f server/src/bipagem-efeitos.js ] || { echo "ERRO: server/src/bipagem-efeitos.js ausente — rode git pull antes"; exit 1; }
+[ -f server/src/roteiro-producao.js ] || { echo "ERRO: server/src/roteiro-producao.js ausente — rode git pull antes"; exit 1; }
+[ -f server/bin/conferir-roteiros.js ] || { echo "ERRO: server/bin/conferir-roteiros.js ausente — rode git pull antes"; exit 1; }
+[ -f server/test/caminho-producao.test.mjs ] || { echo "ERRO: server/test/caminho-producao.test.mjs ausente — rode git pull antes"; exit 1; }
+[ -f server/test/baixa-embalagem.test.mjs ] || { echo "ERRO: server/test/baixa-embalagem.test.mjs ausente — rode git pull antes"; exit 1; }
+[ -f pcp/public/assets/js/producao-embalagem.js ] || { echo "ERRO: pcp/public/assets/js/producao-embalagem.js ausente — rode git pull antes"; exit 1; }
+grep -qF "export function caminhoDaPeca({ roteiro = [], precisa = null } = {}, ctx) {" server/src/caminho-producao.js \
+  && grep -qF "export function problemasDoRoteiro(roteiro, ctx, { faltam = [] } = {}) {" server/src/caminho-producao.js \
+  && grep -qF "export function depoisSemEmbalagem(roteiro, ctx) {" server/src/caminho-producao.js \
+  && grep -qF "const feitoDepois = (sid) => x.embalada || (!(ctx.embalagem && Number(ctx.embalagem.id) === Number(sid))" server/src/previsao.js \
+  && grep -qF "return { unidades, modo: porRodadas ? 'rodadas' : 'pedido', contagens };" server/src/previsao.js \
+  || { echo "ERRO: caminho-producao.js / previsao.js sem o caminho de cada peca e as contagens do que falta — rode git pull antes"; exit 1; }
+grep -qF "export function planoDaBaixa({ pecas = [], alvo = {}, outros = new Map(), precisaDe = new Map(), ctx } = {}) {" server/src/baixa-embalagem.js \
+  && grep -qF "export function planoDoDesfazer(detalhe, agora) {" server/src/baixa-embalagem.js \
+  && grep -qF "export async function desfazerBaixaDaEmbalagem(id, { userId = null, userNome = null } = {}) {" server/src/baixa-embalagem-db.js \
+  && grep -qF "await client.query('SELECT pg_advisory_xact_lock(hashtext(\$1))', [TRAVA(codigo)]);" server/src/baixa-embalagem-db.js \
+  && grep -qF "export function avancarCicloDoPedido(pedido, { comecou = false, concluiu = false, quem = null } = {}) {" server/src/bipagem-efeitos.js \
+  || { echo "ERRO: baixa-embalagem.js / baixa-embalagem-db.js / bipagem-efeitos.js sem a baixa da embalagem a mao — rode git pull antes"; exit 1; }
+grep -qF "CREATE TABLE IF NOT EXISTS pcp_baixas_manuais (" server/src/db.js \
+  || { echo "ERRO: db.js sem a tabela das baixas a mao (pcp_baixas_manuais)"; exit 1; }
+grep -qF "'/pedido/producao/baixa-embalagem'," server/src/routes/pcp.js && grep -qF "'/pedido/producao/baixa-embalagem/:id/desfazer'," server/src/routes/pcp.js \
+  && grep -qF "if (out.acao === 'inicio' && primeiraBipagem) baixarMateriaisDasPecas([peca.id]" server/src/routes/pcp.js \
+  || { echo "ERRO: routes/pcp.js sem as rotas da baixa da embalagem / a bipagem com os efeitos de bipagem-efeitos.js — rode git pull antes"; exit 1; }
+grep -qF 'assets/js/producao-embalagem.js?v=20261215b' pcp/public/producao.html && grep -qF 'window.PCPEmbalagem = { ligar, painel, botaoDaParte };' pcp/public/assets/js/producao-embalagem.js \
+  && grep -qF '<th class="c-falta">O que falta</th>' pcp/public/assets/js/producao.js && grep -qF 'const avisoDoRoteiro = () => {' pcp/public/assets/js/producao.js \
+  && grep -qF '.emb-fundo { position: fixed;' pcp/public/producao.html && grep -qF "Dar baixa da embalagem" pcp/public/assets/js/manual.js \
+  || { echo "ERRO: a pagina do lote sem a baixa da embalagem / o que falta / o aviso do roteiro (producao.js, producao-embalagem.js, producao.html, manual.js) — rode git pull antes"; exit 1; }
+grep -qF "test/caminho-producao.test.mjs test/baixa-embalagem.test.mjs" server/package.json \
+  && grep -qF "node --check src/baixa-embalagem-db.js && node --check src/bipagem-efeitos.js && node --check src/roteiro-producao.js && node --check bin/conferir-roteiros.js && node --check ../pcp/public/assets/js/producao-embalagem.js" server/package.json \
+  && grep -qF "o módulo da baixa da embalagem é carregado antes da página" server/test/baixa-embalagem.test.mjs \
+  || { echo "ERRO: npm test / npm run check nao cobrem o caminho, a baixa da embalagem e a tela (server/package.json)"; exit 1; }
 # ── as rodadas só do que falta cortar + cada rodada fecha as suas barras (15/12/2026, 2026.12.15a)
 [ -f server/test/rodadas-so-o-que-falta.test.mjs ] || { echo "ERRO: server/test/rodadas-so-o-que-falta.test.mjs ausente — rode git pull antes"; exit 1; }
 grep -qF "export function numeracaoDasRodadas(rodadas) {" server/src/producao.js \
@@ -961,7 +1019,7 @@ grep -qF "const soOQueFalta = (fn) => () => {" pcp/public/assets/js/producao.js 
   && grep -qF '<span class="sinal">NA ORDEM DO TECIDO</span>' pcp/public/assets/js/producao.js && grep -qF 'id="pc-casados-ordem"' pcp/public/assets/js/producao-cadastros.js \
   || { echo "ERRO: as telas (imprimir so o que falta / a ordem do tecido nos Parametros) nao estao no checkout — rode git pull antes"; exit 1; }
 grep -qF "assets/js/producao.js?v=20261215b" pcp/public/producao.html && grep -qF "producao-cadastros.js?v=20261214a" pcp/public/index.html \
-  && grep -qF "manual.js?v=20261214a" pcp/public/index.html && grep -qF "custo-real.js?v=20261214a" pcp/public/custo-real.html \
+  && grep -qF "manual.js?v=20261215b" pcp/public/index.html && grep -qF "custo-real.js?v=20261214a" pcp/public/custo-real.html \
   || { echo "ERRO: as paginas nao versionam os scripts (producao.js em 20261215a; producao-cadastros/manual/custo-real em 20261214a) — o navegador ficaria com o antigo; rode git pull antes"; exit 1; }
 grep -qF "14/12 — sequenciaDoTecido" server/test/perfis-casados.test.mjs && grep -qF "14/12 — perfis_casados_ordem" server/test/perfis-casados.test.mjs \
   || { echo "ERRO: npm test nao cobre a ordem exata do tecido (server/test/perfis-casados.test.mjs)"; exit 1; }
@@ -983,7 +1041,7 @@ grep -q "export function ordemDoCorte" server/src/plano-emitido.js && grep -qF "
 grep -qF "comTravadas(planoPerfis.encaixes);" server/src/producao.js && grep -qF "const comRodadaDoRolo = (b) =>" server/src/producao.js \
   && grep -qF "const comPendente = gt.filter((g) => g.ids.some((id) => comCorte.has(id)));" server/src/producao.js \
   || { echo "ERRO: a revisao das barras ja cortadas / da rodada do tecido cortado nao esta no checkout (producao.js) — rode git pull antes"; exit 1; }
-grep -qF "manual.js?v=20261214a" pcp/public/index.html && grep -qF "ou a ordem das partes mudou" pcp/public/assets/js/manual.js \
+grep -qF "manual.js?v=20261215b" pcp/public/index.html && grep -qF "ou a ordem das partes mudou" pcp/public/assets/js/manual.js \
   || { echo "ERRO: o manual da revisao (ordem das partes no 'so os perfis') nao esta no checkout — rode git pull antes"; exit 1; }
 grep -q "transição da 2026.12.12a" server/test/perfis-casados.test.mjs && grep -q "sem rodadas (pedido inteiro), casado ou não" server/test/perfis-casados.test.mjs \
   || { echo "ERRO: npm test nao cobre a revisao dos perfis casados (server/test/perfis-casados.test.mjs)"; exit 1; }
@@ -1306,7 +1364,7 @@ grep -q "andamento.muitos" pcp/public/producao.html \
   || { echo "ERRO: producao.html sem o quadro compacto para o pedido que passa por muitos setores"; exit 1; }
 grep -q "oQueOSetorCorta(s.nome)" server/test/producao-estrutura.test.mjs \
   || { echo "ERRO: os testes nao cobrem os setores no formato da producao"; exit 1; }
-grep -q "manual.js?v=20261214a" pcp/public/index.html \
+grep -q "manual.js?v=20261215b" pcp/public/index.html \
   || { echo "ERRO: index.html nao versiona o manual em 20261212b (o navegador ficaria com o manual antigo)"; exit 1; }
 # ── desta entrega (30/11, 2a): o esquadro da largura do rolo e as margens com onde e quando (Nucleo v14.105)
 grep -q "esquadro_largura_lisa_cm: eco.esquadro_largura_lisa_cm != null" server/src/producao.js \
@@ -1821,6 +1879,19 @@ echo "== roteiro das Estruturas (so leitura): corte que espera o outro corte (a 
 sudo -u postgres psql fabrica_db -At -P pager=off -c "WITH r AS (SELECT p.nome, (e->>'setor_id') AS sid, COALESCE(e->'depende_de', '[]'::jsonb) AS dep FROM pcp_produtos p, jsonb_array_elements(CASE WHEN jsonb_typeof(p.roteiro) = 'array' THEN p.roteiro ELSE '[]'::jsonb END) e WHERE p.ativo), c AS (SELECT DISTINCT a.nome FROM r a JOIN r b ON a.nome = b.nome AND a.sid <> b.sid WHERE (a.dep @> to_jsonb(b.sid::bigint) OR a.dep @> to_jsonb(b.sid)) AND (b.dep @> to_jsonb(a.sid::bigint) OR b.dep @> to_jsonb(a.sid))) SELECT '   ATENCAO: '||count(*)||' Estrutura(s) com dois setores que dependem um do outro: '||string_agg(nome, ', ' ORDER BY nome) FROM c HAVING count(*) > 0" 2>/dev/null || true
 sudo -u postgres psql fabrica_db -At -P pager=off -c "SELECT '   ATENCAO: '||count(*)||' Estrutura(s) com corte no roteiro e SEM a Montagem (a bipagem da Montagem e recusada): '||string_agg(p.nome, ', ' ORDER BY p.nome) FROM pcp_produtos p WHERE p.ativo AND jsonb_typeof(p.roteiro) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements(p.roteiro) e JOIN pcp_setores s ON s.id::text = e->>'setor_id' WHERE s.nome ILIKE 'corte%') AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(p.roteiro) e JOIN pcp_setores s ON s.id::text = e->>'setor_id' WHERE s.nome ILIKE 'montagem%') HAVING count(*) > 0" 2>/dev/null || true
 
+echo "== roteiro de producao (so leitura — server/bin/conferir-roteiros.js): o que a bipagem nao consegue seguir ate a Embalagem =="
+set +e
+( cd server && node bin/conferir-roteiros.js )
+ROTEIROS=$?
+set -e
+case "$ROTEIROS" in
+  0) echo "   (nenhum roteiro a acertar)" ;;
+  1) echo "   -> o aviso tambem sai na Visao geral do pedido afetado. Enquanto o roteiro nao for acertado, a 'Dar baixa da embalagem'"
+     echo "      do Lote fecha as etapas sem a bipagem." ;;
+  *) echo "   (nao deu para conferir agora — rode depois: cd /var/www/fabrica/server && node bin/conferir-roteiros.js)" ;;
+esac
+echo "== baixas da embalagem dadas a mao (so leitura) =="
+sudo -u postgres psql fabrica_db -At -P pager=off -c "SELECT '   '||count(*)||' baixa(s) a mao registrada(s) · '||count(*) FILTER (WHERE desfeita_em IS NOT NULL)||' desfeita(s)' FROM pcp_baixas_manuais" 2>/dev/null || echo "   (tabela ainda nao existe — o boot do fabrica-server a cria)"
 echo "== PED-2026/0025 e PED-2026/0026 (so leitura): o plano em vigor e a baixa do corte gravada =="
 sudo -u postgres psql fabrica_db -At -P pager=off -c "SELECT '   '||e.pedido||': plano em vigor v'||e.versao||' ('||to_char(e.created_at,'DD/MM HH24:MI')||') · sequencia '||COALESCE(e.plano->>'sequencia','?')||' · barras ja cortadas no plano: '||jsonb_array_length(jsonb_path_query_array(e.plano, '\$.perfis[*].barras[*] ? (@.travada == true)'))||' · faixas ja cortadas no plano: '||jsonb_array_length(jsonb_path_query_array(e.plano, '\$.tecido[*].larguras[*].rolos[*].faixas[*] ? (@.travada == true)'))||' · baixa gravada: rolos '||COALESCE(pi.corte_feito->'tecido'->>'rolos','[]')||', rodadas dos perfis '||COALESCE(pi.corte_feito->'perfis'->>'rodadas','[]') FROM pcp_producao_emissoes e LEFT JOIN pcp_pedido_info pi ON pi.pedido = e.pedido WHERE e.pedido IN ('PED-2026/0025','PED-2026/0026') AND e.versao = (SELECT max(x.versao) FROM pcp_producao_emissoes x WHERE x.pedido = e.pedido) ORDER BY e.pedido" 2>/dev/null || echo "   (nao deu para listar — segue)"
 echo "== perfis casados com o tecido e limites por perfil (Parametros) =="
@@ -1881,5 +1952,14 @@ echo "    quantas pecas cada um casa e quem espera o par. Corte primeiro o lado 
 echo " 3. Depois das rodadas, 'PREVISAO DE CONCLUSAO — RODADA A RODADA'. Para sair com datas, cada setor precisa de RITMO:"
 echo "    cadastre a capacidade (pecas por dia util) em PCP -> Planejamento de carga; sem ela, vale a mediana da bipagem dos"
 echo "    ultimos 10 dias uteis do setor (a baixa do 'Ja cortado' nao conta). Setor sem os dois = 'sem ritmo' (lista acima)."
+echo " 4. O QUE FALTA: a coluna 'O que falta' do Sincronismo por parte (cortar o tecido, cortar os perfis, montar, fechar, embalar),"
+echo "    o total do pedido logo acima da tabela e 'faltam N' em cada celula da previsao."
+echo " 5. DAR BAIXA DA EMBALAGEM (a embalagem sem computador): na Visao geral, botao 'Dar baixa da embalagem' da parte -> desmarque"
+echo "    as pecas que NAO foram embaladas -> confira o resumo -> 'Gravar a baixa'. Por etiqueta: digite ou bipe no campo 'Baixa da"
+echo "    embalagem por etiqueta' (Enter). Errou: 'Desfazer esta baixa' (no dialogo) ou 'Desfazer' na lista das baixas a mao."
+echo "    Quem pode: quem edita a Fila ou a Bipagem."
+echo " 6. ROTEIRO A ACERTAR (lista acima e aviso na Visao geral): PCP -> Estrutura do Produto -> Roteiro: Corte Tecido RL e Corte"
+echo "    Perfil sem depender um do outro; Montagem depende dos dois; Fechamento da Montagem; Embalagem do Fechamento. E, para a"
+echo "    bipagem do fim da Embalagem dar baixa na peca: Status de Producao -> marque como FINAL o status do setor Embalagem."
 echo " As orientacoes das entregas anteriores (inclusive as rodadas so do que falta, 2026.12.15a) continuam em deploy/README.md."
-registrar_deploy "proximo corte e previsao" "VISAO GERAL DO LOTE (2026.12.15b): o layout (o painel Ja cortado deixava a coluna aberta — tudo depois dele caia na coluna do rotulo e sumia no papel); PROXIMO CORTE PARA CASAR AS PECAS (casadas = tecido e perfis cortados, contas por parte e total, o AGORA do tecido e dos perfis na ordem do papel com casa N, esperando o par); PREVISAO DE CONCLUSAO RODADA A RODADA (dias uteis, tecido e perfis em paralelo, montagem depois do corte da parte, parte pronta e entrega prometida: no prazo / atrasa N dias uteis; feito = data real; ritmo: capacidade do setor > mediana da bipagem dos ultimos 10 dias uteis > sem ritmo); proximo_corte e previsao no lote (aditivo, fora do retrato). Cumulativo sobre a 2026.12.15a. npm test 384" "fabrica-server"
+registrar_deploy "proximo corte e previsao" "VISAO GERAL DO LOTE (2026.12.15b): o layout (o painel Ja cortado deixava a coluna aberta — tudo depois dele caia na coluna do rotulo e sumia no papel); PROXIMO CORTE PARA CASAR AS PECAS (casadas = tecido e perfis cortados, contas por parte e total, o AGORA do tecido e dos perfis na ordem do papel com casa N, esperando o par); PREVISAO DE CONCLUSAO RODADA A RODADA (dias uteis, tecido e perfis em paralelo, montagem depois do corte da parte, parte pronta e entrega prometida: no prazo / atrasa N dias uteis; feito = data real; ritmo: capacidade do setor > mediana da bipagem dos ultimos 10 dias uteis > sem ritmo); proximo_corte e previsao no lote (aditivo, fora do retrato); 2a PARTE: O QUE FALTA por parte, rodada e total (o caminho de cada peca ate a Embalagem, a mesma conta da previsao); DAR BAIXA DA EMBALAGEM a mao por parte e por etiqueta (resumo antes, fecha junto as etapas sem bipagem, efeitos da bipagem, desfazer exato — pcp_baixas_manuais); aviso do ROTEIRO de producao (ciclo, setor inexistente, sem a Embalagem). Cumulativo sobre a 2026.12.15a. npm test 395" "fabrica-server"
