@@ -146,3 +146,20 @@ test('o grupo das peças com o tecido JÁ cortado sai como o papel o imprime (ma
   assert.equal(pc.perfis.seguintes[0].cortado, undefined, 'os grupos dos rolos seguem sem a marca');
   assert.equal(pc.esperando.perfis.onde[0].cortado, true, 'o "esperando o par" diz o grupo do mesmo jeito');
 });
+
+test('peça por cortar SEM item no papel (fora do plano de corte): o quadro conta à parte, nunca diz "tudo cortado"', () => {
+  // o pedido sem plano de corte nenhum (nem rolos, nem barras): as 6 peças precisam de tecido e de perfis
+  const doc = { ...pedido(), tecido: [], perfis: [], perfis_casados: null, rodadas: [], sequencia: 'pedido' };
+  const semPlano = proximoCorte({ doc, fila: fila({ 1: [fim(5)], 2: [fim(5)] }), setores: SETORES });
+  assert.equal(semPlano.tecido.agora, null);
+  assert.equal(semPlano.perfis.agora, null);
+  assert.deepEqual([semPlano.tecido.sem_papel, semPlano.perfis.sem_papel], [6, 4]); // perfis: as 1 e 2 já cortadas
+  assert.deepEqual([semPlano.esperando.tecido.pecas, semPlano.esperando.tecido.sem_lugar], [2, 2]);
+  // com o plano inteiro no papel, nada fica de fora
+  const comPlano = proximoCorte({ doc: pedido(), fila: fila(), setores: SETORES });
+  assert.deepEqual([comPlano.tecido.sem_papel, comPlano.perfis.sem_papel], [0, 0]);
+  // o papel dá o rolo 1 como cortado (faixa travada) sem a baixa das peças 1 e 2: elas ficam "sem item no papel"
+  const travado = proximoCorte({ doc: pedido({ travadas: { faixas: [1] } }), fila: fila(), setores: SETORES });
+  assert.equal(travado.tecido.sem_papel, 2);
+  assert.equal(travado.tecido.agora.rolo_n, 2);
+});

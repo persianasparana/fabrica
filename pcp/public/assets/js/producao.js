@@ -520,15 +520,28 @@
       : '<b>Tecido e perfis no mesmo passo</b>';
     const itemTecido = (it) => `${nomeDoRoloDoItem(it)}${it.tipo === 'rolo' ? ` — ${it.faixas} faixa${it.faixas === 1 ? '' : 's'}` : ''} · ${nPecas(it.pecas)} ${casaDoItem(it)}`;
     const itemPerfis = (it) => `${nomeDoGrupoDoItem(it)}: ${barrasDoItem(it)} — ${nPecas(it.pecas)} ${casaDoItem(it)}`;
-    const coluna = (titulo, c, desenho, resto, vazio) => `<div class="pc-col"><div class="pc-t">${titulo}</div>
+    // sem item a cortar no papel: "tudo cortado" só quando nenhuma peça falta daquele lado; senão, diz quantas faltam fora do papel
+    const porque = (tec) => `(fora do plano de corte, ou o papel já dá ${tec ? 'o rolo como cortado' : 'a barra como cortada'} sem a baixa delas)`;
+    const coluna = (titulo, c, desenho, resto, vazio, doc) => {
+      const tec = c === pc.tecido;
+      const fora = c.sem_papel
+        ? (c.agora ? ` E mais <b>${nPecas(c.sem_papel)}</b> por cortar sem ${tec ? 'rolo' : 'barra'} no papel ${porque(tec)} — confira o documento ${doc}.`
+          : `Nenhum${tec ? ' rolo' : 'a barra'} a cortar no papel, mas <b>${nPecas(c.sem_papel)}</b> ainda ${c.sem_papel === 1 ? 'está' : 'estão'} com ${tec ? 'o tecido' : 'os perfis'} por cortar ${porque(tec)} — confira o documento ${doc}.`)
+        : '';
+      return `<div class="pc-col"><div class="pc-t">${titulo}</div>
       ${c.agora ? `<div class="pc-agora"><span class="pc-rot">AGORA</span>${desenho(c.agora)}</div>
         ${(c.seguintes || []).length ? `<div class="pc-dep">Depois, na ordem do papel:</div><ol class="pc-seg">${c.seguintes.map((it) => `<li>${desenho(it)}</li>`).join('')}</ol>` : ''}
-        <div class="sec2">${resto}</div>` : `<div class="sec2" style="margin-top:4px">${vazio}</div>`}</div>`;
+        <div class="sec2">${resto}${fora}</div>`
+        : `<div class="sec2" style="margin-top:4px">${fora || vazio}</div>`}</div>`;
+    };
     const lugarTecido = (x) => `${nomeDoRoloDoItem(x)}: <b>${nPecas(x.pecas)}</b>`;
     const lugarPerfis = (x) => `${nomeDoGrupoDoItem(x)} (${barrasDoItem(x)}): <b>${nPecas(x.pecas)}</b>`;
-    const esperando = (e, lado, lugar) => (e && e.pecas
-      ? `<li><b>${nPecas(e.pecas)} com ${lado === 'tecido' ? 'os PERFIS' : 'o TECIDO'} cortado${lado === 'tecido' ? 's' : ''} ${e.pecas === 1 ? 'espera' : 'esperam'} ${lado === 'tecido' ? 'o TECIDO' : 'os PERFIS'}</b> — o par está em: ${(e.onde || []).map(lugar).join('; ')}${e.mais ? `; e mais ${e.mais} lugar(es)` : ''}${e.sem_lugar ? ` · ${nPecas(e.sem_lugar)} sem lugar no papel (o plano já as dá como cortadas — confira a baixa)` : ''}.</li>`
-      : '');
+    const esperando = (e, lado, lugar) => {
+      if (!e || !e.pecas) return '';
+      const lugares = `${(e.onde || []).map(lugar).join('; ')}${e.mais ? `; e mais ${e.mais} lugar(es)` : ''}`;
+      const semLugar = e.sem_lugar ? `${nPecas(e.sem_lugar)} sem item a cortar no papel (fora do plano de corte, ou o papel já as dá como cortadas sem a baixa — confira)` : '';
+      return `<li><b>${nPecas(e.pecas)} com ${lado === 'tecido' ? 'os PERFIS' : 'o TECIDO'} cortado${lado === 'tecido' ? 's' : ''} ${e.pecas === 1 ? 'espera' : 'esperam'} ${lado === 'tecido' ? 'o TECIDO' : 'os PERFIS'}</b> — ${lugares ? `o par está em: ${lugares}${semLugar ? `; ${semLugar}` : ''}` : semLugar}.</li>`;
+    };
     const esp = `${esperando(pc.esperando && pc.esperando.tecido, 'tecido', lugarTecido)}${esperando(pc.esperando && pc.esperando.perfis, 'perfis', lugarPerfis)}`;
     const conta = (c) => `${c.cortadas}<small> / ${c.precisa}</small>`;
     const linhas = (pc.partes || []).map((p) => `<tr><td class="parte"><div class="onde">${pb(p.parte)}<b>${esc(p.parte)}</b></div></td>
@@ -540,8 +553,8 @@
         <span>tecido cortado <b>${t.tecido.cortadas}</b> de ${t.tecido.precisa}</span><span>perfis cortados <b>${t.perfis.cortadas}</b> de ${t.perfis.precisa}</span>
         <span>${frente}${t.esperando_tecido || t.esperando_perfis ? ` — ${nPecas(t.esperando_tecido)} esperando o tecido, ${nPecas(t.esperando_perfis)} esperando os perfis` : ''}.</span></div>
       <div class="pc-cols">
-        ${coluna('1 · CORTE DO TECIDO — o próximo rolo', pc.tecido, itemTecido, `Faltam ${pc.tecido.restam.rolos} rolo(s) · ${nPecas(pc.tecido.restam.pecas)} com o tecido por cortar.`, 'Todo o tecido deste pedido já foi cortado.')}
-        ${coluna(`2 · CORTE DOS PERFIS — ${pc.perfis.agrupado === 'rolo' ? 'as próximas barras, pelos rolos do tecido' : 'as próximas barras, perfil a perfil'}`, pc.perfis, itemPerfis, `Faltam ${pc.perfis.restam.barras} barra(s) · ${nPecas(pc.perfis.restam.pecas)} com perfil por cortar.`, 'Todos os perfis deste pedido já foram cortados.')}
+        ${coluna('1 · CORTE DO TECIDO — o próximo rolo', pc.tecido, itemTecido, `Faltam ${pc.tecido.restam.rolos} rolo(s) · ${nPecas(pc.tecido.restam.pecas)} com o tecido por cortar.`, 'Todo o tecido deste pedido já foi cortado.', '1 · Corte do tecido')}
+        ${coluna(`2 · CORTE DOS PERFIS — ${pc.perfis.agrupado === 'rolo' ? 'as próximas barras, pelos rolos do tecido' : 'as próximas barras, perfil a perfil'}`, pc.perfis, itemPerfis, `Faltam ${pc.perfis.restam.barras} barra(s) · ${nPecas(pc.perfis.restam.pecas)} com perfil por cortar.`, 'Todos os perfis deste pedido já foram cortados.', '2 · Corte dos perfis')}
       </div>
       ${esp ? `<div class="pc-esp"><div class="pc-t">ESPERANDO O PAR</div><ul>${esp}</ul></div>` : ''}
       <table class="pc-tab"><thead><tr><th>Parte</th><th>${porRodadas() ? 'Rodada que libera' : 'Corte'}</th><th class="n">Peças</th><th class="n">Tecido cortado</th><th class="n">Perfis cortados</th><th class="n">Casadas</th><th class="n">Esperando o tecido</th><th class="n">Esperando os perfis</th></tr></thead>

@@ -239,13 +239,18 @@ export function proximoCorte({ doc, fila = [], setores = [], setoresCorte = null
     return { parte: pt.parte, rodada: pt.cortada_na_rodada != null ? nDaRodada(pt.cortada_na_rodada) : null, ja_cortada: pt.cortada_na_rodada == null, ...contar(ids.map(sit).filter(Boolean)) };
   });
 
+  // as peças que ainda faltam cortar de um lado e NÃO têm item a cortar no papel (fora do plano de corte, ou o papel já dá o rolo/a
+  // barra como cortado sem a baixa da peça): o quadro diz isso em vez de "tudo cortado"
+  const noPapelTecido = new Set(itensTecido.flatMap((it) => it.ids));
+  const semPapelTecido = todas.filter((s) => s.tecido === false && !noPapelTecido.has(s.id)).length;
+  const semPapelPerfis = todas.filter((s) => s.perfis === false && !pendentes.has(s.id)).length;
   const limpar = (it) => { const { ids, chaves, ...resto } = it; return resto; };
   const col = (itens) => ({ agora: itens.length ? limpar(itens[0]) : null, seguintes: itens.slice(1, 1 + seguintes).map(limpar) });
   return {
     total: contar(todas),
     partes,
-    tecido: { ...col(itensTecido), restam: { itens: itensTecido.length, pecas: itensTecido.reduce((n, it) => n + it.pecas, 0), rolos: itensTecido.filter((it) => it.tipo === 'rolo').length } },
-    perfis: { ...col(itensPerfis), agrupado: casados ? 'rolo' : 'perfil', restam: { itens: itensPerfis.length, barras: itensPerfis.reduce((n, it) => n + it.barras, 0), pecas: pendentes.size } },
+    tecido: { ...col(itensTecido), restam: { itens: itensTecido.length, pecas: itensTecido.reduce((n, it) => n + it.pecas, 0), rolos: itensTecido.filter((it) => it.tipo === 'rolo').length }, sem_papel: semPapelTecido },
+    perfis: { ...col(itensPerfis), agrupado: casados ? 'rolo' : 'perfil', restam: { itens: itensPerfis.length, barras: itensPerfis.reduce((n, it) => n + it.barras, 0), pecas: pendentes.size }, sem_papel: semPapelPerfis },
     esperando: {
       tecido: { pecas: esperamTecido.length, ...ondeEsta(itensTecido, esperamTecido, resumoDoItemTecido) },
       perfis: { pecas: esperamPerfis.length, ...ondeEsta(itensPerfis, esperamPerfis, resumoDoItemPerfis) },
