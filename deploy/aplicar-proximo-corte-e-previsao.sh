@@ -24,7 +24,7 @@
 #     pedido (sem os outros pedidos da fila); feriados não contam.
 #   · API (aditivo): GET /api/pcp/pedido/producao ganha `proximo_corte` e `previsao` no fim — dado ao vivo, FORA do retrato do
 #     plano ("Conferir com o plano de agora" não muda); o resto da resposta é byte a byte o da 15a.
-#   Sem migration; não muda preço, consumo, plano emitido, barras nem etiquetas; não precisa reemitir. npm test 383.
+#   Sem migration; não muda preço, consumo, plano emitido, barras nem etiquetas; não precisa reemitir. npm test 384.
 #   CUMULATIVO sobre a 2026.12.15a (aplicar-rodadas-so-o-que-falta.sh — em produção desde 15/12/2026 14:26): depois do git pull
 #   o aplicar-rodadas-so-o-que-falta.sh aborta na guarda da versão e aponta este.
 # Uso: cd /var/www/fabrica && git pull --ff-only origin claude/unified-server-status-7633oz && bash deploy/aplicar-proximo-corte-e-previsao.sh
@@ -844,6 +844,7 @@ grep -q "export const VERSAO = '2026.12.15b';" server/src/server.js \
 grep -qF "export function proximoCorte({ doc, fila = [], setores = [], setoresCorte = null, corteFeito = null, marcasValem = false, seguintes = SEGUINTES } = {}) {" server/src/proximo-corte.js \
   && grep -qF "export function avaliadorDoCorte(setores, { setoresCorte = null } = {}) {" server/src/producao.js \
   && grep -qF "const av = avaliadorDoCorte(setores, { setoresCorte });" server/src/producao.js \
+  && grep -qF "const semPapelPerfis = todas.filter((s) => s.perfis === false && !pendentes.has(s.id)).length;" server/src/proximo-corte.js \
   || { echo "ERRO: proximo-corte.js / producao.js sem o proximo corte para casar as pecas — rode git pull antes"; exit 1; }
 grep -qF "export function preverConclusao({" server/src/previsao.js && grep -qF "export function ritmoDoSetor({" server/src/previsao.js \
   && grep -qF "export const DIAS_DO_RITMO = 10;" server/src/previsao.js \
@@ -1881,4 +1882,4 @@ echo " 3. Depois das rodadas, 'PREVISAO DE CONCLUSAO — RODADA A RODADA'. Para 
 echo "    cadastre a capacidade (pecas por dia util) em PCP -> Planejamento de carga; sem ela, vale a mediana da bipagem dos"
 echo "    ultimos 10 dias uteis do setor (a baixa do 'Ja cortado' nao conta). Setor sem os dois = 'sem ritmo' (lista acima)."
 echo " As orientacoes das entregas anteriores (inclusive as rodadas so do que falta, 2026.12.15a) continuam em deploy/README.md."
-registrar_deploy "proximo corte e previsao" "VISAO GERAL DO LOTE (2026.12.15b): o layout (o painel Ja cortado deixava a coluna aberta — tudo depois dele caia na coluna do rotulo e sumia no papel); PROXIMO CORTE PARA CASAR AS PECAS (casadas = tecido e perfis cortados, contas por parte e total, o AGORA do tecido e dos perfis na ordem do papel com casa N, esperando o par); PREVISAO DE CONCLUSAO RODADA A RODADA (dias uteis, tecido e perfis em paralelo, montagem depois do corte da parte, parte pronta e entrega prometida: no prazo / atrasa N dias uteis; feito = data real; ritmo: capacidade do setor > mediana da bipagem dos ultimos 10 dias uteis > sem ritmo); proximo_corte e previsao no lote (aditivo, fora do retrato). Cumulativo sobre a 2026.12.15a. npm test 383" "fabrica-server"
+registrar_deploy "proximo corte e previsao" "VISAO GERAL DO LOTE (2026.12.15b): o layout (o painel Ja cortado deixava a coluna aberta — tudo depois dele caia na coluna do rotulo e sumia no papel); PROXIMO CORTE PARA CASAR AS PECAS (casadas = tecido e perfis cortados, contas por parte e total, o AGORA do tecido e dos perfis na ordem do papel com casa N, esperando o par); PREVISAO DE CONCLUSAO RODADA A RODADA (dias uteis, tecido e perfis em paralelo, montagem depois do corte da parte, parte pronta e entrega prometida: no prazo / atrasa N dias uteis; feito = data real; ritmo: capacidade do setor > mediana da bipagem dos ultimos 10 dias uteis > sem ritmo); proximo_corte e previsao no lote (aditivo, fora do retrato). Cumulativo sobre a 2026.12.15a. npm test 384" "fabrica-server"

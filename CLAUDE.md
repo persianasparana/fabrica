@@ -339,7 +339,7 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
   `producao.test.mjs`, `estrutura-peca.test.mjs`, `producao-estrutura.test.mjs` e `plano-emitido.test.mjs` — as
   suítes sem banco (com `sequencia-plano.test.mjs`, `entrega.test.mjs`, `tecido-estoque.test.mjs`,
   `rolos-fisicos.test.mjs`, `etiqueta-modelo.test.mjs`, `etiqueta-desenho.test.mjs` e, desde 15/12, `proximo-corte.test.mjs`,
-  `previsao.test.mjs` e `visao-geral-layout.test.mjs` — `npm test`, 383 casos em 15/12/2026);
+  `previsao.test.mjs` e `visao-geral-layout.test.mjs` — `npm test`, 384 casos em 15/12/2026);
   `npm run check` = `node --check` nos módulos principais.
 - `pcp/public/assets/js/` — `app.js` (fila/editar pedido/estrutura), `comercial.js`
   (análise/liberação), `ordem-corte-plano.js` (FFD/desenho/CSV), `ficha-producao.js`,
@@ -417,7 +417,8 @@ como ficaria as previsoes de conclusao conforme as rodadas sao concluidas."*
   diz **"casa N"**: as peças que ficam prontas para montar quando ele é cortado (o outro lado delas já cortado; nos perfis, só quando
   a ÚLTIMA barra pendente da peça é cortada). Rolo/faixa/barra travados, marcados na baixa desta versão ou com todas as peças
   cortadas não contam. "ESPERANDO O PAR": quantas peças de cada lado e o lugar do papel onde está o outro lado (até 6 lugares).
-  Sem rodadas e sem perfis casados, o quadro se adapta (rolo a rolo; perfil a perfil).
+  Sem rodadas e sem perfis casados, o quadro se adapta (rolo a rolo; perfil a perfil); peça por cortar SEM item no papel (fora do
+  plano de corte, ou o papel já dá o rolo/a barra como cortados sem a baixa dela) é contada à parte (`sem_papel`) — nunca "tudo cortado".
 - **PREVISÃO DE CONCLUSÃO — RODADA A RODADA** (`server/src/previsao.js`, puro; `previsao-db.js` lê o banco): por rodada (só o que
   falta — o nº do papel; antes delas, as partes "Já cortadas") e as partes que ela libera, as datas previstas do tecido cortado, dos
   perfis cortados, da montagem e dos setores seguintes, da PARTE PRONTA (embalada) e a ENTREGA PROMETIDA (`pcp_pedido_info.data_entrega`;
@@ -438,7 +439,7 @@ como ficaria as previsoes de conclusao conforme as rodadas sao concluidas."*
   (Bandô Vision/Base Duo/Rolete 34–35, Tubo 32 24–25, a divisória "tecido JÁ CORTADO (R-0019)"); ritmo observado com bipagens
   fictícias NA CÓPIA (mediana 23,5/41,5/17/32; a baixa e o dia de hoje fora; capacidade 45 vence) e a rodada 1 concluída com as datas
   reais. Playwright 1366/1920 + A4: nenhum bloco na coluna do rótulo, rodadas 100 %, 0 erros de JS, nada fora da folha (4 folhas).
-  `npm test` 383.
+  `npm test` 384.
 - ⚠ **Para quem for mexer:** (a) "casada" é a regra da montagem liberada — mudou `avaliadorDoCorte`, mudam os dois juntos (o teste
   compara com `andamentoDasPecas`); (b) a ordem dos itens é a do PAPEL: mudou a travessia de um documento de corte, mude
   `proximo-corte.js` junto com `sequencia-plano.js` (o teste compara com as etiquetas); (c) nada disto entra no retrato do plano

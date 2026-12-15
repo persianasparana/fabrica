@@ -25,8 +25,8 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
   de carga) ou a mediana da bipagem dos últimos 10 dias úteis (a baixa do "Já cortado" não conta); sem os dois, "sem ritmo".
 - **API (aditivo):** `proximo_corte` e `previsao` no fim do `GET /api/pcp/pedido/producao` — ao vivo, fora do retrato do plano
   ("Conferir com o plano de agora" não muda); o resto é byte a byte o da 15a.
-- Sem migration; não muda preço, consumo, plano emitido, barras nem etiquetas; não precisa reemitir. `npm test` 383 (`proximo-corte`
-  8, `previsao` 8, `visao-geral-layout` 2 — todos falham na 15a).
+- Sem migration; não muda preço, consumo, plano emitido, barras nem etiquetas; não precisa reemitir. `npm test` 384 (`proximo-corte`
+  9, `previsao` 8, `visao-geral-layout` 2 — todos falham na 15a).
 
 ## 15/12/2026 — 2026.12.15a — em produção desde 15/12/2026 14:26 (`aplicar-rodadas-so-o-que-falta.sh`, commit cb62c83): AS RODADAS SÓ DO QUE FALTA CORTAR + CADA RODADA FECHA AS SUAS BARRAS
 - **Relato do cliente** (Corte dos perfis do PED-2026/0025): *"a sequência do corte está embaralhada em algumas rodadas e a rodada 4
