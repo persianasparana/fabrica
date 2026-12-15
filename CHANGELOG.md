@@ -31,7 +31,7 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
   perfis" → Reemitir → reimprimir o Corte do tecido e o Corte dos perfis ("só o que falta").
 - **Testes:** `npm test` 365 (`test/rodadas-so-o-que-falta.test.mjs`, 8 casos — 7 falham na 14d). Sem migration.
 
-## 14/12/2026 — 2026.12.14d — vai no deploy da 2026.12.15a (`aplicar-rodadas-so-o-que-falta.sh`; o `aplicar-ficha-de-instalacao-cliente.sh`, cumulativo sobre a 14c, foi superado): O CLIENTE E O ENDEREÇO DA INSTALAÇÃO NA FICHA
+## 14/12/2026 — 2026.12.14d — em produção desde 14/12/2026 21:20 (`aplicar-ficha-de-instalacao-cliente.sh`, commit a210b79): O CLIENTE E O ENDEREÇO DA INSTALAÇÃO NA FICHA
 - **Pedido do cliente:** *"esqueci de pedir uma coisa, na instalação, precisa ter os dados completos do cliente, endereço de
   instalação e etc"*.
 - **Lote de produção → 4 · Entrega e instalação:** logo depois do cabeçalho, na 1ª folha (também ao imprimir uma parte só), o quadro

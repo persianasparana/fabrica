@@ -33,9 +33,9 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   aponta este; sem migration; não muda preço, consumo de tecido nem o tecido emitido). O plano já emitido não muda sozinho: Lote de
   produção → "Conferir com o plano de agora" → "Replanejar só os perfis" → Reemitir → reimprimir o Corte do tecido E o Corte dos perfis
   ("só o que falta"). Seção "Estado (15/12/2026)" abaixo.
-- **Vai no deploy da 2026.12.15a (14/12/2026, 4ª entrega): FICHA DE INSTALAÇÃO COM O CLIENTE E O ENDEREÇO DA INSTALAÇÃO** —
-  `deploy/aplicar-ficha-de-instalacao-cliente.sh` (versão `2026.12.14d`; cumulativo sobre a 14c, em produção desde 14/12/2026 20:47 —
-  o script dela aborta depois do `git pull` e aponta este; sem migration; não muda preço; nenhum outro módulo muda).
+- **Em produção desde 14/12/2026 21:20 (commit a210b79; 4ª entrega): FICHA DE INSTALAÇÃO COM O CLIENTE E O ENDEREÇO DA INSTALAÇÃO** —
+  `deploy/aplicar-ficha-de-instalacao-cliente.sh` (versão `2026.12.14d`; cumulativo sobre a 14c; sem migration; não muda preço;
+  nenhum outro módulo muda).
   Seção "Estado (14/12/2026)" abaixo, último item.
 - **Em produção desde 14/12/2026 20:47 (commit a0ca811; 3ª entrega): FICHA DE INSTALAÇÃO PARA
   IMPRIMIR — a especificação completa de cada peça no 4 · Entrega e instalação** — `deploy/aplicar-ficha-de-instalacao.sh` (versão
@@ -501,7 +501,7 @@ peças."* Um deploy, três entregas:
   do pedido da T4 NÃO veio (fica para depois). Provado no estado real do 0025: o lote sem a chave = a 14b byte a byte (emitido,
   ao vivo, só os perfis); PDF A4 35 folhas, nada fora da folha, 108 blocos e nenhuma especificação partida, 0 erros de JS.
   `npm test` 342.
-- **2026.12.14d — vai no deploy da 2026.12.15a (`aplicar-rodadas-so-o-que-falta.sh`; o `aplicar-ficha-de-instalacao-cliente.sh`, cumulativo sobre a 14c no ar, foi superado): O CLIENTE E O ENDEREÇO DA
+- **2026.12.14d — EM PRODUÇÃO desde 14/12/2026 21:20 (commit a210b79, `aplicar-ficha-de-instalacao-cliente.sh`, cumulativo sobre a 14c): O CLIENTE E O ENDEREÇO DA
   INSTALAÇÃO.** Pedido do cliente (14/12): *"esqueci de pedir uma coisa, na instalação, precisa ter os dados completos do cliente,
   endereço de instalação e etc"*. No 4 · Entrega e instalação, logo depois do bloco de identificação (na 1ª folha, também ao
   imprimir uma parte só; `section.ci`, nunca dividido), o quadro **CLIENTE E ENDEREÇO DA INSTALAÇÃO**: nome e nome fantasia,
