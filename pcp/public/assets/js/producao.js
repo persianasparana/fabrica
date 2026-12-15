@@ -500,6 +500,7 @@
     return `${SEMANA[new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay()]} ${m[3]}/${m[2]}`;
   };
   const nPecas = (n) => `${n} peça${Number(n) === 1 ? '' : 's'}`;
+  const nDiasUteis = (n) => (Number(n) === 1 ? '1 dia útil' : `${n} dias úteis`);
   /** o rolo do item, em palavras: "Rodada 1 · rolo 2 · R-0011 · 3,00 m" */
   const nomeDoRoloDoItem = (it, comRodada = true) => {
     if (it.tipo === 'fora') return `${comRodada && it.rodada != null ? `Rodada ${it.rodada} · ` : ''}peças fora do plano de rolos (cortadas à parte)`;
@@ -560,20 +561,20 @@
     const linhas = pv.linhas.map((l) => {
       const e = l.entrega;
       const sit = !e ? '<td class="c sec2">—</td>'
-        : (e.situacao === 'atrasa' ? `<td class="pv-a"><b>ATRASA ${e.dias} dia${e.dias === 1 ? '' : 's'} útil${e.dias === 1 ? '' : 'eis'}</b></td>`
-          : (e.situacao === 'no_prazo' ? `<td class="pv-ok">no prazo${e.dias ? ` <span class="sec2">(folga de ${e.dias} dia${e.dias === 1 ? '' : 's'} útil${e.dias === 1 ? '' : 'eis'})</span>` : ''}</td>` : '<td class="sec2">sem previsão</td>'));
+        : (e.situacao === 'atrasa' ? `<td class="pv-a"><b>ATRASA ${nDiasUteis(e.dias)}</b></td>`
+          : (e.situacao === 'no_prazo' ? `<td class="pv-ok">no prazo${e.dias ? ` <span class="sec2">(folga de ${nDiasUteis(e.dias)})</span>` : ''}</td>` : '<td class="sec2">sem previsão</td>'));
       return `<tr><td class="forte">${esc(l.rotulo)}</td><td>${(l.partes || []).length ? `<div class="onde">${l.partes.map((x) => pb(x)).join('')}<span>${emLista(l.partes)}</span></div>` : '<span class="sec2">nenhuma parte fecha</span>'}</td>
         ${celula(l.tecido)}${celula(l.perfis)}${(l.setores || []).map((s) => (s.nao_passa ? '<td class="c sec2">—</td>' : celula(s))).join('')}${celula(l.pronta)}${sit}</tr>`;
     }).join('');
     // o ritmo de cada setor (capacidade cadastrada › mediana da bipagem); os sem ritmo numa frase só, com o que fazer
-    const comRitmo = (pv.ritmos || []).filter((r) => r.pecas_dia).map((r) => `${esc(r.setor)} <b>${num(r.pecas_dia, Number.isInteger(Number(r.pecas_dia)) ? 0 : 1)} peças/dia</b> (${r.origem === 'cadastro' ? 'capacidade cadastrada' : `mediana de ${r.dias} dia${r.dias === 1 ? '' : 's'} útil${r.dias === 1 ? '' : 'eis'} com bipagem, ${esc(dataBR(r.de))} a ${esc(dataBR(r.ate))}`})`);
+    const comRitmo = (pv.ritmos || []).filter((r) => r.pecas_dia).map((r) => `${esc(r.setor)} <b>${num(r.pecas_dia, Number.isInteger(Number(r.pecas_dia)) ? 0 : 1)} peças/dia</b> (${r.origem === 'cadastro' ? 'capacidade cadastrada' : `mediana de ${nDiasUteis(r.dias)} com bipagem, ${esc(dataBR(r.de))} a ${esc(dataBR(r.ate))}`})`);
     const semRitmo = (pv.ritmos || []).filter((r) => !r.pecas_dia).map((r) => r.setor); // (emLista escapa)
     const ritmos = [comRitmo.join(' · '), semRitmo.length ? `<b>sem ritmo</b>: ${emLista(semRitmo)} — cadastre a capacidade do setor (peças por dia útil) em PCP → Planejamento de carga; sem ela, vale a mediana da bipagem dos últimos 10 dias úteis com movimento no setor` : ''].filter(Boolean).join('. ');
     return `<h2>Previsão de conclusão — rodada a rodada</h2>
       <table class="pv"><thead><tr><th>${pv.modo === 'pedido' ? 'Parte' : 'Rodada'}</th><th>Libera</th><th>Tecido cortado</th><th>Perfis cortados</th>${depois.map((s) => `<th>${esc(s.nome)}</th>`).join('')}<th>Parte pronta</th><th>${pv.entrega ? `Entrega prometida (${esc(diaCurto(pv.entrega))})` : 'Entrega prometida'}</th></tr></thead>
         <tbody>${linhas}</tbody></table>
       <div class="nota"><b>Ritmo usado:</b> ${ritmos || '—'}.</div>
-      <div class="nota"><b>Como a conta é feita:</b> em dias úteis (${(pv.dias_uteis || []).map((x) => SEMANA[x]).join(', ')}), a partir de hoje (${esc(diaCurto(pv.hoje))}); cada setor faz o que falta na ordem das rodadas — as partes já cortadas primeiro —, o tecido e os perfis ao mesmo tempo, e a montagem de uma parte só começa com o corte dela concluído. Supõe o setor só neste pedido, sem os outros pedidos da fila; feriados não contam. "feito" = a data real (a última baixa). ${pv.entrega ? `Entrega prometida ${pv.entrega_origem === 'pedido' ? 'do pedido' : 'dos itens'}: <b>${esc(dataBR(pv.entrega))}</b>.` : 'O pedido não tem data de entrega prometida.'}${pv.fluxo && pv.fluxo.suposto ? ` <b>O roteiro das Estruturas deste pedido só tem os setores de corte:</b> a previsão supõe as peças passando por ${emLista(depois.map((s) => s.nome))} (os setores da fábrica que não são de corte) — cadastre o roteiro em PCP → Estrutura do Produto.` : ''}</div>`;
+      <div class="nota"><b>Como a conta é feita:</b> em dias úteis (${(pv.dias_uteis || []).map((x) => SEMANA[x]).join(', ')}), a partir de hoje (${esc(diaCurto(pv.hoje))}); cada setor faz o que falta na ordem das rodadas — as partes já cortadas primeiro —, o tecido e os perfis ao mesmo tempo, e a montagem de uma parte só começa com o corte dela concluído. Supõe o setor só neste pedido, sem os outros pedidos da fila; feriados não são descontados (contam como dia útil). "feito" = a data real (o dia em que a última peça daquela etapa foi concluída). ${pv.entrega ? `Entrega prometida ${pv.entrega_origem === 'pedido' ? 'do pedido' : 'dos itens'}: <b>${esc(dataBR(pv.entrega))}</b>.` : 'O pedido não tem data de entrega prometida.'}${pv.fluxo && pv.fluxo.suposto ? ` <b>O roteiro das Estruturas deste pedido só tem os setores de corte:</b> a previsão supõe as peças passando por ${emLista(depois.map((s) => s.nome))} (os setores da fábrica que não são de corte) — cadastre o roteiro em PCP → Estrutura do Produto.` : ''}</div>`;
   }
 
   function docPartes() {
