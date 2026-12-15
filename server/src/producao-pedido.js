@@ -39,7 +39,10 @@ export async function filaDoPedido(pedido) {
     porPeca.get(k).push({ setor_id: Number(e.setor_id), inicio: e.inicio, fim: e.fim, inicio_manual: e.inicio_manual === true, fim_manual: e.fim_manual === true });
   }
   for (const p of pecas) p.etapas = porPeca.get(Number(p.id)) || [];
-  const { rows: setores } = await q('SELECT id, nome, ordem, ordem_corte FROM pcp_setores WHERE ativo = TRUE ORDER BY ordem, id');
+  // (15/12/2026) `final` = o status do setor é "final" (o fim dele dá baixa na bipagem) — o caminho até a Embalagem (`caminho-producao.js`)
+  const { rows: setores } = await q(
+    `SELECT s.id, s.nome, s.ordem, s.ordem_corte, COALESCE(st.final, FALSE) AS final
+     FROM pcp_setores s LEFT JOIN pcp_status st ON st.id = s.status_id WHERE s.ativo = TRUE ORDER BY s.ordem, s.id`);
   // o ROTEIRO de cada peça (ids de setor): o da Estrutura do item; sem Estrutura local, o da linha (cortina,
   // celular…). Vazio = desconhecido. É por ele que o andamento sabe por quais setores de CORTE a peça passa.
   const { rows: rotas } = await q(

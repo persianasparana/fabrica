@@ -10,6 +10,7 @@ import { filaDoPedido, carregarProducaoCfg } from './producao-pedido.js';
 import { cargaCfg } from './carga.js';
 import { proximoCorte } from './proximo-corte.js';
 import { fluxoDoPedido, unidadesDoLote, preverConclusao, ritmoDoSetor, diaNoFuso, FUSO_DA_FABRICA, JANELA_DO_RITMO_DIAS } from './previsao.js';
+import { roteiroDoPedido } from './roteiro-producao.js';
 
 /**
  * As peças CONCLUÍDAS por dia em cada setor (o fim da etapa, no dia de calendário da fábrica), só pela BIPAGEM — a baixa do Já
@@ -34,12 +35,14 @@ export async function contagensDoRitmo(ids, exec = q) {
  * O planejamento do lote de um pedido, sobre o lote que a Visão geral mostra (o emitido com o andamento de agora, ou o de agora).
  * @param lote        a resposta do lote (`producaoDoPedidoEmitida`)
  * @param corteFeito  a situação da baixa (`situacaoDaBaixa`) — as marcas por rolo e por barra da versão em vigor
- * @returns { proximo_corte, previsao }
+ * @returns { proximo_corte, previsao, falta, roteiro_producao } — 15/12/2026 (2ª parte): `falta` = as contagens do que falta (por
+ *          parte, por rodada e no total — as MESMAS etapas da previsão) e `roteiro_producao` = o aviso do roteiro das Estruturas
+ *          deste pedido que a bipagem não consegue seguir até a Embalagem (null = nada a avisar)
  */
 export async function planejamentoDoLote(pedido, lote, { corteFeito = null, agora = new Date() } = {}) {
   const codigo = String(pedido || '').trim();
-  if (!codigo || !lote) return { proximo_corte: null, previsao: null };
-  const [{ pecas: fila, setores }, cfg, carga, caps, inf] = await Promise.all([
+  if (!codigo || !lote) return { proximo_corte: null, previsao: null, falta: null, roteiro_producao: null };
+  const [{ pecas: fila, setores, itens }, cfg, carga, caps, inf] = await Promise.all([
     filaDoPedido(codigo), carregarProducaoCfg(), cargaCfg(),
     q('SELECT id, capacidade_dia FROM pcp_setores WHERE ativo = TRUE'),
     q(`SELECT to_char(data_entrega, 'YYYY-MM-DD') AS data_entrega FROM pcp_pedido_info WHERE pedido = $1`, [codigo]),
@@ -50,8 +53,9 @@ export async function planejamentoDoLote(pedido, lote, { corteFeito = null, agor
   const proximo = proximoCorte({ doc: lote, fila, setores, setoresCorte, corteFeito, marcasValem });
 
   const hoje = diaNoFuso(agora);
-  const fluxo = fluxoDoPedido(setores, lote.setores_do_pedido, setoresCorte);
-  const { unidades, modo } = unidadesDoLote({ doc: lote, fila, setores, setoresCorte, fluxo });
+  // o caminho de cada peça até a Embalagem (`caminho-producao.js`) — o mesmo da baixa manual da embalagem
+  const fluxo = fluxoDoPedido(setores, fila, setoresCorte);
+  const { unidades, modo, contagens } = unidadesDoLote({ doc: lote, fila, setores, setoresCorte });
   // os setores de corte que as peças deste pedido usam (a fábrica com células tem outros)
   const usaCorte = fluxo.corte.filter((s) => unidades.some((u) => (Number(u.tem[s.id]) || 0) > 0));
   const usados = [...usaCorte, ...fluxo.depois];
@@ -71,5 +75,7 @@ export async function planejamentoDoLote(pedido, lote, { corteFeito = null, agor
       ritmos: usados.map((s) => ({ setor_id: Number(s.id), setor: s.nome, ...ritmos[s.id] })),
       linhas: prev.linhas,
     },
+    falta: contagens,
+    roteiro_producao: await roteiroDoPedido(lote, { itens }, { setores, setoresCorte }).catch((e) => { console.warn(`[lote] roteiro do ${codigo}: ${e.message}`); return null; }),
   };
 }

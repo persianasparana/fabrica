@@ -26,8 +26,7 @@ import { Router } from 'express';
 import { requireAuth, requireAdmin, requireCsrf, requirePerm, nivelPerm, audit } from '../auth.js';
 import { q, pool } from '../db.js';
 import { ah, HttpError } from '../util.js';
-// Fase C do ciclo — avanço automático do pedido federado (fire-and-forget)
-import { avancarPedidoSilencioso, ehPedidoComercial } from '../comercial-client.js';
+// Fase C do ciclo — avanço automático do pedido federado (fire-and-forget): desde 15/12/2026 em `bipagem-efeitos.js`
 // 30/11/2026 — data de entrega: pedido do Comercial muda só pelo Comercial, com justificativa
 import { entregaPeloComercial } from '../entrega.js';
 import { alterarEntregaDoPedido } from '../entrega-sync.js';
@@ -69,8 +68,12 @@ import { carregarCarga, cargaCfg, CARGA_CFG_PADRAO } from '../carga.js';
 // P1 do planejamento (06/11/2026): necessidade de materiais do horizonte
 import { necessidadeMateriais, necessidadeCsv, requisitarCompras, listarRequisicoes } from '../necessidade.js';
 // P3 do planejamento (06/11/2026): requisição ao Compras + baixa de produção (outbox)
-import { materiaisDaPecaParaBaixa } from '../lista-materiais.js';
-import { enviarComOutbox, comprasHabilitado } from '../compras-client.js';
+import { comprasHabilitado } from '../compras-client.js';
+// 15/12/2026 (2026.12.15b) — o que a bipagem faz além da etapa (conclusão do item, saída de materiais no Compras, ciclo do pedido),
+// num lugar só: a bipagem, a baixa do Já cortado e a baixa manual da embalagem disparam os mesmos efeitos
+import { sincronizarConclusaoItem, baixarMateriaisDaPeca, baixarMateriaisDasPecas, avancarCicloDoPedido } from '../bipagem-efeitos.js';
+// 15/12/2026 (2026.12.15b) — a BAIXA MANUAL DA EMBALAGEM pelo Lote (por parte e por etiqueta) e o desfazer
+import { baixaDaEmbalagem, desfazerBaixaDaEmbalagem, baixasDaEmbalagem } from '../baixa-embalagem-db.js';
 import { soltarReservasDoPedido } from '../tecido-estoque-db.js'; // 07/12/2026 — pedido excluído solta a reserva dos rolos
 
 const r = Router();
@@ -173,18 +176,6 @@ async function assertTipo(exec, nome) {
 }
 
 /** Recalcula a conclusão do item a partir das peças (derivada). */
-async function sincronizarConclusaoItem(exec, itemId) {
-  await exec(
-    `UPDATE pcp_itens SET conclusao = sub.c, updated_at = now()
-     FROM (
-       SELECT CASE WHEN COUNT(*) FILTER (WHERE conclusao IS NULL) = 0
-                   THEN MAX(conclusao) END AS c
-       FROM pcp_pecas WHERE item_id = $1
-     ) sub
-     WHERE id = $1 AND conclusao IS DISTINCT FROM sub.c`,
-    [itemId]
-  );
-}
 
 /** Insere item + suas peças (dentro da transação do chamador).
  *  `etiqueta` (opcional) é vinculada à peça 1 — bipada no cadastro do pedido;
@@ -560,35 +551,6 @@ r.get('/necessidade/requisicoes', requirePerm('fila', 'ver'), ah(async (req, res
   res.json(await listarRequisicoes({ atualizar: String(req.query.atualizar || '') === '1', limite: req.query.limite }));
 }));
 
-/**
- * Baixa de produção de UMA peça no Compras (idempotente: pedido + sku + plano
- * `peca:<id>`; a marca `materiais_baixados_em` evita recomputar). Fire-and-forget
- * com outbox — nunca atrasa nem derruba a bipagem.
- */
-export async function baixarMateriaisDaPeca(pecaId, quem) {
-  if (!comprasHabilitado()) return { ok: false, motivo: 'compras_desligado' };
-  const { rows } = await q(`SELECT materiais_baixados_em FROM pcp_pecas WHERE id = $1`, [Number(pecaId)]);
-  if (!rows[0]) return { ok: false, motivo: 'peca_inexistente' };
-  if (rows[0].materiais_baixados_em) return { ok: true, motivo: 'ja_baixada' };
-  const { rows: pend } = await q(`SELECT bloqueada FROM pcp_compras_pendencias WHERE chave = $1`, [`saida:peca:${pecaId}`]);
-  // pendência em retry automático: deixa o drenador cuidar; BLOQUEADA (4xx definitivo) é reenviada agora com a lista
-  // atual — foi corrigido algo (medida, de-para) e ninguém tinha como destravar
-  if (pend[0] && !pend[0].bloqueada) return { ok: false, motivo: 'pendente' };
-  if (pend[0] && pend[0].bloqueada) await q(`DELETE FROM pcp_compras_pendencias WHERE chave = $1`, [`saida:peca:${pecaId}`]);
-  const m = await materiaisDaPecaParaBaixa(pecaId);
-  if (!m) return { ok: false, motivo: 'sem_lista' };
-  if (!m.itens.length) {
-    await q(`UPDATE pcp_pecas SET materiais_baixados_em = now() WHERE id = $1`, [Number(pecaId)]);
-    return { ok: true, motivo: 'sem_itens_com_sku', sem_sku: m.sem_sku };
-  }
-  const r2 = await enviarComOutbox('saida', `saida:peca:${pecaId}`, { pedido: m.pedido, plano: `peca:${pecaId}`, itens: m.itens, observacao: quem ? `bipagem por ${quem}` : 'bipagem' });
-  if (r2.ok && !r2.resultado.efetiva) return { ...r2, motivo: 'sem_de_para', sem_produto: r2.resultado.sem_produto || [], sem_sku: m.sem_sku, itens: m.itens.length };
-  // baixou o que tem de-para, mas sobrou sku sem produto no Compras: a peça fica ABERTA e a próxima baixa manual
-  // reenvia a lista inteira (idempotente lá) — quando o comprador cadastrar o de-para, o resto sai do estoque
-  if (r2.ok && r2.resultado.efetiva && !r2.resultado.completa) return { ...r2, motivo: 'parcial', sem_produto: r2.resultado.sem_produto || [], sem_sku: m.sem_sku, itens: m.itens.length };
-  return { ...r2, sem_sku: m.sem_sku, itens: m.itens.length };
-}
-
 r.post(
   '/pedido/baixa-materiais',
   requireCsrf,
@@ -673,8 +635,41 @@ r.get(
     };
     // 15/12/2026 (2026.12.15b) — O PLANEJAMENTO DO LOTE (Visão geral): o próximo corte para casar as peças e a previsão de conclusão
     // rodada a rodada — dado AO VIVO (as etapas e o ritmo de agora), no fim: fora do retrato do plano e da comparação com o de agora
-    const plan = await planejamentoDoLote(pedido, lote, { corteFeito: resposta.corte_feito }).catch((e) => { console.warn(`[lote] planejamento do ${pedido}: ${e.message}`); return { proximo_corte: null, previsao: null }; });
-    res.json({ ...resposta, proximo_corte: plan.proximo_corte, previsao: plan.previsao });
+    const plan = await planejamentoDoLote(pedido, lote, { corteFeito: resposta.corte_feito }).catch((e) => { console.warn(`[lote] planejamento do ${pedido}: ${e.message}`); return { proximo_corte: null, previsao: null, falta: null, roteiro_producao: null }; });
+    // 15/12/2026 (2026.12.15b, 2ª parte) — as CONTAGENS DO QUE FALTA (por parte, rodada e total), o AVISO DO ROTEIRO das Estruturas
+    // deste pedido e as BAIXAS DA EMBALAGEM dadas pelo Lote (com o Desfazer) — também ao vivo, no fim
+    const baixas = await baixasDaEmbalagem(pedido).catch(() => []);
+    res.json({ ...resposta, proximo_corte: plan.proximo_corte, previsao: plan.previsao, falta: plan.falta, roteiro_producao: plan.roteiro_producao, baixas_embalagem: baixas });
+  })
+);
+
+// 15/12/2026 (2026.12.15b) — A BAIXA MANUAL DA EMBALAGEM pelo Lote (Visão geral → Sincronismo por parte; pedido do cliente: "ainda
+// não tenho um computador na embalagem"): por PARTE (as peças, desmarcando as que não foram embaladas) ou por ETIQUETA (digitadas ou
+// bipadas); `simular: true` = o resumo sem gravar. Fecha junto as etapas anteriores sem bipagem (decisão do cliente) e dispara os
+// efeitos da bipagem (Compras e ciclo do Comercial). Quem bipa ou quem edita a fila. O desfazer volta exatamente o que a baixa gravou.
+r.post(
+  '/pedido/producao/baixa-embalagem',
+  requireCsrf,
+  requireUmaDe(['bipagem', 'editar'], ['fila', 'editar']),
+  ah(async (req, res) => {
+    const out = await baixaDaEmbalagem(req.body, { userId: req.session.user.id, userNome: req.session.user.full_name });
+    if (out.baixa) await audit(req.session.user.id, 'pcp', `producao.baixa_embalagem.${out.pecas}p`, { entityType: 'pcp_pedido', entityId: out.pedido });
+    res.json({ ok: true, ...out });
+  })
+);
+r.get('/pedido/producao/baixa-embalagem', requireUmaDe(['fila', 'ver'], ['consumo', 'ver'], ['bipagem', 'editar']), ah(async (req, res) => {
+  const pedido = String(req.query.pedido || '').trim();
+  if (!pedido) throw new HttpError(400, 'Parâmetro "pedido" obrigatório');
+  res.json({ data: await baixasDaEmbalagem(pedido, 50) });
+}));
+r.post(
+  '/pedido/producao/baixa-embalagem/:id/desfazer',
+  requireCsrf,
+  requireUmaDe(['bipagem', 'editar'], ['fila', 'editar']),
+  ah(async (req, res) => {
+    const out = await desfazerBaixaDaEmbalagem(req.params.id, { userId: req.session.user.id, userNome: req.session.user.full_name });
+    await audit(req.session.user.id, 'pcp', `producao.baixa_embalagem.desfeita.${out.pecas_reabertas}p`, { entityType: 'pcp_pedido', entityId: out.pedido });
+    res.json(out);
   })
 );
 
@@ -739,12 +734,9 @@ r.put(
     if (!simular) {
       await audit(req.session.user.id, 'pcp', `producao.corte_feito.${out.registradas}r.${out.desfeitas}d`, { entityType: 'pcp_pedido', entityId: pedido });
       // como a 1ª BIPAGEM: a peça que começou agora baixa os materiais no Compras (em fila, sem atrasar a resposta) e o
-      // pedido do Comercial passa a EM_PRODUCAO
-      if (out.primeiras.length && comprasHabilitado()) {
-        const quem = `${req.session.user.full_name} (baixa do corte)`;
-        out.primeiras.reduce((p, id) => p.then(() => baixarMateriaisDaPeca(id, quem).catch((e) => console.warn(`[compras] baixa da peça ${id} falhou: ${e.message}`))), Promise.resolve());
-      }
-      if (out.registradas && ehPedidoComercial(pedido)) avancarPedidoSilencioso(pedido, 'EM_PRODUCAO', req.session.user.full_name);
+      // pedido do Comercial passa a EM_PRODUCAO (`bipagem-efeitos.js`)
+      baixarMateriaisDasPecas(out.primeiras, `${req.session.user.full_name} (baixa do corte)`);
+      if (out.registradas) avancarCicloDoPedido(pedido, { comecou: true, quem: req.session.user.full_name });
     }
     res.json({ ok: true, ...out, situacao: simular ? null : await situacaoDaBaixa(pedido).catch(() => null) });
   })
@@ -1395,28 +1387,13 @@ r.post(
 
     // P3 do planejamento — a 1ª BIPAGEM da peça baixa os materiais dela no estoque do
     // Compras (idempotente por peça; falha vira pendência re-tentável; nunca atrasa o bip)
-    if (out.acao === 'inicio' && primeiraBipagem && comprasHabilitado()) {
-      baixarMateriaisDaPeca(peca.id, req.session.user.full_name)
-        .then((r2) => { if ((!r2.ok && r2.motivo !== 'pendente') || r2.motivo === 'sem_de_para') console.warn(`[compras] baixa da peça ${peca.id}: ${r2.motivo || r2.erro}${r2.sem_produto ? ` (${r2.sem_produto.length} sku sem de-para)` : ''}`); })
-        .catch((e) => console.warn(`[compras] baixa da peça ${peca.id} falhou: ${e.message}`));
-    }
+    if (out.acao === 'inicio' && primeiraBipagem) baixarMateriaisDasPecas([peca.id], req.session.user.full_name);
 
     // Ciclo do pedido (Fase C) — avanço automático do estado federado, sem
     // atrasar a resposta da bipagem: 1º início → EM_PRODUCAO; última baixa
-    // do pedido → EMBALADO.
-    if (ehPedidoComercial(peca.pedido)) {
-      if (out.acao === 'inicio') {
-        avancarPedidoSilencioso(peca.pedido, 'EM_PRODUCAO', req.session.user.full_name);
-      } else if (out.acao === 'baixa') {
-        q(`SELECT BOOL_AND(pp.conclusao IS NOT NULL) AS tudo
-           FROM pcp_pecas pp JOIN pcp_itens i ON i.id = pp.item_id
-           WHERE i.pedido = $1`, [peca.pedido])
-          .then(({ rows: chk }) => {
-            if (chk[0]?.tudo) avancarPedidoSilencioso(peca.pedido, 'EMBALADO', req.session.user.full_name);
-          })
-          .catch((e) => console.warn(`[ciclo] Falha ao checar baixa de ${peca.pedido}: ${e.message}`));
-      }
-    }
+    // do pedido → EMBALADO (`bipagem-efeitos.js`).
+    if (out.acao === 'inicio') avancarCicloDoPedido(peca.pedido, { comecou: true, quem: req.session.user.full_name });
+    else if (out.acao === 'baixa') avancarCicloDoPedido(peca.pedido, { concluiu: true, quem: req.session.user.full_name });
     res.json({
       acao: out.acao,
       setor_nome: out.setor_nome,

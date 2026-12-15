@@ -564,11 +564,24 @@
   function quadroDaPrevisao() {
     const pv = estado.d.previsao;
     if (!pv || !(pv.linhas || []).length) return '';
-    const celula = (c) => {
+    // 15/12/2026 (2ª parte) — em cada célula, QUANTAS peças ainda faltam naquela etapa (as contagens do servidor, as mesmas do
+    // Sincronismo por parte): por rodada; sem rodadas, o corte é o do pedido inteiro e o depois, o da parte
+    const fz = estado.d.falta || null;
+    const faltaDaLinha = (l) => {
+      if (!fz) return {};
+      if (pv.modo === 'pedido') {
+        const p = (fz.partes || []).find((x) => x.parte === (l.partes || [])[0]);
+        return { ...(p ? p.falta : {}), tecido: (fz.total.falta || {}).tecido, perfis: (fz.total.falta || {}).perfis };
+      }
+      const r = (fz.rodadas || []).find((x) => x.chave === l.chave);
+      return r ? r.falta : {};
+    };
+    const faltam = (n) => (Number(n) > 0 ? `<div class="pv-n">faltam ${Number(n)}</div>` : '');
+    const celula = (c, n) => {
       if (!c) return '<td class="c sec2">—</td>';
       if (c.feito) return `<td class="pv-f">feito${c.data ? ` ${esc(diaCurto(c.data))}` : ''}</td>`;
-      if (c.sem_ritmo) return '<td class="pv-s">sem ritmo</td>';
-      return `<td class="pv-d">${esc(diaCurto(c.data))}</td>`;
+      if (c.sem_ritmo) return `<td class="pv-s">sem ritmo${faltam(n)}</td>`;
+      return `<td class="pv-d">${esc(diaCurto(c.data))}${faltam(n)}</td>`;
     };
     const depois = pv.fluxo && pv.fluxo.depois ? pv.fluxo.depois : [];
     const linhas = pv.linhas.map((l) => {
@@ -576,8 +589,9 @@
       const sit = !e ? '<td class="c sec2">—</td>'
         : (e.situacao === 'atrasa' ? `<td class="pv-a"><b>ATRASA ${nDiasUteis(e.dias)}</b></td>`
           : (e.situacao === 'no_prazo' ? `<td class="pv-ok">no prazo${e.dias ? ` <span class="sec2">(folga de ${nDiasUteis(e.dias)})</span>` : ''}</td>` : '<td class="sec2">sem previsão</td>'));
+      const fl = faltaDaLinha(l);
       return `<tr><td class="forte">${esc(l.rotulo)}</td><td>${(l.partes || []).length ? `<div class="onde">${l.partes.map((x) => pb(x)).join('')}<span>${emLista(l.partes)}</span></div>` : '<span class="sec2">nenhuma parte fecha</span>'}</td>
-        ${celula(l.tecido)}${celula(l.perfis)}${(l.setores || []).map((s) => (s.nao_passa ? '<td class="c sec2">—</td>' : celula(s))).join('')}${celula(l.pronta)}${sit}</tr>`;
+        ${celula(l.tecido, fl.tecido)}${celula(l.perfis, fl.perfis)}${(l.setores || []).map((s) => (s.nao_passa ? '<td class="c sec2">—</td>' : celula(s, fl[`s${s.id}`]))).join('')}${celula(l.pronta)}${sit}</tr>`;
     }).join('');
     // o ritmo de cada setor (capacidade cadastrada › mediana da bipagem); os sem ritmo numa frase só, com o que fazer
     const comRitmo = (pv.ritmos || []).filter((r) => r.pecas_dia).map((r) => `${esc(r.setor)} <b>${num(r.pecas_dia, Number.isInteger(Number(r.pecas_dia)) ? 0 : 1)} peças/dia</b> (${r.origem === 'cadastro' ? 'capacidade cadastrada' : `mediana de ${nDiasUteis(r.dias)} com bipagem, ${esc(dataBR(r.de))} a ${esc(dataBR(r.ate))}`})`);
@@ -609,6 +623,43 @@
       return `${sit('', a.pode_montar === false ? 'Aguarda o corte' : 'Aguardando')}`;
     };
     const editavel = temPartes();
+    // 15/12/2026 (2ª parte) — O QUE FALTA de cada parte e do pedido (as contagens do servidor, `falta`: as MESMAS etapas da previsão —
+    // cortar o tecido, cortar os perfis e cada setor de depois do corte, no caminho de cada peça até a Embalagem)
+    const fz = d.falta || null;
+    const etapasDaFalta = (fz && fz.etapas) || [];
+    const nomeDaEtapa = (e) => (e.tipo === 'corte' ? (e.coisa === 'tecido' ? 'cortar o tecido' : 'cortar os perfis') : (e.embalagem ? `embalar (${e.setor})` : e.setor));
+    const faltaDe = (c) => etapasDaFalta.filter((e) => c && (Number(c.falta[e.chave]) || 0) > 0).map((e) => ({ n: Number(c.falta[e.chave]), nome: nomeDaEtapa(e) }));
+    const colunaFalta = (parte) => {
+      const c = fz ? (fz.partes || []).find((x) => x.parte === parte) : null;
+      const ls = faltaDe(c);
+      const botao = window.PCPEmbalagem ? window.PCPEmbalagem.botaoDaParte(parte) : '';
+      return `<td class="oq-falta">${!fz ? '<span class="sec2">—</span>' : (ls.length ? ls.map((x) => `<div class="ft"><b>${x.n}</b> ${esc(x.nome)}</div>`).join('') : '<span class="sec2">nada — tudo embalado</span>')}${botao}</td>`;
+    };
+    const faltaDoPedido = () => {
+      if (!fz || !fz.total || !fz.total.pecas) return '';
+      const ls = faltaDe(fz.total);
+      return `<div class="ft-tot"><span class="ft-tot-t">O QUE FALTA NO PEDIDO</span> <span class="sec2">(${fz.total.pecas} peças)</span> ${ls.length ? ls.map((x) => `<span class="ft-i">${esc(x.nome)} <b>${x.n}</b></span>`).join('<span class="sec2"> · </span>') : '<b>nada — todas as peças embaladas</b>'}</div>`;
+    };
+    // 15/12/2026 (2ª parte) — o ROTEIRO DE PRODUÇÃO das Estruturas deste pedido que a bipagem não consegue seguir até a Embalagem
+    // (dependência circular, setor que não existe, sem a Embalagem): aviso de cadastro — o que fazer e onde
+    const avisoDoRoteiro = () => {
+      const rp = d.roteiro_producao;
+      if (!rp || !((rp.estruturas || []).length || (rp.linhas || []).length)) return '';
+      const emb = rp.embalagem ? rp.embalagem.setor : 'Embalagem';
+      // as Estruturas com o MESMO problema e a mesma sugestão numa linha só
+      const grupos = new Map();
+      for (const e of rp.estruturas || []) {
+        const k = `${(e.problemas || []).map((x) => x.texto).join('|')}#${e.sugestao || ''}`;
+        if (!grupos.has(k)) grupos.set(k, { problemas: e.problemas || [], sugestao: e.sugestao, estruturas: [] });
+        grupos.get(k).estruturas.push(e);
+      }
+      const est = [...grupos.values()].map((g) => `<li>${g.estruturas.map((e) => `<b>${esc(e.nome)}</b> (${nPecas(e.pecas)})`).join(', ')}: ${g.problemas.map((x) => esc(x.texto)).join('; ')}.${g.sugestao ? `<div><b>Como deixar:</b> ${esc(g.sugestao)}.</div>` : ''}</li>`).join('');
+      const lin = (rp.linhas || []).map((l) => `<li>linha <b>${esc(l.linha)}</b> (caminho: ${esc((l.nomes || []).join(' → '))}) — ${nPecas(l.pecas)}: ${l.problemas.map((x) => esc(x.texto)).join('; ')}. <span class="sec2">Acertar em PCP → Planejado × consumido → Parâmetros → "Peças sem Estrutura do Produto".</span></li>`).join('');
+      const soltas = (rp.estruturas || []).filter((e) => !e.ligadas).length;
+      const nota = soltas ? `<div class="sec2">${soltas === (rp.estruturas || []).length ? 'Os itens deste pedido ainda não estão ligados a essas Estruturas' : `${soltas} dessas Estruturas ainda não estão ligadas aos itens`} (a peça usa a Estrutura pela variante do Núcleo): hoje a bipagem aceita qualquer setor nessas peças — o roteiro passa a valer quando a Estrutura for escolhida no item.</div>` : '';
+      return `<div class="nt atencao no-print" id="aviso-roteiro"><span class="sinal">ROTEIRO</span><div><b>ROTEIRO DE PRODUÇÃO A ACERTAR (cadastro).</b> O roteiro cadastrado não deixa a bipagem seguir até a <b>${esc(emb)}</b>:<ul class="rt-l">${est}${lin}</ul>${nota}
+        <div><b>O que fazer:</b> PCP → Estrutura do Produto → <b>Roteiro</b>: Corte Tecido RL e Corte Perfil <b>sem depender um do outro</b>; Montagem depende dos dois; Fechamento da Montagem; Embalagem do Fechamento. Enquanto o roteiro não for acertado, use <b>Dar baixa da embalagem</b> (Sincronismo por parte, abaixo): ela fecha as etapas sem a bipagem.</div></div></div>`;
+    };
     const linha = (p, i) => {
       const a = p.andamento;
       const nComodos = p.comodos.filter((c) => c.comodo).length;
@@ -627,6 +678,7 @@
         ${setores.map((s) => { const x = a.setores.find((y) => y.setor_id === s.id) || {}; return `<td>${prog(x.concluidas || 0, p.pecas, (x.iniciadas || 0) - (x.concluidas || 0))}</td>`; }).join('')}
         <td>${prog(a.embaladas, p.pecas, 0)}</td>
         <td>${prog(a.guardadas, p.pecas, 0)}</td>
+        ${colunaFalta(p.parte)}
         <td>${situacao(a)}</td></tr>`;
     };
     const imp = d.impressoes || {};
@@ -724,17 +776,20 @@
       ${quadroDoProximoCorte()}
       ${painelDoPlano()}${painelJaCortado()}
       ${chaves}
+      ${avisoDoRoteiro()}
       <h2>${temPartes() ? 'Sincronismo por parte — na ordem de entrega' : 'Andamento do pedido'}</h2>
+      ${faltaDoPedido()}
       <table class="andamento${setores.length > 6 ? ' muitos' : ''}">
-        <thead><tr>${temPartes() ? '<th class="c c-ent">Entrega</th>' : ''}<th>${temPartes() ? 'Parte' : 'Pedido'}</th><th class="n">Peças</th>${temPartes() && porRodadas() ? '<th>Corte da parte</th>' : ''}${setores.map((s) => `<th>${esc(s.nome)}</th>`).join('')}<th>Embaladas</th><th>Na expedição</th><th class="c-sit">Situação</th></tr></thead>
+        <thead><tr>${temPartes() ? '<th class="c c-ent">Entrega</th>' : ''}<th>${temPartes() ? 'Parte' : 'Pedido'}</th><th class="n">Peças</th>${temPartes() && porRodadas() ? '<th>Corte da parte</th>' : ''}${setores.map((s) => `<th>${esc(s.nome)}</th>`).join('')}<th>Embaladas</th><th>Na expedição</th><th class="c-falta">O que falta</th><th class="c-sit">Situação</th></tr></thead>
         <tbody>${partes.map(linha).join('')}</tbody>
       </table>
+      ${window.PCPEmbalagem ? window.PCPEmbalagem.painel() : ''}
       ${temPartes() ? `<div class="no-print" style="margin:6px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         ${ordemSuja ? '<button class="btn btn-red" data-acao="ordem-gravar" style="padding:5px 12px;font-size:11.5px">Gravar a nova ordem de entrega</button><button class="btn" data-acao="ordem-cancelar" style="padding:5px 12px;font-size:11.5px">Cancelar</button>' : ''}
         ${d.info && d.info.ordem_partes && !ordemSuja ? '<button class="btn" data-acao="ordem-natural" style="padding:5px 12px;font-size:11.5px">Voltar à ordem natural das partes</button>' : ''}
         <span class="dica">A ordem de entrega (▲ ▼) é a prioridade das partes: o corte segue por rodadas nessa ordem e a montagem fecha uma parte de cada vez.</span></div>` : ''}
       ${foraDoPedido.length ? `<div class="nota" id="setores-fora">Não aparecem os setores por onde as peças deste pedido não passam: <b>${emLista(foraDoPedido)}</b>. A coluna volta assim que uma peça do pedido for bipada no setor.</div>` : ''}
-      <div class="nota">${regraDoCorte} ${temPartes() ? 'A montagem de uma parte só começa com <b>todo o tecido e todos os perfis dela cortados</b>. A parte fica <b>pronta</b> quando a última peça recebe a baixa da embalagem — é a hora de avisar a expedição para agendar a entrega daquela parte.' : 'O pedido fica <b>pronto</b> quando a última peça recebe a baixa da embalagem — é a hora de avisar a expedição.'}</div>
+      <div class="nota"><b>O que falta</b> = as peças que ainda não passaram por aquela etapa do caminho delas até a Embalagem (o mesmo caminho da previsão de conclusão); <b>embalar</b> = a baixa da peça (a coluna Embaladas — a bipagem no fim da Embalagem ou a baixa da embalagem dada aqui). ${regraDoCorte} ${temPartes() ? 'A montagem de uma parte só começa com <b>todo o tecido e todos os perfis dela cortados</b>. A parte fica <b>pronta</b> quando a última peça recebe a baixa da embalagem — é a hora de avisar a expedição para agendar a entrega daquela parte.' : 'O pedido fica <b>pronto</b> quando a última peça recebe a baixa da embalagem — é a hora de avisar a expedição.'}</div>
       ${rodadas}
       ${quadroDaPrevisao()}
       ${painelDaConferencia()}
@@ -2431,6 +2486,8 @@
 
   // 07/12/2026 — a DIVISÃO À MÃO do cômodo maior que um rolo (producao-divisao.js): as ações dela entram aqui
   if (window.PCPDivisao) window.PCPDivisao.ligar({ api, estado, carregar, render, esc, num, cm, comErro, ACOES });
+  // 15/12/2026 (2ª parte) — a BAIXA DA EMBALAGEM à mão (producao-embalagem.js): por parte e por etiqueta, com o resumo e o desfazer
+  if (window.PCPEmbalagem) window.PCPEmbalagem.ligar({ api, estado, carregar, render, esc, num, ACOES });
   document.addEventListener('click', (ev) => {
     const alvo = ev.target.closest && ev.target.closest('[data-doc],[data-acao]');
     if (!alvo) return;
@@ -2506,6 +2563,8 @@
       estado.usuario = (sess.user && (sess.user.full_name || sess.user.username)) || '';
       estado.admin = !!(sess.user && sess.user.role === 'admin'); // 08/12/2026 — o custo real só o administrador vê
       estado.podeFila = estado.admin || !!(sess.user && sess.user.permissoes && sess.user.permissoes.fila === 'editar'); // 09/12/2026
+      // 15/12/2026 — a baixa da embalagem: quem edita a fila ou a bipagem (o mesmo do servidor)
+      estado.podeEmbalagem = estado.podeFila || !!(sess.user && sess.user.permissoes && sess.user.permissoes.bipagem === 'editar');
       await carregar();
       if (estado.doc === 'consumo') await carregarConsumo().catch((e) => { estado.msgConsumo = { erro: true, texto: e.message }; });
       render();

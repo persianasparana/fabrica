@@ -63,14 +63,21 @@ const SETORES = [
   { id: 6, nome: 'PH50', ordem: 60, ordem_corte: true },
 ];
 
-test('fluxo: depois do corte, os setores do pedido; roteiro só com os cortes = SUPÕE os setores da fábrica que não são de corte', () => {
-  const f = fluxoDoPedido(SETORES, [5, 1, 2, 3, 4], []);
+test('fluxo: depois do corte, o CAMINHO das peças até a Embalagem; roteiro sem a Embalagem = SUPÕE os setores da fábrica que não são de corte', () => {
+  // (15/12/2026, 2ª parte) o fluxo é o caminho de CADA peça (`caminho-producao.js`) — não muda quando a peça é bipada (ou recebe a
+  // baixa da embalagem) num setor de depois do corte: antes, uma etapa na Montagem tirava o "suposto" e as peças de roteiro só com os
+  // cortes sumiam da Montagem, do Fechamento e da Embalagem
+  const f = fluxoDoPedido(SETORES, [{ roteiro: [] }, { roteiro: [] }], []); // sem Estrutura ligada ao item: sem roteiro
   assert.deepEqual(f.depois.map((s) => s.nome), ['Montagem', 'Fechamento', 'Embalagem']);
   assert.equal(f.suposto, false);
   assert.deepEqual(f.corte.map((s) => `${s.nome}:${s.corta}`), ['Corte Perfil:perfis', 'Corte Tecido RL:tecido', 'PH50:tudo']);
-  const g = fluxoDoPedido(SETORES, [5, 1], []); // o roteiro das Estruturas só tem os setores de corte (o caso da produção)
+  const g = fluxoDoPedido(SETORES, [{ roteiro: [5, 1] }], []); // o roteiro das Estruturas só tem os setores de corte (o caso da produção)
   assert.deepEqual(g.depois.map((s) => s.nome), ['Montagem', 'Fechamento', 'Embalagem']);
   assert.equal(g.suposto, true);
+  // o roteiro COM a Embalagem vale como está (aqui sem o Fechamento)
+  const h = fluxoDoPedido(SETORES, [{ roteiro: [5, 1, 2, 4] }], []);
+  assert.deepEqual(h.depois.map((s) => s.nome), ['Montagem', 'Embalagem']);
+  assert.equal(h.suposto, false);
 });
 
 const unidade = (chave, partes, o = {}) => ({ chave, rotulo: chave, rodada: null, partes, falta: {}, tem: {}, real: {}, depende: {}, pecas: 0, embaladas: 0, pronta_real: null, ...o });
@@ -153,9 +160,9 @@ test('unidades do lote: as partes já cortadas primeiro, as rodadas do papel; o 
     { id: 2, conclusao: null, roteiro: [5, 1], etapas: [fim(5, '2026-12-14T15:00:00Z')] }, // os perfis já foram; falta o tecido
     { id: 3, conclusao: null, roteiro: [5, 1], etapas: [] },
   ];
-  const fluxo = fluxoDoPedido(SETORES, [5, 1], []);
+  const fluxo = fluxoDoPedido(SETORES, fila, []);
   assert.equal(fluxo.suposto, true);
-  const { unidades, modo } = unidadesDoLote({ doc, fila, setores: SETORES, setoresCorte: [], fluxo });
+  const { unidades, modo } = unidadesDoLote({ doc, fila, setores: SETORES, setoresCorte: [] });
   assert.equal(modo, 'rodadas');
   assert.deepEqual(unidades.map((u) => `${u.chave}:${u.rotulo}:${u.partes.join('+')}`), ['ja:Já cortadas:PARTE 1', 'r2:Rodada 1:PARTE 2']);
   const [ja, r2] = unidades;
@@ -168,4 +175,58 @@ test('unidades do lote: as partes já cortadas primeiro, as rodadas do papel; o 
   assert.deepEqual([r2.falta[1], r2.falta[5], r2.tem[5]], [2, 1, 2]);
   assert.deepEqual([r2.falta[2], r2.pecas], [2, 2]);
   assert.deepEqual([...r2.depende[1]], ['r2']);
+});
+
+test('contagens do que falta (2ª parte): por parte, por rodada e no total — as MESMAS etapas da previsão; a baixa da embalagem conta', () => {
+  const doc = {
+    sequencia: 'partes',
+    rodadas: [
+      { n: 1, numero: 1, parte: 'PARTE 1', tecido: [{ rolos: [1] }], perfis: [{ perfil: 'Tubo', barras: [1] }], fora_do_plano: 0, libera: ['PARTE 1'] },
+      { n: 2, numero: 2, parte: 'PARTE 2', tecido: [{ rolos: [2] }], perfis: [{ perfil: 'Tubo', barras: [2] }], fora_do_plano: 0, libera: ['PARTE 2'] },
+    ],
+    partes: [
+      { parte: 'PARTE 1', rodada: 1, cortada_na_rodada: 1, comodos: [{ comodo: 'Sala', pecas: [1, 2] }] },
+      { parte: 'PARTE 2', rodada: 2, cortada_na_rodada: 2, comodos: [{ comodo: 'Quarto', pecas: [3, 4] }] },
+    ],
+    pecas: [
+      { id: 1, parte: 'PARTE 1', tecido: { rolo_m: 3, rolo_n: 1, rodada: 1 }, cortes: [{ cm: 100, perfil: 'Tubo' }] },
+      { id: 2, parte: 'PARTE 1', tecido: { rolo_m: 3, rolo_n: 1, rodada: 1 }, cortes: [{ cm: 100, perfil: 'Tubo' }] },
+      { id: 3, parte: 'PARTE 2', tecido: { rolo_m: 3, rolo_n: 2, rodada: 2 }, cortes: [{ cm: 90, perfil: 'Tubo' }] },
+      { id: 4, parte: 'PARTE 2', tecido: { rolo_m: 3, rolo_n: 2, rodada: 2 }, cortes: [] }, // troca de tela: só o tecido
+    ],
+    tecido: [], perfis: [{ perfil: 'Tubo', barras: [{ n: 1, rodada: 1, cortes: [{ id: 1 }, { id: 2 }] }, { n: 2, rodada: 2, cortes: [{ id: 3 }] }] }],
+  };
+  const fim = (sid, manual = false) => ({ setor_id: sid, inicio: '2026-12-15T15:00:00Z', fim: '2026-12-15T15:00:00Z', inicio_manual: manual, fim_manual: manual });
+  const fila = [
+    // a peça 1 recebeu a BAIXA DA EMBALAGEM (as etapas à mão e a conclusão) — com o roteiro de produção (só os cortes)
+    { id: 1, conclusao: '2026-12-15', roteiro: [5, 1], etapas: [fim(5), fim(1, true), fim(2, true), fim(3, true), fim(4, true)] },
+    { id: 2, conclusao: null, roteiro: [5, 1], etapas: [fim(5)] },
+    { id: 3, conclusao: null, roteiro: [5, 1], etapas: [] },
+    { id: 4, conclusao: null, roteiro: [5, 1], etapas: [] },
+  ];
+  const fluxo = fluxoDoPedido(SETORES, fila, []);
+  // a etapa na Montagem/Fechamento/Embalagem da peça 1 NÃO tira as outras peças desses setores (antes da 2ª parte, tirava)
+  assert.deepEqual(fluxo.depois.map((s) => s.nome), ['Montagem', 'Fechamento', 'Embalagem']);
+  const { contagens: c, unidades } = unidadesDoLote({ doc, fila, setores: SETORES, setoresCorte: [] });
+  assert.deepEqual(c.etapas.map((e) => e.chave), ['tecido', 'perfis', 's2', 's3', 's4']);
+  assert.equal(c.etapas.find((e) => e.chave === 's4').embalagem, true);
+  assert.deepEqual(c.total, { pecas: 4, falta: { tecido: 3, perfis: 1, s2: 3, s3: 3, s4: 3 }, tem: { tecido: 4, perfis: 3, s2: 4, s3: 4, s4: 4 } });
+  assert.deepEqual(c.partes.map((p) => [p.parte, p.pecas, p.falta]), [
+    ['PARTE 1', 2, { tecido: 1, perfis: 0, s2: 1, s3: 1, s4: 1 }],
+    ['PARTE 2', 2, { tecido: 2, perfis: 1, s2: 2, s3: 2, s4: 2 }],
+  ]);
+  // por rodada: o corte na rodada do rolo / da barra, o depois na rodada que libera a parte — as linhas da previsão
+  assert.deepEqual(c.rodadas.map((r) => [r.rotulo, r.falta]), [
+    ['Rodada 1', { tecido: 1, perfis: 0, s2: 1, s3: 1, s4: 1 }],
+    ['Rodada 2', { tecido: 2, perfis: 1, s2: 2, s3: 2, s4: 2 }],
+  ]);
+  // as unidades da previsão contam as mesmas peças nos setores de depois do corte
+  assert.deepEqual(unidades.map((u) => [u.falta[2], u.tem[2], u.falta[4], u.tem[4]]), [[1, 2, 1, 2], [2, 2, 2, 2]]);
+  // o somatório das partes = o total
+  for (const e of c.etapas) assert.equal(c.partes.reduce((n, p) => n + p.falta[e.chave], 0), c.total.falta[e.chave]);
+  // a EMBALAGEM bipada (fim no setor) SEM a baixa da peça — o status do setor que não é "final", como no cadastro de produção:
+  // a montagem e o fechamento contam como feitos, a embalagem ainda FALTA (é a coluna "Embaladas": a baixa da peça)
+  const fila2 = fila.map((p) => (p.id === 2 ? { ...p, etapas: [fim(5), fim(1), fim(2), fim(3), fim(4)] } : p));
+  const c2 = unidadesDoLote({ doc, fila: fila2, setores: SETORES, setoresCorte: [] }).contagens;
+  assert.deepEqual(c2.partes[0].falta, { tecido: 0, perfis: 0, s2: 0, s3: 0, s4: 1 });
 });

@@ -974,6 +974,27 @@ export async function migrate() {
       PRIMARY KEY (pedido, peca_id)
     )`);
   await q(`CREATE INDEX IF NOT EXISTS idx_tecido_divisao_rolo ON pcp_tecido_divisao (rolo_id)`);
+  // 15/12/2026 (2026.12.15b) — a BAIXA MANUAL DA EMBALAGEM pelo Lote de produção (por parte e por etiqueta): uma linha por baixa,
+  // com o que ela criou e mudou (`detalhe`: as etapas, as peças, o status dos itens) — é por ela que o DESFAZER volta exatamente
+  // aquilo (nunca a etapa da bipagem nem a do Já cortado). `tipo` deixa a tabela servir a outra baixa à mão no futuro.
+  await q(`
+    CREATE TABLE IF NOT EXISTS pcp_baixas_manuais (
+      id                BIGSERIAL PRIMARY KEY,
+      pedido            VARCHAR(64) NOT NULL,
+      tipo              VARCHAR(20) NOT NULL DEFAULT 'embalagem',
+      descricao         VARCHAR(160),
+      pecas             INTEGER NOT NULL DEFAULT 0,
+      etapas            INTEGER NOT NULL DEFAULT 0,
+      detalhe           JSONB NOT NULL DEFAULT '{}'::jsonb,
+      por               BIGINT,
+      por_nome          VARCHAR(160),
+      em                TIMESTAMPTZ NOT NULL DEFAULT now(),
+      desfeita_em       TIMESTAMPTZ,
+      desfeita_por      BIGINT,
+      desfeita_por_nome VARCHAR(160),
+      desfeita          JSONB
+    )`);
+  await q(`CREATE INDEX IF NOT EXISTS idx_baixas_manuais_pedido ON pcp_baixas_manuais (pedido, id)`);
   // a sequência nunca fica ATRÁS do maior código gravado (banco montado de um retrato — CSV sem a sequência —
   // daria "R-0001 já existe" no 1º rolo novo). Só avança: código de rolo excluído não volta a ser usado.
   await q(`

@@ -16,9 +16,11 @@
  *   · supõe o setor só neste pedido (sem os outros pedidos da fila).
  * A rodada (ou parte) já concluída mostra a data REAL (a da última etapa / embalagem).
  */
-import { avaliadorDoCorte, oQueAPecaCorta, setoresDeCorte, oQueOSetorCorta } from './producao.js';
+import { avaliadorDoCorte, oQueAPecaCorta, oQueOSetorCorta } from './producao.js';
 import { rodadasDoPlano } from './sequencia-plano.js';
 import { setoresDaBaixa } from './corte-feito.js';
+// 15/12/2026 (2026.12.15b, 2ª parte) — o caminho de cada peça até a Embalagem: a MESMA regra da baixa manual da embalagem
+import { contextoDoCaminho, caminhoDaPeca } from './caminho-producao.js';
 
 export const FUSO_DA_FABRICA = 'America/Sao_Paulo';
 /** quantos dias úteis com atividade entram na mediana do ritmo observado */
@@ -90,23 +92,25 @@ export function ritmoDoSetor({ capacidade = null, porDia = [], diasUteis = DIAS_
 }
 
 /**
- * OS SETORES DO FLUXO do pedido: os de CORTE que as peças usam (o que cada um corta) e os de DEPOIS do corte, na ordem do cadastro.
- * Depois do corte = os setores por onde as peças deste pedido passam e que não são de corte (`setores_do_pedido`); quando o roteiro
- * das Estruturas só tem os setores de corte, nenhum — aí a previsão SUPÕE os setores da fábrica que não são de corte, na ordem
- * (Montagem → Fechamento → Embalagem), e diz (`suposto`).
- * @param setores  [{ id, nome, ordem, ordem_corte }] ativos · noPedido  ids (`setores_do_pedido`) · setoresCorte  o parâmetro
+ * OS SETORES DO FLUXO do pedido: os de CORTE (o que cada um corta) e os de DEPOIS do corte por onde as peças passam, na ordem do
+ * cadastro — o CAMINHO de cada peça até a Embalagem (`caminho-producao.js`: com a Embalagem no roteiro, o roteiro; sem ela, os
+ * setores da fábrica que não são de corte, até a Embalagem — Montagem → Fechamento → Embalagem). `suposto` = alguma peça tem
+ * roteiro que não chega à Embalagem (só com os setores de corte — o cadastro de produção em 04/12): a previsão SUPÕE os setores da
+ * fábrica para ela, e diz.
+ * @param setores  [{ id, nome, ordem, ordem_corte, final? }] ativos · fila  [{ roteiro }] (as peças do pedido) · setoresCorte  o parâmetro
  */
-export function fluxoDoPedido(setores, noPedido, setoresCorte = null) {
-  const corte = setoresDeCorte(setores, setoresCorte);
-  const ord = [...(setores || [])].sort((a, b) => (Number(a.ordem) || 0) - (Number(b.ordem) || 0) || Number(a.id) - Number(b.id));
-  const ehCorte = (sid) => corte.ids.includes(Number(sid));
-  const ids = Array.isArray(noPedido) ? noPedido.map(Number) : ord.map((s) => Number(s.id));
-  let depois = ord.filter((s) => !ehCorte(s.id) && ids.includes(Number(s.id)));
+export function fluxoDoPedido(setores, fila, setoresCorte = null) {
+  const ctx = contextoDoCaminho(setores, { setoresCorte });
+  const usados = new Set();
   let suposto = false;
-  if (!depois.length) { depois = ord.filter((s) => !ehCorte(s.id)); suposto = depois.length > 0; }
+  for (const p of fila || []) {
+    const c = caminhoDaPeca({ roteiro: p && p.roteiro }, ctx);
+    for (const sid of c.depois) usados.add(sid);
+    if (c.pelo === 'suposto') suposto = true;
+  }
   return {
-    corte: corte.ids.map((sid, i) => ({ id: sid, nome: corte.nomes[i], corta: oQueOSetorCorta(corte.nomes[i]) })),
-    depois: depois.map((s) => ({ id: Number(s.id), nome: s.nome })),
+    corte: ctx.st.ids.map((sid, i) => ({ id: sid, nome: ctx.st.nomes[i], corta: oQueOSetorCorta(ctx.st.nomes[i]) })),
+    depois: ctx.ordem.filter((s) => usados.has(Number(s.id))).map((s) => ({ id: Number(s.id), nome: s.nome })),
     suposto,
   };
 }
@@ -117,19 +121,24 @@ export function fluxoDoPedido(setores, noPedido, setoresCorte = null) {
  * unidade por parte, na ordem de entrega, e o corte do pedido inteiro na 1ª.
  * Por unidade e por setor: `falta` (peças que ainda não passaram), `tem` (peças que passam por ele) e `real` (a data da última
  * etapa, quando todas passaram); `pronta_real` = a data da última embalagem quando todas as peças das partes estão embaladas.
- * @param o.doc  o lote · o.fila  as peças com as etapas · o.setores · o.setoresCorte · o.fluxo (`fluxoDoPedido`) · o.fuso
+ * Depois do corte, cada peça conta nos setores do CAMINHO dela até a Embalagem (`caminho-producao.js` — o mesmo da baixa da
+ * embalagem). 15/12/2026 (2ª parte) — e as CONTAGENS DO QUE FALTA (`contagens`): por parte, por rodada e no total, as MESMAS
+ * etapas — cortar o tecido, cortar os perfis (cada peça uma vez, quando a fábrica tem setor que corte aquilo) e cada setor de
+ * depois do corte (montar, fechar, embalar…).
+ * @param o.doc  o lote · o.fila  as peças com as etapas · o.setores · o.setoresCorte · o.fuso  (o.fluxo: não é mais preciso)
  */
-export function unidadesDoLote({ doc, fila = [], setores = [], setoresCorte = null, fluxo, fuso = FUSO_DA_FABRICA } = {}) {
+export function unidadesDoLote({ doc, fila = [], setores = [], setoresCorte = null, fuso = FUSO_DA_FABRICA } = {}) {
   const d = doc || {};
   const av = avaliadorDoCorte(setores, { setoresCorte });
   const st = setoresDaBaixa(setores, setoresCorte);
+  const ctx = contextoDoCaminho(setores, { setoresCorte });
   const viva = new Map((fila || []).map((p) => [Number(p.id), p]));
   const rodadas = rodadasDoPlano(d);
   const porRodadas = rodadas.length > 0;
   const nums = new Map(rodadas.map((r, i) => [Number(r.n), i + 1])); // n interno → nº do papel (na ordem do papel)
   const partes = d.partes || [];
   const unidades = [];
-  const nova = (chave, rotulo, rodada, nomes) => { const u = { chave, rotulo, rodada, partes: nomes, falta: {}, tem: {}, real: {}, depende: {}, embaladas: 0, pecas: 0, pronta_real: null }; unidades.push(u); return u; };
+  const nova = (chave, rotulo, rodada, nomes) => { const u = { chave, rotulo, rodada, partes: nomes, falta: {}, tem: {}, real: {}, depende: {}, embaladas: 0, pecas: 0, pronta_real: null, cfalta: {}, ctem: {} }; unidades.push(u); return u; };
   let ja = null; // a unidade das partes já todas cortadas
   const daRodada = new Map();
   if (porRodadas) {
@@ -159,13 +168,20 @@ export function unidadesDoLote({ doc, fila = [], setores = [], setoresCorte = nu
     if (!feito) { u.falta[sid] = (u.falta[sid] || 0) + 1; return; }
     if (data && (!u.real[sid] || data > u.real[sid])) u.real[sid] = data;
   };
-  const depois = (fluxo && fluxo.depois) || [];
+  // as CONTAGENS DO QUE FALTA (por parte e no total; por rodada, nas unidades): chave 'tecido' | 'perfis' | 's<setor>'
+  const contador = () => ({ pecas: 0, falta: {}, tem: {} });
+  const total = contador();
+  const porParte = new Map(partes.map((pt) => [pt.parte, contador()]));
+  const somar = (c, k, falta) => { if (!c) return; c.tem[k] = (c.tem[k] || 0) + 1; if (falta) c.falta[k] = (c.falta[k] || 0) + 1; };
   for (const p of d.pecas || []) {
     const v = viva.get(Number(p.id));
     if (!v) continue;
     const precisa = oQueAPecaCorta(p) || { tecido: true, perfis: true };
     const x = { embalada: !!v.conclusao, etapas: v.etapas || [], roteiro: v.roteiro || [], precisa };
-    const roteiro = Array.isArray(v.roteiro) ? v.roteiro.map(Number) : [];
+    const caminho = caminhoDaPeca({ roteiro: v.roteiro, precisa }, ctx);
+    if (!porParte.has(p.parte)) porParte.set(p.parte, contador());
+    const cp = porParte.get(p.parte);
+    total.pecas += 1; cp.pecas += 1;
     // o CORTE: cada coisa no(s) setor(es) em que ela é cortada (`setoresDaBaixa.daPeca` — o da baixa), na rodada do rolo / da barra
     const t = p.tecido || {};
     const rodada = {
@@ -181,26 +197,63 @@ export function unidadesDoLote({ doc, fila = [], setores = [], setoresCorte = nu
       const naRodada = porRodadas && daRodada.has(Number(rodada[coisa]));
       // (sem rodadas: o corte é do pedido inteiro — tudo na 1ª unidade, que vale para todas as partes)
       const uc = porRodadas && feito && !naRodada && u ? u : unidadeDoCorte(rodada[coisa]);
-      for (const sid of st.daPeca(v.roteiro, coisa)) {
+      const sids = st.daPeca(v.roteiro, coisa);
+      // "falta cortar o tecido / os perfis": cada peça UMA vez, quando a fábrica tem setor que corte aquilo para ela
+      if (sids.length) {
+        somar(total, coisa, !feito); somar(cp, coisa, !feito);
+        if (uc) { uc.ctem[coisa] = (uc.ctem[coisa] || 0) + 1; if (!feito) uc.cfalta[coisa] = (uc.cfalta[coisa] || 0) + 1; }
+      }
+      for (const sid of sids) {
         const feitoS = feito || x.etapas.some((e) => Number(e.setor_id) === Number(sid) && e.fim);
         conta(uc, sid, feitoS, fimDe(x.etapas, sid));
         // a montagem da parte espera o corte que ainda falta das peças dela — na unidade de corte em que ele está
         if (!feitoS && u && uc) { if (!u.depende[sid]) u.depende[sid] = new Set(); u.depende[sid].add(uc.chave); }
       }
     }
-    // DEPOIS do corte: os setores do fluxo por onde a peça passa (com roteiro, os dele; sem roteiro — ou no fluxo suposto —, todos)
+    // DEPOIS do corte: os setores do CAMINHO da peça até a Embalagem (`caminhoDaPeca` — o roteiro com a Embalagem, ou os setores
+    // da fábrica depois do corte); "falta montar / fechar / embalar" é a mesma conta. A EMBALAGEM só está feita com a BAIXA da peça
+    // (a conclusão — a mesma coluna "Embaladas" e a mesma conta da expedição): o fim da Embalagem na bipagem sem a baixa (status do
+    // setor que não é "final") ainda falta — é a baixa da embalagem pelo Lote que completa
+    const feitoDepois = (sid) => x.embalada || (!(ctx.embalagem && Number(ctx.embalagem.id) === Number(sid))
+      && x.etapas.some((e) => Number(e.setor_id) === Number(sid) && e.fim));
+    for (const sid of caminho.depois) {
+      const feitoS = feitoDepois(sid);
+      somar(total, `s${sid}`, !feitoS); somar(cp, `s${sid}`, !feitoS);
+    }
     if (!u) continue;
     u.pecas += 1;
     if (x.embalada) u.embaladas += 1;
-    for (const s of depois) {
-      if (roteiro.length && !fluxo.suposto && !roteiro.includes(Number(s.id))) continue;
-      const feitoS = x.embalada || x.etapas.some((e) => Number(e.setor_id) === Number(s.id) && e.fim);
-      conta(u, s.id, feitoS, fimDe(x.etapas, s.id) || (x.embalada ? diaNoFuso(`${v.conclusao}T12:00:00Z`, fuso) : null));
+    for (const sid of caminho.depois) {
+      const feitoS = feitoDepois(sid);
+      conta(u, sid, feitoS, fimDe(x.etapas, sid) || (x.embalada ? diaNoFuso(`${v.conclusao}T12:00:00Z`, fuso) : null));
     }
     if (x.embalada && v.conclusao) { const dia = String(v.conclusao).slice(0, 10); if (!u.pronta_real || dia > u.pronta_real) u.pronta_real = dia; }
   }
   for (const u of unidades) if (!(u.pecas > 0 && u.embaladas === u.pecas)) u.pronta_real = null;
-  return { unidades, modo: porRodadas ? 'rodadas' : 'pedido' };
+  // as etapas por onde as peças do pedido passam: cortar o tecido, cortar os perfis e os setores de depois do corte (na ordem)
+  const etapas = [];
+  for (const coisa of ['tecido', 'perfis']) if (total.tem[coisa]) etapas.push({ chave: coisa, tipo: 'corte', coisa });
+  for (const s of ctx.ordem) {
+    const sid = Number(s.id);
+    if (total.tem[`s${sid}`]) etapas.push({ chave: `s${sid}`, tipo: 'setor', setor_id: sid, setor: s.nome, ...(ctx.embalagem && ctx.embalagem.id === sid ? { embalagem: true } : {}) });
+  }
+  const fechar = (c, falta, tem) => ({
+    falta: Object.fromEntries(etapas.map((e) => [e.chave, Number(falta[e.chave]) || 0])),
+    tem: Object.fromEntries(etapas.map((e) => [e.chave, Number(tem[e.chave]) || 0])),
+  });
+  const daUnidade = (u, qual) => {
+    const o = {};
+    for (const e of etapas) o[e.chave] = e.tipo === 'corte' ? u[qual === 'falta' ? 'cfalta' : 'ctem'][e.chave] : u[qual][e.setor_id];
+    return o;
+  };
+  const contagens = {
+    etapas,
+    total: { pecas: total.pecas, ...fechar(total, total.falta, total.tem) },
+    partes: partes.map((pt) => { const c = porParte.get(pt.parte) || contador(); return { parte: pt.parte, pecas: c.pecas, ...fechar(c, c.falta, c.tem) }; }),
+    // por RODADA (as linhas da previsão): o corte na rodada do rolo / da barra; o depois na rodada que libera a parte
+    rodadas: porRodadas ? unidades.map((u) => ({ chave: u.chave, rotulo: u.rotulo, rodada: u.rodada, partes: u.partes, ...fechar(u, daUnidade(u, 'falta'), daUnidade(u, 'tem')) })) : [],
+  };
+  return { unidades, modo: porRodadas ? 'rodadas' : 'pedido', contagens };
 }
 
 /**

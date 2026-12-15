@@ -8,6 +8,7 @@ import { rolosDoTecido } from './producao.js';
 import { diferencasDoPlano } from './plano-emitido.js';
 import { ehPedidoComercial } from './comercial-client.js';
 import { chaveMaterial } from './estrutura-peca.js';
+import { statusDosItensPelaBaixa } from './bipagem-efeitos.js';
 
 async function planoEmVigor(codigo, exec = q) {
   const { rows } = await exec('SELECT versao, plano FROM pcp_producao_emissoes WHERE pedido = $1 ORDER BY versao DESC LIMIT 1', [codigo]);
@@ -152,30 +153,10 @@ export async function gravarBaixaDoCorte(pedido, corpo, { userId = null, userNom
            fim_por       = CASE WHEN pcp_peca_etapas.fim IS NULL THEN $3 ELSE pcp_peca_etapas.fim_por END`,
         [b.registrar.map((r) => r.peca), b.registrar.map((r) => r.setor), userId]);
       // o STATUS do item, como a bipagem: o do setor (o de maior ordem registrado agora) — se nenhuma peça do item já
-      // passou por um setor que vem depois dele (nunca volta o status de um item que já seguiu)
-      const { rows: ss } = await exec('SELECT id, status_id, ordem FROM pcp_setores');
-      const sDe = new Map(ss.map((s) => [Number(s.id), { status: s.status_id != null ? Number(s.status_id) : null, ordem: Number(s.ordem) || 0 }]));
-      const doItem = new Map();
-      for (const r of b.registrar) {
-        const s = sDe.get(r.setor);
-        if (r.item == null || !s || s.status == null) continue;
-        const atual = doItem.get(r.item);
-        if (!atual || s.ordem > atual.ordem) doItem.set(r.item, s);
-      }
-      if (doItem.size) {
-        const its = [...doItem.keys()];
-        const { rows: mudados } = await exec(
-          `WITH antes AS (SELECT id, status_id FROM pcp_itens WHERE id = ANY($1::bigint[]) FOR UPDATE)
-           UPDATE pcp_itens i SET status_id = v.status, updated_at = now()
-           FROM unnest($1::bigint[], $2::bigint[], $3::numeric[]) AS v(item, status, ordem), antes a
-           WHERE i.id = v.item AND a.id = i.id AND NOT EXISTS (
-             SELECT 1 FROM pcp_peca_etapas e JOIN pcp_pecas pp ON pp.id = e.peca_id JOIN pcp_setores s ON s.id = e.setor_id
-             WHERE pp.item_id = i.id AND s.ordem > v.ordem AND (e.inicio IS NOT NULL OR e.fim IS NOT NULL))
-           RETURNING i.id, a.status_id AS antes, i.status_id AS depois`,
-          [its, its.map((i) => doItem.get(i).status), its.map((i) => doItem.get(i).ordem)]);
-        // o status que a BAIXA pôs (o de antes dela fica guardado: o desfazer volta, se nada mais mexeu no item)
-        for (const x of mudados) if (String(x.antes) !== String(x.depois) && !(String(x.id) in statusItens)) statusItens[String(x.id)] = { antes: x.antes == null ? null : Number(x.antes), depois: Number(x.depois) };
-      }
+      // passou por um setor que vem depois dele (nunca volta o status de um item que já seguiu) — `bipagem-efeitos.js`
+      const mudados = await statusDosItensPelaBaixa(exec, b.registrar);
+      // o status que a BAIXA pôs (o de antes dela fica guardado: o desfazer volta, se nada mais mexeu no item)
+      for (const x of mudados) if (String(x.antes) !== String(x.depois) && !(String(x.id) in statusItens)) statusItens[String(x.id)] = { antes: x.antes == null ? null : Number(x.antes), depois: Number(x.depois) };
     }
     if (b.desfazer.length) {
       const pc = b.desfazer.map((r) => r.peca); const st = b.desfazer.map((r) => r.setor);
