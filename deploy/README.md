@@ -12,7 +12,17 @@ outra branch no servidor (incidente 16/07/2026). Primeira instalação: `docs/DE
 | 03/08/2026 | `a9009df` | Plano de Corte via Núcleo — `aplicar-plano-corte-nucleo.sh` |
 | 21/07/2026 | `06f5dbe` | F3 BOM+custo na OC + seleção por SKU |
 
-**Pendente (15/12/2026): `aplicar-rodadas-so-o-que-falta.sh`** (versão 2026.12.15a — as rodadas só do que falta cortar: a rodada sem
+**Pendente (15/12/2026, 2ª entrega): `aplicar-proximo-corte-e-previsao.sh`** (versão 2026.12.15b — a Visão geral do lote: o layout (o
+painel "Já cortado" deixava a coluna aberta e tudo o que vinha depois dele caía na coluna estreita do rótulo e sumia no papel); no topo,
+"Próximo corte — para casar as peças" (casadas, quem está à frente, o AGORA do tecido e dos perfis na ordem do papel com "casa N",
+esperando o par); depois das rodadas, "Previsão de conclusão — rodada a rodada" (dias úteis; parte pronta; entrega prometida: no prazo /
+atrasa N dias úteis; o feito com a data real). Sem migration; não muda preço, consumo, plano emitido, barras nem etiquetas; **não precisa
+reemitir**). Cumulativo sobre a 2026.12.15a (em produção desde 15/12/2026 14:26) — depois do `git pull` o `aplicar-rodadas-so-o-que-falta.sh`
+aborta e aponta este. **Para a previsão sair com datas:** cada setor precisa de ritmo — a capacidade (peças por dia útil) em PCP →
+Planejamento de carga; sem ela, vale a mediana da bipagem dos últimos 10 dias úteis do setor (a baixa do "Já cortado" não conta); o
+script lista o ritmo de cada setor. Depois do deploy: Ctrl+F5 no PCP e abrir a Visão geral do lote.
+
+**Em produção desde 15/12/2026 14:26: `aplicar-rodadas-so-o-que-falta.sh`** (versão 2026.12.15a — as rodadas só do que falta cortar: a rodada sem
 nada a cortar sai e as outras são numeradas 1, 2, 3… sem buraco, o mesmo número no Corte do tecido, no Corte dos perfis, na Separação,
 na Visão geral, na Montagem e nas etiquetas; o já cortado fica fora das rodadas — some com "só o que falta" e, sem a caixa, vai num
 bloco JÁ CORTADO no fim; nos perfis casados, cada rodada fecha as suas barras — a peça tem todos os perfis na rodada do tecido dela, na

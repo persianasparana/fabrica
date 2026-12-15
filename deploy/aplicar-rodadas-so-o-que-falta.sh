@@ -802,7 +802,7 @@ grep -q "regra === 'sheer_folga_dobrada'" server/src/producao.js && grep -q "son
 grep -q "a migração única das Estruturas" server/test/producao.test.mjs \
   || { echo "ERRO: npm test nao cobre a regra do sheer"; exit 1; }
 grep -q "export const VERSAO = '2026.12.15a';" server/src/server.js \
-  || { echo "ERRO: server.js nao esta na versao 2026.12.15a no /healthz — rode git pull antes"; exit 1; }
+  || { echo "ERRO: server.js nao esta na versao 2026.12.15a no /healthz — se o git pull trouxe uma versao mais nova, rode deploy/aplicar-proximo-corte-e-previsao.sh (cumulativo); senao, rode git pull antes"; exit 1; }
 # ── as rodadas só do que falta cortar + cada rodada fecha as suas barras (15/12/2026, 2026.12.15a)
 [ -f server/test/rodadas-so-o-que-falta.test.mjs ] || { echo "ERRO: server/test/rodadas-so-o-que-falta.test.mjs ausente — rode git pull antes"; exit 1; }
 grep -qF "export function numeracaoDasRodadas(rodadas) {" server/src/producao.js \

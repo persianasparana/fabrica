@@ -28,11 +28,15 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (15/12/2026)
-- **Pendente de deploy (15/12/2026): AS RODADAS SÓ DO QUE FALTA CORTAR + CADA RODADA FECHA AS SUAS BARRAS** —
-  `deploy/aplicar-rodadas-so-o-que-falta.sh` (versão `2026.12.15a`; cumulativo sobre a 14d — o script dela aborta depois do `git pull` e
-  aponta este; sem migration; não muda preço, consumo de tecido nem o tecido emitido). O plano já emitido não muda sozinho: Lote de
-  produção → "Conferir com o plano de agora" → "Replanejar só os perfis" → Reemitir → reimprimir o Corte do tecido E o Corte dos perfis
-  ("só o que falta"). Seção "Estado (15/12/2026)" abaixo.
+- **Pendente de deploy (15/12/2026, 2ª entrega): A VISÃO GERAL DO LOTE — O PRÓXIMO CORTE PARA CASAR AS PEÇAS, A PREVISÃO RODADA A
+  RODADA E O LAYOUT** — `deploy/aplicar-proximo-corte-e-previsao.sh` (versão `2026.12.15b`; cumulativo sobre a 15a — o script dela
+  aborta depois do `git pull` e aponta este; sem migration; não muda preço, consumo, plano emitido, barras nem etiquetas; não precisa
+  reemitir). Para a previsão sair com datas: capacidade de cada setor em PCP → Planejamento de carga (ou a bipagem dos últimos 10 dias
+  úteis). Seção "Estado (15/12/2026, 2ª entrega)" abaixo.
+- **Em produção desde 15/12/2026 14:26 (commit cb62c83): AS RODADAS SÓ DO QUE FALTA CORTAR + CADA RODADA FECHA AS SUAS BARRAS** —
+  `deploy/aplicar-rodadas-so-o-que-falta.sh` (versão `2026.12.15a`; cumulativo sobre a 14d; sem migration; não muda preço, consumo de
+  tecido nem o tecido emitido). O plano já emitido não muda sozinho: Lote de produção → "Conferir com o plano de agora" → "Replanejar
+  só os perfis" → Reemitir → reimprimir o Corte do tecido E o Corte dos perfis ("só o que falta"). Seção "Estado (15/12/2026)" abaixo.
 - **Em produção desde 14/12/2026 21:20 (commit a210b79; 4ª entrega): FICHA DE INSTALAÇÃO COM O CLIENTE E O ENDEREÇO DA INSTALAÇÃO** —
   `deploy/aplicar-ficha-de-instalacao-cliente.sh` (versão `2026.12.14d`; cumulativo sobre a 14c; sem migration; não muda preço;
   nenhum outro módulo muda).
@@ -310,6 +314,10 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
   do lote: `pcp_producao_emissoes`) e o **planejado × consumido** (`pcp_consumo_real`, `pcp_motivos_desvio`):
   linhas planejadas, validação do apontamento, tolerância, relatório. Tela do cadastro/relatório:
   `pcp/public/assets/js/producao-cadastros.js` (aba "Planejado × consumido" e "Materiais das estruturas").
+- `server/src/proximo-corte.js` (puro) + `previsao.js` (puro) + `previsao-db.js` (banco) — o **PLANEJAMENTO DO LOTE** na Visão geral
+  (15/12/2026): o próximo corte para casar as peças (o AGORA do tecido e dos perfis na ordem do papel, "casa N", esperando o par) e a
+  previsão de conclusão rodada a rodada (dias úteis, ritmo pela capacidade do setor ou pela bipagem); chaves `proximo_corte` e
+  `previsao` do lote, ao vivo e fora do retrato do plano.
 - `server/src/custo-real.js` (puro) + `custo-real-db.js` (banco + Núcleo) — o **CUSTO REAL DA MATÉRIA-PRIMA** do pedido (08/12/2026,
   só administrador): usado × custo do Núcleo + perdas; tela `pcp/public/custo-real.html`.
 - `server/src/tecido-estoque.js` (puro) + `tecido-estoque-db.js` (banco) + `routes/tecido-estoque.js` — o **ESTOQUE DE
@@ -330,7 +338,8 @@ frontend HTML/CSS/JS vanilla em `pcp/public/` servido estático pelo próprio se
 - `server/test/carga.test.mjs`, `nucleo-spec.test.mjs`, `lista-materiais.test.mjs`, `ambiente.test.mjs`,
   `producao.test.mjs`, `estrutura-peca.test.mjs`, `producao-estrutura.test.mjs` e `plano-emitido.test.mjs` — as
   suítes sem banco (com `sequencia-plano.test.mjs`, `entrega.test.mjs`, `tecido-estoque.test.mjs`,
-  `rolos-fisicos.test.mjs`, `etiqueta-modelo.test.mjs` e `etiqueta-desenho.test.mjs` — `npm test`, 194 casos);
+  `rolos-fisicos.test.mjs`, `etiqueta-modelo.test.mjs`, `etiqueta-desenho.test.mjs` e, desde 15/12, `proximo-corte.test.mjs`,
+  `previsao.test.mjs` e `visao-geral-layout.test.mjs` — `npm test`, 383 casos em 15/12/2026);
   `npm run check` = `node --check` nos módulos principais.
 - `pcp/public/assets/js/` — `app.js` (fila/editar pedido/estrutura), `comercial.js`
   (análise/liberação), `ordem-corte-plano.js` (FFD/desenho/CSV), `ficha-producao.js`,
@@ -386,7 +395,60 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (15/12/2026) — PENDENTE DE DEPLOY (`aplicar-rodadas-so-o-que-falta.sh`, versão 2026.12.15a; cumulativo sobre a 14d): **AS RODADAS SÓ DO QUE FALTA CORTAR + CADA RODADA FECHA AS SUAS BARRAS**
+## Estado (15/12/2026, 2ª entrega) — PENDENTE DE DEPLOY (`aplicar-proximo-corte-e-previsao.sh`, versão 2026.12.15b; cumulativo sobre a 15a): **A VISÃO GERAL DO LOTE — O PRÓXIMO CORTE PARA CASAR AS PEÇAS, A PREVISÃO RODADA A RODADA E O LAYOUT**
+Pedido do cliente (15/12), na Visão geral do lote do PED-2026/0025: *"Preciso melhorar essa parte do planejamento do lote, onde me
+indique os próximos tecidos que eu deveria cortar e os próximos perfiz para casar mais as peças. fora esse problema no layout, tipo
+como ficaria as previsoes de conclusao conforme as rodadas sao concluidas."*
+- **O LAYOUT (defeito da 11c, em produção desde 12/12):** o painel "Já cortado — dar baixa no corte" (`painelJaCortado`) abria a
+  coluna do conteúdo (`.pn-c`) e não a fechava. O `.painel` é uma grade rótulo (150 px) | conteúdo: tudo o que vinha depois dele
+  (Como produzir, Sincronismo por parte, as notas, Rodadas do corte, Conferência, Documentos, Tecido, Perfis) entrava na grade,
+  alternando entre a coluna estreita e a larga (medido: 21 blocos dentro do painel; a tabela das rodadas com 295 de 1012 px = 29 %) — e
+  no PAPEL sumia (o painel é `no-print`: a Visão geral impressa parava no plano). Corrigido (100 % da largura; 8 seções no papel).
+  Teste `visao-geral-layout`: toda função da página fecha cada `<div>`/`<table>`/`<section>` que abre (falha na 15a: `painelJaCortado:
+  17 <div> × 16 </div>`).
+- **PRÓXIMO CORTE — PARA CASAR AS PEÇAS** (`server/src/proximo-corte.js`, puro; no topo da Visão geral): "casada" = tecido E perfis
+  cortados — a MESMA regra da montagem liberada (`avaliadorDoCorte`, extraído de `andamentoDasPecas` sem mudar a conta; `coisaCortada`
+  diz cada lado: setores do roteiro, ou um setor de corte que corte aquilo, ou seguiu adiante, ou embalada). Contas por parte (com a
+  rodada que a libera) e no total: tecido cortado, perfis cortados, casadas, esperando o tecido, esperando os perfis, e quem está à
+  frente. Em duas colunas, o **AGORA** de cada posto = o 1º item que falta **na ordem do papel** (a mesma das etiquetas — a travessia
+  do `sequenciasDoPlano`): no tecido, o rolo (rodada → largura → rolo: código do estoque ou "a comprar", largura, faixas, peças; peças
+  fora do plano de rolos como item à parte); nos perfis, o grupo de barras do rolo do tecido (perfis casados — o nome da divisória do
+  papel; o do tecido já cortado sem "peças do") ou, sem casar, perfil a perfil, com o nº das barras; mais os 3 seguintes. Cada item
+  diz **"casa N"**: as peças que ficam prontas para montar quando ele é cortado (o outro lado delas já cortado; nos perfis, só quando
+  a ÚLTIMA barra pendente da peça é cortada). Rolo/faixa/barra travados, marcados na baixa desta versão ou com todas as peças
+  cortadas não contam. "ESPERANDO O PAR": quantas peças de cada lado e o lugar do papel onde está o outro lado (até 6 lugares).
+  Sem rodadas e sem perfis casados, o quadro se adapta (rolo a rolo; perfil a perfil).
+- **PREVISÃO DE CONCLUSÃO — RODADA A RODADA** (`server/src/previsao.js`, puro; `previsao-db.js` lê o banco): por rodada (só o que
+  falta — o nº do papel; antes delas, as partes "Já cortadas") e as partes que ela libera, as datas previstas do tecido cortado, dos
+  perfis cortados, da montagem e dos setores seguintes, da PARTE PRONTA (embalada) e a ENTREGA PROMETIDA (`pcp_pedido_info.data_entrega`;
+  sem ela, a data dos itens): "no prazo (folga de N dias úteis)" ou "ATRASA N dias úteis"; o que já foi feito mostra a data REAL (a
+  última etapa). O modelo, em dias úteis (`carga_cfg.dias_uteis`) a partir de hoje (America/Sao_Paulo): cada setor faz o que falta na
+  ordem das rodadas, o tecido e os perfis em paralelo, a montagem de uma parte só depois do corte DELA — fim(S,k) = max(fim(S,k−1),
+  fim do que a unidade k espera) + falta(S,k) ÷ ritmo(S). **Ritmo**: `pcp_setores.capacidade_dia` › a MEDIANA das peças concluídas por
+  dia útil nos últimos 10 dias úteis com movimento (bipagem de todos os pedidos, `pcp_peca_etapas.fim` com `fim_manual` falso — a baixa
+  do Já cortado fica fora; o dia de hoje não conta; janela de 120 dias) › "sem ritmo — cadastre a capacidade do setor (PCP →
+  Planejamento de carga)" (e o que depende dele fica sem data). A linha "Ritmo usado" diz a origem de cada um; a premissa está escrita
+  (o setor só neste pedido, sem os outros pedidos da fila; feriados não contam). Roteiro das Estruturas só com setores de corte (o de
+  produção): a previsão supõe os setores da fábrica que não são de corte, e avisa.
+- **API (aditivo):** `GET /api/pcp/pedido/producao` ganha `proximo_corte` e `previsao` no FIM — dado ao vivo, fora do retrato do plano
+  ("Conferir com o plano de agora" não muda); o resto da resposta é byte a byte o da 15a (provado no estado real: normal, `ao_vivo=1` e
+  `ao_vivo=1&manter_tecido=1`). Custo: ~+50 ms por abertura.
+- Provado no estado real (cópia `tmp_r3`, PED-2026/0025 v3): contadores = contagem direta no banco (total e as 8 partes); AGORA = o 1º
+  rolo do Corte do tecido (Rodada 1 · rolo 1 · R-0001, depois R-0011, rolo 4 a comprar, R-0002) e as 1as barras do Corte dos perfis
+  (Bandô Vision/Base Duo/Rolete 34–35, Tubo 32 24–25, a divisória "tecido JÁ CORTADO (R-0019)"); ritmo observado com bipagens
+  fictícias NA CÓPIA (mediana 23,5/41,5/17/32; a baixa e o dia de hoje fora; capacidade 45 vence) e a rodada 1 concluída com as datas
+  reais. Playwright 1366/1920 + A4: nenhum bloco na coluna do rótulo, rodadas 100 %, 0 erros de JS, nada fora da folha (4 folhas).
+  `npm test` 383.
+- ⚠ **Para quem for mexer:** (a) "casada" é a regra da montagem liberada — mudou `avaliadorDoCorte`, mudam os dois juntos (o teste
+  compara com `andamentoDasPecas`); (b) a ordem dos itens é a do PAPEL: mudou a travessia de um documento de corte, mude
+  `proximo-corte.js` junto com `sequencia-plano.js` (o teste compara com as etiquetas); (c) nada disto entra no retrato do plano
+  (`retratoDoPlano`) — senão todo plano emitido acusaria diferença; (d) bloco novo na Visão geral: feche cada caixa na mesma função (o
+  teste do layout acusa).
+- ⚠ **Pendências/limites (decisão do cliente):** a previsão não enxerga os outros pedidos da fila (para isso, o Planejamento de carga);
+  feriados não contam; em produção nenhum setor tem capacidade cadastrada — sem ela vale a bipagem (só o que é bipado; a baixa do Já
+  cortado não conta); o roteiro das Estruturas de rolô só tem os setores de corte (a previsão supõe Montagem → Fechamento → Embalagem).
+
+## Estado (15/12/2026) — EM PRODUÇÃO desde 15/12/2026 14:26 (commit cb62c83, `aplicar-rodadas-so-o-que-falta.sh`, versão 2026.12.15a; cumulativo sobre a 14d): **AS RODADAS SÓ DO QUE FALTA CORTAR + CADA RODADA FECHA AS SUAS BARRAS**
 Relato do cliente (15/12), no "2 Corte dos perfis" do PED-2026/0025 em produção: *"revise a parte do layout de corte de perfil pois
 eu vi que a sequencia do corte esta embaralhada em algumas rodadas. e a rodada 4 nao esta aparecendo"* e *"o que já foi cortado nao
 deve entrar nas rodadas, acredito que o problema seja esse"*. **Apurado (réplica com o estado de produção do pedido, código da 14d):**

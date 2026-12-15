@@ -7,7 +7,28 @@ deste módulo rodam **no boot** (`server/src/db.js`), por isso "migration: no bo
 "só reiniciar o serviço". "Deploy" = script em `deploy/`; produção = linha em
 `deploy/REGISTRO-DEPLOYS.md`.
 
-## 15/12/2026 — 2026.12.15a — pendente de deploy (`aplicar-rodadas-so-o-que-falta.sh`, cumulativo sobre a 14d): AS RODADAS SÓ DO QUE FALTA CORTAR + CADA RODADA FECHA AS SUAS BARRAS
+## 15/12/2026 — 2026.12.15b — pendente de deploy (`aplicar-proximo-corte-e-previsao.sh`, cumulativo sobre a 15a): A VISÃO GERAL DO LOTE — O PRÓXIMO CORTE PARA CASAR AS PEÇAS, A PREVISÃO RODADA A RODADA E O LAYOUT
+- **Pedido do cliente** (Visão geral do lote do PED-2026/0025): *"me indique os próximos tecidos que eu deveria cortar e os próximos
+  perfis para casar mais as peças. fora esse problema no layout, tipo como ficaria as previsões de conclusão conforme as rodadas são
+  concluídas"*.
+- **O layout:** depois do "Sincronismo por parte", as notas e a tabela das "Rodadas do corte" caíam na coluna estreita do rótulo.
+  Causa: o painel "Já cortado — dar baixa no corte" (11/12) abria a coluna do conteúdo e não a fechava; tudo o que vinha depois dele
+  entrava na grade do painel — e no papel sumia (o painel só aparece na tela). Agora cada seção ocupa a largura toda e sai na impressão.
+- **Próximo corte — para casar as peças** (no topo da Visão geral): quantas peças estão **casadas** (tecido e perfis cortados — a
+  regra da montagem liberada), por parte e no total, quem está à frente (tecido ou perfis) e quantas esperam o par; em duas colunas,
+  o **AGORA** do Corte do tecido (o rolo: código, largura, a comprar, faixas, peças) e do Corte dos perfis (as barras do rolo, perfil a
+  perfil) — o primeiro item que falta **na ordem do papel**, mais os 3 seguintes —, cada um com "casa N" (as peças que ficam prontas
+  para montar quando ele é cortado); e o "esperando o par" com o lugar do outro lado.
+- **Previsão de conclusão — rodada a rodada:** por rodada (só o que falta) e as partes que ela libera, as datas previstas do tecido,
+  dos perfis, da montagem e dos setores seguintes, da parte pronta e a entrega prometida ("no prazo" ou "ATRASA N dias úteis"); o que
+  já foi feito mostra a data real. Em dias úteis, a partir de hoje; ritmo de cada setor = a capacidade cadastrada (PCP → Planejamento
+  de carga) ou a mediana da bipagem dos últimos 10 dias úteis (a baixa do "Já cortado" não conta); sem os dois, "sem ritmo".
+- **API (aditivo):** `proximo_corte` e `previsao` no fim do `GET /api/pcp/pedido/producao` — ao vivo, fora do retrato do plano
+  ("Conferir com o plano de agora" não muda); o resto é byte a byte o da 15a.
+- Sem migration; não muda preço, consumo, plano emitido, barras nem etiquetas; não precisa reemitir. `npm test` 383 (`proximo-corte`
+  8, `previsao` 8, `visao-geral-layout` 2 — todos falham na 15a).
+
+## 15/12/2026 — 2026.12.15a — em produção desde 15/12/2026 14:26 (`aplicar-rodadas-so-o-que-falta.sh`, commit cb62c83): AS RODADAS SÓ DO QUE FALTA CORTAR + CADA RODADA FECHA AS SUAS BARRAS
 - **Relato do cliente** (Corte dos perfis do PED-2026/0025): *"a sequência do corte está embaralhada em algumas rodadas e a rodada 4
   não está aparecendo"* · *"o que já foi cortado não deve entrar nas rodadas"*.
 - **Causa:** (a) no "Replanejar só os perfis" a rodada que o papel do tecido numerava continuava na lista mesmo sem nada a cortar — o
