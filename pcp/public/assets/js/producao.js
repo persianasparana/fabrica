@@ -431,7 +431,7 @@
         ${cf && cf.pendentes ? `<div class="nota"><b>${cf.pendentes} baixa(s) marcada(s) ainda sem registro</b> (peça que entrou depois?) — Gravar acerta.</div>` : ''}
         ${legado ? `<div class="nota"><b>Marcas antigas</b> (antes de separar tecido e perfis)${legado.por ? ` por ${esc(legado.por)}` : ''}: ${(legado.rodadas || []).length} rodada(s) e ${(legado.pecas || []).length} peça(s) — valem para os dois na próxima reemissão e <b>não</b> dão baixa. ${botao('jc-limpar', 'Apagar as marcas antigas')}</div>` : ''}
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px">${bloco('tecido', '1 · CORTE DO TECIDO')}${bloco('perfis', '2 · CORTE DOS PERFIS')}</div>
-        ${cf && cf.em ? `<div class="sec2" style="margin-top:4px">Última gravação${cf.por ? ` por ${esc(cf.por)}` : ''} em ${esc(new Date(cf.em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))} (plano versão ${cf.versao}).</div>` : ''}
+        ${cf && cf.em ? `<div class="sec2" style="margin-top:4px">Última gravação${cf.por ? ` por ${esc(cf.por)}` : ''} em ${esc(new Date(cf.em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))} (plano versão ${cf.versao}).</div>` : ''}</div>
       <div class="pn-a">${botao('cf-gravar', 'Gravar a baixa do corte', 'btn-red')}${botao('ver-so-perfis', 'Replanejar só os perfis (o tecido fica como está)')}${botao('ver-agora', 'Conferir com o plano de agora (replanejar o que falta)')}</div></div>`;
   }
 
@@ -487,6 +487,93 @@
       </div>
       ${tudoIgual ? `<div class="nt instr"><span class="sinal">CONFERE</span><div>Todas as medidas de corte calculadas pela Estrutura do PCP são <b>iguais</b> às do plano de corte do Núcleo de Produtos.</div></div>` : ''}
       ${div}${sem}${dif}`;
+  }
+
+  // ── 15/12/2026 (2026.12.15b) — O PLANEJAMENTO DO LOTE (pedido do cliente: "me indique os próximos tecidos que eu deveria cortar e os
+  // próximos perfis para casar mais as peças" e "como ficaria as previsões de conclusão conforme as rodadas são concluídas"). As
+  // contas são do servidor (`proximo-corte.js`, `previsao.js` — dado ao vivo, fora do plano emitido); aqui só o desenho.
+  const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+  /** "qua 16/12" */
+  const diaCurto = (isoData) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(isoData || ''));
+    if (!m) return '';
+    return `${SEMANA[new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay()]} ${m[3]}/${m[2]}`;
+  };
+  const nPecas = (n) => `${n} peça${Number(n) === 1 ? '' : 's'}`;
+  /** o rolo do item, em palavras: "Rodada 1 · rolo 2 · R-0011 · 3,00 m" */
+  const nomeDoRoloDoItem = (it, comRodada = true) => {
+    if (it.tipo === 'fora') return `${comRodada && it.rodada != null ? `Rodada ${it.rodada} · ` : ''}peças fora do plano de rolos (cortadas à parte)`;
+    return `${comRodada && it.rodada != null ? `Rodada ${it.rodada} · ` : ''}${it.tecido ? `${esc(it.tecido)} · ` : ''}rolo ${it.rolo_n != null ? it.rolo_n : '?'}${it.codigo ? ` · <span class="pc-cod">${esc(it.codigo)}</span>` : (it.a_comprar ? ' · <b>a comprar</b>' : '')}${it.largura_m ? ` · ${num(it.largura_m)} m` : ''}`;
+  };
+  /** as barras do item, por perfil: "Bandô Vision 34 e 35 · Base Duo 34 e 35" */
+  const barrasDoItem = (it) => (it.perfis || []).map((y) => `${esc(y.perfil)} <b>${faixasDeNumeros(y.barras)}</b>`).join(' · ');
+  // o nome do grupo como a divisória do Corte dos perfis o imprime ("peças do rolo 2 · R-0011 · 3,00 m"; o do tecido já cortado, sem "peças do")
+  const nomeDoGrupoDoItem = (it, comRodada = true) => `${comRodada && it.rodada != null ? `Rodada ${it.rodada} · ` : ''}${it.tipo === 'grupo' && !it.cortado ? `peças do ${esc(it.rotulo)}` : esc(it.rotulo)}`;
+  const casaDoItem = (it) => `<span class="pc-casa${it.casa ? '' : ' zero'}">casa ${nPecas(it.casa)}</span>`;
+  function quadroDoProximoCorte() {
+    const pc = estado.d.proximo_corte;
+    if (!pc || !pc.total || !pc.total.pecas) return '';
+    const t = pc.total;
+    const frente = t.a_frente && t.a_frente.lado
+      ? `<b>${t.a_frente.lado === 'tecido' ? 'O tecido está' : 'Os perfis estão'} ${nPecas(t.a_frente.pecas)} à frente ${t.a_frente.lado === 'tecido' ? 'dos perfis' : 'do tecido'}</b>`
+      : '<b>Tecido e perfis no mesmo passo</b>';
+    const itemTecido = (it) => `${nomeDoRoloDoItem(it)}${it.tipo === 'rolo' ? ` — ${it.faixas} faixa${it.faixas === 1 ? '' : 's'}` : ''} · ${nPecas(it.pecas)} ${casaDoItem(it)}`;
+    const itemPerfis = (it) => `${nomeDoGrupoDoItem(it)}: ${barrasDoItem(it)} — ${nPecas(it.pecas)} ${casaDoItem(it)}`;
+    const coluna = (titulo, c, desenho, resto, vazio) => `<div class="pc-col"><div class="pc-t">${titulo}</div>
+      ${c.agora ? `<div class="pc-agora"><span class="pc-rot">AGORA</span>${desenho(c.agora)}</div>
+        ${(c.seguintes || []).length ? `<div class="pc-dep">Depois, na ordem do papel:</div><ol class="pc-seg">${c.seguintes.map((it) => `<li>${desenho(it)}</li>`).join('')}</ol>` : ''}
+        <div class="sec2">${resto}</div>` : `<div class="sec2" style="margin-top:4px">${vazio}</div>`}</div>`;
+    const lugarTecido = (x) => `${nomeDoRoloDoItem(x)}: <b>${nPecas(x.pecas)}</b>`;
+    const lugarPerfis = (x) => `${nomeDoGrupoDoItem(x)} (${barrasDoItem(x)}): <b>${nPecas(x.pecas)}</b>`;
+    const esperando = (e, lado, lugar) => (e && e.pecas
+      ? `<li><b>${nPecas(e.pecas)} com ${lado === 'tecido' ? 'os PERFIS' : 'o TECIDO'} cortado${lado === 'tecido' ? 's' : ''} ${e.pecas === 1 ? 'espera' : 'esperam'} ${lado === 'tecido' ? 'o TECIDO' : 'os PERFIS'}</b> — o par está em: ${(e.onde || []).map(lugar).join('; ')}${e.mais ? `; e mais ${e.mais} lugar(es)` : ''}${e.sem_lugar ? ` · ${nPecas(e.sem_lugar)} sem lugar no papel (o plano já as dá como cortadas — confira a baixa)` : ''}.</li>`
+      : '');
+    const esp = `${esperando(pc.esperando && pc.esperando.tecido, 'tecido', lugarTecido)}${esperando(pc.esperando && pc.esperando.perfis, 'perfis', lugarPerfis)}`;
+    const conta = (c) => `${c.cortadas}<small> / ${c.precisa}</small>`;
+    const linhas = (pc.partes || []).map((p) => `<tr><td class="parte"><div class="onde">${pb(p.parte)}<b>${esc(p.parte)}</b></div></td>
+      <td>${p.rodada != null ? `Rodada ${p.rodada}` : (p.ja_cortada && porRodadas() ? 'Já cortada' : '—')}</td><td class="n">${p.pecas}</td>
+      <td class="n">${conta(p.tecido)}</td><td class="n">${conta(p.perfis)}</td><td class="n forte">${p.casadas}</td>
+      <td class="n">${p.esperando_tecido || '—'}</td><td class="n">${p.esperando_perfis || '—'}</td></tr>`).join('');
+    return `<h2>Próximo corte — para casar as peças</h2>
+      <div class="pc-res"><span><b>${t.casadas}</b> de ${t.pecas} peças <b>casadas</b> (tecido e perfis cortados — prontas para montar)</span>
+        <span>tecido cortado <b>${t.tecido.cortadas}</b> de ${t.tecido.precisa}</span><span>perfis cortados <b>${t.perfis.cortadas}</b> de ${t.perfis.precisa}</span>
+        <span>${frente}${t.esperando_tecido || t.esperando_perfis ? ` — ${nPecas(t.esperando_tecido)} esperando o tecido, ${nPecas(t.esperando_perfis)} esperando os perfis` : ''}.</span></div>
+      <div class="pc-cols">
+        ${coluna('1 · CORTE DO TECIDO — o próximo rolo', pc.tecido, itemTecido, `Faltam ${pc.tecido.restam.rolos} rolo(s) · ${nPecas(pc.tecido.restam.pecas)} com o tecido por cortar.`, 'Todo o tecido deste pedido já foi cortado.')}
+        ${coluna(`2 · CORTE DOS PERFIS — ${pc.perfis.agrupado === 'rolo' ? 'as próximas barras, pelos rolos do tecido' : 'as próximas barras, perfil a perfil'}`, pc.perfis, itemPerfis, `Faltam ${pc.perfis.restam.barras} barra(s) · ${nPecas(pc.perfis.restam.pecas)} com perfil por cortar.`, 'Todos os perfis deste pedido já foram cortados.')}
+      </div>
+      ${esp ? `<div class="pc-esp"><div class="pc-t">ESPERANDO O PAR</div><ul>${esp}</ul></div>` : ''}
+      <table class="pc-tab"><thead><tr><th>Parte</th><th>${porRodadas() ? 'Rodada que libera' : 'Corte'}</th><th class="n">Peças</th><th class="n">Tecido cortado</th><th class="n">Perfis cortados</th><th class="n">Casadas</th><th class="n">Esperando o tecido</th><th class="n">Esperando os perfis</th></tr></thead>
+        <tbody>${linhas}</tbody><tfoot><tr><th>Total</th><th></th><th class="n">${t.pecas}</th><th class="n">${conta(t.tecido)}</th><th class="n">${conta(t.perfis)}</th><th class="n">${t.casadas}</th><th class="n">${t.esperando_tecido || '—'}</th><th class="n">${t.esperando_perfis || '—'}</th></tr></tfoot></table>
+      <div class="nota"><b>Casada</b> = a peça com o tecido E os perfis cortados (a baixa no setor de corte, pela bipagem ou pelo Já cortado) — é a mesma regra da montagem liberada. O <b>AGORA</b> de cada coluna é o primeiro rolo / as primeiras barras que faltam <b>na ordem do papel</b> (a mesma das etiquetas); <b>casa N</b> = as peças que ficam prontas para montar quando aquele item é cortado, porque o outro lado delas já está cortado.</div>`;
+  }
+  function quadroDaPrevisao() {
+    const pv = estado.d.previsao;
+    if (!pv || !(pv.linhas || []).length) return '';
+    const celula = (c) => {
+      if (!c) return '<td class="c sec2">—</td>';
+      if (c.feito) return `<td class="pv-f">feito${c.data ? ` ${esc(diaCurto(c.data))}` : ''}</td>`;
+      if (c.sem_ritmo) return '<td class="pv-s">sem ritmo</td>';
+      return `<td class="pv-d">${esc(diaCurto(c.data))}</td>`;
+    };
+    const depois = pv.fluxo && pv.fluxo.depois ? pv.fluxo.depois : [];
+    const linhas = pv.linhas.map((l) => {
+      const e = l.entrega;
+      const sit = !e ? '<td class="c sec2">—</td>'
+        : (e.situacao === 'atrasa' ? `<td class="pv-a"><b>ATRASA ${e.dias} dia${e.dias === 1 ? '' : 's'} útil${e.dias === 1 ? '' : 'eis'}</b></td>`
+          : (e.situacao === 'no_prazo' ? `<td class="pv-ok">no prazo${e.dias ? ` <span class="sec2">(folga de ${e.dias} dia${e.dias === 1 ? '' : 's'} útil${e.dias === 1 ? '' : 'eis'})</span>` : ''}</td>` : '<td class="sec2">sem previsão</td>'));
+      return `<tr><td class="forte">${esc(l.rotulo)}</td><td>${(l.partes || []).length ? `<div class="onde">${l.partes.map((x) => pb(x)).join('')}<span>${emLista(l.partes)}</span></div>` : '<span class="sec2">nenhuma parte fecha</span>'}</td>
+        ${celula(l.tecido)}${celula(l.perfis)}${(l.setores || []).map((s) => (s.nao_passa ? '<td class="c sec2">—</td>' : celula(s))).join('')}${celula(l.pronta)}${sit}</tr>`;
+    }).join('');
+    // o ritmo de cada setor (capacidade cadastrada › mediana da bipagem); os sem ritmo numa frase só, com o que fazer
+    const comRitmo = (pv.ritmos || []).filter((r) => r.pecas_dia).map((r) => `${esc(r.setor)} <b>${num(r.pecas_dia, Number.isInteger(Number(r.pecas_dia)) ? 0 : 1)} peças/dia</b> (${r.origem === 'cadastro' ? 'capacidade cadastrada' : `mediana de ${r.dias} dia${r.dias === 1 ? '' : 's'} útil${r.dias === 1 ? '' : 'eis'} com bipagem, ${esc(dataBR(r.de))} a ${esc(dataBR(r.ate))}`})`);
+    const semRitmo = (pv.ritmos || []).filter((r) => !r.pecas_dia).map((r) => r.setor); // (emLista escapa)
+    const ritmos = [comRitmo.join(' · '), semRitmo.length ? `<b>sem ritmo</b>: ${emLista(semRitmo)} — cadastre a capacidade do setor (peças por dia útil) em PCP → Planejamento de carga; sem ela, vale a mediana da bipagem dos últimos 10 dias úteis com movimento no setor` : ''].filter(Boolean).join('. ');
+    return `<h2>Previsão de conclusão — rodada a rodada</h2>
+      <table class="pv"><thead><tr><th>${pv.modo === 'pedido' ? 'Parte' : 'Rodada'}</th><th>Libera</th><th>Tecido cortado</th><th>Perfis cortados</th>${depois.map((s) => `<th>${esc(s.nome)}</th>`).join('')}<th>Parte pronta</th><th>${pv.entrega ? `Entrega prometida (${esc(diaCurto(pv.entrega))})` : 'Entrega prometida'}</th></tr></thead>
+        <tbody>${linhas}</tbody></table>
+      <div class="nota"><b>Ritmo usado:</b> ${ritmos || '—'}.</div>
+      <div class="nota"><b>Como a conta é feita:</b> em dias úteis (${(pv.dias_uteis || []).map((x) => SEMANA[x]).join(', ')}), a partir de hoje (${esc(diaCurto(pv.hoje))}); cada setor faz o que falta na ordem das rodadas — as partes já cortadas primeiro —, o tecido e os perfis ao mesmo tempo, e a montagem de uma parte só começa com o corte dela concluído. Supõe o setor só neste pedido, sem os outros pedidos da fila; feriados não contam. "feito" = a data real (a última baixa). ${pv.entrega ? `Entrega prometida ${pv.entrega_origem === 'pedido' ? 'do pedido' : 'dos itens'}: <b>${esc(dataBR(pv.entrega))}</b>.` : 'O pedido não tem data de entrega prometida.'}${pv.fluxo && pv.fluxo.suposto ? ` <b>O roteiro das Estruturas deste pedido só tem os setores de corte:</b> a previsão supõe as peças passando por ${emLista(depois.map((s) => s.nome))} (os setores da fábrica que não são de corte) — cadastre o roteiro em PCP → Estrutura do Produto.` : ''}</div>`;
   }
 
   function docPartes() {
@@ -620,6 +707,7 @@
     ? kpi('Partes prontas', `${d.resumo.partes_prontas}<small> / ${d.resumo.partes}</small>`, 'pronta = todas as peças embaladas')
     : kpi('Situação do pedido', unica && unica.na_expedicao ? 'Na expedição' : (unica && unica.pronta ? 'Pronto' : (unica && iniciou(unica) ? 'Em produção' : 'Aguardando')), 'pronto = todas as peças embaladas')}
       </div>
+      ${quadroDoProximoCorte()}
       ${painelDoPlano()}${painelJaCortado()}
       ${chaves}
       <h2>${temPartes() ? 'Sincronismo por parte — na ordem de entrega' : 'Andamento do pedido'}</h2>
@@ -634,6 +722,7 @@
       ${foraDoPedido.length ? `<div class="nota" id="setores-fora">Não aparecem os setores por onde as peças deste pedido não passam: <b>${emLista(foraDoPedido)}</b>. A coluna volta assim que uma peça do pedido for bipada no setor.</div>` : ''}
       <div class="nota">${regraDoCorte} ${temPartes() ? 'A montagem de uma parte só começa com <b>todo o tecido e todos os perfis dela cortados</b>. A parte fica <b>pronta</b> quando a última peça recebe a baixa da embalagem — é a hora de avisar a expedição para agendar a entrega daquela parte.' : 'O pedido fica <b>pronto</b> quando a última peça recebe a baixa da embalagem — é a hora de avisar a expedição.'}</div>
       ${rodadas}
+      ${quadroDaPrevisao()}
       ${painelDaConferencia()}
       <h2>Documentos do lote de produção</h2>
       <table class="docs">

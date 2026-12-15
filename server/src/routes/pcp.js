@@ -45,6 +45,7 @@ import { comEspecificacao } from '../especificacao-pedido.js';
 // 14/12/2026 (2026.12.14d) — o CLIENTE E O ENDEREÇO DA INSTALAÇÃO (documento 4), lidos do Comercial na hora
 import { lerClienteDaInstalacao, quadroDaInstalacao } from '../cliente-instalacao.js';
 import { situacaoDaBaixa, gravarBaixaDoCorte } from '../corte-feito-db.js';
+import { planejamentoDoLote } from '../previsao-db.js'; // 15/12/2026 — o próximo corte e a previsão de conclusão (Visão geral)
 import {
   PRODUCAO_CFG_PADRAO, producaoCfg, materiaisDasEstruturas,
   ORDENS_DAS_ETIQUETAS, ORDENS_DOS_CASADOS, DOCUMENTOS_DO_SETOR, chaveMaterial, papelDoCorte,
@@ -662,13 +663,22 @@ r.get(
     // depois do plano — fora do retrato emitido e da comparação com o plano de agora (`especificacao-pedido.js`)
     const lote = await comEspecificacao(doc, pedido);
     // as ETIQUETAS do pedido: em que sequência cada setor imprimiu e se essa ordem ainda é a deste plano
+    const etiquetas = await etiquetasImpressas(pedido, doc).catch(() => null);
+    const cortado = await marcasDoCorte(pedido).catch(() => null);
+    // 11/12/2026 — a BAIXA DO CORTE (tecido · perfis): marcas, setores, por rodada e total
+    const corteFeito = await situacaoDaBaixa(pedido).catch(() => null);
+    // 14/12/2026 (2026.12.14d) — os dados completos do cliente e o endereço da instalação (documento 4); sem o Comercial,
+    // o que a Fábrica tem e `disponivel: false` (`cliente-instalacao.js`)
+    const clienteInstalacao = quadroDaInstalacao(await clienteInst, lote);
+    // 15/12/2026 (2026.12.15b) — O PLANEJAMENTO DO LOTE (Visão geral): o próximo corte para casar as peças e a previsão de conclusão
+    // rodada a rodada — dado AO VIVO (as etapas e o ritmo de agora), no fim: fora do retrato do plano e da comparação com o de agora
+    const plan = await planejamentoDoLote(pedido, lote, { corteFeito }).catch((e) => { console.warn(`[lote] planejamento do ${pedido}: ${e.message}`); return { proximo_corte: null, previsao: null }; });
     res.json({
-      ...lote, etiquetas: await etiquetasImpressas(pedido, doc).catch(() => null), cortado: await marcasDoCorte(pedido).catch(() => null),
-      // 11/12/2026 — a BAIXA DO CORTE (tecido · perfis): marcas, setores, por rodada e total
-      corte_feito: await situacaoDaBaixa(pedido).catch(() => null),
-      // 14/12/2026 (2026.12.14d) — os dados completos do cliente e o endereço da instalação (documento 4); sem o Comercial,
-      // o que a Fábrica tem e `disponivel: false` (`cliente-instalacao.js`)
-      cliente_instalacao: quadroDaInstalacao(await clienteInst, lote),
+      ...lote, etiquetas, cortado,
+      corte_feito: corteFeito,
+      cliente_instalacao: clienteInstalacao,
+      proximo_corte: plan.proximo_corte,
+      previsao: plan.previsao,
     });
   })
 );

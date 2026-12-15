@@ -871,6 +871,39 @@ export function andamentoDasPecas(pecas, setores, { setoresCorte = null } = {}) 
     iniciadas: lista.filter((p) => feita(p, Number(s.id), 'inicio')).length,
     concluidas: lista.filter((p) => feita(p, Number(s.id), 'fim')).length,
   }));
+  const av = avaliadorDoCorte(setores, { setoresCorte });
+  const corte = av.corte;
+  const roteiroDe = av.roteiroDe;
+  const corta = av.corta;
+  const cortadas = corte.ids.length ? lista.filter(av.estaCortada).length : null;
+  const embaladas = lista.filter((p) => p.embalada).length;
+  const guardadas = lista.filter((p) => p.guardada).length;
+  return {
+    setores: porSetor, cortadas,
+    // quais setores contaram como corte, e por quê (a tela explica; sem nenhum, "cortadas" fica desconhecido)
+    corte: {
+      setores: corte.nomes, pelo: corte.pelo,
+      // o que cada um corta (a tela explica a regra) e quantas peças estão sem roteiro cadastrado
+      o_que: corte.ids.map((sid, i) => ({ setor: corte.nomes[i], corta: corta.get(sid) })),
+      sem_roteiro: lista.filter((p) => !roteiroDe(p).length).length,
+    },
+    pode_montar: cortadas == null ? null : (lista.length > 0 && cortadas === lista.length),
+    embaladas, guardadas,
+    pronta: lista.length > 0 && embaladas === lista.length,
+    na_expedicao: lista.length > 0 && guardadas === lista.length,
+  };
+}
+
+/**
+ * 15/12/2026 — a regra "PEÇA CORTADA" num lugar só: a do andamento (a montagem liberada) e a do quadro "Próximo corte — para
+ * casar as peças" (`proximo-corte.js`). `estaCortada(p)` = o tecido E os perfis que a peça tem para cortar já foram cortados
+ * (pronta para montar — a montagem liberada); `coisaCortada(p, 'tecido' | 'perfis')` = só aquele lado (a peça "esperando o par"
+ * tem um lado só). As duas leem as MESMAS etapas dos setores de corte (bipagem ou baixa do Já cortado).
+ * @returns { corte, corta, roteiroDe, estaCortada(p), coisaCortada(p, coisa) → true | false | null (a peça não tem aquilo para
+ *            cortar, ou a fábrica não tem setor de corte para aquilo) }
+ */
+export function avaliadorDoCorte(setores, { setoresCorte = null } = {}) {
+  const feita = (p, sid, campo) => (p.etapas || []).some((e) => Number(e.setor_id) === sid && e[campo]);
   const corte = setoresDeCorte(setores, setoresCorte);
   // a posição de cada setor no fluxo (o cadastro traz `ordem`; sem ela, a ordem da lista)
   const posicao = new Map((setores || []).map((s, i) => [Number(s.id), Number.isFinite(Number(s.ordem)) ? Number(s.ordem) : i]));
@@ -903,23 +936,22 @@ export function andamentoDasPecas(pecas, setores, { setoresCorte = null } = {}) 
     const depoisDe = porCoisa.length ? Math.max(...porCoisa.map((l) => Math.min(...l.map(pos)))) : -Infinity;
     return (p.etapas || []).some((e) => e.fim && !corte.ids.includes(Number(e.setor_id)) && posicao.has(Number(e.setor_id)) && posicao.get(Number(e.setor_id)) > depoisDe);
   };
-  const cortadas = corte.ids.length ? lista.filter(estaCortada).length : null;
-  const embaladas = lista.filter((p) => p.embalada).length;
-  const guardadas = lista.filter((p) => p.guardada).length;
-  return {
-    setores: porSetor, cortadas,
-    // quais setores contaram como corte, e por quê (a tela explica; sem nenhum, "cortadas" fica desconhecido)
-    corte: {
-      setores: corte.nomes, pelo: corte.pelo,
-      // o que cada um corta (a tela explica a regra) e quantas peças estão sem roteiro cadastrado
-      o_que: corte.ids.map((sid, i) => ({ setor: corte.nomes[i], corta: corta.get(sid) })),
-      sem_roteiro: lista.filter((p) => !roteiroDe(p).length).length,
-    },
-    pode_montar: cortadas == null ? null : (lista.length > 0 && cortadas === lista.length),
-    embaladas, guardadas,
-    pronta: lista.length > 0 && embaladas === lista.length,
-    na_expedicao: lista.length > 0 && guardadas === lista.length,
+  // UM LADO só (tecido ou perfis), pela mesma leitura: embalada; o corte daquilo concluído (com roteiro, em todos os setores de
+  // corte do roteiro que o cortam; sem roteiro, num); ou a peça já seguiu adiante do corte daquilo. A peça CORTADA (`estaCortada`)
+  // tem os dois lados (o que ela tem) — o "esperando o par" é a peça com um lado só
+  const coisaCortada = (p, coisa) => {
+    const precisa = (p.precisa !== undefined ? p.precisa : oQueAPecaCorta(p)) || { tecido: true, perfis: true };
+    if (!precisa[coisa]) return null;
+    if (p.embalada || estaCortada(p)) return true;
+    const roteiro = roteiroDe(p);
+    const doRoteiro = roteiro.length ? corte.ids.filter((sid) => roteiro.includes(sid)) : corte.ids;
+    const l = doRoteiro.filter((sid) => serve(sid, coisa));
+    if (!l.length) return null;
+    if (roteiro.length ? l.every((sid) => feita(p, sid, 'fim')) : l.some((sid) => feita(p, sid, 'fim'))) return true;
+    const depoisDe = Math.min(...l.map(pos));
+    return (p.etapas || []).some((e) => e.fim && !corte.ids.includes(Number(e.setor_id)) && posicao.has(Number(e.setor_id)) && posicao.get(Number(e.setor_id)) > depoisDe);
   };
+  return { corte, corta, serve, roteiroDe, estaCortada, coisaCortada };
 }
 
 /**
