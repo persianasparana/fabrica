@@ -645,7 +645,7 @@ r.get(
 
 // 15/12/2026 (2026.12.15b) — A BAIXA MANUAL DA EMBALAGEM pelo Lote (Visão geral → Sincronismo por parte; pedido do cliente: "ainda
 // não tenho um computador na embalagem"): por PARTE (as peças, desmarcando as que não foram embaladas) ou por ETIQUETA (digitadas ou
-// bipadas); `simular: true` = o resumo sem gravar. Fecha junto as etapas anteriores sem bipagem (decisão do cliente) e dispara os
+// bipadas); `simular: true` = o resumo sem gravar; `ate: 'montagem'` (2026.12.15c) = só até a Montagem (a peça não é embalada). Fecha junto as etapas anteriores sem bipagem (decisão do cliente) e dispara os
 // efeitos da bipagem (Compras e ciclo do Comercial). Quem bipa ou quem edita a fila. O desfazer volta exatamente o que a baixa gravou.
 r.post(
   '/pedido/producao/baixa-embalagem',
@@ -653,7 +653,7 @@ r.post(
   requireUmaDe(['bipagem', 'editar'], ['fila', 'editar']),
   ah(async (req, res) => {
     const out = await baixaDaEmbalagem(req.body, { userId: req.session.user.id, userNome: req.session.user.full_name });
-    if (out.baixa) await audit(req.session.user.id, 'pcp', `producao.baixa_embalagem.${out.pecas}p`, { entityType: 'pcp_pedido', entityId: out.pedido });
+    if (out.baixa) await audit(req.session.user.id, 'pcp', `producao.baixa_${out.ate}.${out.pecas}p`, { entityType: 'pcp_pedido', entityId: out.pedido });
     res.json({ ok: true, ...out });
   })
 );
@@ -668,7 +668,7 @@ r.post(
   requireUmaDe(['bipagem', 'editar'], ['fila', 'editar']),
   ah(async (req, res) => {
     const out = await desfazerBaixaDaEmbalagem(req.params.id, { userId: req.session.user.id, userNome: req.session.user.full_name });
-    await audit(req.session.user.id, 'pcp', `producao.baixa_embalagem.desfeita.${out.pecas_reabertas}p`, { entityType: 'pcp_pedido', entityId: out.pedido });
+    await audit(req.session.user.id, 'pcp', `producao.baixa_${out.tipo}.desfeita.${out.tipo === 'montagem' ? out.pecas_voltaram : out.pecas_reabertas}p`, { entityType: 'pcp_pedido', entityId: out.pedido });
     res.json(out);
   })
 );

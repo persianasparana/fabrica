@@ -28,7 +28,17 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (15/12/2026)
-- **Pendente de deploy (15/12/2026, 2ª entrega): A VISÃO GERAL DO LOTE — O PRÓXIMO CORTE PARA CASAR AS PEÇAS, A PREVISÃO RODADA A
+- **Pendente de deploy (15/12/2026, 3ª entrega): A BAIXA À MÃO SÓ ATÉ A MONTAGEM, dentro da baixa da embalagem do lote** —
+  `deploy/aplicar-baixa-montagem.sh` (versão `2026.12.15c`; cumulativo sobre a 15b — o script dela aborta depois do `git pull` e aponta
+  este; sem migration; não muda preço, plano, consumo nem etiquetas). Pedido do cliente (15/12): *"dentro da baixa de embalagem no lote
+  de produção, eu precisava que tivesse a baixa por montagem também"*. No diálogo (por parte e por etiqueta), "Dar baixa até: a
+  Embalagem | a Montagem": `POST …/baixa-embalagem {ate: 'montagem'}` fecha só as etapas do caminho até a Montagem
+  (`caminho-producao.js setorDaMontagem`: o 1º setor que não é de corte com "montag" no nome, antes da Embalagem) — os cortes que
+  faltam e ela —, a peça NÃO é embalada, o status do item vai ao da Montagem; pulada a peça já montada (`ja_montada`), já embalada
+  ou cujo caminho não tem a Montagem (`sem_montagem`, a célula); `pcp_baixas_manuais.tipo = 'montagem'` (a mesma lista, com o
+  Desfazer — que não mexe na peça que seguiu adiante: embalada ou com etapa num setor depois da Montagem, `detalhe.depois`).
+  `npm test` 397; provado no banco de teste (simular, gravar, repetir, a embalagem depois, desfazer os dois, `ate` inválido).
+- **Em produção desde 15/12/2026 17:59 (commit 217ca1e; 2ª entrega): A VISÃO GERAL DO LOTE — O PRÓXIMO CORTE PARA CASAR AS PEÇAS, A PREVISÃO RODADA A
   RODADA E O LAYOUT; 2ª PARTE: O QUE FALTA, A BAIXA DA EMBALAGEM À MÃO (POR PARTE E POR ETIQUETA) E O AVISO DO ROTEIRO** —
   `deploy/aplicar-proximo-corte-e-previsao.sh` (versão `2026.12.15b`; cumulativo sobre a 15a — o script dela aborta depois do `git pull`
   e aponta este; tabela nova `pcp_baixas_manuais` no boot; não muda preço, consumo, plano emitido, barras nem etiquetas; não precisa

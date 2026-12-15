@@ -13,7 +13,7 @@ import { pool, q } from './db.js';
 import { HttpError } from './util.js';
 import { filaDoPedido, carregarProducaoCfg } from './producao-pedido.js';
 import { oQueAPecaCorta } from './producao.js';
-import { contextoDoCaminho } from './caminho-producao.js';
+import { contextoDoCaminho, setorDaMontagem } from './caminho-producao.js';
 import { lerCorpoDaBaixa, planoDaBaixa, planoDoDesfazer, MOTIVOS_DA_PULADA } from './baixa-embalagem.js';
 import { sincronizarConclusaoItem, statusDosItensPelaBaixa, baixarMateriaisDasPecas, avancarCicloDoPedido } from './bipagem-efeitos.js';
 import { ehPedidoComercial } from './comercial-client.js';
@@ -55,6 +55,10 @@ export async function baixaDaEmbalagem(corpo, { userId = null, userNome = null }
   if (!fila.length) throw new HttpError(404, `Pedido ${codigo} não encontrado`);
   const ctx = contextoDoCaminho(setores, { setoresCorte: cfg.setores_de_corte });
   if (!ctx.embalagem) throw new HttpError(422, 'A fábrica não tem setor de embalagem (todos os setores ativos são de corte): cadastre-o em Setores.');
+  // "até a Montagem" (2026.12.15c): fecha só as etapas até a Montagem e a peça NÃO é embalada (a embalagem continua por fazer)
+  const montagem = alvo.ate === 'montagem' ? setorDaMontagem(ctx) : null;
+  if (alvo.ate === 'montagem' && !montagem) throw new HttpError(422, 'A fábrica não tem setor de montagem (um setor com «Montagem» no nome, antes da Embalagem): cadastre-o em Setores.');
+  const alvoSetor = montagem || ctx.embalagem;
   const roteiroDe = new Map(fila.map((p) => [Number(p.id), p.roteiro || []]));
   const client = await pool.connect();
   try {
@@ -83,9 +87,10 @@ export async function baixaDaEmbalagem(corpo, { userId = null, userNome = null }
         for (const r of rows) outros.set(r.cod, r.pedido);
       }
     }
-    const plano = planoDaBaixa({ pecas, alvo, outros, precisaDe: await precisaDoPlano(exec, codigo), ctx });
+    const plano = planoDaBaixa({ pecas, alvo, outros, precisaDe: await precisaDoPlano(exec, codigo), ctx, ateSetor: montagem ? montagem.id : null });
     const out = {
-      pedido: codigo, simulado: alvo.simular, embalagem: { setor_id: ctx.embalagem.id, setor: ctx.embalagem.nome },
+      pedido: codigo, simulado: alvo.simular, ate: alvo.ate, embalagem: { setor_id: ctx.embalagem.id, setor: ctx.embalagem.nome },
+      alvo: { setor_id: alvoSetor.id, setor: alvoSetor.nome },
       pecas: plano.baixar.length, etapas: plano.etapas,
       por_setor: plano.por_setor,
       lista: plano.baixar.map((b) => ({ id: b.peca, etiqueta: b.etiqueta, numero: b.numero, faltam: b.etapas.map((e) => nomeDoSetor(ctx, e.setor)) })),
@@ -127,18 +132,19 @@ export async function baixaDaEmbalagem(corpo, { userId = null, userNome = null }
       atualizadas = rows;
     }
     // 3) a BAIXA da peça (como o fim do setor final na bipagem) e a conclusão do item
-    const { rows: concluidas } = await exec(
+    const { rows: concluidas } = montagem ? { rows: [] } : await exec(
       `UPDATE pcp_pecas SET conclusao = $2::date, concluida_por = $3, updated_at = now()
        WHERE id = ANY($1::bigint[]) AND conclusao IS NULL RETURNING id, item_id`, [plano.baixar.map((b) => b.peca), hoje, userId]);
     const itens = [...new Set(concluidas.map((r) => Number(r.item_id)))];
     for (const it of itens) await sincronizarConclusaoItem(exec, it);
-    // 4) o STATUS do item, como a bipagem: o do último setor (a Embalagem), se nenhuma peça dele já passou por um setor depois dele
-    const registros = plano.baixar.map((b) => ({ item: b.item, setor: ctx.embalagem.id }));
+    // 4) o STATUS do item, como a bipagem: o do último setor (a Embalagem, ou a Montagem), se nenhuma peça dele já passou por um setor depois dele
+    const registros = plano.baixar.map((b) => ({ item: b.item, setor: alvoSetor.id }));
     const mudados = (await statusDosItensPelaBaixa(exec, registros)).filter((x) => String(x.antes) !== String(x.depois));
-    const { rows: tudo } = await exec(
+    const { rows: tudo } = montagem ? { rows: [] } : await exec(
       `SELECT BOOL_AND(pp.conclusao IS NOT NULL) AS tudo FROM pcp_pecas pp JOIN pcp_itens i ON i.id = pp.item_id WHERE i.pedido = $1`, [codigo]);
     const detalhe = {
-      em, hoje, por: userId, por_nome: userNome || null,
+      em, hoje, por: userId, por_nome: userNome || null, ate: alvo.ate,
+      ...(montagem ? { setor: montagem.id, depois: montagem.depois } : {}),
       etapas: [
         ...criadas.map((x) => ({ peca: x.peca, setor: x.setor, criada: true })),
         ...atualizadas.map((r) => ({
@@ -154,17 +160,20 @@ export async function baixaDaEmbalagem(corpo, { userId = null, userNome = null }
       pedido_embalado: !!(tudo[0] && tudo[0].tudo),
       ...(alvo.etiquetas ? { etiquetas: alvo.etiquetas.length } : {}),
     };
+    // as peças que a baixa mexeu: na embalagem, as embaladas; na montagem, as que tiveram etapa fechada
+    const mexidas = montagem ? [...new Set(detalhe.etapas.map((e) => e.peca))] : concluidas.map((r) => Number(r.id));
+    if (!mexidas.length) { await client.query('ROLLBACK'); out.pecas = 0; out.etapas = 0; return out; }
     const { rows: reg } = await exec(
       `INSERT INTO pcp_baixas_manuais (pedido, tipo, descricao, pecas, etapas, detalhe, por, por_nome, em)
-       VALUES ($1, 'embalagem', $2, $3, $4, $5::jsonb, $6, $7, $8::timestamptz) RETURNING id`,
-      [codigo, descricao, concluidas.length, detalhe.etapas.length, JSON.stringify(detalhe), userId, userNome || null, em]);
+       VALUES ($1, $9, $2, $3, $4, $5::jsonb, $6, $7, $8::timestamptz) RETURNING id`,
+      [codigo, descricao, mexidas.length, detalhe.etapas.length, JSON.stringify(detalhe), userId, userNome || null, em, alvo.ate]);
     await client.query('COMMIT');
     out.baixa = { id: Number(reg[0].id), em, por: userNome || null };
-    out.pecas = concluidas.length;
+    out.pecas = mexidas.length;
     out.etapas = detalhe.etapas.length;
     // depois da transação: a auditoria por peça e os efeitos da bipagem (sem atrasar a resposta)
-    await auditarPecas(userId, 'embalagem.baixa_manual', concluidas.map((r) => Number(r.id)));
-    baixarMateriaisDasPecas(detalhe.primeiras, `${userNome || 'PCP'} (baixa da embalagem)`);
+    await auditarPecas(userId, `${alvo.ate}.baixa_manual`, mexidas);
+    baixarMateriaisDasPecas(detalhe.primeiras, `${userNome || 'PCP'} (baixa da ${alvo.ate})`);
     avancarCicloDoPedido(codigo, { comecou: detalhe.etapas.some((e) => e.criada || !e.inicio_antes), concluiu: concluidas.length > 0, quem: userNome });
     out.efeitos = { primeiras: detalhe.primeiras.length, pedido_embalado: detalhe.pedido_embalado, comercial: ehPedidoComercial(codigo) };
     return out;
@@ -184,15 +193,16 @@ export async function baixaDaEmbalagem(corpo, { userId = null, userNome = null }
 export async function desfazerBaixaDaEmbalagem(id, { userId = null, userNome = null } = {}) {
   const n = Number(id);
   if (!Number.isInteger(n) || n <= 0) throw new HttpError(422, 'Baixa inválida.');
-  const { rows: r0 } = await q(`SELECT pedido FROM pcp_baixas_manuais WHERE id = $1 AND tipo = 'embalagem'`, [n]);
-  if (!r0[0]) throw new HttpError(404, 'Baixa da embalagem não encontrada.');
+  const { rows: r0 } = await q(`SELECT pedido FROM pcp_baixas_manuais WHERE id = $1 AND tipo IN ('embalagem', 'montagem')`, [n]);
+  if (!r0[0]) throw new HttpError(404, 'Baixa (da embalagem ou da montagem) não encontrada.');
   const codigo = r0[0].pedido;
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [TRAVA(codigo)]);
     const exec = (sql, p) => client.query(sql, p);
-    const { rows: rr } = await exec(`SELECT id, pedido, detalhe, desfeita_em FROM pcp_baixas_manuais WHERE id = $1 FOR UPDATE`, [n]);
+    const { rows: rr } = await exec(`SELECT id, pedido, tipo, detalhe, desfeita_em FROM pcp_baixas_manuais WHERE id = $1 FOR UPDATE`, [n]);
+    const tipo = rr[0].tipo;
     if (rr[0].desfeita_em) throw new HttpError(409, 'Esta baixa já foi desfeita.', { codigo: 'ja_desfeita' });
     const d = rr[0].detalhe || {};
     const pares = d.etapas || [];
@@ -204,7 +214,13 @@ export async function desfazerBaixaDaEmbalagem(id, { userId = null, userNome = n
     const ids = (d.pecas || []).map((x) => Number(x.id));
     const { rows: pcs } = ids.length ? await exec(
       `SELECT id, to_char(conclusao, 'YYYY-MM-DD') AS conclusao, concluida_por FROM pcp_pecas WHERE id = ANY($1::bigint[]) FOR UPDATE`, [ids]) : { rows: [] };
-    const plano = planoDoDesfazer(d, { etapas: ets, pecas: pcs });
+    // a baixa da MONTAGEM: a peça que seguiu adiante depois dela (embalada, ou com etapa num setor depois da Montagem) fica como está
+    const pids = [...new Set(pares.map((x) => Number(x.peca)))];
+    const { rows: sg } = tipo === 'montagem' && pids.length ? await exec(
+      `SELECT pp.id FROM pcp_pecas pp WHERE pp.id = ANY($1::bigint[]) AND (pp.conclusao IS NOT NULL OR EXISTS (
+         SELECT 1 FROM pcp_peca_etapas e WHERE e.peca_id = pp.id AND e.setor_id = ANY($2::bigint[]) AND (e.inicio IS NOT NULL OR e.fim IS NOT NULL)))`,
+      [pids, (d.depois || []).map(Number)]) : { rows: [] };
+    const plano = planoDoDesfazer(d, { etapas: ets, pecas: pcs, seguiram: new Set(sg.map((r) => Number(r.id))) });
     if (plano.apagar.length) {
       await exec(`DELETE FROM pcp_peca_etapas e USING unnest($1::bigint[], $2::bigint[]) AS v(peca, setor) WHERE e.peca_id = v.peca AND e.setor_id = v.setor`,
         [plano.apagar.map((x) => x.peca), plano.apagar.map((x) => x.setor)]);
@@ -239,11 +255,12 @@ export async function desfazerBaixaDaEmbalagem(id, { userId = null, userNome = n
     const texto = [];
     if (comp.length) texto.push(`${comp.length} peça(s) tiveram a SAÍDA DE MATERIAIS lançada no Compras por esta baixa — desfazer NÃO estorna: faça o estorno à mão no Compras, se for o caso.`);
     if (ehPedidoComercial(codigo)) texto.push(d.pedido_embalado ? 'O pedido no Comercial pode ter passado a EMBALADO com esta baixa — o desfazer não volta o status do pedido no Comercial.' : 'O pedido no Comercial continua no status em que está (o desfazer não volta o status do pedido).');
-    const resultado = { etapas_apagadas: plano.apagar.length, etapas_restauradas: plano.restaurar.length, pecas_reabertas: plano.reabrir.length, status_voltou: voltaram, ficaram: plano.ficaram };
+    const voltaramPecas = [...new Set([...plano.apagar, ...plano.restaurar].map((x) => Number(x.peca)))];
+    const resultado = { tipo, etapas_apagadas: plano.apagar.length, etapas_restauradas: plano.restaurar.length, pecas_reabertas: plano.reabrir.length, pecas_voltaram: voltaramPecas.length, status_voltou: voltaram, ficaram: plano.ficaram };
     await exec(`UPDATE pcp_baixas_manuais SET desfeita_em = now(), desfeita_por = $2, desfeita_por_nome = $3, desfeita = $4::jsonb WHERE id = $1`,
       [n, userId, userNome || null, JSON.stringify(resultado)]);
     await client.query('COMMIT');
-    await auditarPecas(userId, 'embalagem.baixa_manual_desfeita', plano.reabrir);
+    await auditarPecas(userId, `${tipo}.baixa_manual_desfeita`, tipo === 'montagem' ? voltaramPecas : plano.reabrir);
     return { ok: true, id: n, pedido: codigo, ...resultado, fica: { compras_pecas: comp.map((r) => Number(r.id)), texto } };
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});
@@ -258,9 +275,9 @@ export async function baixasDaEmbalagem(pedido, limite = 10) {
   const codigo = String(pedido || '').trim();
   if (!codigo) return [];
   const { rows } = await q(
-    `SELECT id, descricao, pecas, etapas, por_nome, to_char(em, 'YYYY-MM-DD HH24:MI') AS em,
+    `SELECT id, tipo, descricao, pecas, etapas, por_nome, to_char(em, 'YYYY-MM-DD HH24:MI') AS em,
             to_char(desfeita_em, 'YYYY-MM-DD HH24:MI') AS desfeita_em, desfeita_por_nome,
             (detalhe->>'pedido_embalado')::boolean AS pedido_embalado
-     FROM pcp_baixas_manuais WHERE pedido = $1 AND tipo = 'embalagem' ORDER BY id DESC LIMIT $2`, [codigo, Math.max(1, Math.min(50, Number(limite) || 10))]);
+     FROM pcp_baixas_manuais WHERE pedido = $1 AND tipo IN ('embalagem', 'montagem') ORDER BY id DESC LIMIT $2`, [codigo, Math.max(1, Math.min(50, Number(limite) || 10))]);
   return rows.map((r) => ({ ...r, id: Number(r.id), pecas: Number(r.pecas), etapas: Number(r.etapas) }));
 }

@@ -21,6 +21,11 @@
   // o diálogo aberto: { modo: 'parte' | 'etiqueta', parte, pecas: [peça do lote] (modo parte), marcadas: Set(id), etiquetas: [códigos],
   //   sim: a resposta do simular | null, conferindo, ocupado, erro, feita: a resposta da gravação | null, desfeita | null }
   let dlg = null;
+  // até onde vai a baixa (2026.12.15c): 'embalagem' (a peça fica pronta) | 'montagem' (montada; a embalagem continua por fazer) — a
+  // última escolha vale para o próximo diálogo enquanto a página está aberta
+  let ateEscolhido = 'embalagem';
+  const mont = () => !!(dlg && dlg.ate === 'montagem');
+  const oQue = (ate) => (ate === 'montagem' ? 'montagem' : 'embalagem');
   let sequencia = 0; // a resposta de um simular antigo não pinta por cima da de um mais novo
 
   const norm = (s) => String(s == null ? '' : s).trim().toUpperCase();
@@ -89,7 +94,7 @@
     const bt = document.getElementById('emb-gravar');
     if (bt) { bt.textContent = `Gravar a baixa (${nPecas(r.pecas)})`; bt.disabled = !r.pecas || dlg.ocupado || dlg.conferindo; }
   }
-  const textoDaConta = () => `${dlg.marcadas.size} de ${dlg.pecas.length} marcada(s) — desmarque as que ainda não foram embaladas`;
+  const textoDaConta = () => `${dlg.marcadas.size} de ${dlg.pecas.length} marcada(s) — desmarque as que ainda não foram ${mont() ? 'montadas' : 'embaladas'}`;
 
   /** o resumo do que a baixa faz com as peças MARCADAS (modo parte: as etapas que faltam de cada uma vieram do simular) */
   function resumoDasMarcadas() {
@@ -110,7 +115,7 @@
     const etapas = (r.por_setor || []).filter((s) => s.etapas > 0).map((s) => `${esc(s.setor)} <b>${s.etapas}</b>`).join(' · ');
     const pul = (puladas || []).map((x) => `<li><b>${esc(x.etiqueta || (pecaDoLote(x.peca) || {}).etiqueta || `#${x.peca}`)}</b> — ${esc(x.motivo_texto || x.motivo)}${x.pedido ? ` (${esc(x.pedido)})` : ''}</li>`).join('');
     return `<div class="emb-res"><div class="emb-res-t">RESUMO — o que a baixa grava</div>
-      <div><b>${nPecas(r.pecas)}</b> recebe${r.pecas === 1 ? '' : 'm'} a baixa da embalagem (ficam embaladas — prontas).</div>
+      <div><b>${nPecas(r.pecas)}</b> recebe${r.pecas === 1 ? '' : 'm'} ${mont() ? 'a baixa da MONTAGEM (ficam montadas — a embalagem continua por fazer)' : 'a baixa da embalagem (ficam embaladas — prontas)'}.</div>
       <div>${etapas ? `Etapas fechadas junto (início e fim agora, com o seu nome): ${etapas}.` : (r.pecas ? 'Nenhuma etapa a fechar: só a baixa da peça (as etapas já estão fechadas).' : '')}</div>
       ${pul ? `<div style="margin-top:4px"><b>Puladas (${(puladas || []).length}):</b><ul class="emb-pul">${pul}</ul></div>` : ''}</div>`;
   }
@@ -120,13 +125,17 @@
 
   function conteudo() {
     const { esc } = cx;
-    const titulo = dlg.modo === 'parte' ? `DAR BAIXA DA EMBALAGEM — ${esc(dlg.parte)}` : 'BAIXA DA EMBALAGEM POR ETIQUETA';
+    const daQue = mont() ? 'DA MONTAGEM' : 'DA EMBALAGEM';
+    const titulo = dlg.modo === 'parte' ? `DAR BAIXA ${daQue} — ${esc(dlg.parte)}` : `BAIXA ${daQue} POR ETIQUETA`;
     const topo = `<div class="emb-cab"><b>${titulo}</b><button class="btn emb-x" data-acao="emb-fechar" title="Fechar (Esc)"${dlg.ocupado ? ' disabled' : ''}>×</button></div>`;
+    // a escolha: até a Embalagem (o padrão) ou só até a Montagem
+    const bt = (a, rot) => `<button class="btn" data-acao="emb-ate" data-ate="${a}" aria-pressed="${dlg.ate === a}"${dlg.ate === a ? ' style="background:#1D1D1B;color:#fff;border-color:#1D1D1B"' : ''}${dlg.ocupado ? ' disabled' : ''}>${rot}</button>`;
+    const escolha = `<div class="emb-bts" style="margin:2px 0 6px"><b>Dar baixa até:</b> ${bt('embalagem', 'a Embalagem (peça pronta)')}${bt('montagem', 'a Montagem (montada, sem embalar)')}</div>`;
     // depois de gravar (e de desfazer): o que aconteceu
     if (dlg.desfeita) {
       const r = dlg.desfeita;
       return `<div class="emb-caixa">${topo}
-        <div class="emb-ok"><b>BAIXA DESFEITA.</b> ${nPecas(r.pecas_reabertas)} voltaram a "não embalada"; ${r.etapas_apagadas} etapa(s) apagada(s) e ${r.etapas_restauradas} devolvida(s) ao que eram antes.</div>
+        <div class="emb-ok"><b>BAIXA DESFEITA.</b> ${r.tipo === 'montagem' ? `${nPecas(r.pecas_voltaram)} voltaram a "não montada"` : `${nPecas(r.pecas_reabertas)} voltaram a "não embalada"`}; ${r.etapas_apagadas} etapa(s) apagada(s) e ${r.etapas_restauradas} devolvida(s) ao que eram antes.</div>
         ${(r.ficaram || []).length ? `<div class="emb-av">${(r.ficaram || []).length} registro(s) ficaram como estão (mexidos depois da baixa — por exemplo, pela bipagem).</div>` : ''}
         ${((r.fica && r.fica.texto) || []).map((t) => `<div class="emb-av">FICA: ${esc(t)}</div>`).join('')}
         <div class="emb-bts"><button class="btn" data-acao="emb-fechar">Fechar</button></div></div>`;
@@ -134,20 +143,23 @@
     if (dlg.feita) {
       const r = dlg.feita;
       return `<div class="emb-caixa">${topo}
-        ${r.baixa ? `<div class="emb-ok" id="emb-feita"><b>BAIXA GRAVADA — ${nPecas(r.pecas)} embalada${r.pecas === 1 ? '' : 's'}</b> em ${esc(quando(r.baixa.em))}${r.baixa.por ? `, por ${esc(r.baixa.por)}` : ''}.</div>`
+        ${r.baixa ? `<div class="emb-ok" id="emb-feita"><b>BAIXA GRAVADA — ${nPecas(r.pecas)} ${r.ate === 'montagem' ? 'montada' : 'embalada'}${r.pecas === 1 ? '' : 's'}</b> em ${esc(quando(r.baixa.em))}${r.baixa.por ? `, por ${esc(r.baixa.por)}` : ''}.</div>`
     : '<div class="emb-av" id="emb-feita"><b>NADA GRAVADO</b> — nenhuma das peças precisava da baixa (veja as puladas).</div>'}
         ${resumoHtml({ pecas: r.pecas, por_setor: r.por_setor }, r.puladas)}
         ${r.efeitos && r.efeitos.pedido_embalado ? `<div class="emb-av">O pedido inteiro ficou embalado${r.efeitos.comercial ? ': o Comercial é avisado (EMBALADO)' : ''}.</div>` : ''}
         ${erroHtml()}
         <div class="emb-bts">${r.baixa ? `<button class="btn" data-acao="emb-desfazer-esta"${dlg.ocupado ? ' disabled' : ''}>Desfazer esta baixa</button>` : ''}<button class="btn btn-red" data-acao="emb-fechar"${dlg.ocupado ? ' disabled' : ''}>Fechar</button></div></div>`;
     }
-    const explica = `<div class="emb-s">Registra como a bipagem: o <b>início e o fim da Embalagem</b>, com o seu nome e a hora de agora, e fecha <b>junto</b> as etapas anteriores que ainda não têm baixa (montagem, fechamento…). A peça fica embalada — pronta para a expedição. Dá para desfazer depois.</div>`;
+    const explica = `${escolha}<div class="emb-s">${mont()
+      ? 'Registra como a bipagem: o <b>início e o fim da Montagem</b>, com o seu nome e a hora de agora, e fecha <b>junto</b> os cortes que ainda não têm baixa. A peça fica <b>montada</b> — a embalagem continua por fazer (dê a baixa da embalagem depois). Dá para desfazer depois.'
+      : 'Registra como a bipagem: o <b>início e o fim da Embalagem</b>, com o seu nome e a hora de agora, e fecha <b>junto</b> as etapas anteriores que ainda não têm baixa (montagem, fechamento…). A peça fica embalada — pronta para a expedição. Dá para desfazer depois.'}</div>`;
     if (dlg.modo === 'parte') {
       const lista = dlg.pecas.map((p) => {
         const id = Number(p.id);
         const marcada = dlg.marcadas.has(id);
         const sim = ((dlg.sim && dlg.sim.lista) || []).find((x) => Number(x.id) === id);
-        const faltam = sim ? (sim.faltam.length ? sim.faltam.map(esc).join(' → ') : '<span class="sec2">só a baixa</span>') : '<span class="sec2">…</span>';
+        const pul = !sim && dlg.sim && !dlg.conferindo ? (dlg.sim.puladas || []).find((x) => Number(x.peca) === id) : null;
+        const faltam = sim ? (sim.faltam.length ? sim.faltam.map(esc).join(' → ') : '<span class="sec2">só a baixa</span>') : (pul ? `<span class="sec2">fica de fora: ${esc(pul.motivo_texto || pul.motivo)}</span>` : '<span class="sec2">…</span>');
         return `<tr class="${marcada ? '' : 'desm'}"><td class="c"><input type="checkbox" class="emb-cx" data-peca="${id}"${marcada ? ' checked' : ''}></td>
           <td class="forte">${esc(p.etiqueta || `#${id}`)}</td><td class="n">${p.item_seq != null ? esc(p.item_seq) : ''}</td><td>${esc(p.comodo || '')}</td>
           <td class="n">${esc(medida(p))}</td><td>${faltam}</td></tr>`;
@@ -195,7 +207,7 @@
     const minha = ++sequencia;
     dlg.conferindo = true; dlg.erro = ''; pintar();
     try {
-      const r = await cx.api(rota, { method: 'POST', body: { pedido: cx.estado.pedido, ...corpo, simular: true } });
+      const r = await cx.api(rota, { method: 'POST', body: { pedido: cx.estado.pedido, ...corpo, ate: dlg.ate, simular: true } });
       if (!dlg || minha !== sequencia) return;
       dlg.sim = r;
     } catch (e) {
@@ -217,14 +229,14 @@
     if (dlg.modo === 'parte') {
       const ids = dlg.pecas.map((p) => Number(p.id)).filter((id) => dlg.marcadas.has(id));
       if (!ids.length) return;
-      corpo = { pecas: ids, descricao: `${dlg.parte} — ${ids.length} de ${dlg.pecas.length} peça(s)` };
+      corpo = { pecas: ids, descricao: `${mont() ? 'MONTAGEM — ' : ''}${dlg.parte} — ${ids.length} de ${dlg.pecas.length} peça(s)` };
     } else {
       if (!dlg.etiquetas.length) return;
-      corpo = { etiquetas: dlg.etiquetas, descricao: `por etiqueta (${dlg.etiquetas.length})` };
+      corpo = { etiquetas: dlg.etiquetas, descricao: `${mont() ? 'MONTAGEM — ' : ''}por etiqueta (${dlg.etiquetas.length})` };
     }
     dlg.ocupado = true; dlg.erro = ''; pintar();
     try {
-      const r = await cx.api(rota, { method: 'POST', body: { pedido: cx.estado.pedido, ...corpo } });
+      const r = await cx.api(rota, { method: 'POST', body: { pedido: cx.estado.pedido, ...corpo, ate: dlg.ate } });
       dlg.feita = r;
     } catch (e) {
       dlg.erro = e.message;
@@ -243,7 +255,7 @@
   function abrirParte(parte) {
     if (!pode()) return;
     const pecas = pecasDaParte(parte);
-    dlg = { modo: 'parte', parte, pecas, marcadas: new Set(pecas.map((p) => Number(p.id))), etiquetas: [], sim: null, conferindo: false, ocupado: false, erro: '', feita: null, desfeita: null };
+    dlg = { modo: 'parte', ate: ateEscolhido, parte, pecas, marcadas: new Set(pecas.map((p) => Number(p.id))), etiquetas: [], sim: null, conferindo: false, ocupado: false, erro: '', feita: null, desfeita: null };
     pintar();
     if (pecas.length) simular(); else { dlg.erro = 'Todas as peças desta parte já estão embaladas.'; pintar(); }
   }
@@ -256,7 +268,7 @@
   function abrirEtiquetas(texto) {
     if (!pode()) return;
     if (!dlg || dlg.modo !== 'etiqueta' || dlg.feita || dlg.desfeita) {
-      dlg = { modo: 'etiqueta', parte: null, pecas: [], marcadas: new Set(), etiquetas: [], sim: null, conferindo: false, ocupado: false, erro: '', feita: null, desfeita: null };
+      dlg = { modo: 'etiqueta', ate: ateEscolhido, parte: null, pecas: [], marcadas: new Set(), etiquetas: [], sim: null, conferindo: false, ocupado: false, erro: '', feita: null, desfeita: null };
     }
     dlg.focarEtq = true;
     if (acrescentar(texto)) simular(); else pintar();
@@ -271,10 +283,10 @@
     const faltam = (d.pecas || []).some((p) => !p.embalada && !p.fora_da_fila);
     const campo = pode() && faltam ? `<div class="emb-vg no-print"><label for="emb-etq-vg"><b>Baixa da embalagem por etiqueta</b> — digite ou bipe a etiqueta e tecle Enter (várias de uma vez, separadas por espaço); a lista e o resumo abrem antes de gravar:</label>
         <span class="emb-linha"><input id="emb-etq-vg" type="text" autocomplete="off" spellcheck="false" placeholder="PP12-1 PP13-2"><button class="btn" data-acao="emb-etq-vg">Conferir</button></span></div>` : '';
-    const linhas = baixas.map((b) => `<tr><td>${esc(quando(b.em))}</td><td>${esc(b.por_nome || '—')}</td><td>${esc(b.descricao || '')}</td><td class="n">${b.pecas}</td><td class="n">${b.etapas}</td>
+    const linhas = baixas.map((b) => `<tr><td>${esc(quando(b.em))}</td><td>${esc(b.por_nome || '—')}</td><td>${b.tipo === 'montagem' && !/^MONTAGEM/.test(b.descricao || '') ? 'MONTAGEM — ' : ''}${esc(b.descricao || '')}</td><td class="n">${b.pecas}</td><td class="n">${b.etapas}</td>
       <td>${b.desfeita_em ? `<span class="sec2">desfeita em ${esc(quando(b.desfeita_em))}${b.desfeita_por_nome ? ` por ${esc(b.desfeita_por_nome)}` : ''}</span>` : (b.pedido_embalado ? 'gravada · o pedido ficou todo embalado' : 'gravada')}</td>
       <td class="no-print c">${!b.desfeita_em && pode() ? `<button class="btn emb-bt" data-acao="emb-desfazer" data-id="${Number(b.id)}">Desfazer</button>` : ''}</td></tr>`).join('');
-    const lista = baixas.length ? `<h2 class="h3">Baixas da embalagem dadas à mão (as últimas ${baixas.length})</h2>
+    const lista = baixas.length ? `<h2 class="h3">Baixas da montagem e da embalagem dadas à mão (as últimas ${baixas.length})</h2>
       <table class="emb-hist"><thead><tr><th style="width:110px">Quando</th><th>Por</th><th>O que</th><th class="n">Peças</th><th class="n">Etapas</th><th>Situação</th><th class="no-print" style="width:80px"></th></tr></thead><tbody>${linhas}</tbody></table>` : '';
     return `${campo}${lista}`;
   }
@@ -295,10 +307,20 @@
       'emb-marcar': () => { if (!dlg) return; dlg.marcadas = new Set(dlg.pecas.map((p) => Number(p.id))); atualizarMarcadas(); },
       'emb-desmarcar': () => { if (!dlg) return; dlg.marcadas = new Set(); atualizarMarcadas(); },
       'emb-gravar': () => gravar(),
+      'emb-ate': (el) => {
+        if (!dlg || dlg.ocupado || dlg.feita || dlg.desfeita) return;
+        const a = el.getAttribute('data-ate') === 'montagem' ? 'montagem' : 'embalagem';
+        if (a === dlg.ate) return;
+        dlg.ate = ateEscolhido = a; dlg.sim = null; dlg.erro = '';
+        if (dlg.modo === 'parte' && !dlg.pecas.length) { pintar(); return; }
+        simular();
+      },
       'emb-fechar': () => fechar(),
       'emb-desfazer-esta': async () => {
         if (!dlg || !dlg.feita || !dlg.feita.baixa || dlg.ocupado) return;
-        if (!window.confirm(`Desfazer esta baixa da embalagem (${nPecas(dlg.feita.pecas)})? As peças voltam a "não embalada" e as etapas que ela fechou voltam ao que eram.`)) return;
+        if (!window.confirm(dlg.feita.ate === 'montagem'
+          ? `Desfazer esta baixa da montagem (${nPecas(dlg.feita.pecas)})? As etapas que ela fechou voltam ao que eram (a peça volta a "não montada").`
+          : `Desfazer esta baixa da embalagem (${nPecas(dlg.feita.pecas)})? As peças voltam a "não embalada" e as etapas que ela fechou voltam ao que eram.`)) return;
         dlg.ocupado = true; dlg.erro = ''; pintar();
         try { dlg.desfeita = await desfazer(dlg.feita.baixa.id); } catch (e) { dlg.erro = e.message; }
         dlg.ocupado = false; pintar();
@@ -307,12 +329,12 @@
       'emb-desfazer': async (el) => {
         const id = Number(el.getAttribute('data-id'));
         const b = ((cx.estado.d && cx.estado.d.baixas_embalagem) || []).find((x) => Number(x.id) === id);
-        if (!b || !window.confirm(`Desfazer a baixa da embalagem de ${esc2(quando(b.em))}${b.por_nome ? ` (${b.por_nome})` : ''} — ${nPecas(b.pecas)}? As peças voltam a "não embalada" e as etapas que ela fechou voltam ao que eram.`)) return;
+        if (!b || !window.confirm(`Desfazer a baixa da ${oQue(b.tipo)} de ${esc2(quando(b.em))}${b.por_nome ? ` (${b.por_nome})` : ''} — ${nPecas(b.pecas)}? ${b.tipo === 'montagem' ? 'As etapas que ela fechou voltam ao que eram (a peça volta a "não montada").' : 'As peças voltam a "não embalada" e as etapas que ela fechou voltam ao que eram.'}`)) return;
         el.disabled = true;
         try {
           const r = await desfazer(id);
-          cx.estado.recadoSinal = 'BAIXA DA EMBALAGEM';
-          cx.estado.recadoOk = `Baixa desfeita: ${nPecas(r.pecas_reabertas)} voltaram a "não embalada"; ${r.etapas_apagadas} etapa(s) apagada(s), ${r.etapas_restauradas} devolvida(s).${(r.ficaram || []).length ? ` ${(r.ficaram || []).length} registro(s) ficaram como estão (mexidos depois da baixa).` : ''}${((r.fica && r.fica.texto) || []).length ? ` FICA: ${r.fica.texto.join(' ')}` : ''}`;
+          cx.estado.recadoSinal = r.tipo === 'montagem' ? 'BAIXA DA MONTAGEM' : 'BAIXA DA EMBALAGEM';
+          cx.estado.recadoOk = `Baixa desfeita: ${r.tipo === 'montagem' ? `${nPecas(r.pecas_voltaram)} voltaram a "não montada"` : `${nPecas(r.pecas_reabertas)} voltaram a "não embalada"`}; ${r.etapas_apagadas} etapa(s) apagada(s), ${r.etapas_restauradas} devolvida(s).${(r.ficaram || []).length ? ` ${(r.ficaram || []).length} registro(s) ficaram como estão (mexidos depois da baixa).` : ''}${((r.fica && r.fica.texto) || []).length ? ` FICA: ${r.fica.texto.join(' ')}` : ''}`;
         } catch (e) {
           cx.estado.recado = e.message;
         }

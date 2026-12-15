@@ -17,6 +17,9 @@ import { caminhoDaPeca, setoresDoCaminho } from './caminho-producao.js';
 /** o máximo de peças (ou etiquetas) numa baixa */
 export const LIMITE_DA_BAIXA = 2000;
 
+/** até onde a baixa à mão pode ir */
+export const BAIXA_ATE = ['embalagem', 'montagem'];
+
 const normCodigo = (s) => String(s == null ? '' : s).trim().toUpperCase();
 
 /**
@@ -28,8 +31,11 @@ export function lerCorpoDaBaixa(corpo) {
   const c = corpo && typeof corpo === 'object' ? corpo : {};
   const pedido = String(c.pedido || '').trim();
   const simular = c.simular === true;
-  const sai = (o) => ({ pedido, ids: null, etiquetas: null, repetidas: [], simular, erro: null, ...o });
+  // até onde vai a baixa (2026.12.15c): a EMBALAGEM (a peça fica pronta — o padrão) ou a MONTAGEM (montada; a embalagem continua por fazer)
+  const ate = c.ate == null || c.ate === '' ? 'embalagem' : String(c.ate).trim().toLowerCase();
+  const sai = (o) => ({ pedido, ids: null, etiquetas: null, repetidas: [], simular, ate, erro: null, ...o });
   if (!pedido) return sai({ erro: 'Informe o pedido.' });
+  if (!BAIXA_ATE.includes(ate)) return sai({ erro: 'A baixa vai até a embalagem ou até a montagem (ate: "embalagem" | "montagem").' });
   const temIds = Array.isArray(c.pecas) && c.pecas.length > 0;
   const brutas = Array.isArray(c.etiquetas) ? c.etiquetas : (typeof c.etiquetas === 'string' ? [c.etiquetas] : []);
   const etqs = brutas.flatMap((x) => String(x == null ? '' : x).split(/[\s,;]+/)).map(normCodigo).filter(Boolean);
@@ -48,7 +54,7 @@ export function lerCorpoDaBaixa(corpo) {
     for (const e of etqs) { if (vistas.has(e)) { if (!repetidas.includes(e)) repetidas.push(e); } else { vistas.add(e); unicas.push(e); } }
     return sai({ etiquetas: unicas, repetidas });
   }
-  return sai({ erro: 'Escolha as peças (ou digite as etiquetas) para dar baixa na embalagem.' });
+  return sai({ erro: `Escolha as peças (ou digite as etiquetas) para dar baixa na ${ate}.` });
 }
 
 /**
@@ -58,13 +64,15 @@ export function lerCorpoDaBaixa(corpo) {
  * @param o.outros    Map(etiqueta MAIÚSCULA → pedido) das etiquetas digitadas que são de OUTRO pedido
  * @param o.precisaDe Map(id → { tecido, perfis } | null) — o que a peça tem para cortar, do plano emitido (sem: os dois)
  * @param o.ctx       `contextoDoCaminho`
+ * @param o.ateSetor  a baixa "até a Montagem": o id do setor da Montagem (`setorDaMontagem`) — as etapas do caminho só até ele (os
+ *                    cortes que faltam e ele); a peça que não passa por ele, ou com ele já fechado, é pulada; a peça NÃO é embalada
  * @returns {
  *   baixar: [{ peca, item, etiqueta, numero, etapas: [{ setor, criar, inicio }], primeira }],   // a etapa: criar = não existe
  *   puladas: [{ peca?, etiqueta?, motivo: 'ja_embalada' | 'outro_pedido' | 'desconhecida' | 'fora_do_pedido' | 'repetida', pedido? }],
  *   por_setor: [{ setor_id, setor, etapas, inicios }], etapas: n
  * }
  */
-export function planoDaBaixa({ pecas = [], alvo = {}, outros = new Map(), precisaDe = new Map(), ctx } = {}) {
+export function planoDaBaixa({ pecas = [], alvo = {}, outros = new Map(), precisaDe = new Map(), ctx, ateSetor = null } = {}) {
   const porId = new Map((pecas || []).map((p) => [Number(p.id), p]));
   const porEtq = new Map((pecas || []).filter((p) => p.cod_barras).map((p) => [normCodigo(p.cod_barras), p]));
   const escolhidas = [];
@@ -90,8 +98,16 @@ export function planoDaBaixa({ pecas = [], alvo = {}, outros = new Map(), precis
     const etiqueta = p.cod_barras ? String(p.cod_barras) : null;
     if (p.conclusao) { puladas.push({ peca: Number(p.id), etiqueta, motivo: 'ja_embalada' }); continue; }
     const caminho = caminhoDaPeca({ roteiro: p.roteiro, precisa: precisaDe.has(Number(p.id)) ? precisaDe.get(Number(p.id)) : null }, ctx);
+    let setores = setoresDoCaminho(caminho, ctx);
+    if (ateSetor != null) {
+      const i = setores.indexOf(Number(ateSetor));
+      if (i < 0) { puladas.push({ peca: Number(p.id), etiqueta, motivo: 'sem_montagem' }); continue; }
+      const m = (p.etapas || []).find((x) => Number(x.setor_id) === Number(ateSetor));
+      if (m && m.fim) { puladas.push({ peca: Number(p.id), etiqueta, motivo: 'ja_montada' }); continue; }
+      setores = setores.slice(0, i + 1);
+    }
     const etapas = [];
-    for (const sid of setoresDoCaminho(caminho, ctx)) {
+    for (const sid of setores) {
       const e = (p.etapas || []).find((x) => Number(x.setor_id) === sid) || null;
       if (e && e.fim) continue; // já fechada (pela bipagem, pelo Já cortado ou por outra baixa)
       etapas.push({ setor: sid, criar: !e, inicio: !(e && e.inicio) });
@@ -119,6 +135,8 @@ export const MOTIVOS_DA_PULADA = {
   desconhecida: 'etiqueta desconhecida',
   fora_do_pedido: 'não é deste pedido',
   repetida: 'repetida na lista',
+  ja_montada: 'já montada',
+  sem_montagem: 'não passa pela montagem (o caminho dela não tem o setor)',
 };
 
 /**
@@ -129,6 +147,8 @@ export const MOTIVOS_DA_PULADA = {
  * @param agora    { etapas: [{ peca_id, setor_id, inicio_da_baixa, fim_da_baixa, inicio_por, fim_por, inicio_manual, fim_manual }]
  *                   (as do registro; `*_da_baixa` = o início / o fim gravado é o instante da baixa — o banco compara),
  *                   pecas: [{ id, conclusao: 'AAAA-MM-DD' | null, concluida_por }] }
+ *                   seguiram: Set(ids) — a baixa da MONTAGEM: as peças que seguiram adiante depois dela (fechamento, embalagem…):
+ *                   as etapas delas ficam como estão (desfazer deixaria a peça embalada sem a montagem)
  * @returns { apagar: [{ peca, setor }], restaurar: [{ peca, setor, inicio: bool, ... antes }], reabrir: [ids], ficaram: [{ peca, setor?, motivo }] }
  */
 export function planoDoDesfazer(detalhe, agora) {
@@ -137,7 +157,9 @@ export function planoDoDesfazer(detalhe, agora) {
   const etapaAgora = new Map(((agora && agora.etapas) || []).map((e) => [`${Number(e.peca_id)}|${Number(e.setor_id)}`, e]));
   const apagar = []; const restaurar = []; const ficaram = [];
   const minha = (v) => (v == null ? null : Number(v)) === por;
+  const seguiram = (agora && agora.seguiram) || new Set();
   for (const r of d.etapas || []) {
+    if (seguiram.has(Number(r.peca))) { ficaram.push({ peca: Number(r.peca), setor: Number(r.setor), motivo: 'a peça seguiu adiante depois da baixa' }); continue; }
     const e = etapaAgora.get(`${Number(r.peca)}|${Number(r.setor)}`) || null;
     const fimMeu = !!(e && e.fim_da_baixa === true && e.fim_manual === true && minha(e.fim_por));
     if (!fimMeu) { ficaram.push({ peca: Number(r.peca), setor: Number(r.setor), motivo: e ? 'a etapa mudou depois da baixa' : 'a etapa não existe mais' }); continue; }

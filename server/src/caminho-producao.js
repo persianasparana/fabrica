@@ -64,6 +64,20 @@ export function contextoDoCaminho(setores, { setoresCorte = null } = {}) {
 }
 
 /**
+ * O SETOR DA MONTAGEM (a baixa à mão "até a Montagem", 2026.12.15c): o 1º setor que não é de corte com "montag" no nome, antes da
+ * Embalagem. null = a fábrica não tem.
+ * @returns { id, nome, depois: [ids dos setores que não são de corte depois dela — o que a peça faz quando "segue adiante"] } | null
+ */
+export function setorDaMontagem(ctx) {
+  const pos = (sid) => (ctx.posicao.has(Number(sid)) ? ctx.posicao.get(Number(sid)) : Infinity);
+  const limite = ctx.embalagem ? pos(ctx.embalagem.id) : Infinity;
+  const s = (ctx.ordem || []).find((x) => !ctx.ehCorte(x.id) && /montag/.test(norm(x.nome)) && pos(x.id) < limite);
+  if (!s) return null;
+  const depois = (ctx.ordem || []).filter((x) => !ctx.ehCorte(x.id) && pos(x.id) > pos(s.id)).map((x) => Number(x.id));
+  return { id: Number(s.id), nome: s.nome, depois };
+}
+
+/**
  * O CAMINHO da peça até a Embalagem.
  * @param p.roteiro  o roteiro da peça (ids ou { setor_id }) — o da Estrutura ligada ao item, ou o da linha (`filaDoPedido`)
  * @param p.precisa  o que a peça tem para cortar ({ tecido, perfis }, do plano); null = os dois (o lado seguro)

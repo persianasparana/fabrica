@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { lerCorpoDaBaixa, planoDaBaixa, planoDoDesfazer, LIMITE_DA_BAIXA } from '../src/baixa-embalagem.js';
-import { contextoDoCaminho } from '../src/caminho-producao.js';
+import { contextoDoCaminho, setorDaMontagem } from '../src/caminho-producao.js';
 
 const SETORES = [
   { id: 5, nome: 'Corte Perfil', ordem: 9, ordem_corte: true },
@@ -22,7 +22,7 @@ test('corpo da baixa: as peças OU as etiquetas (separadas por espaço, vírgula
   assert.match(lerCorpoDaBaixa({ pedido: 'P' }).erro, /Escolha as peças/);
   assert.match(lerCorpoDaBaixa({ pedido: 'P', pecas: [1], etiquetas: ['PP1-1'] }).erro, /não os dois/);
   assert.match(lerCorpoDaBaixa({ pedido: 'P', pecas: [1, 'x'] }).erro, /Peça inválida/);
-  assert.deepEqual(lerCorpoDaBaixa({ pedido: ' P ', pecas: [3, 1, 3], simular: true }), { pedido: 'P', ids: [3, 1], etiquetas: null, repetidas: [], simular: true, erro: null });
+  assert.deepEqual(lerCorpoDaBaixa({ pedido: ' P ', pecas: [3, 1, 3], simular: true }), { pedido: 'P', ids: [3, 1], etiquetas: null, repetidas: [], simular: true, ate: 'embalagem', erro: null });
   const e = lerCorpoDaBaixa({ pedido: 'P', etiquetas: ['pp12-1 PP13-2,pp12-1', ' PP14-1;'] });
   assert.deepEqual([e.etiquetas, e.repetidas, e.simular], [['PP12-1', 'PP13-2', 'PP14-1'], ['PP12-1'], false]);
   assert.deepEqual(lerCorpoDaBaixa({ pedido: 'P', etiquetas: 'PP1-1 PP1-2' }).etiquetas, ['PP1-1', 'PP1-2']);
@@ -40,6 +40,46 @@ const pecas = () => [
   { id: 6, item_id: 13, numero: 1, cod_barras: 'pp13-1', conclusao: null, roteiro: [{ setor_id: 5, depende_de: [1] }, { setor_id: 1, depende_de: [5] }], etapas: [] },
 ];
 const precisaDe = new Map([[5, { tecido: true, perfis: false }]]);
+
+// 15/12/2026 (2026.12.15c) — A BAIXA "ATÉ A MONTAGEM" (pedido do cliente: a baixa por montagem dentro da baixa da embalagem)
+test('baixa até a MONTAGEM: fecha os cortes que faltam e a Montagem — sem Fechamento/Embalagem; a montada, a embalada e a célula ficam de fora', () => {
+  assert.equal(lerCorpoDaBaixa({ pedido: 'P', pecas: [1] }).ate, 'embalagem');
+  assert.equal(lerCorpoDaBaixa({ pedido: 'P', pecas: [1], ate: ' Montagem ' }).ate, 'montagem');
+  assert.match(lerCorpoDaBaixa({ pedido: 'P', pecas: [1], ate: 'fechamento' }).erro, /até a embalagem ou até a montagem/);
+  assert.match(lerCorpoDaBaixa({ pedido: 'P', ate: 'montagem' }).erro, /baixa na montagem/);
+  const m = setorDaMontagem(CTX);
+  assert.deepEqual(m, { id: 2, nome: 'Montagem', depois: [3, 4] });
+  assert.equal(setorDaMontagem(contextoDoCaminho(SETORES.filter((s) => s.id !== 2), { setoresCorte: [] })), null);
+  const extra = [
+    { id: 7, item_id: 14, numero: 1, cod_barras: 'PP14-1', conclusao: null, roteiro: [], etapas: [{ setor_id: 5, inicio: T, fim: T }, { setor_id: 1, inicio: T, fim: T }, { setor_id: 2, inicio: T, fim: T }] },
+    { id: 8, item_id: 15, numero: 1, cod_barras: 'PP15-1', conclusao: null, roteiro: [6], etapas: [] },
+  ];
+  const p = planoDaBaixa({ pecas: [...pecas(), ...extra], alvo: { ids: [1, 2, 3, 4, 5, 6, 7, 8] }, precisaDe, ctx: CTX, ateSetor: m.id });
+  const de = (id) => p.baixar.find((b) => b.peca === id);
+  const st = (b) => b.etapas.map((e) => `${CTX.nome.get(e.setor)}${e.criar ? '+' : ''}${e.inicio ? '' : '(já começada)'}`);
+  assert.deepEqual(st(de(1)), ['Corte Perfil+', 'Corte Tecido RL+', 'Montagem+']);
+  assert.deepEqual(st(de(2)), ['Montagem+']);
+  assert.deepEqual(st(de(3)), ['Montagem(já começada)']);
+  assert.deepEqual(st(de(5)), ['Corte Tecido RL+', 'Montagem+']);
+  assert.deepEqual(st(de(6)), ['Corte Perfil+', 'Corte Tecido RL+', 'Montagem+']);
+  assert.ok(!p.baixar.some((b) => b.etapas.some((e) => [3, 4, 6].includes(e.setor))));
+  assert.deepEqual(p.puladas.map((x) => `${x.peca}:${x.motivo}`).sort(), ['4:ja_embalada', '7:ja_montada', '8:sem_montagem']);
+  assert.equal(p.etapas, 3 + 1 + 1 + 2 + 3);
+  // a baixa da embalagem depois da da montagem: só o que falta (Fechamento → Embalagem)
+  const depois = planoDaBaixa({ pecas: [extra[0]], alvo: { ids: [7] }, ctx: CTX });
+  assert.deepEqual(depois.baixar[0].etapas.map((e) => e.setor), [3, 4]);
+});
+
+test('desfazer a baixa da MONTAGEM: a peça que seguiu adiante depois dela (fechamento, embalagem) fica como está', () => {
+  const em = '2026-12-15 10:00:00-03';
+  const d = { em, hoje: '2026-12-15', por: 9, ate: 'montagem', setor: 2, depois: [3, 4], pecas: [],
+    etapas: [{ peca: 1, setor: 2, criada: true }, { peca: 2, setor: 2, criada: true }] };
+  const minha = (peca) => ({ peca_id: peca, setor_id: 2, inicio_da_baixa: true, fim_da_baixa: true, inicio_por: 9, fim_por: 9, inicio_manual: true, fim_manual: true });
+  const r = planoDoDesfazer(d, { etapas: [minha(1), minha(2)], pecas: [], seguiram: new Set([2]) });
+  assert.deepEqual(r.apagar, [{ peca: 1, setor: 2 }]);
+  assert.deepEqual(r.reabrir, []);
+  assert.deepEqual(r.ficaram, [{ peca: 2, setor: 2, motivo: 'a peça seguiu adiante depois da baixa' }]);
+});
 
 test('baixa por PARTE: o caminho de cada peça até a Embalagem — as etapas que faltam fechadas junto; a já embalada é pulada', () => {
   const p = planoDaBaixa({ pecas: pecas(), alvo: { ids: [1, 2, 3, 4, 5, 6] }, precisaDe, ctx: CTX });
