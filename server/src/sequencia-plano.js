@@ -20,7 +20,7 @@
  * navegador compara a ordem das etiquetas com a ordem das linhas impressas.
  */
 import crypto from 'node:crypto';
-import { setoresDeCorte, oQueOSetorCorta } from './producao.js';
+import { setoresDeCorte, oQueOSetorCorta, numeracaoDasRodadas } from './producao.js';
 import { QTD_MAX_DO_CORTE } from './estrutura-peca.js';
 
 const txt = (v) => String(v == null ? '' : v).trim();
@@ -39,12 +39,16 @@ export const COMO_DA_SEQUENCIA = {
 
 /**
  * As RODADAS que os documentos de corte mostram: só num pedido cortado por partes, e só as que têm o que cortar
- * ou liberar (a mesma regra da página — `estado.rodadas`).
+ * ou liberar (a mesma regra da página — `estado.rodadas`), na ordem e com o nº do papel (`numeracaoDasRodadas`: desde a
+ * 2026.12.15a só o que FALTA cortar; no plano emitido antes, também as que o "só os perfis" mantinha — `manter`).
  */
 export function rodadasDoPlano(doc) {
   if (!doc || doc.sequencia !== 'partes') return [];
-  return (doc.rodadas || []).filter((r) => (r.tecido || []).length || (r.perfis || []).length || r.fora_do_plano > 0 || (r.libera || []).length);
+  const num = numeracaoDasRodadas(doc.rodadas);
+  return (doc.rodadas || []).filter((r) => r && num.has(Number(r.n))).sort((a, b) => num.get(Number(a.n)) - num.get(Number(b.n)));
 }
+/** 15/12/2026 — o plano com as rodadas SÓ DO QUE FALTA (`numero` nas rodadas): o já cortado sai das rodadas e vai para o fim */
+const soOQueFaltaNasRodadas = (doc) => (doc.rodadas || []).some((r) => r && r.numero != null);
 
 /**
  * A ordem das peças em cada documento do lote.
@@ -64,6 +68,11 @@ export function sequenciasDoPlano(doc) {
   const pecas = Array.isArray(d.pecas) ? d.pecas : [];
   const porId = new Map(pecas.map((p) => [Number(p.id), p]));
   const rodadas = rodadasDoPlano(d);
+  const numDaRodada = numeracaoDasRodadas(d.rodadas);
+  // 15/12/2026 — com as rodadas só do que falta, o JÁ CORTADO (faixa e barra travadas, peça fora do plano já cortada) não está em
+  // rodada nenhuma: o papel o mostra, se mostrar, num bloco à parte NO FIM — e as etiquetas dele vêm depois das das rodadas
+  const soFalta = rodadas.length > 0 && soOQueFaltaNasRodadas(d);
+  const foraCortada = (p) => !!(p && p.tecido && p.tecido.travado === true);
 
   const nova = () => ({ lista: [], vistos: new Set() });
   const por = (acc, id, onde) => {
@@ -96,9 +105,14 @@ export function sequenciasDoPlano(doc) {
       for (const { t, l } of larguras) {
         const rolos = l.rolo_a_rolo ? (l.rolos || []).filter((x) => x.rodada === r.n)
           : (l.rolos || []).map((x) => ({ ...x, faixas: (x.faixas || []).filter((f) => f.rodada === r.n) })).filter((x) => x.faixas.length);
-        for (const rolo of rolos) for (const f of rolo.faixas || []) daFaixa(t, l, rolo, f);
+        for (const rolo of rolos) for (const f of (rolo.faixas || []).filter((y) => !soFalta || y.travada !== true)) daFaixa(t, l, rolo, f);
       }
-      for (const p of fora.filter((x) => prioridade.get(x.parte) === r.n)) por(tecido, p.id, { fora: true });
+      for (const p of fora.filter((x) => prioridade.get(x.parte) === r.n && (!soFalta || !foraCortada(x)))) por(tecido, p.id, { fora: true });
+    }
+    if (soFalta) {
+      // o bloco JÁ CORTADO do fim: as faixas cortadas (por largura e rolo) e as peças fora do plano já cortadas
+      for (const { t, l } of larguras) for (const rolo of l.rolos || []) for (const f of (rolo.faixas || []).filter((y) => y.travada === true)) daFaixa(t, l, rolo, f);
+      for (const p of fora.filter(foraCortada)) por(tecido, p.id, { fora: true });
     }
   } else {
     for (const { t, l } of larguras) for (const rolo of l.rolos || []) for (const f of rolo.faixas || []) daFaixa(t, l, rolo, f);
@@ -113,15 +127,17 @@ export function sequenciasDoPlano(doc) {
       // 09/12/2026 — a RODADA com o nº que o documento Corte dos perfis imprime (a posição entre as rodadas do plano):
       // a tela escolhe as etiquetas "por rodada do corte dos perfis" (as chaves a mais não mudam a impressão digital)
       const rd = {
-        rodada_n: rodadas.indexOf(r) + 1, rodada_total: rodadas.length,
+        rodada_n: numDaRodada.get(Number(r.n)), rodada_total: rodadas.length,
         rodada_libera: (r.libera || []).map(txt).filter(Boolean), rodada_parte: txt(r.parte) || null,
       };
       for (const y of r.perfis) {
         const x = (d.perfis || []).find((z) => z.perfil === y.perfil);
         if (!x) continue;
-        for (const b of (x.barras || []).filter((z) => z.rodada === r.n)) daBarra(x, b, rd);
+        for (const b of (x.barras || []).filter((z) => z.rodada === r.n && (!soFalta || z.travada !== true))) daBarra(x, b, rd);
       }
     }
+    // o bloco JÁ CORTADO do fim: as barras cortadas de cada perfil, na ordem do papel
+    if (soFalta) for (const x of d.perfis || []) for (const b of (x.barras || []).filter((z) => z.travada === true)) daBarra(x, b);
   } else {
     for (const x of d.perfis || []) for (const b of x.barras || []) daBarra(x, b);
   }

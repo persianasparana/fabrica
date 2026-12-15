@@ -144,21 +144,22 @@ test('limites por perfil: o cadastro — saneia, confere (422 com o campo) e jun
   assert.equal(limitesDosPerfis({ 'tubo 32mm': { perda_max_pct: 2.554 } })['tubo 32mm'].perda_max_pct, 2.55);
 });
 
-test('(revisão de 14/12) o teto com 2 casas sai no papel com as 2 — "acima do teto de 2,55%", nunca "2,6% — acima do teto de 2,6%"', () => {
-  // o caso da revisão: o Tubo casado com 2,6% de perda; o teto 2,55% fica abaixo dela (a perda é comparada como o papel a imprime)
+test('(revisão de 14/12) o teto com 2 casas sai no papel com as 2 — "acima do teto de 2,25%", nunca "2,3% — acima do teto de 2,3%"', () => {
+  // o caso da revisão (14/12: Tubo casado com 2,6% e teto 2,55%); desde 15/12 cada rodada fecha as suas barras e o Tubo casado deste
+  // pedido perde 2,3%: o teto 2,25% fica abaixo dela (a perda é comparada como o papel a imprime) e arredondado a 1 casa seria 2,3%
   const Q = P;
   const sem = montar({ cfg: cfg() }, Q);
   const t0 = perfil(sem, 'Tubo 32mm');
   const casado = perdaDasBarras(t0.barras, t0.barra_m, 50).pct_papel;
-  assert.equal(casado, 2.6, 'o cenário: o Tubo casado com 2,6% de perda');
-  const d = montar({ cfg: cfg({ perfis_limites: { 'tubo 32mm': { nome: 'Tubo 32mm', perda_max_pct: '2,55' } } }) }, Q);
+  assert.equal(casado, 2.3, 'o cenário: o Tubo casado com 2,3% de perda');
+  const d = montar({ cfg: cfg({ perfis_limites: { 'tubo 32mm': { nome: 'Tubo 32mm', perda_max_pct: '2,25' } } }) }, Q);
   const x = perfil(d, 'Tubo 32mm');
-  assert.equal(x.limites.teto, 2.55, 'o teto como foi digitado');
+  assert.equal(x.limites.teto, 2.25, 'o teto como foi digitado');
   assert.ok(x.limites.motivo, 'acima do teto: o documento diz por quê');
-  assert.match(x.limites.motivo, /acima do teto de 2,55%/);
-  assert.doesNotMatch(x.limites.motivo, /teto de 2,6%/);
+  assert.match(x.limites.motivo, /acima do teto de 2,25%/);
+  assert.doesNotMatch(x.limites.motivo, /teto de 2,3%/);
   // e o teto de 2 casas acima da perda: dentro — sem motivo, as mesmas barras do plano sem limite
-  const folgado = perfil(montar({ cfg: cfg({ perfis_limites: { 'tubo 32mm': { nome: 'Tubo 32mm', perda_max_pct: 2.65 } } }) }, Q), 'Tubo 32mm');
+  const folgado = perfil(montar({ cfg: cfg({ perfis_limites: { 'tubo 32mm': { nome: 'Tubo 32mm', perda_max_pct: 2.35 } } }) }, Q), 'Tubo 32mm');
   assert.equal(folgado.limites.acima_do_teto, false);
   assert.equal(folgado.limites.motivo, null);
   assert.equal(cortesDe(folgado), cortesDe(t0));
@@ -170,8 +171,8 @@ test('(revisão de 14/12) o teto com 2 casas sai no papel com as 2 — "acima do
   assert.equal(F.tetoBR(1.7), '1,7');
   assert.equal(F.pctBR(2.55), '2,6', 'a perda (1 casa) segue como sempre');
   // a conferência do plano emitido diz o teto com as 2 casas
-  const dif = diferencasDoPlano(retratoDoPlano(montar({ cfg: cfg({ perfis_limites: { 'tubo 32mm': { nome: 'Tubo 32mm', perda_max_pct: 2.65 } } }) }, Q)), retratoDoPlano(d));
-  assert.ok(dif.itens.some((t) => /^Os limites do perfil Tubo 32mm mudaram: perda tolerável 2,65% → 2,55%/.test(t)), dif.itens.join(' | '));
+  const dif = diferencasDoPlano(retratoDoPlano(montar({ cfg: cfg({ perfis_limites: { 'tubo 32mm': { nome: 'Tubo 32mm', perda_max_pct: 2.35 } } }) }, Q)), retratoDoPlano(d));
+  assert.ok(dif.itens.some((t) => /^Os limites do perfil Tubo 32mm mudaram: perda tolerável 2,35% → 2,25%/.test(t)), dif.itens.join(' | '));
 });
 
 test('a perda do perfil é a MESMA conta do papel — a contaDasBarras da PÁGINA (barras × barra − o cortado − as sobras que voltam)', () => {
@@ -261,23 +262,24 @@ test('teto: DENTRO do teto nada muda — as mesmas barras, sem motivo, sem aviso
   assert.equal(d.sequencia_dos_perfis.fora_pela_perda, undefined);
 });
 
-test('(revisão de 14/12) o perfil só deixa a arrumação quando o encaixe de menor perda perde MENOS no % do teto — casado 2,1% × 2,2%', () => {
-  // o caso da revisão: casado, 12 barras e 2,1% de perda; o melhor encaixe, 11 barras e 2,2% (menos metros, mas % maior — a
-  // barra a mais do casado volta quase toda ao estoque). Com o teto de 2%, comparar METROS tirava o perfil da ordem dos rolos
-  // e o deixava mais longe do teto; comparando o % ele fica casado e o documento avisa que nenhum encaixe perde menos
+test('(revisão de 14/12) o perfil só deixa a arrumação quando o encaixe de menor perda perde MENOS no % do teto — casado 1,9% × melhor encaixe', () => {
+  // o caso da revisão (14/12: casado, 12 barras e 2,1%; o melhor encaixe, 11 barras e 2,2% — menos metros, mas % maior: a barra a
+  // mais do casado volta quase toda ao estoque). Desde 15/12 cada rodada fecha as suas barras: casado, 13 barras e 1,9%; o melhor
+  // encaixe, 11 barras e % maior. Com o teto de 1,8%, comparar METROS tiraria o perfil da ordem dos rolos e o deixaria mais longe do
+  // teto; comparando o % ele fica casado e o documento avisa que nenhum encaixe perde menos
   const Q = pedido({ semente: 1, nPartes: 3, comodosPorParte: 4, folgas: { barra_ponta_cm: 10, serra_mm: 3 } });
   const sem = montar({ cfg: cfg() }, Q);
   const b0 = perfil(sem, 'Bandô Vision');
-  assert.equal(perdaDasBarras(b0.barras, b0.barra_m, 50).pct_papel, 2.1, 'o cenário: casado com 2,1% de perda');
+  assert.equal(perdaDasBarras(b0.barras, b0.barra_m, 50).pct_papel, 1.9, 'o cenário: casado com 1,9% de perda');
   const ffd = encaixarBarras(b0.barras.flatMap((x) => x.cortes).map((c) => ({ cm: c.cm, id: c.id })), 600, { serraCm: 0.3, pontaCm: 10 });
   assert.ok(ffd.n_barras < b0.n_barras, 'o cenário: o melhor encaixe tem menos barras');
-  const d = montar({ cfg: cfg({ perfis_limites: { 'bando vision': { nome: 'Bandô Vision', perda_max_pct: 2 } } }) }, Q);
+  const d = montar({ cfg: cfg({ perfis_limites: { 'bando vision': { nome: 'Bandô Vision', perda_max_pct: 1.8 } } }) }, Q);
   const b = perfil(d, 'Bandô Vision');
   assert.equal(b.limites.arrumacao, 'casado', 'fica casado: o encaixe de menor perda não perde menos no % do teto');
   assert.equal(b.limites.acima_do_teto, true);
-  assert.equal(b.limites.perda, 2.1);
+  assert.equal(b.limites.perda, 1.9);
   assert.equal(b.limites.deixou, undefined);
-  assert.match(b.limites.motivo, /^A perda é de 2,1% — acima do teto de 2% — e nenhum encaixe deste perfil perde menos: ficou casado com o tecido\.$/);
+  assert.match(b.limites.motivo, /^A perda é de 1,9% — acima do teto de 1,8% — e nenhum encaixe deste perfil perde menos: ficou casado com o tecido\.$/);
   assert.equal(cortesDe(b), cortesDe(b0), 'as mesmas barras do plano sem limite');
   assert.ok(b.barras.every((x) => x.tecido), 'continua na ordem dos rolos');
   assert.deepEqual(docsDoAviso(d, 'Bandô Vision'), ['partes', 'perfis'], 'não saiu da ordem: a montagem não precisa do aviso');
@@ -434,7 +436,9 @@ test('ordem para a serra REORDENADA: os perfis que saem pelo teto são ditos; ne
 
 test('teto que nem o encaixe de menor perda alcança: fica o de menor perda e AVISA; sem arrumação especial, "nenhum encaixe perde menos"', () => {
   // casado: o bandô volta ao encaixe de menor perda (perde menos) e, com teto 0 e as margens, passa do teto mesmo assim
-  const Q = pedido({ semente: 1, nPartes: 3, comodosPorParte: 4, folgas: MARGENS });
+  // (15/12/2026 — com cada rodada fechando as suas barras, o pedido de 3 partes × 4 cômodos deixou de perder mais casado: o de
+  // 4 partes × 6 cômodos é o cenário)
+  const Q = pedido({ semente: 1, nPartes: 4, comodosPorParte: 6, folgas: MARGENS });
   const d = montar({ cfg: cfg({ perfis_limites: { 'bando vision': { perda_max_pct: 0 } } }) }, Q);
   const x = perfil(d, 'Bandô Vision');
   assert.ok(x.limites.perda > 0, 'o cenário: perda acima de zero');
@@ -500,7 +504,9 @@ test('sobra mínima só no perfil (a geral zerada): a arrumação sem retalho va
 });
 
 test('barras JÁ CORTADAS: não mudam e não entram na conta do teto — o perfil volta ao encaixe de menor perda só nas barras a cortar', () => {
-  const Q = pedido({ semente: 1, nPartes: 3, comodosPorParte: 4, folgas: MARGENS });
+  // (15/12/2026 — o cenário passou ao pedido de 4 partes × 6 cômodos: com cada rodada fechando as suas barras, no de 3 × 4 o casado
+  // já é o de menor perda)
+  const Q = pedido({ semente: 1, nPartes: 4, comodosPorParte: 6, folgas: MARGENS });
   const d0 = montar({ cfg: cfg() }, Q);
   const retrato = retratoDoPlano(d0);
   const barras3 = Object.fromEntries(retrato.perfis.map((x) => [x.perfil, [1, 2, 3]]));
@@ -576,11 +582,12 @@ test('plano emitido: a sobra mínima GERAL que mudou não é dita como limite do
 test('plano emitido: o perfil que fica na arrumação mas passa a ficar ACIMA do teto — o papel muda o aviso: é dito', () => {
   const Q = pedido({ semente: 1, nPartes: 3, comodosPorParte: 4, folgas: { barra_ponta_cm: 10, serra_mm: 3 } });
   const sem = retratoDoPlano(montar({ cfg: cfg() }, Q));
-  const com = retratoDoPlano(montar({ cfg: cfg({ perfis_limites: { 'bando vision': { nome: 'Bandô Vision', perda_max_pct: 2 } } }) }, Q));
+  // (15/12/2026 — com cada rodada fechando as suas barras, o bandô casado deste pedido perde 1,9%: o teto é 1,8%)
+  const com = retratoDoPlano(montar({ cfg: cfg({ perfis_limites: { 'bando vision': { nome: 'Bandô Vision', perda_max_pct: 1.8 } } }) }, Q));
   assert.equal(cortesDe(perfil(sem, 'Bandô Vision')), cortesDe(perfil(com, 'Bandô Vision')), 'o cenário: as mesmas barras');
   assert.equal(perfil(com, 'Bandô Vision').limites.acima_do_teto, true);
   const d = diferencasDoPlano(sem, com);
-  assert.deepEqual(d.itens, ['Os limites do perfil Bandô Vision mudaram: perda tolerável sem teto → 2,0% (agora ACIMA do teto — o documento avisa).']);
+  assert.deepEqual(d.itens, ['Os limites do perfil Bandô Vision mudaram: perda tolerável sem teto → 1,8% (agora ACIMA do teto — o documento avisa).']);
   assert.equal(d.iguais, false);
 });
 

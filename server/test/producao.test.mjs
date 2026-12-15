@@ -455,7 +455,8 @@ test('lista de compra: tecido em ROLOS inteiros, perfis em barras, componentes s
   const d = montar();
   assert.deepEqual(d.compra.tecido.map((t) => [t.largura_rolo, t.tecido_sku, t.metros, t.n_rolos, t.metros_rolo, t.metros_a_comprar]),
     [[2.2, 't1', 4.3, 2, 3, 6], [2.9, 't2', 3.15, 1, 30, 30]]);
-  assert.deepEqual(d.compra.perfis.map((x) => [x.perfil, x.n_barras, x.barra_m]), [['Perfil lateral', 2, 6], ['Tubo 32mm', 1, 5.8]]);
+  // (15/12/2026) cada rodada fecha as suas barras: o tubo das peças de duas rodadas vai em 2 barras (era 1)
+  assert.deepEqual(d.compra.perfis.map((x) => [x.perfil, x.n_barras, x.barra_m]), [['Perfil lateral', 2, 6], ['Tubo 32mm', 2, 5.8]]);
   assert.deepEqual(d.compra.componentes, [
     { sku: 'paraf', descricao: 'PARAFUSO', un: 'PÇ', qtd: 14 },
     { sku: 'tubo32', descricao: 'TUBO 32', un: 'M', qtd: 2.344 },
@@ -749,9 +750,10 @@ test('11/12 — BAIXA DO CORTE: tecido e perfis em separado, por rodada e por pe
   assert.deepEqual(fazer(b), ['100@1', '101@1']);
   assert.ok(b.registrar.every((r) => r.primeira && r.inicio_novo), 'a 1ª etapa da peça avisa o Compras e o ciclo, como a 1ª bipagem');
   assert.deepEqual(b.setores, { tecido: ['Corte Tecido RL'], perfis: ['Corte Perfil'] });
-  // os perfis da rodada 2: as barras de 100, 101 e 102 (a 102 é da PARTE 10, mas as barras dela são da rodada 2)
+  // os perfis da rodada 2: as barras de 100 e 101 (15/12/2026: cada rodada fecha as suas barras — a 102, da PARTE 10, tem os
+  // perfis na rodada 3, a do tecido dela; antes a barra da rodada 2 continuava com ela)
   b = baixaDoCorte({ retrato: em, marcas: { perfis: { rodadas: [2], pecas: [] } }, pecas: filaDaBaixa(), setores: SET_FAB });
-  assert.deepEqual(fazer(b), ['100@5', '101@5', '102@5']);
+  assert.deepEqual(fazer(b), ['100@5', '101@5']);
   // por PEÇA: o tecido da Romana (fora do plano de rolos, sem perfis) — e a rodada dela conta para a tela
   b = baixaDoCorte({ retrato: em, marcas: { tecido: { rodadas: [], pecas: [103] } }, pecas: filaDaBaixa(), setores: SET_FAB });
   assert.deepEqual(fazer(b), ['103@1']);
@@ -783,7 +785,7 @@ test('11/12 — BAIXA DO CORTE: a montagem da parte libera quando o tecido E os 
   const depois = baixaDoCorte({ retrato: em, marcas, pecas: filaDaBaixa([5, 1], etapas), setores: SET_FAB });
   assert.equal(depois.registrar.length, 0, 'gravar de novo não registra nada');
   const r2 = depois.rodadas.find((r) => r.n === 2);
-  assert.deepEqual([r2.tecido.com_baixa, r2.tecido.pecas, r2.perfis.com_baixa, r2.perfis.pecas], [2, 2, 3, 3]);
+  assert.deepEqual([r2.tecido.com_baixa, r2.tecido.pecas, r2.perfis.com_baixa, r2.perfis.pecas], [2, 2, 2, 2]);
 });
 
 test('11/12 — BAIXA DO CORTE: desmarcar desfaz só a baixa feita à mão; a bipada fica; peça que seguiu adiante não volta', () => {
@@ -801,12 +803,12 @@ test('11/12 — BAIXA DO CORTE: desmarcar desfaz só a baixa feita à mão; a bi
 test('11/12 — BAIXA DO CORTE: sem roteiro, o setor que corta exatamente aquilo; célula no roteiro só com os dois cortados', () => {
   const em = retratoDoPlano(montar({ lista: lista(true) }));
   let b = baixaDoCorte({ retrato: em, marcas: { tecido: { rodadas: [2] }, perfis: { rodadas: [2] } }, pecas: filaDaBaixa([]), setores: SET_FAB });
-  assert.deepEqual(fazer(b), ['100@1', '100@5', '101@1', '101@5', '102@5']);
+  assert.deepEqual(fazer(b), ['100@1', '100@5', '101@1', '101@5']);
   // roteiro com a célula PH50 (corta tudo): a etapa dela só com o tecido E os perfis cortados
   b = baixaDoCorte({ retrato: em, marcas: { tecido: { rodadas: [2] } }, pecas: filaDaBaixa([5, 1, 6]), setores: SET_FAB });
   assert.deepEqual(fazer(b), ['100@1', '101@1']);
   b = baixaDoCorte({ retrato: em, marcas: { tecido: { rodadas: [2] }, perfis: { rodadas: [2] } }, pecas: filaDaBaixa([5, 1, 6]), setores: SET_FAB });
-  assert.deepEqual(fazer(b), ['100@1', '100@5', '100@6', '101@1', '101@5', '101@6', '102@5']);
+  assert.deepEqual(fazer(b), ['100@1', '100@5', '100@6', '101@1', '101@5', '101@6']);
   // nenhum setor de corte para o perfil: a peça marcada vai para as recusas (nada é inventado)
   b = baixaDoCorte({ retrato: em, marcas: { perfis: { pecas: [100] } }, pecas: filaDaBaixa([1]), setores: SET_FAB });
   assert.equal(b.registrar.length, 0);

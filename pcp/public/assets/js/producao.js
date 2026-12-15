@@ -86,6 +86,8 @@
   const estado = {
     pedido: '', doc: 'partes', parte: '', d: null, porId: new Map(), usuario: '', emissao: '', quadro: new Map(), quadroPeloNome: false,
     rodadas: [],        // as rodadas do corte que têm o que cortar ou liberar (pedido por partes)
+    rodadasNumeradas: false, // 15/12/2026 — as rodadas com o nº do papel (`numero`: só o que FALTA cortar — plano desde a 2026.12.15a)
+    cortadoAParte: null, // 15/12/2026 — "mostrar tudo" com as rodadas só do que falta: o lote inteiro, para o bloco JÁ CORTADO do fim
     ordem: null,        // a ordem de entrega das partes sendo editada na Visão geral (null = a gravada)
     recado: '',         // aviso de tela (erro de uma ação)
     consumo: null, linhasConsumo: new Map(), sujo: new Map(), msgConsumo: null, // o planejado × consumido e o que está digitado
@@ -146,16 +148,22 @@
   /** o documento de corte (`fn`) só com o que falta — salvo quando o PCP pediu para ver tudo, ou não há nada cortado */
   const soOQueFalta = (fn) => () => {
     const d = estado.d;
-    if (estado.mostrarTudo || !temJaCortado(d)) return fn();
+    if (!temJaCortado(d)) return fn();
+    // 15/12/2026 — com as rodadas só do que falta (o plano montado desde a 2026.12.15a) o já cortado NUNCA entra nas rodadas: com
+    // "mostrar tudo", ele vem num bloco JÁ CORTADO à parte, no fim do documento (estado.cortadoAParte). Sem rodadas, como antes
+    const aParte = !!(estado.mostrarTudo && estado.rodadasNumeradas && porRodadas());
+    if (estado.mostrarTudo && !aParte) return fn();
     const f = semOJaCortado(d);
-    estado.d = f.d; estado.jaCortado = f.cortado;
-    try { return fn(); } finally { estado.d = d; estado.jaCortado = null; }
+    estado.d = f.d; estado.jaCortado = f.cortado; estado.cortadoAParte = aParte ? d : null;
+    try { return fn(); } finally { estado.d = d; estado.jaCortado = null; estado.cortadoAParte = null; }
   };
   /** a nota do já cortado no Corte do tecido / dos perfis (vazia quando o plano não tem nada cortado) */
   function notaDoJaCortado(oQue) {
     const jc = estado.jaCortado;
     const caixa = (marcada) => `<label class="no-print" style="display:inline-flex;gap:6px;align-items:center;margin-left:6px;font-weight:600"><input type="checkbox" id="cx-so-falta"${marcada ? ' checked' : ''}> imprimir só o que falta cortar</label>`;
     if (!jc) return temJaCortado(estado.d) ? `<div class="nt instr no-print"><span class="sinal">JÁ CORTADO</span><div>Mostrando <b>também o que já foi cortado</b> (marcado JÁ CORTADA).${caixa(false)}</div></div>` : '';
+    // 15/12/2026 — "mostrar tudo" com as rodadas só do que falta: o já cortado está no bloco do fim, fora das rodadas
+    if (estado.cortadoAParte) return `<div class="nt instr no-print"><span class="sinal">JÁ CORTADO</span><div>Mostrando <b>também o que já foi cortado</b> — no bloco <b>JÁ CORTADO</b>, no fim do documento: o que já foi cortado não entra nas rodadas.${caixa(false)}</div></div>`;
     const lista = (nums) => faixasDeNumeros(nums);
     const juntos = (l) => (l.length <= 1 ? l.join('') : `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}`); // (já escapados)
     const doTecido = jc.rolos.length || jc.fora
@@ -282,7 +290,8 @@
   // rodadas que têm o que cortar ou liberar; o número mostrado é a sequência delas (1, 2, 3… sem buraco).
   const rodadasDoCorte = () => estado.rodadas || [];
   const porRodadas = () => rodadasDoCorte().length > 0;
-  const nRodada = (n) => { const i = rodadasDoCorte().findIndex((r) => r.n === n); return i >= 0 ? i + 1 : n; };
+  // (15/12/2026) com as rodadas só do que falta, a rodada que não sai no papel (só tinha corte já feito) não tem nº: null
+  const nRodada = (n) => { const i = rodadasDoCorte().findIndex((r) => r.n === n); return i >= 0 ? i + 1 : (estado.rodadasNumeradas ? null : n); };
   const emLista = (nomes) => { const l = (nomes || []).map((x) => esc(x)); return l.length <= 1 ? l.join('') : `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}`; };
   /** "libera a montagem da PARTE 1" — o que a rodada destrava */
   const oQueLibera = (r) => ((r.libera || []).length ? `libera a montagem ${r.libera.length > 1 ? 'das partes' : 'da'} ${emLista(r.libera)}` : `adianta o corte da ${esc(r.parte)}`);
@@ -388,10 +397,14 @@
       const conta = (s) => (s ? ` <span class="sec2">${s.com_baixa}/${s.pecas}${s.pecas && s.com_baixa >= s.pecas ? ' ✓' : ''}</span>` : '');
       let rods;
       if (porRodadas()) {
-        rods = rodadasDoCorte().map((r, i) => {
+        // 15/12/2026 — TODAS as rodadas com peça, também a que só tem corte já feito (saiu da numeração do papel): a marca dela fica
+        // na tela — senão Gravar a desfaria
+        const lista = estado.rodadasNumeradas ? (d.rodadas || []) : rodadasDoCorte();
+        rods = lista.map((r) => {
           const s = daRodada.get(Number(r.n)) ? daRodada.get(Number(r.n))[coisa] : null;
           if (!s || !s.pecas) return '';
-          return `<label style="margin-right:12px;white-space:nowrap;display:inline-block"><input type="checkbox" class="cf-rod" data-coisa="${coisa}" value="${r.n}"${marcada(r.n) ? ' checked' : ''}> Rodada ${i + 1} — ${esc(r.parte)}${conta(s)}</label>`;
+          const nr = nRodada(r.n);
+          return `<label style="margin-right:12px;white-space:nowrap;display:inline-block"><input type="checkbox" class="cf-rod" data-coisa="${coisa}" value="${r.n}"${marcada(r.n) ? ' checked' : ''}> ${nr != null ? `Rodada ${nr}` : 'Já cortada'} — ${esc(r.parte)}${conta(s)}</label>`;
         }).join('');
       } else {
         const ns = [...daRodada.values()].filter((r) => r[coisa] && r[coisa].pecas).map((r) => Number(r.n));
@@ -400,7 +413,7 @@
       }
       // 12/12/2026 — a baixa por ROLO (tecido: o rolo inteiro cortado) e por BARRA (perfis: os números do Corte dos perfis)
       const rolosHtml = coisa === 'tecido' && cf && Array.isArray(cf.rolos) && cf.rolos.length
-        ? `<div class="sec2" style="margin-top:6px"><b>Rolos cortados</b> (o rolo inteiro — as peças dele têm baixa no tecido):</div><div>${cf.rolos.map((r) => `<label style="margin-right:12px;white-space:nowrap;display:inline-block"><input type="checkbox" class="cf-rolo" value="${esc(r.chave)}"${r.marcado ? ' checked' : ''}> ${r.codigo ? `<b>${esc(r.codigo)}</b> · ` : ''}rolo ${r.n != null ? r.n : '?'}${r.largura_rolo ? ` · ${num(r.largura_rolo)} m` : ''}${porRodadas() && r.rodada != null ? ` · rodada ${nRodada(r.rodada)}` : ''} <span class="sec2">${r.com_baixa}/${r.pecas}${r.pecas && r.com_baixa >= r.pecas ? ' ✓' : ''}</span></label>`).join('')}</div>`
+        ? `<div class="sec2" style="margin-top:6px"><b>Rolos cortados</b> (o rolo inteiro — as peças dele têm baixa no tecido):</div><div>${cf.rolos.map((r) => `<label style="margin-right:12px;white-space:nowrap;display:inline-block"><input type="checkbox" class="cf-rolo" value="${esc(r.chave)}"${r.marcado ? ' checked' : ''}> ${r.codigo ? `<b>${esc(r.codigo)}</b> · ` : ''}rolo ${r.n != null ? r.n : '?'}${r.largura_rolo ? ` · ${num(r.largura_rolo)} m` : ''}${porRodadas() && r.rodada != null && nRodada(r.rodada) != null ? ` · rodada ${nRodada(r.rodada)}` : ''} <span class="sec2">${r.com_baixa}/${r.pecas}${r.pecas && r.com_baixa >= r.pecas ? ' ✓' : ''}</span></label>`).join('')}</div>`
         : '';
       const barrasHtml = coisa === 'perfis' && cf && Array.isArray(cf.perfis) && cf.perfis.length
         ? `<div class="sec2" style="margin-top:6px"><b>Barras cortadas</b> de cada perfil — os números do <b>Corte dos perfis</b> desta versão (ex.: 1 a 14, 16). A peça só tem baixa nos perfis quando <b>todas</b> as barras dela, em todos os perfis, estão cortadas.</div>${cf.perfis.map((x) => `<div style="display:flex;gap:8px;align-items:center;margin-top:3px"><span style="min-width:170px;font-size:12px">${esc(x.perfil)} <span class="sec2">(${x.n_barras} barra(s)${x.travadas ? ` · ${x.travadas} já travada(s)` : ''})</span></span><input type="text" class="cf-barras" data-perfil="${esc(x.perfil)}" data-max="${Number(x.numeros ? x.numeros[x.numeros.length - 1] : x.n_barras) || 0}" value="${esc(faixasDeNumeros(x.marcadas || []))}" placeholder="ex.: 1 a 14" style="flex:1;font-family:inherit;font-size:12px;padding:4px 8px;border:1px solid var(--linha);border-radius:4px"></div>`).join('')}`
@@ -499,8 +512,11 @@
       const a = p.andamento;
       const nComodos = p.comodos.filter((c) => c.comodo).length;
       const c = p.corte || {};
+      // 15/12/2026 — a parte com o corte TODO já feito não está em rodada nenhuma (cortada_na_rodada null): "Já cortada"
+      const nr = p.cortada_na_rodada != null ? nRodada(p.cortada_na_rodada) : null;
       const corte = temPartes() && porRodadas()
-        ? `<td><b>Rodada ${nRodada(p.cortada_na_rodada)}</b><div class="sec2">${c.rolos || 0} rolo(s) · ${c.barras || 0} barra(s)${c.fora_do_plano ? ` · ${c.fora_do_plano} fora do plano` : ''}</div></td>` : '';
+        ? (nr != null ? `<td><b>Rodada ${nr}</b><div class="sec2">${c.rolos || 0} rolo(s) · ${c.barras || 0} barra(s)${c.fora_do_plano ? ` · ${c.fora_do_plano} fora do plano` : ''}</div></td>`
+          : '<td><b>Já cortada</b><div class="sec2">tecido e perfis cortados — fora das rodadas</div></td>') : '';
       const ordem = temPartes() ? `<td class="c"><span class="forte">${i + 1}ª</span>${editavel ? `<div class="no-print" style="white-space:nowrap;margin-top:2px"><button class="mini" data-acao="ordem-subir" data-parte="${esc(p.parte)}" title="Entregar antes"${i === 0 ? ' disabled' : ''}>▲</button><button class="mini" data-acao="ordem-descer" data-parte="${esc(p.parte)}" title="Entregar depois"${i === partes.length - 1 ? ' disabled' : ''}>▼</button></div>` : ''}</td>` : '';
       return `<tr>
         ${ordem}
@@ -678,6 +694,14 @@
     return `<div class="fim-rd"><span class="cx"></span><div><b>FIM DA RODADA ${nRodada(r.n)} — ${feito === 'tecido' ? 'tecido cortado' : 'perfis cortados'}.</b> ${libera}</div><div class="quando">${real('Data e hora', 96)}${real('Visto', 70)}</div></div>`;
   };
 
+  /**
+   * 15/12/2026 — a rodada SEM corte NESTE documento (com as rodadas só do que falta, toda rodada sai nos dois documentos de corte,
+   * com o mesmo nº — "a rodada 4 não está aparecendo"): ela tem o que cortar só no outro documento (ou só libera a montagem)
+   */
+  const rodadaSemCorte = (r, oQue) => {
+    const noOutro = oQue === 'tecido' ? ((r.perfis || []).length ? 'os perfis (documento 2 · Corte dos perfis)' : '') : ((r.tecido || []).length || r.fora_do_plano > 0 ? 'o tecido (documento 1 · Corte do tecido)' : '');
+    return `<div class="nt instr"><span class="sinal">SEM ${oQue === 'tecido' ? 'TECIDO' : 'PERFIL'}</span><div>Nesta rodada não há ${oQue === 'tecido' ? 'tecido' : 'perfil'} a cortar${noOutro ? ` — ela tem só ${noOutro}` : ''}. As rodadas têm o mesmo número nos dois documentos de corte.</div></div>`;
+  };
   /** as rodadas que não têm corte NESTE documento: o tecido (ou o perfil) dessas partes já saiu nas rodadas anteriores */
   const notaDasRodadasSem = (todas, comCorte, oQue) => {
     const sem = todas.filter((r) => !comCorte.includes(r));
@@ -704,9 +728,15 @@
     const grande = d.resumo.pecas > 40;
     let corpo;
     if (rodadas.length) {
+      // 15/12/2026 — as partes com o corte TODO já feito não estão em rodada nenhuma: o bloco delas vem antes (só os componentes)
+      const jaCortadas = estado.rodadasNumeradas ? d.partes.filter((pt) => pt.cortada_na_rodada == null && (!estado.parte || pt.parte === estado.parte)) : [];
+      const blocoJaCortadas = jaCortadas.length ? `<div class="sec rd"><span class="g">JÁ CORTADAS</span><span class="d">o tecido e os perfis ${jaCortadas.length > 1 ? 'destas partes' : 'desta parte'} já foram cortados</span><span class="dir">${jaCortadas.length} parte(s)</span></div>
+          <div class="nota">Nada a cortar: ${emLista(jaCortadas.map((pt) => pt.parte))} ${jaCortadas.length > 1 ? 'não entram' : 'não entra'} nas rodadas do corte. Separe só os componentes da montagem.</div>
+          ${jaCortadas.map((pt) => tabComponentes(pt.parte, (pt.separacao && pt.separacao.producao) || [])).join('')}
+          <div class="visto-rd">${real('Separado por', 150)}${real('Data', 80)}${real('Recebido na produção por', 150)}${real('Visto', 70)}</div>` : '';
       // a rodada da parte escolhida = a que LIBERA a parte (é quando a montagem dela precisa dos componentes)
-      const alvo = estado.parte ? rodadas.filter((r) => (r.libera || []).includes(estado.parte) || (!rodadas.some((y) => (y.libera || []).includes(estado.parte)) && r.parte === estado.parte)) : rodadas;
-      corpo = alvo.map((r, i) => {
+      const alvo = estado.parte ? (jaCortadas.length ? [] : rodadas.filter((r) => (r.libera || []).includes(estado.parte) || (!rodadas.some((y) => (y.libera || []).includes(estado.parte)) && r.parte === estado.parte))) : rodadas;
+      corpo = blocoJaCortadas + (alvo.map((r, i) => {
         const tec = (r.tecido || []).map((x) => { const a = larguraDe(x); return linhaTecido(x, a ? a.l : null, x.rolos, x.metros); });
         const per = (r.perfis || []).map((x) => { const pf = perfilDe(x.perfil); return pf ? linhaPerfil(pf, x.barras, 'de' in x ? x : null) : ''; }).filter(Boolean);
         const partes = (r.libera || []).filter((n) => !estado.parte || n === estado.parte).map((n) => d.partes.find((y) => y.parte === n)).filter(Boolean);
@@ -719,7 +749,7 @@
           ${partes.map((pt) => tabComponentes(pt.parte, (pt.separacao && pt.separacao.producao) || [])).join('')}
           ${!tec.length && !per.length ? '<div class="nota">Nada a cortar nesta rodada: o tecido e os perfis desta parte já saíram cortados nas rodadas anteriores. Separe só os componentes.</div>' : ''}
           <div class="visto-rd">${real('Separado por', 150)}${real('Data', 80)}${real('Recebido na produção por', 150)}${real('Visto', 70)}</div>`;
-      }).join('') || atencao('Nenhuma rodada com este nome de parte neste pedido.');
+      }).join('') || (blocoJaCortadas ? '' : atencao('Nenhuma rodada com este nome de parte neste pedido.')));
     } else {
       const tec = larguras.map(({ t, l }) => linhaTecido({ colecao: t.colecao, cor: t.cor, largura_rolo: l.largura_rolo }, l, l.rolo_a_rolo ? l.rolos.map((r) => r.n) : [], l.metros));
       const per = d.perfis.map((x) => linhaPerfil(x, x.barras.map((b) => b.n)));
@@ -1077,7 +1107,10 @@
       // (14/12) só o que falta: a rodada sem rolo nem peça fora do plano por cortar não sai (está na nota do já cortado)
       const restaNoTecido = (r) => !estado.jaCortado || larguras.some(({ l }) => l.rolos.some((x) => (l.rolo_a_rolo ? x.rodada === r.n : x.faixas.some((f) => f.rodada === r.n))))
         || fora.some((p) => prioridade.get(p.parte) === r.n);
-      const comCorte = rodadas.filter((r) => ((r.tecido || []).length || r.fora_do_plano > 0) && restaNoTecido(r));
+      // 15/12/2026 — com as rodadas só do que falta (`rodadasNumeradas`), TODA rodada sai, com o nº do papel — a que não tem tecido,
+      // com a nota (o mesmo nº nos dois documentos de corte); o já cortado não está em rodada nenhuma (bloco à parte, no fim)
+      const numeradas = estado.rodadasNumeradas;
+      const comCorte = numeradas ? rodadas : rodadas.filter((r) => ((r.tecido || []).length || r.fora_do_plano > 0) && restaNoTecido(r));
       blocos = comCorte.map((r, i) => {
         let nRolos = 0; let metros = 0;
         const porLarg = larguras.map(({ t, l }) => {
@@ -1089,11 +1122,13 @@
           return `${subDaLargura(t, l, rolos)}${rolos.map((x) => cartaoDoRolo(l, x, t)).join('')}`;
         }).join('');
         const foraDaRodada = fora.filter((p) => prioridade.get(p.parte) === r.n);
-        return `${cabDaRodada(r, rodadas.indexOf(r), rodadas.length, `${nRolos ? `${nRolos} rolo(s) · ` : ''}${num(metros)} m`, i > 0 && grande)}
+        const nada = !porLarg && !foraDaRodada.length;
+        return `${cabDaRodada(r, rodadas.indexOf(r), rodadas.length, nada ? 'nada de tecido' : `${nRolos ? `${nRolos} rolo(s) · ` : ''}${num(metros)} m`, i > 0 && grande && !nada)}
+          ${nada ? rodadaSemCorte(r, 'tecido') : ''}
           ${porLarg}
           ${foraDaRodada.length ? `<div class="sub"><span class="g">PEÇAS FORA DO PLANO</span><span class="d">cortar à parte, cada uma no seu rolo</span><span class="dir">${foraDaRodada.length} peça(s)</span></div>${tabelaDeFora(foraDaRodada)}` : ''}
           ${fimDaRodada(r, 'tecido')}`;
-      }).join('') + notaDasRodadasSem(estado.jaCortado ? rodadas.filter(restaNoTecido) : rodadas, comCorte, 'tecido');
+      }).join('') + (numeradas ? '' : notaDasRodadasSem(estado.jaCortado ? rodadas.filter(restaNoTecido) : rodadas, comCorte, 'tecido'));
     } else {
       // pedido inteiro: cada largura começa numa folha nova só em pedido grande; pedido pequeno sai corrido
       let primeira = true;
@@ -1107,6 +1142,18 @@
       blocoFora = fora.length ? `<div class="sec${grande ? ' quebra' : ''}"><span class="g">PEÇAS FORA DO PLANO</span><span class="d">cortar à parte, cada uma no seu rolo</span><span class="dir">${fora.length} peça(s)</span></div>
         <div class="nota">Peças que não entram no aproveitamento de rolo (Romana, painel, cortina, peça com emenda…).</div>${tabelaDeFora(fora)}` : '';
     }
+    // 15/12/2026 — "mostrar tudo" com as rodadas só do que falta: o já cortado num bloco à parte, no fim (nunca no meio das rodadas)
+    const blocoDoCortado = (() => {
+      const o = estado.cortadoAParte;
+      if (!o) return '';
+      const rolosCortados = (o.tecido || []).flatMap((t) => (t.larguras || []).flatMap((l) => (l.rolos || [])
+        .map((r) => ({ t, l, r: { ...r, faixas: (r.faixas || []).filter((f) => f.travada), usado_m: null, ponta_m: null, ja_cortadas: null } })).filter((x) => x.r.faixas.length)));
+      const foraCortadas = (o.tecido_fora_do_plano || []).filter(foraCortada).map(peca).filter(Boolean);
+      if (!rolosCortados.length && !foraCortadas.length) return '';
+      return `<div class="sec${grande ? ' quebra' : ''}"><span class="g">JÁ CORTADO</span><span class="d">fora das rodadas — fica como foi cortado</span><span class="dir">${rolosCortados.reduce((n, x) => n + x.r.faixas.length, 0)} faixa(s)${foraCortadas.length ? ` · ${foraCortadas.length} peça(s) fora do plano` : ''}</span></div>
+        ${rolosCortados.map(({ t, l, r }) => cartaoDoRolo(l, r, t)).join('')}
+        ${foraCortadas.length ? `<div class="sub"><span class="g">PEÇAS FORA DO PLANO</span><span class="d">já cortadas</span><span class="dir">${foraCortadas.length} peça(s)</span></div>${tabelaDeFora(foraCortadas)}` : ''}`;
+    })();
     const parecidos = d.tecido.flatMap((t) => t.nomes_parecidos || []);
     return `${bloco(rodadas.length ? { sub: 'Em rodadas: os rolos que liberam cada parte, na ordem de entrega' } : null)}
       ${faixaDoPlano()}
@@ -1128,6 +1175,7 @@
       ${legendaDasPartes()}
       ${blocos}
       ${blocoFora}
+      ${blocoDoCortado}
       ${quadroDoReal}
       ${visto(['Cortado por', 'Data', 'Conferido por', 'Visto'])}
       ${fim()}`;
@@ -1147,7 +1195,7 @@
       let div = '';
       if (k !== ant && (t || b.travada)) {
         div = t
-          ? `<div class="b-rolo">${t.cortado ? '' : 'peças do '}${esc(t.rotulo)}${t.rodada != null && porRodadas() ? ` <span class="sec2">· rodada ${nRodada(t.rodada)}</span>` : ''}</div>`
+          ? `<div class="b-rolo">${t.cortado ? '' : 'peças do '}${esc(t.rotulo)}${t.rodada != null && porRodadas() && !b.travada && nRodada(t.rodada) != null ? ` <span class="sec2">· rodada ${nRodada(t.rodada)}</span>` : ''}</div>`
           : '<div class="b-rolo">barras JÁ CORTADAS <span class="sec2">· ficam como foram cortadas</span></div>';
       }
       ant = k;
@@ -1292,17 +1340,19 @@
   /** o resumo do pedido POR RODADA (totais de cada rodada) e as barras de cada perfil em cada rodada */
   const RODADAS_POR_QUADRO = 8;
   function resumoPorRodada(rodadas) {
-    const comCorte = (rodadas || []).filter((r) => (r.perfis || []).length
+    // 15/12/2026 — com as rodadas só do que falta, TODAS as rodadas no resumo (a sem perfil, numa linha que diz isso)
+    const numeradas = estado.rodadasNumeradas;
+    const comCorte = numeradas ? (rodadas || []) : (rodadas || []).filter((r) => (r.perfis || []).length
       && (!estado.jaCortado || r.perfis.some((y) => { const x = perfilDe(y.perfil); return !!(x && x.barras.some((b) => b.rodada === r.n)); })));
-    if (!comCorte.length) return '';
+    if (!comCorte.length || !comCorte.some((r) => (r.perfis || []).length)) return '';
     const linhas = comCorte.map((r) => {
-      const contas = r.perfis.map((y) => { const x = perfilDe(y.perfil); return x ? { ...contaDasBarras(x, x.barras.filter((b) => b.rodada === r.n)), perfil: x.perfil } : null; }).filter(Boolean);
+      const contas = (r.perfis || []).map((y) => { const x = perfilDe(y.perfil); return x ? { ...contaDasBarras(x, x.barras.filter((b) => b.rodada === r.n)), perfil: x.perfil } : null; }).filter((k) => k && k.barras);
       return { r, contas, t: somaDasContas(contas) };
     });
     const geral = somaDasContas(linhas.map((l) => l.t));
     const perfis = estado.d.perfis.map((x) => x.perfil);
     const tab1 = `<table class="res-tab"><thead><tr><th class="c" style="width:62px">Rodada</th><th>Ao fim da rodada</th><th class="n">Perfis</th><th class="n">Barras</th><th class="n">Cortes</th><th class="n">Metros cortados</th><th class="n">Metros de barra</th><th class="n">Sobra</th><th style="width:118px">Aproveitamento</th></tr></thead>
-      <tbody>${linhas.map(({ r, contas, t }) => `<tr><td class="c forte">${nRodada(r.n)}</td><td>${(r.libera || []).length ? `libera <b>${emLista(r.libera)}</b>` : '<span class="sec2">nenhuma parte fecha</span>'}</td><td class="n">${contas.length}</td><td class="n forte">${t.barras}</td><td class="n">${celCortes(t)}</td><td class="n">${num(t.metros)} m</td><td class="n">${num(t.barra_m)} m</td><td class="n">${num(t.sobra)} m</td><td>${barraUso(t)}</td></tr>`).join('')}</tbody>
+      <tbody>${linhas.map(({ r, contas, t }) => `<tr><td class="c forte">${nRodada(r.n)}</td><td>${(r.libera || []).length ? `libera <b>${emLista(r.libera)}</b>` : '<span class="sec2">nenhuma parte fecha</span>'}</td>${contas.length ? `<td class="n">${contas.length}</td><td class="n forte">${t.barras}</td><td class="n">${celCortes(t)}</td><td class="n">${num(t.metros)} m</td><td class="n">${num(t.barra_m)} m</td><td class="n">${num(t.sobra)} m</td><td>${barraUso(t)}</td>` : '<td colspan="7" class="sec2">nenhum perfil a cortar nesta rodada</td>'}</tr>`).join('')}</tbody>
       <tfoot><tr><th></th><th>Total</th><th class="n"></th><th class="n">${geral.barras}</th><th class="n">${celCortes(geral)}</th><th class="n">${num(geral.metros)} m</th><th class="n">${num(geral.barra_m)} m</th><th class="n">${num(geral.sobra)} m</th><th>${barraUso(geral)}</th></tr></tfoot></table>`;
     const cel = (l, nome) => { const k = l.contas.find((c) => c.perfil === nome); return k ? `<b>${k.barras}</b><div class="sec2">${num(k.metros)} m</div>` : '<span class="sec2">—</span>'; };
     // até RODADAS_POR_QUADRO rodadas por quadro: com mais, a tabela passava da largura da folha A4 e o Chrome reduzia o
@@ -1415,9 +1465,12 @@
     if (rodadas.length) {
       // (14/12) só o que falta: a rodada sem barra por cortar não sai (está na nota do já cortado)
       const restaNosPerfis = (r) => !estado.jaCortado || (r.perfis || []).some((y) => { const x = perfilDe(y.perfil); return !!(x && x.barras.some((b) => b.rodada === r.n)); });
-      const comCorte = rodadas.filter((r) => (r.perfis || []).length && restaNosPerfis(r));
+      // 15/12/2026 — com as rodadas só do que falta, TODA rodada sai, com o nº do papel (a sem perfil, com a nota)
+      const numeradas = estado.rodadasNumeradas;
+      const comCorte = numeradas ? rodadas : rodadas.filter((r) => (r.perfis || []).length && restaNosPerfis(r));
       blocos = comCorte.map((r, i) => {
-        const daRodada = r.perfis.map((y) => { const x = perfilDe(y.perfil); return x ? { y, x, barras: x.barras.filter((b) => b.rodada === r.n) } : null; }).filter((z) => z && (!estado.jaCortado || z.barras.length));
+        const daRodada = (r.perfis || []).map((y) => { const x = perfilDe(y.perfil); return x ? { y, x, barras: x.barras.filter((b) => b.rodada === r.n) } : null; }).filter((z) => z && (!estado.jaCortado || z.barras.length));
+        if (numeradas && !daRodada.some((z) => z.barras.length)) return `${cabDaRodada(r, rodadas.indexOf(r), rodadas.length, 'nenhuma barra', false)}${rodadaSemCorte(r, 'perfis')}${fimDaRodada(r, 'perfis')}`;
         const contas = daRodada.map((z) => ({ ...contaDasBarras(z.x, z.barras), perfil: z.x.perfil, nums: faixasDeNumeros(z.barras.map((b) => b.n)), de: z.x.n_barras + (z.x.ja_cortadas || 0) }));
         const t = somaDasContas(contas);
         // 09/12/2026 — cada perfil é um BLOCO que não se divide na folha (.perfil-bl): a quebra de página cai ENTRE um
@@ -1438,7 +1491,7 @@
           ? `<div class="rd-ini">${cab}${resumoDaRodada}${porPerfil[0]}</div>${porPerfil.slice(1).join('')}`
           : `${cab}${resumoDaRodada}${porPerfil.join('')}`;
         return `${ini}${fimDaRodada(r, 'perfis')}`;
-      }).join('') + notaDasRodadasSem(estado.jaCortado ? rodadas.filter(restaNosPerfis) : rodadas, comCorte, 'perfis');
+      }).join('') + (numeradas ? '' : notaDasRodadasSem(estado.jaCortado ? rodadas.filter(restaNosPerfis) : rodadas, comCorte, 'perfis'));
     } else {
       // cada perfil começa numa folha nova só em pedido grande
       const folhaPorPerfil = totBarras > 30;
@@ -1446,6 +1499,15 @@
           <span class="dir">${x.ja_cortadas ? `barra(s) ${faixasDeNumeros(x.barras.map((b) => b.n))} · ` : ''}${x.n_barras} barra(s) · ${x.cortes} corte(s) · ${num(contaDe.get(x).metros)} m · sobra ${num(contaDe.get(x).sobra)} m</span></div>
         ${deDoPerfil(x) ? `<div class="sec2" style="margin:-2px 0 4px">${deDoPerfil(x)}</div>` : ''}<div class="barras">${cabDasBarras}${linhasDasBarras(x, x.barras)}</div></div>`).join('');
     }
+    // 15/12/2026 — "mostrar tudo" com as rodadas só do que falta: as barras já cortadas num bloco à parte, no fim (com o nº do papel)
+    const blocoDoCortado = (() => {
+      const o = estado.cortadoAParte;
+      if (!o) return '';
+      const comCortadas = (o.perfis || []).map((x) => ({ x, barras: (x.barras || []).filter((b) => b.travada) })).filter((z) => z.barras.length);
+      if (!comCortadas.length) return '';
+      return `<div class="sec${totBarras > 30 ? ' quebra' : ''}"><span class="g">JÁ CORTADO</span><span class="d">fora das rodadas — as barras ficam como foram cortadas, com o nº do papel</span><span class="dir">${comCortadas.reduce((n, z) => n + z.barras.length, 0)} barra(s)</span></div>
+        ${comCortadas.map(({ x, barras }) => `<div class="perfil-bl"><div class="sub"><span class="g">${esc(String(x.perfil).toUpperCase())}</span><span class="d">barra de ${num(x.barra_m)} m</span><span class="dir">barra(s) ${faixasDeNumeros(barras.map((b) => b.n))}</span></div><div class="barras">${cabDasBarras}${linhasDasBarras(x, barras)}</div></div>`).join('')}`;
+    })();
     const formulas = (d.itens_por_formula || []).length ? `<h2>Itens por fórmula (sem medida de barra)</h2>
       <table><thead><tr><th>Item</th><th>Fórmula</th><th class="n">Peças</th></tr></thead><tbody>${d.itens_por_formula.map((f) => `<tr><td>${esc(f.perfil)}</td><td>${esc(f.formula || '')}</td><td class="n">${f.pecas}</td></tr>`).join('')}</tbody></table>` : '';
     // a barra de 6 m só é "padrão" quando ninguém disse o comprimento: nem a Estrutura do PCP, nem o Núcleo
@@ -1488,6 +1550,7 @@
       <div class="legenda"><span class="rot">Desenho</span><span><span class="amostra peca"></span>corte: a medida em cm e, embaixo, a etiqueta da peça</span><span><span class="amostra sobra"></span>sobra da barra${temRetalho ? ' (ou retalho, quando pequena)' : ''}</span>${pontaBarra > 0 ? '<span><span class="amostra pontarolo"></span>ponta da barra (não se aproveita)</span>' : ''}</div>
       ${legendaDasPartes()}
       ${blocos}
+      ${blocoDoCortado}
       ${formulas}
       ${visto(['Cortado por', 'Data', 'Conferido por', 'Visto'])}
       ${fim()}`;
@@ -1558,10 +1621,14 @@
       const a = parte.andamento;
       const c = parte.corte || {};
       // o pré-requisito: a montagem da parte só começa com TODO o tecido e TODOS os perfis dela cortados
-      const rodada = rodadas.length ? `a <b>rodada ${nRodada(parte.cortada_na_rodada)}</b> do corte do tecido e dos perfis concluída` : 'o corte do tecido e dos perfis concluído';
+      // 15/12/2026 — a parte com o corte TODO já feito não está em rodada nenhuma (cortada_na_rodada null)
+      const nr = parte.cortada_na_rodada != null ? nRodada(parte.cortada_na_rodada) : null;
+      const rodada = rodadas.length ? `a <b>rodada ${nr}</b> do corte do tecido e dos perfis concluída` : 'o corte do tecido e dos perfis concluído';
       const liberada = a.pode_montar === true ? `${sit('pronta', 'Corte concluído')} todas as ${parte.pecas} peças com baixa no corte`
         : (a.pode_montar === false ? `${sit('andando', 'Aguarda o corte')} ${a.cortadas} de ${parte.pecas} peças com baixa no corte (bipagem nos setores de corte ou «Já cortado» na Visão geral)` : '');
-      const gate = `<div class="gate"><b>Só comece com ${rodada}</b> <span class="sec2">(${c.rolos || 0} rolo(s) e ${c.barras || 0} barra(s) têm peça desta parte)</span>${liberada ? `<div class="agora">Agora, na emissão deste documento: ${liberada}</div>` : ''}</div>`;
+      const gate = rodadas.length && nr == null
+        ? `<div class="gate"><b>O corte do tecido e dos perfis desta parte já foi feito</b> <span class="sec2">(fora das rodadas do corte)</span>${liberada ? `<div class="agora">Agora, na emissão deste documento: ${liberada}</div>` : ''}</div>`
+        : `<div class="gate"><b>Só comece com ${rodada}</b> <span class="sec2">(${c.rolos || 0} rolo(s) e ${c.barras || 0} barra(s) têm peça desta parte)</span>${liberada ? `<div class="agora">Agora, na emissão deste documento: ${liberada}</div>` : ''}</div>`;
       return `<div class="sec${i && d.resumo.pecas > 40 ? ' quebra' : ''}"><span class="g">${esc(String(parte.parte).toUpperCase())}</span><span class="d">${temPartes() ? `${parte.rodada}ª a entregar · ` : ''}${parte.pecas} peça(s)${nComodos ? ` · ${nComodos} ${rotComodo().toLowerCase()}(s)` : ''}</span>
           <span class="dir">embaladas ${a.embaladas} / ${parte.pecas}</span></div>
         ${gate}
@@ -2304,9 +2371,14 @@
     const d = await api('pcp/pedido/producao?pedido=' + encodeURIComponent(estado.pedido) + (aoVivo ? '&ao_vivo=1' : '') + (manterTecido ? '&manter_tecido=1' : ''));
     estado.d = d;
     estado.porId = new Map((d.pecas || []).map((p) => [Number(p.id), p]));
+    // 15/12/2026 — as rodadas SÓ DO QUE FALTA cortar (o já cortado não ocupa rodada), com o nº do papel (`numero`: 1, 2, 3… sem
+    // buraco — o mesmo em todos os documentos e nas etiquetas). O plano emitido antes da 2026.12.15a segue a regra de então: as
+    // rodadas com o que cortar ou liberar e (14/12 — só os perfis) as que o papel do tecido emitido numerava (`manter`)
+    const numeradas = d.sequencia === 'partes' && (d.rodadas || []).some((r) => r && r.numero != null);
+    estado.rodadasNumeradas = numeradas;
     estado.rodadas = d.sequencia === 'partes'
-      // (14/12 — só os perfis) a rodada que o papel do tecido emitido numerava fica (`manter`), mesmo vazia: o nº das rodadas não muda
-      ? (d.rodadas || []).filter((r) => (r.tecido || []).length || (r.perfis || []).length || r.fora_do_plano > 0 || (r.libera || []).length || r.manter === true) : [];
+      ? (numeradas ? (d.rodadas || []).filter((r) => r.numero != null).sort((a, b) => a.numero - b.numero)
+        : (d.rodadas || []).filter((r) => (r.tecido || []).length || (r.perfis || []).length || r.fora_do_plano > 0 || (r.libera || []).length || r.manter === true)) : [];
     estado.ordem = null;
     montarQuadros(d.partes);
     if (estado.parte && !d.partes.some((p) => p.parte === estado.parte)) estado.parte = '';

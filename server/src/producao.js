@@ -574,7 +574,8 @@ export const JANELA_CASADA_PADRAO = 3;
  * Bandô Vision…; as peças sem ele pelo nível seguinte, como na sequência de 09/12) e a sobra das barras do grupo é completada com
  * peças dos próximos `janela` grupos — essas saem ANTES do tecido delas, nunca depois. Todos os perfis cortam nesta sequência (a
  * mesma ordem das peças em todos; quem fecha as barras é `encaixarNaSequencia[SemRetalho]`).
- * @param o.grupos  [{ ids: [id da peça] }] na ordem do corte do tecido (o índice no array é o grupo)
+ * @param o.grupos  [{ ids: [id da peça], rodada? }] na ordem do corte do tecido (o índice no array é o grupo); com `rodada`, a
+ *   janela só completa a barra com peças de grupos da MESMA rodada (15/12/2026)
  * @param o.medidas Map(id → Map(chave do material → a maior medida da peça nele, em cm)) — só as peças com corte a fazer
  * @param o.niveis  [[chave do material]] os perfis que dão a ordem dentro do grupo, em prioridade
  * @param o.utilCm  o que cabe na barra do perfil de cima (a barra menos a ponta) · o.serraCm a espessura do disco
@@ -616,8 +617,11 @@ export function sequenciaCasada({ grupos = [], medidas = new Map(), niveis = [],
         b.livre -= l + k; b.ids.push(id);
       }
       // a sobra das barras do grupo com as peças dos próximos grupos (as maiores que couberem)
+      // 15/12/2026 — só dos grupos da MESMA RODADA (`rodada` do grupo; sem rodadas, todos): a peça puxada de um rolo da rodada
+      // seguinte saía cortada nos perfis uma rodada antes do tecido dela ("a sequência do corte está embaralhada")
       if (jan > 0) {
-        const prox = [...grupoOriginal.keys()].filter((id) => { const g = grupoOriginal.get(id); return g > gi && g <= gi + jan && !usado.has(id) && nivel.get(id) === nv && medidaDe(id, nv) <= util; }).sort(desc(nv));
+        const rodadaDoGrupo = (x) => (grupos[x] && grupos[x].rodada != null ? Number(grupos[x].rodada) : null);
+        const prox = [...grupoOriginal.keys()].filter((id) => { const g = grupoOriginal.get(id); return g > gi && g <= gi + jan && rodadaDoGrupo(g) === rodadaDoGrupo(gi) && !usado.has(id) && nivel.get(id) === nv && medidaDe(id, nv) <= util; }).sort(desc(nv));
         for (const b of barras) {
           for (const id of prox) {
             if (usado.has(id) || b.ids.includes(id)) continue;
@@ -1303,6 +1307,26 @@ function juntarTecidoTravado(tecido, travado, registro) {
       metros_comprar: r2(l.rolos.filter((r) => r.a_comprar).reduce((n, r) => n + (Number(r.metros_rolo) || 0), 0)),
     });
   }
+}
+
+/**
+ * 15/12/2026 — o Nº DE CADA RODADA no papel (a mesma regra na página — `carregar` em `pcp/public/assets/js/producao.js` — e nas
+ * etiquetas — `sequencia-plano.js`). Plano montado desde a 2026.12.15a: o `numero` da rodada (só as rodadas com o que FALTA cortar
+ * ou liberar, 1, 2, 3… sem buraco). Plano emitido antes: a posição entre as rodadas com o que cortar ou liberar e as que o "só os
+ * perfis" mantinha (`manter`), como a tela numerava. @returns Map(n da rodada → nº impresso) — a rodada fora do mapa não sai
+ */
+export function numeracaoDasRodadas(rodadas) {
+  const lista = Array.isArray(rodadas) ? rodadas.filter((r) => r && typeof r === 'object') : [];
+  const m = new Map();
+  if (lista.some((r) => r.numero != null)) {
+    for (const r of lista) if (r.numero != null && Number.isFinite(Number(r.numero))) m.set(Number(r.n), Number(r.numero));
+    return m;
+  }
+  let i = 0;
+  for (const r of lista) {
+    if ((r.tecido || []).length || (r.perfis || []).length || Number(r.fora_do_plano) > 0 || (r.libera || []).length || r.manter === true) m.set(Number(r.n), (i += 1));
+  }
+  return m;
 }
 
 export function montarProducao({ pedido, itens = [], pecas = [], plano = null, lista = null, setores = [], porPartes = null, estruturas = [], cfg = null, ordemPartes = null, barrasConfirmadas = null, travado = null, tecidoEmitido = null } = {}) {
@@ -2082,17 +2106,30 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       return cache.get(k);
     };
     const base = evita ? arrumado : ffd;
+    // 15/12/2026 — com rodadas, CADA RODADA FECHA AS SUAS BARRAS (um bloco por rodada — como a sequência pelo perfil de cima já
+    // fazia). Antes era um bloco só: a última barra de uma rodada se enchia com as primeiras peças da rodada seguinte e levava a
+    // rodada da 1ª peça — a mesma peça saía numa rodada no Bandô e na seguinte na Base ("a sequência está embaralhada")
+    const blocosPorRodada = (s) => {
+      const porRd = new Map();
+      for (const id of s.ids) {
+        const gi = s.grupoDe.get(Number(id));
+        const rd = gi != null && gruposSeq[gi] && gruposSeq[gi].rodada != null ? Number(gruposSeq[gi].rodada) : null;
+        if (!porRd.has(rd)) porRd.set(rd, { rodada: rd, ids: [] });
+        porRd.get(rd).ids.push(id);
+      }
+      return [...porRd.values()].sort((a, b) => (a.rodada == null ? Infinity : a.rodada) - (b.rodada == null ? Infinity : b.rodada));
+    };
     const encs = new Map(); let mais = 0; let puxadas = 0;
     for (const g of grupos) {
       const s = seqDe(guiaC ? guiaC.niveis.map((n) => n.chaves) : [[chaveMaterial(g.material)]]);
       puxadas = Math.max(puxadas, s.puxadas);
-      const o = { ...margensDaBarra, blocos: [{ rodada: null, ids: s.ids }] };
+      const o = { ...margensDaBarra, blocos: porRodadas ? blocosPorRodada(s) : [{ rodada: null, ids: s.ids }] };
       const e = evita ? encaixarNaSequenciaSemRetalho(g.cortes, barraMDe(g) * 100, { ...o, sobraMinimaCm: sobraMinDe(g) }) : encaixarNaSequencia(g.cortes, barraMDe(g) * 100, o);
       for (const b of e.barras) {
-        // o grupo da barra = o 1º grupo do tecido das peças dela (a barra sai junto com ele); a rodada é a dele
+        // o grupo da barra = o 1º grupo do tecido das peças dela (a barra sai junto com ele); a rodada é a do bloco (a dele)
         const gi = Math.min(...b.cortes.map((c) => (s.grupoDe.has(Number(c.id)) ? s.grupoDe.get(Number(c.id)) : Infinity)));
         const gr = Number.isFinite(gi) ? gruposSeq[gi] : null;
-        b.rodada = porRodadas ? (gr && gr.rodada != null ? gr.rodada : Math.min(...b.cortes.map((c) => rodadaDaPeca(c.id)))) : null;
+        b.rodada = porRodadas ? (b.rodada != null ? b.rodada : (gr && gr.rodada != null ? gr.rodada : Math.min(...b.cortes.map((c) => rodadaDaPeca(c.id))))) : null;
         if (gr) b.tecido = { chave: gr.chave, rotulo: rotuloDoGrupo(gr), rodada: gr.rodada, rolo_n: gr.rolo_n != null ? gr.rolo_n : null, rolo_codigo: gr.rolo_codigo || null, largura_rolo: gr.largura_rolo || null, ...(gr.cortado ? { cortado: true } : {}), ...(gr.sem_rolo ? { sem_rolo: true } : {}) };
       }
       if (!porRodadas) daRodada(e);
@@ -2278,12 +2315,15 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
     if (!Number.isFinite(r) || !(r < (Number(b.rodada) || Infinity))) return b;
     return { ...b, rodada: r, tecido: { ...b.tecido, rodada: r } };
   };
-  const comTravadas = (encs, { travadasPrimeiro = false } = {}) => {
+  // 15/12/2026 — O JÁ CORTADO NÃO ENTRA NAS RODADAS (pedido do cliente com o PED-2026/0025: "o que já foi cortado não deve entrar
+  // nas rodadas"): também com rodadas as barras já cortadas vêm À PARTE, antes das novas, e as novas na ordem do plano, rodada a
+  // rodada. Antes, com rodadas, as cortadas eram intercaladas pela rodada da emissão e o papel "mostrar tudo" saía 1…14 (cortadas),
+  // 34…37 (novas), 15…33 (cortadas)… O nº de cada barra não muda (Q1-01): a cortada fica com o dela e as novas recebem os livres, na
+  // ordem do plano — crescem na ordem impressa. A rodada da cortada fica só como registro (as rodadas do papel contam só o que falta)
+  const comTravadas = (encs) => {
     for (const [g, e] of encs) {
       if (!g.travadas || !g.travadas.length) continue;
-      const barras = travadasPrimeiro
-        ? [...g.travadas.map((b) => naRodadaDeAgora({ ...b })), ...e.barras]
-        : [...g.travadas.map((b) => comRodadaDoRolo(naRodadaDeAgora({ ...b }))), ...e.barras].sort((a, b) => (Number(a.rodada) || 0) - (Number(b.rodada) || 0) || (a.travada ? 0 : 1) - (b.travada ? 0 : 1));
+      const barras = [...g.travadas.map((b) => (porRodadas ? comRodadaDoRolo(naRodadaDeAgora({ ...b })) : naRodadaDeAgora({ ...b }))), ...e.barras];
       // 14/12/2026 (Q1-01) — o Nº DA BARRA JÁ CORTADA É FÍSICO (está no papel e escrito na barra): ela fica com o nº do plano emitido;
       // as barras novas recebem, na ordem do plano, os números que nenhuma barra cortada usa, a partir do 1 (nenhum nº de barra
       // cortada vai para uma barra nova; nenhum nº fica vago enquanto houver barra nova). Antes, todas eram renumeradas 1, 2, 3…
@@ -2305,9 +2345,8 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       encs.set(g, { ...e, barras, n_barras: barras.length, metros_cm: r1(e.metros_cm + cortado), sobra_cm: r1(e.sobra_cm + g.travadas.reduce((s, b) => s + (Number(b.sobra_cm) || 0), 0)) });
     }
   };
-  const travadasPrimeiro = !porRodadas;
-  comTravadas(planoPerfis.encaixes, { travadasPrimeiro });
-  if (planoSem !== planoPerfis) comTravadas(planoSem.encaixes, { travadasPrimeiro });
+  comTravadas(planoPerfis.encaixes);
+  if (planoSem !== planoPerfis) comTravadas(planoSem.encaixes);
   const ehGuia = (g) => !!guia && guia.niveis[0].chaves.includes(chaveMaterial(g.material));
   // o nível de baixo dá a ordem das peças sem os de cima (ex.: o tubo, nas peças sem bandô nem trilho plus)
   const nivelDe = (g) => (guia ? guia.niveis.findIndex((n) => n.chaves.includes(chaveMaterial(g.material))) : -1);
@@ -2570,11 +2609,24 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
 
   // ── MONTAGEM — por PARTE → cômodo → peça, com os componentes de cada parte
   // em que rodada cada peça fica TODA cortada: a maior entre a do rolo do tecido dela e as das barras dos perfis
-  const rodadaDosPerfis = new Map();
-  for (const x of perfis) for (const b of x.barras) for (const c of b.cortes) rodadaDosPerfis.set(Number(c.id), Math.max(rodadaDosPerfis.get(Number(c.id)) || 0, b.rodada));
+  // 15/12/2026 — SÓ O QUE FALTA CORTAR conta (pedido do cliente: "o que já foi cortado não deve entrar nas rodadas"): o tecido
+  // já cortado (faixa travada, peça fora do plano já cortada) e as barras já cortadas não dão rodada à peça. A peça que tinha corte e
+  // está TODA cortada fica sem rodada (null — "já cortada"); a que nunca teve corte (nem tecido nem perfil) fica, como sempre, na
+  // rodada da parte dela. Sem nada cortado, a conta é a de sempre
+  const rodadaDosPerfis = new Map(); const perfilCortado = new Set();
+  for (const x of perfis) for (const b of x.barras) for (const c of b.cortes) {
+    if (b.travada) { perfilCortado.add(Number(c.id)); continue; }
+    rodadaDosPerfis.set(Number(c.id), Math.max(rodadaDosPerfis.get(Number(c.id)) || 0, b.rodada));
+  }
+  const restaCortar = new Set(); // as peças com tecido ou perfil AINDA por cortar
+  const cortouAlgo = new Set(); // as peças com algum corte já feito (tecido ou perfil)
   for (const p of todas) {
-    const rt = p.tecido.rodada != null ? p.tecido.rodada : 0;
-    p.rodada_do_corte = Math.max(rt, rodadaDosPerfis.get(p.id) || 0) || rodadaDe(p.parte);
+    const tecidoCortado = p.tecido.travado === true;
+    const rt = p.tecido.rodada != null && !tecidoCortado ? p.tecido.rodada : 0;
+    const r = Math.max(rt, rodadaDosPerfis.get(p.id) || 0);
+    if (r) restaCortar.add(Number(p.id));
+    if (tecidoCortado || perfilCortado.has(Number(p.id))) cortouAlgo.add(Number(p.id));
+    p.rodada_do_corte = r || (cortouAlgo.has(Number(p.id)) ? null : rodadaDe(p.parte));
   }
   // (só os perfis) a parte da emissão que não tem mais peça só guarda o nº da rodada dela — não é parte do pedido
   const nomesDasPartes = partesFantasmas.size ? prioridade.filter((n) => !partesFantasmas.has(n)) : prioridade;
@@ -2597,17 +2649,23 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       }
     }
     const { separacao, kits } = separacaoDasPecas(daParte);
-    // onde está o corte desta parte: os rolos e as barras que têm peça dela, e a rodada em que ela fica toda cortada
-    const rolos = new Set(daParte.filter((p) => p.tecido.rolo_m != null).map((p) => `${p.tecido.rolo_m}|${p.tecido.rolo_n != null ? p.tecido.rolo_n : `f${p.tecido.faixa_n}`}`));
-    const barrasDaParte = perfis.reduce((n, x) => n + x.barras.filter((b) => b.cortes.some((c) => (registro.get(Number(c.id)) || {}).parte === nome)).length, 0);
+    // onde está o corte desta parte: os rolos e as barras que têm peça dela AINDA POR CORTAR (15/12/2026: o já cortado não
+    // conta), e a rodada em que ela fica toda cortada
+    const rolos = new Set(daParte.filter((p) => p.tecido.rolo_m != null && p.tecido.travado !== true).map((p) => `${p.tecido.rolo_m}|${p.tecido.rolo_n != null ? p.tecido.rolo_n : `f${p.tecido.faixa_n}`}`));
+    const barrasDaParte = perfis.reduce((n, x) => n + x.barras.filter((b) => !b.travada && b.cortes.some((c) => (registro.get(Number(c.id)) || {}).parte === nome)).length, 0);
+    // 15/12/2026 — a parte com algum corte já feito fica pronta na rodada da ÚLTIMA peça dela que ainda tem o que cortar; sem nada
+    // a cortar, fica sem rodada (null — "já cortada": não ocupa rodada nenhuma). Sem nada cortado, a conta é a de sempre
+    const restam = daParte.filter((p) => restaCortar.has(Number(p.id))).map((p) => p.rodada_do_corte);
+    const cortadaNaRodada = !daParte.length ? rodadaDe(nome)
+      : (!daParte.some((p) => cortouAlgo.has(Number(p.id))) ? Math.max(...daParte.map((p) => p.rodada_do_corte)) : (restam.length ? Math.max(...restam) : null));
     return {
       parte: nome,
       // a ordem de prioridade (1 = a primeira a ficar pronta) e a rodada do corte ao fim da qual ela está toda cortada
       rodada: rodadaDe(nome),
-      cortada_na_rodada: daParte.length ? Math.max(...daParte.map((p) => p.rodada_do_corte)) : rodadaDe(nome),
+      cortada_na_rodada: cortadaNaRodada,
       pecas: daParte.length,
       comodos,
-      corte: { rolos: rolos.size, barras: barrasDaParte, fora_do_plano: daParte.filter((p) => p.tecido.fora_do_plano).length },
+      corte: { rolos: rolos.size, barras: barrasDaParte, fora_do_plano: daParte.filter((p) => p.tecido.fora_do_plano && p.tecido.travado !== true).length },
       // a receita do Núcleo (códigos e unidades de compra), como sempre
       componentes: [...comp.values()].map((g) => ({ ...g, qtd: Math.round(g.qtd * 1000) / 1000 })).sort((a, b) => a.descricao.localeCompare(b.descricao, 'pt-BR')),
       // o que SEPARAR para montar a parte (PRODUÇÃO) e o que só sai na INSTALAÇÃO — pela Estrutura do PCP
@@ -2618,22 +2676,28 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
   });
 
   // ── AS RODADAS DO CORTE (pedido por partes): o que cortar em cada uma e que partes ela libera para a montagem
+  // 15/12/2026 — SÓ O QUE FALTA CORTAR (pedido do cliente: "o que já foi cortado não deve entrar nas rodadas"): a faixa de tecido
+  // e a barra de perfil JÁ CORTADAS (travadas) não são conteúdo de rodada nenhuma — o documento as mostra, se mostrar, num bloco
+  // "JÁ CORTADO" à parte. `numero` = o nº que TODOS os documentos imprimem: 1, 2, 3… sem buraco, só nas rodadas que têm o que
+  // cortar ou liberar (null = a rodada não sai). `n` segue a prioridade da parte (é por ele que a baixa marca a rodada).
+  const aCortar = (f) => f.travada !== true;
   const rodadas = porRodadas ? prioridade.map((nome, i) => {
     const k = i + 1;
     return {
       n: k,
       parte: nome,
       tecido: tecido.flatMap((t) => t.larguras.map((l) => {
-        const daRodada = l.rolo_a_rolo ? l.rolos.filter((r) => r.rodada === k) : [];
-        const faixas = l.rolo_a_rolo ? daRodada.reduce((n, r) => n + r.faixas.length, 0) : l.rolos.reduce((n, r) => n + r.faixas.filter((f) => f.rodada === k).length, 0);
+        const daRodada = l.rolo_a_rolo ? l.rolos.filter((r) => r.rodada === k && r.faixas.some(aCortar)) : [];
+        const faixas = l.rolo_a_rolo ? daRodada.reduce((n, r) => n + r.faixas.filter(aCortar).length, 0) : l.rolos.reduce((n, r) => n + r.faixas.filter((f) => f.rodada === k && aCortar(f)).length, 0);
         return {
           colecao: t.colecao, cor: t.cor, largura_rolo: l.largura_rolo, rolos: daRodada.map((r) => r.n), faixas,
-          metros: r2(l.rolo_a_rolo ? daRodada.reduce((n, r) => n + r.usado_m, 0) : l.rolos.reduce((n, r) => n + r.faixas.filter((f) => f.rodada === k).reduce((m, f) => m + f.comprimento_m, 0), 0)),
+          metros: r2(l.rolo_a_rolo ? daRodada.reduce((n, r) => n + (r.faixas.every(aCortar) ? r.usado_m : r.faixas.filter(aCortar).reduce((m, f) => m + f.comprimento_m, 0)), 0)
+            : l.rolos.reduce((n, r) => n + r.faixas.filter((f) => f.rodada === k && aCortar(f)).reduce((m, f) => m + f.comprimento_m, 0), 0)),
         };
       })).filter((x) => x.faixas > 0),
       // o "sai de" da RODADA: só os cortes das barras desta rodada (o do pedido inteiro diria peças de outras partes)
       perfis: perfis.map((x) => {
-        const barrasDaRodada = x.barras.filter((b) => b.rodada === k);
+        const barrasDaRodada = x.barras.filter((b) => b.rodada === k && !b.travada);
         const g = porPerfil.get(chaveMaterial(x.perfil));
         return { perfil: x.perfil, barras: barrasDaRodada.map((b) => b.n), ...(x.de && g ? { de: deDaRodada(g, barrasDaRodada) } : {}) };
       }).filter((x) => x.barras.length),
@@ -2642,6 +2706,8 @@ export function montarProducao({ pedido, itens = [], pecas = [], plano = null, l
       libera: partes.filter((p) => p.cortada_na_rodada === k).map((p) => p.parte),
     };
   }) : [];
+  let numeroDaRodada = 0;
+  for (const r of rodadas) r.numero = (r.tecido.length || r.perfis.length || r.fora_do_plano > 0 || r.libera.length) ? (numeroDaRodada += 1) : null;
 
   // ── LISTA DE COMPRA do pedido — tecido em rolos, perfis em barras, componentes em unidades
   const compra = {

@@ -60,7 +60,8 @@ test('o retrato: o plano sem o que muda sozinho (hora, impressões); uma cópia,
   assert.equal(r.pecas.length, 4);
   r.pecas[0].largura_cm = 1;
   assert.equal(d.pecas[0].largura_cm, 123.2);
-  assert.deepEqual(resumoDoPlano(retratoDoPlano(d), { pecas: 4, hash: 'x' }), { pecas: 4, partes: 2, tecido_m: 6.25, rolos: 2, barras: 4, fonte_cortes: 'estrutura', divergencias: 0, fila: { pecas: 4, hash: 'x' } });
+  // (15/12/2026) cada rodada fecha as suas barras: 2 partes = 2 rodadas = 2 barras em cada um dos 4 perfis (eram 4 barras)
+  assert.deepEqual(resumoDoPlano(retratoDoPlano(d), { pecas: 4, hash: 'x' }), { pecas: 4, partes: 2, tecido_m: 6.25, rolos: 2, barras: 8, fonte_cortes: 'estrutura', divergencias: 0, fila: { pecas: 4, hash: 'x' } });
 });
 
 test('a assinatura da fila muda com peça nova, medida, coleção, acabamento, estrutura ou parte — e só com isso', () => {
@@ -118,7 +119,7 @@ test('plano emitido × plano de agora: igual a si mesmo; medida alterada, peça 
   const peloNucleo = retratoDoPlano(doc(null, { cfg: producaoCfg({ fonte_cortes: 'nucleo' }) }));
   const d2 = diferencasDoPlano(emitido, peloNucleo);
   assert.equal(d2.resumo.com_corte, 0);
-  assert.ok(d2.itens.some((t) => /Perfil Tubo 32mm Natural: 1 barra\(s\), 4 corte\(s\) → não tem mais/.test(t)));
+  assert.ok(d2.itens.some((t) => /Perfil Tubo 32mm Natural: 2 barra\(s\), 4 corte\(s\) → não tem mais/.test(t)), d2.itens.join(' | '));
 });
 
 test('as linhas planejadas: o rolo do tecido, o perfil, o componente e o material de instalação de cada parte', () => {
@@ -129,8 +130,9 @@ test('as linhas planejadas: o rolo do tecido, o perfil, o componente e o materia
     ['tecido|sheer x|off|2.9|rolo 2', 'Rolo de 2,90 m — SHEER X · OFF', 'Rolo 2 de 2', 'm', 2.15],
   ]);
   assert.deepEqual(de('tecido')[0].detalhe, { colecao: 'SHEER X', cor: 'OFF', largura_rolo: 2.9, rolo: 1, faixas: 1, pecas: 2, ponta_m: 25.9, metros_rolo: 30 });
+  // (15/12/2026) cada rodada fecha as suas barras: 1 barra por rodada (2 partes = 2 rodadas) em cada perfil
   assert.deepEqual(de('perfis').map((l) => [l.chave, l.unidade, l.planejado]).sort(), [
-    ['perfil|bando vision', 'barra', 1], ['perfil|base sheer (duo)', 'barra', 1], ['perfil|rolete da base duo', 'barra', 1], ['perfil|tubo 32mm natural', 'barra', 1],
+    ['perfil|bando vision', 'barra', 2], ['perfil|base sheer (duo)', 'barra', 2], ['perfil|rolete da base duo', 'barra', 2], ['perfil|tubo 32mm natural', 'barra', 2],
   ]);
   const comando = de('producao').filter((l) => l.descricao === 'Comando Mini');
   assert.deepEqual(comando.map((l) => [l.chave, l.grupo, l.planejado]), [['producao|PARTE 1|comando mini|un', 'PARTE 1', 2], ['producao|PARTE 2|comando mini|un', 'PARTE 2', 2]]);
@@ -184,7 +186,7 @@ test('o quadro planejado × consumido: totais por etapa e unidade só do que foi
   const ap = [
     { etapa: 'tecido', chave: 'tecido|sheer x|off|2.9|rolo 1', consumido: 4.1, sobra: 25.9, por_nome: 'João', quando: '2026-11-29 10:00' },
     { etapa: 'tecido', chave: 'tecido|sheer x|off|2.9|rolo 2', consumido: 2.6, sobra: 0.5, motivo_id: 1, motivo: 'Erro de corte', obs: 'faixa refeita' },
-    { etapa: 'perfis', chave: 'perfil|bando vision', consumido: 2 },
+    { etapa: 'perfis', chave: 'perfil|bando vision', consumido: 3 },
     { etapa: 'producao', chave: 'producao|PARTE 9|x|un', consumido: 3, descricao: 'PARTE 9 — X', unidade: 'un', planejado: 3 },
   ];
   const q = compararConsumo(linhas, ap);
@@ -197,7 +199,8 @@ test('o quadro planejado × consumido: totais por etapa e unidade só do que foi
   ]);
   const perf = q.etapas[1];
   assert.deepEqual(perf.totais, { linhas: 4, apontadas: 1, pendentes: 3, fora_da_tolerancia: 1, de_outra_versao: 0, sem_motivo: 1 });
-  assert.deepEqual(perf.unidades, [{ unidade: 'barra', planejado: 4, planejado_apontado: 1, consumido: 2, sobra: 0, desvio: 1, desvio_pct: 100 }], 'o desvio compara o consumido com o planejado DAS LINHAS APONTADAS');
+  // (15/12/2026) 2 barras planejadas por perfil — cada rodada fecha as suas: o bandô apontado com 3 (1 a mais)
+  assert.deepEqual(perf.unidades, [{ unidade: 'barra', planejado: 8, planejado_apontado: 2, consumido: 3, sobra: 0, desvio: 1, desvio_pct: 50 }], 'o desvio compara o consumido com o planejado DAS LINHAS APONTADAS');
   assert.deepEqual(q.totais, { linhas: linhas.length, apontadas: 3, pendentes: linhas.length - 3, fora_da_tolerancia: 2, sem_motivo: 1, de_outra_versao: 0 });
   assert.deepEqual(q.orfaos, [{ etapa: 'producao', chave: 'producao|PARTE 9|x|un', descricao: 'PARTE 9 — X', unidade: 'un', planejado: 3, consumido: 3, sobra: null, motivo: null, obs: null, por: null, quando: null }]);
   assert.deepEqual(compararConsumo([], []).totais, { linhas: 0, apontadas: 0, pendentes: 0, fora_da_tolerancia: 0, sem_motivo: 0, de_outra_versao: 0 });

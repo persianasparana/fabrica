@@ -18,7 +18,7 @@
  */
 import crypto from 'node:crypto';
 import { chaveMaterial, PRODUCAO_CFG_PADRAO } from './estrutura-peca.js';
-import { andamentoDasPecas, oQueAPecaCorta, oQueOSetorCorta, setoresDasPecas, setoresDeCorte, parearCortes, nomeEVezes } from './producao.js';
+import { andamentoDasPecas, oQueAPecaCorta, oQueOSetorCorta, setoresDasPecas, setoresDeCorte, parearCortes, nomeEVezes, numeracaoDasRodadas } from './producao.js';
 
 const r2 = (v) => Math.round(Number(v) * 100) / 100;
 const r3 = (v) => Math.round(Number(v) * 1000) / 1000;
@@ -404,12 +404,31 @@ export function diferencasDoPlano(emitido, agora) {
   if (BA.size !== BB.size || [...BA].some((t) => !BB.has(t))) {
     itens.push(`O aviso do MATERIAL DA BARRA mudou (${BA.size} → ${BB.size}): ${BB.size ? 'o plano de agora avisa que um corte sai das barras de outro de nome diferente' : 'o papel emitido traz um aviso que não vale mais'} — reemita para o papel acompanhar.`);
   }
+  // 15/12/2026 — o Nº DAS RODADAS no papel: só ganha número a rodada que ainda tem o que cortar (o já cortado não ocupa rodada) — a
+  // rodada que ficou sem nada a cortar sai e as outras são renumeradas. O plano emitido antes numerava pela regra de então
+  // (`numeracaoDasRodadas`); o papel muda de nº → os dois documentos de corte são reimpressos
+  const porPartes = (d) => !!(d && d.sequencia === 'partes');
+  const NA = numeracaoDasRodadas(porPartes(emitido) ? emitido.rodadas : []);
+  const NB = numeracaoDasRodadas(porPartes(agora) ? agora.rodadas : []);
+  let numeracaoMudou = false;
+  if (porPartes(emitido) && porPartes(agora)) {
+    const parteDa = new Map([...((emitido.rodadas) || []), ...((agora.rodadas) || [])].map((r) => [Number(r.n), txt(r.parte)]));
+    const renumeradas = [...new Set([...NA.keys(), ...NB.keys()])].sort((a, b) => a - b).filter((n) => NA.get(n) !== NB.get(n));
+    if (renumeradas.length) {
+      numeracaoMudou = true;
+      const desc = renumeradas.map((n) => `${parteDa.get(n) || `rodada ${n}`}: ${NA.has(n) ? `rodada ${NA.get(n)}` : 'fora das rodadas'} → ${NB.has(n) ? `rodada ${NB.get(n)}` : 'nada a cortar — sai das rodadas'}`);
+      itens.push(`A NUMERAÇÃO DAS RODADAS mudou — agora ${NB.size} rodada(s), o papel tem ${NA.size} (${desc.slice(0, 6).join('; ')}${desc.length > 6 ? '…' : ''}): só ganha número a rodada que ainda tem o que cortar (o que já foi cortado sai das rodadas). Reimprima o Corte do tecido e o Corte dos perfis com «só o que falta».`);
+    }
+  }
   // 14/12/2026 (Q1-02) — o que cada RODADA libera para a montagem (o "FIM DA RODADA n" do papel)
   const liberaDe = (d) => (Array.isArray(d && d.rodadas) && d.rodadas.length && d.rodadas.every((r) => Array.isArray(r.libera)) ? d.rodadas.map((r) => `${Number(r.n)}:${r.libera.join(' e ')}`) : null);
   const LIA = liberaDe(emitido); const LIB = liberaDe(agora);
   if (LIA && LIB && LIA.join('|') !== LIB.join('|')) {
-    const muda = LIB.filter((x) => !LIA.includes(x)).map((x) => { const [n, ps] = x.split(/:(.*)/s); return `rodada ${n} → ${ps || 'nenhuma parte'}`; });
-    itens.push(`O que cada rodada do corte libera para a montagem mudou${muda.length ? ` (${muda.slice(0, 4).join('; ')}${muda.length > 4 ? '…' : ''})` : ''}.`);
+    // (15/12) com o nº que o papel de agora imprime; a rodada que saiu (nada a cortar) já está na frase da numeração
+    const muda = LIB.filter((x) => !LIA.includes(x)).map((x) => { const [n, ps] = x.split(/:(.*)/s); return { n: Number(n), ps }; })
+      .filter((x) => NB.has(x.n) || x.ps || !numeracaoMudou)
+      .map((x) => `rodada ${NB.has(x.n) ? NB.get(x.n) : x.n} → ${x.ps || 'nenhuma parte'}`);
+    if (muda.length || !numeracaoMudou) itens.push(`O que cada rodada do corte libera para a montagem mudou${muda.length ? ` (${muda.slice(0, 4).join('; ')}${muda.length > 4 ? '…' : ''})` : ''}.`);
   }
   // 11/12/2026 — o JÁ CORTADO: barras e faixas que passaram a (ou deixaram de ser) TRAVADAS
   const travados = (d) => ({

@@ -7,7 +7,7 @@ import { HttpError } from './util.js';
 import { calcularPlanoNucleo } from './ordem-corte-nucleo.js';
 import { listaMateriaisDosPedidos } from './lista-materiais.js';
 import { planoCorteHabilitado } from './produtos-client.js';
-import { montarProducao, planoComoAVenda, resumoDasPartes, parteDoItem, comodoDoItem, travadoDoPlano } from './producao.js';
+import { montarProducao, planoComoAVenda, resumoDasPartes, parteDoItem, comodoDoItem, travadoDoPlano, numeracaoDasRodadas } from './producao.js';
 import { marcasDaBaixa, cortadasPelasEtapas, pecasProtegidas } from './corte-feito.js';
 import { rolosDisponiveisParaPedido, divisaoDoPedido, descontadoDoPedido } from './tecido-estoque-db.js';
 import { producaoCfg, chaveDaConfirmacao } from './estrutura-peca.js';
@@ -245,23 +245,30 @@ export async function producaoDoPedido(pedido, { compativel = false, manterTecid
 const ordemPartesDoPedido = (info) => (info && Array.isArray(info.ordem_partes) ? info.ordem_partes : null);
 
 /**
- * 14/12/2026 (Q2-03, R2-02, Q1-03) — o documento do "só os perfis": as rodadas que o papel do tecido emitido numerava ficam na lista
- * (`manter` — a tela não as tira, e o nº de cada rodada continua o do papel) e os avisos do que NÃO vale para o corte em andamento:
- * a ordem das partes ou a sequência mudada (só na reemissão completa), a parte nova (vem depois, nas rodadas seguintes) e o que
- * cada rodada libera, quando difere do papel do tecido.
+ * 14/12/2026 (Q2-03, R2-02, Q1-03) — o documento do "só os perfis": os avisos do que NÃO vale para o corte em andamento: a ordem
+ * das partes ou a sequência mudada (só na reemissão completa), a parte nova (vem depois, nas rodadas seguintes) e o que cada rodada
+ * libera, quando difere do papel do tecido.
+ * 15/12/2026 — as rodadas contam só o que FALTA cortar (pedido do cliente: "o que já foi cortado não deve entrar nas rodadas"): a
+ * rodada que só tinha corte já feito sai e as outras são renumeradas 1, 2, 3… — o mesmo nº em todos os documentos. Antes a rodada
+ * que o papel do tecido emitido numerava ficava na lista (`manter`), mesmo vazia: o Corte dos perfis pulava o nº dela (a "rodada 4
+ * não aparece"). Quando o nº das rodadas de agora não é o do papel do tecido, o aviso pede os DOIS documentos de corte reimpressos.
  */
 function notasDoTecidoMantido(doc, mantido, ordemAgora, seqDoPedido, seqDaFabrica) {
   const avisar = (texto, docs) => { if (!(doc.avisos || []).some((a) => a.texto === texto)) (doc.avisos = doc.avisos || []).push({ texto, docs }); };
   const v = mantido.versao;
   const antes = Array.isArray(mantido.rodadas) ? mantido.rodadas : [];
-  const temAlgo = (r) => (r.tecido || []).length || (r.perfis || []).length || Number(r.fora_do_plano) > 0 || (r.libera || []).length;
-  const numeradas = new Set(antes.filter(temAlgo).map((r) => Number(r.n)));
-  for (const r of doc.rodadas || []) if (numeradas.has(Number(r.n))) r.manter = true;
-  // o que cada rodada libera: o papel do tecido × agora
-  const lib = new Map(antes.map((r) => [Number(r.n), (r.libera || []).join(' e ')]));
-  const difs = (doc.rodadas || []).filter((r) => lib.has(Number(r.n)) && lib.get(Number(r.n)) !== (r.libera || []).join(' e '))
-    .map((r) => `rodada ${r.n}: o papel diz ${lib.get(Number(r.n)) || 'nenhuma parte'}; agora ${(r.libera || []).join(' e ') || 'nenhuma parte'}`);
-  if (difs.length) avisar(`O Corte do tecido impresso (versão ${v}) continua valendo — rolos, faixas e rodadas não mudam —, mas o «FIM DA RODADA» dele não diz mais tudo o que cada rodada libera para a montagem: ${difs.slice(0, 4).join('; ')}${difs.length > 4 ? '…' : ''}. Vale o que está nos documentos de perfis e de montagem desta versão.`, ['partes', 'tecido']);
+  const doPapel = numeracaoDasRodadas(mantido.sequencia === 'partes' ? antes : []);
+  const deAgora = numeracaoDasRodadas(doc.sequencia === 'partes' ? doc.rodadas : []);
+  const renumeradas = [...new Set([...doPapel.keys(), ...deAgora.keys()])].filter((n) => doPapel.get(n) !== deAgora.get(n));
+  if (doPapel.size && renumeradas.length) {
+    avisar(`A NUMERAÇÃO DAS RODADAS mudou — agora ${deAgora.size} rodada(s), numeradas 1 a ${deAgora.size}; o Corte do tecido impresso (versão ${v}) tem ${doPapel.size}: só ganha número a rodada que ainda tem o que cortar (o que já foi cortado sai das rodadas). Reimprima o Corte do tecido com «só o que falta» junto com o Corte dos perfis: os rolos, as faixas e as peças são os mesmos do papel, só o nº das rodadas muda.`, ['partes', 'tecido', 'perfis']);
+  } else {
+    // o que cada rodada libera: o papel do tecido × agora (com a mesma numeração das rodadas)
+    const lib = new Map(antes.map((r) => [Number(r.n), (r.libera || []).join(' e ')]));
+    const difs = (doc.rodadas || []).filter((r) => deAgora.has(Number(r.n)) && lib.has(Number(r.n)) && lib.get(Number(r.n)) !== (r.libera || []).join(' e '))
+      .map((r) => `rodada ${deAgora.get(Number(r.n))}: o papel diz ${lib.get(Number(r.n)) || 'nenhuma parte'}; agora ${(r.libera || []).join(' e ') || 'nenhuma parte'}`);
+    if (difs.length) avisar(`O Corte do tecido impresso (versão ${v}) continua valendo — rolos, faixas e rodadas não mudam —, mas o «FIM DA RODADA» dele não diz mais tudo o que cada rodada libera para a montagem: ${difs.slice(0, 4).join('; ')}${difs.length > 4 ? '…' : ''}. Vale o que está nos documentos de perfis e de montagem desta versão.`, ['partes', 'tecido']);
+  }
   const daEmissao = (mantido.partes || []).map((x) => txt(x.parte));
   const novas = (doc.partes || []).map((x) => x.parte).filter((n) => !daEmissao.includes(n));
   if (novas.length) avisar(`Parte(s) nova(s) depois da emissão (${novas.join(', ')}): o tecido delas está nos rolos do Corte do tecido impresso (versão ${v}), como foi planejado; os perfis e a montagem delas vêm nas rodadas seguintes às do papel.`, ['partes', 'perfis', 'montagem']);

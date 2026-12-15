@@ -405,7 +405,7 @@ async function resumoDoLote(pedidoPedido) {
   console.log(`    · tolerância do consumo: tecido ${cfg.consumo.tolerancia_pct.tecido}% · perfis ${cfg.consumo.tolerancia_pct.perfil}% · componentes ${cfg.consumo.tolerancia_pct.componente}% — motivo ${cfg.consumo.exigir_motivo ? 'obrigatório' : 'opcional'} acima dela · ${mot.ativos} motivo(s) de desvio ativos`);
   console.log(`    · planos emitidos: ${emi.pedidos} pedido(s), ${emi.versoes} versão(ões) · apontamentos de consumo: ${con.linhas} linha(s) em ${con.pedidos} pedido(s)`);
   // as ETIQUETAS: o documento do lote que as etiquetas de cada setor seguem (29/11/2026)
-  const { sequenciaDoSetor, sequenciasDoPlano, NOME_DA_SEQUENCIA, COMO_DA_SEQUENCIA } = await import('../src/sequencia-plano.js');
+  const { sequenciaDoSetor, sequenciasDoPlano, rodadasDoPlano, NOME_DA_SEQUENCIA, COMO_DA_SEQUENCIA } = await import('../src/sequencia-plano.js');
   const doSetor = setores.map((x) => ({ nome: x.nome, ...sequenciaDoSetor(x, { cfg, setores }) }));
   console.log(`    · ETIQUETAS — ${cfg.etiquetas.sequencia === 'pedido' ? 'na ORDEM DOS ITENS do pedido (parâmetro da fábrica)' : 'na SEQUÊNCIA DO PLANO, o documento de cada setor'}: ${doSetor.map((x) => `${x.nome} → ${NOME_DA_SEQUENCIA[x.tipo].toLowerCase()}${x.origem === 'automatico' ? '' : ' (definido nos Parâmetros)'}`).join(' · ') || 'nenhum setor ativo'}`);
   if (cfg.etiquetas.sequencia !== 'pedido' && doSetor.length && !doSetor.some((x) => x.tipo === 'tecido')) {
@@ -425,8 +425,9 @@ async function resumoDoLote(pedidoPedido) {
   const l = c.linhas || {};
   console.log(`  LOTE DO ${pedido}: ${d.resumo.itens} item(ns), ${d.resumo.pecas} peça(s) — ${d.por_partes.ativo ? `POR PARTES (${d.resumo.partes})` : 'pedido inteiro'} · sequência: ${nomeSeq(d.sequencia)}`);
   console.log(`    · cortes: ${c.com_estrutura ?? 0} de ${c.pecas ?? d.resumo.pecas} peça(s) pela Estrutura do PCP${(c.sem_estrutura || []).length ? ` — ${(c.sem_estrutura || []).length} grupo(s) SEM Estrutura (saem pelo Núcleo)` : ''} · conferência com o Núcleo: ${l.comparadas ?? 0} medida(s), ${l.iguais ?? 0} iguais, ${l.diferentes ?? 0} diferentes, ${l.so_estrutura ?? 0} só no PCP, ${l.so_nucleo ?? 0} só no Núcleo`);
-  const rd = (d.rodadas || []).filter((r) => (r.tecido || []).length || (r.perfis || []).length || (r.libera || []).length);
-  if (rd.length) console.log(`    · rodadas do corte: ${rd.length} — ${rd.slice(0, 10).map((r, i) => `${i + 1}ª ${r.parte || 'pedido'}`).join(' · ')}${rd.length > 10 ? '…' : ''}`);
+  // (15/12/2026) as rodadas como o papel as numera — só o que FALTA cortar (o já cortado não ocupa rodada)
+  const rd = rodadasDoPlano(d);
+  if (rd.length) console.log(`    · rodadas do corte (só o que falta cortar): ${rd.length} — ${rd.slice(0, 10).map((r, i) => `${i + 1}ª ${r.parte || 'pedido'}`).join(' · ')}${rd.length > 10 ? '…' : ''}`);
   const sep = d.separacao || {};
   console.log(`    · separação: ${(sep.producao || []).length} componente(s) de PRODUÇÃO (descem com o lote) · ${(sep.instalacao || []).length} material(is) de INSTALAÇÃO (separados só na entrega)`);
   const { rows: [ult] } = await q('SELECT versao, origem, created_at FROM pcp_producao_emissoes WHERE pedido = $1 ORDER BY versao DESC LIMIT 1', [pedido]);
