@@ -27,8 +27,13 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
 - Coordenação entre conversas: docs no repo `compras` (`PLANO-INTEGRACAO-ERP.md`,
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
-## Estado atual (14/12/2026)
-- **Pendente de deploy (14/12/2026, 4ª entrega): FICHA DE INSTALAÇÃO COM O CLIENTE E O ENDEREÇO DA INSTALAÇÃO** —
+## Estado atual (15/12/2026)
+- **Pendente de deploy (15/12/2026): AS RODADAS SÓ DO QUE FALTA CORTAR + CADA RODADA FECHA AS SUAS BARRAS** —
+  `deploy/aplicar-rodadas-so-o-que-falta.sh` (versão `2026.12.15a`; cumulativo sobre a 14d — o script dela aborta depois do `git pull` e
+  aponta este; sem migration; não muda preço, consumo de tecido nem o tecido emitido). O plano já emitido não muda sozinho: Lote de
+  produção → "Conferir com o plano de agora" → "Replanejar só os perfis" → Reemitir → reimprimir o Corte do tecido E o Corte dos perfis
+  ("só o que falta"). Seção "Estado (15/12/2026)" abaixo.
+- **Vai no deploy da 2026.12.15a (14/12/2026, 4ª entrega): FICHA DE INSTALAÇÃO COM O CLIENTE E O ENDEREÇO DA INSTALAÇÃO** —
   `deploy/aplicar-ficha-de-instalacao-cliente.sh` (versão `2026.12.14d`; cumulativo sobre a 14c, em produção desde 14/12/2026 20:47 —
   o script dela aborta depois do `git pull` e aponta este; sem migration; não muda preço; nenhum outro módulo muda).
   Seção "Estado (14/12/2026)" abaixo, último item.
@@ -381,7 +386,61 @@ COMERCIAL_API_BASE=http://127.0.0.1:3995 COMERCIAL_SERVICE_KEY=chave-teste node 
 # NUNCA `pkill -f "node src/server.js"` (mata o wrapper) — usar `fuser -k 3021/tcp`
 ```
 
-## Estado (14/12/2026) — EM PRODUÇÃO desde 14/12/2026 17:03 (commit 104d53d, `aplicar-corte-na-ordem-do-tecido.sh`, versão 2026.12.14a): **O CORTE NA ORDEM DO TECIDO + IMPRIMIR SÓ O QUE FALTA** (leva os limites por perfil e o replanejar depois do já cortado) — a 2026.12.14b (etiquetas só das peças que ainda não foram baixadas) em produção desde 14/12/2026 20:25 a ficha de instalação para imprimir (2026.12.14c) em produção desde 14/12/2026 20:47 e, pendente de deploy, o cliente e o endereço da instalação nela (2026.12.14d, último item)
+## Estado (15/12/2026) — PENDENTE DE DEPLOY (`aplicar-rodadas-so-o-que-falta.sh`, versão 2026.12.15a; cumulativo sobre a 14d): **AS RODADAS SÓ DO QUE FALTA CORTAR + CADA RODADA FECHA AS SUAS BARRAS**
+Relato do cliente (15/12), no "2 Corte dos perfis" do PED-2026/0025 em produção: *"revise a parte do layout de corte de perfil pois
+eu vi que a sequencia do corte esta embaralhada em algumas rodadas. e a rodada 4 nao esta aparecendo"* e *"o que já foi cortado nao
+deve entrar nas rodadas, acredito que o problema seja esse"*. **Apurado (réplica com o estado de produção do pedido, código da 14d):**
+(a) RODADA QUE SOME — no "Replanejar só os perfis" (T1b) a rodada que o papel do tecido numerava ficava na lista (`manter`) mesmo sem
+nada a cortar; a página a numerava pela posição mas não a imprimia (RODADA 1…6 de 8 e depois RODADA 8 de 8 — no fixture é a 7; em
+produção, a 4) e as etiquetas não a contavam ("Rodada 7 de 7" × "RODADA 8 de 8"); (b) SEQUÊNCIA EMBARALHADA — casados com o tecido, as
+barras de TODAS as rodadas eram encaixadas numa sequência só: a barra do fim de uma rodada levava peças da seguinte e os "rolos à
+frente" puxavam peças de outra rodada (a barra ficava com a rodada da 1ª peça): 7–12 peças por perfil cortadas fora da rodada do
+tecido delas e 9 peças com rodadas DIFERENTES entre os perfis (22 com 2 rolos à frente); com "mostrar tudo", as barras já cortadas
+(1–33) no meio das novas.
+- **As rodadas contam só o que FALTA cortar** (`producao.js`): `rodadas[].numero` = 1, 2, 3… só na rodada com tecido, perfis ou peça
+  fora do plano a cortar (ou que libera uma parte); `null` = nada a cortar. Os blocos da rodada contam só o que falta (faixa/barra
+  `travada` fora); `partes[].corte` idem; `partes[].cortada_na_rodada` = a última rodada em que a parte ainda tem corte, **null** = a
+  parte já está toda cortada (não ocupa rodada); `pecas[].rodada_do_corte` null = a peça já está toda cortada. **`numeracaoDasRodadas
+  (rodadas)`** (exportada) é a regra ÚNICA do nº do papel — com `numero`, ele; plano emitido antes (sem `numero`) = a regra de então,
+  com as `manter` — e vale na página, nas etiquetas (`sequencia-plano.js`), na conferência (`plano-emitido.js`), nos avisos do "só os
+  perfis" (`producao-pedido.js`) e no `conferir-lista-materiais.js --lote`. O "só os perfis" deixou de marcar `manter`.
+- **Cada rodada fecha as suas barras** (perfis casados com sequência por partes — `planoCasado`): o encaixe vai rodada a rodada (os
+  `blocos` da rodada do grupo do tecido; os rolos à frente só da MESMA rodada); dentro da rodada, a ordem do tecido com a cabeça da
+  peça puxando os demais perfis, como a 14a (nas duas ordens, `rolo` e `tecido`). As barras já cortadas vêm SEMPRE primeiro (à parte),
+  com o nº do papel; as novas usam os números livres na ordem do plano — crescem na ordem impressa e nunca repetem o nº de uma cortada.
+- **Página** (`producao.js`): com as rodadas numeradas, cada documento lista TODAS as rodadas com número ("RODADA k de N"; a que não
+  tem corte daquele documento diz "SEM PERFIL"/"SEM TECIDO" e fecha); "só o que falta" tira o já cortado; sem a caixa ("mostrar
+  tudo"), o já cortado vai num bloco **JÁ CORTADO** no FIM do documento (tecido e perfis), nunca no meio das rodadas; Separação com as
+  partes já cortadas antes das rodadas; Visão geral e Montagem "Já cortada"; o painel da baixa lista todas as rodadas (a sem número
+  como "Já cortada" — a marcação não se perde). `producao.js?v=20261215a`.
+- **Etiquetas** (`sequencia-plano.js`): a rodada do Corte dos perfis é o nº do papel (`rodada_n`; `rodada_total` = rodadas numeradas);
+  o já cortado vai para o fim, na ordem do papel.
+- **Conferência**: "A NUMERAÇÃO DAS RODADAS mudou — agora N rodada(s), o papel tem M (PARTE x: rodada a → rodada b; …): só ganha número
+  a rodada que ainda tem o que cortar…" (`diferencasDoPlano`) e o aviso do "só os perfis" (`notasDoTecidoMantido`) pedem os DOIS
+  documentos de corte reimpressos; a frase do que cada rodada libera usa o nº do papel e não cita a rodada que saiu.
+- **Custo** (fechar as barras por rodada): PED-2026/0025, "só os perfis" no estado real — ordem tecido 182 → 189 barras a cortar;
+  por rolo com 0 rolos à frente 182 → 189; com 2, 180 → 185; com 3 (o padrão) 181 → 185. Os metros a mais voltam ao estoque como sobra (≥ a
+  mínima); o retalho não sobe. Plano inteiro sem baixa (rolo/3): 319 → 337 barras (ordem tecido: 333 → 339).
+- **Provas** (réplica com o estado de produção do PED-2026/0025, Núcleo v14.107; caminho do cliente: a baixa como está → "Replanejar
+  só os perfis" → v3 → imprimir "só o que falta"; ordens tecido/0, rolo/0, rolo/2 e rolo/3): Corte do tecido e Corte dos perfis
+  "RODADA 1 … 7 de 7" (a rodada interna 7, sem nada a cortar, saiu), FIM DA RODADA 1…7 nos dois, a mesma numeração na Visão geral,
+  na Separação e na Montagem; nenhuma peça já cortada dentro de uma rodada (com "mostrar tudo": 27 linhas de tecido e 135 barras no
+  bloco JÁ CORTADO, no fim); 0 peças com rodadas diferentes entre os perfis, 0 cortes fora da rodada do tecido, 0 nº de barra que
+  desce; ordem tecido: 0 peças fora da ordem do Corte do tecido em cada rodada (em `rolo`, dentro do rolo, o melhor encaixe — como
+  antes); etiquetas do Corte Perfil 194/194 na ordem do papel + 156 já cortadas no fim, "Rodada k de 7" = papel; Corte do tecido
+  323/323 + 27; nada fora da folha A4, 0 erros de JS. Pedido SEM baixa (checkpoint do estado): plano emitido, texto dos 5 documentos
+  e etiquetas idênticos byte a byte (fora a hora da emissão); plano de agora sem casar igual fora `rodadas[].numero`; pedido inteiro
+  igual. `npm test` 365 (`test/rodadas-so-o-que-falta.test.mjs`: 8 casos — 7 falham na 14d).
+- ⚠ **Para quem for mexer:** (a) o nº de rodada impresso é o de `numeracaoDasRodadas` — nunca a posição na lista nem o `n` interno;
+  (b) bloco novo de rodada conta só o que falta (`travada !== true`); (c) encaixe novo de perfis casados por partes = bloco a bloco da
+  rodada (nada atravessa rodada); (d) chave nova na rodada entra no retrato — pense em `diferencasDoPlano`.
+- ⚠ **Pendências:** (1) o plano emitido ANTES desta versão segue com a numeração de então até reemitir ("Conferir com o plano de agora"
+  diz); etiquetas já impressas com a rodada antiga: reimprimir as do que falta; (2) em `rolo` (o padrão), dentro do rolo vale o melhor
+  encaixe da cabeça — a ordem EXATA das faixas é Parâmetros → "Na ordem EXATA do Corte do tecido"; (3) fechar por rodada custa barras
+  (acima) — aproveitar a sobra do fim de uma rodada na seguinte embaralharia a rodada de novo (não feito); (4) o "só os perfis" mantém
+  o tecido emitido: quando o nº das rodadas muda, o papel do tecido precisa ser reimpresso (o aviso diz).
+
+## Estado (14/12/2026) — EM PRODUÇÃO desde 14/12/2026 17:03 (commit 104d53d, `aplicar-corte-na-ordem-do-tecido.sh`, versão 2026.12.14a): **O CORTE NA ORDEM DO TECIDO + IMPRIMIR SÓ O QUE FALTA** (leva os limites por perfil e o replanejar depois do já cortado) — a 2026.12.14b (etiquetas só das peças que ainda não foram baixadas) em produção desde 14/12/2026 20:25 a ficha de instalação para imprimir (2026.12.14c) em produção desde 14/12/2026 20:47 e, no deploy da 2026.12.15a, o cliente e o endereço da instalação nela (2026.12.14d, último item)
 Pedido do cliente (14/12), com o PED-2026/0025 já em corte (rolos R-0006 e R-0019 e as rodadas 1 e 2 dos perfis cortados):
 *"gerar o plano para impressão somente do que falta e, em vez de rodadas, sair na sequência de corte dos rolos, lembrando do corte
 das cabeças das peças: se bandô, os demais perfis seguem a sequência; se trilho plus, os demais seguem (...) preciso
@@ -442,7 +501,7 @@ peças."* Um deploy, três entregas:
   do pedido da T4 NÃO veio (fica para depois). Provado no estado real do 0025: o lote sem a chave = a 14b byte a byte (emitido,
   ao vivo, só os perfis); PDF A4 35 folhas, nada fora da folha, 108 blocos e nenhuma especificação partida, 0 erros de JS.
   `npm test` 342.
-- **2026.12.14d — PENDENTE DE DEPLOY (`aplicar-ficha-de-instalacao-cliente.sh`, cumulativo sobre a 14c no ar): O CLIENTE E O ENDEREÇO DA
+- **2026.12.14d — vai no deploy da 2026.12.15a (`aplicar-rodadas-so-o-que-falta.sh`; o `aplicar-ficha-de-instalacao-cliente.sh`, cumulativo sobre a 14c no ar, foi superado): O CLIENTE E O ENDEREÇO DA
   INSTALAÇÃO.** Pedido do cliente (14/12): *"esqueci de pedir uma coisa, na instalação, precisa ter os dados completos do cliente,
   endereço de instalação e etc"*. No 4 · Entrega e instalação, logo depois do bloco de identificação (na 1ª folha, também ao
   imprimir uma parte só; `section.ci`, nunca dividido), o quadro **CLIENTE E ENDEREÇO DA INSTALAÇÃO**: nome e nome fantasia,

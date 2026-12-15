@@ -12,7 +12,17 @@ outra branch no servidor (incidente 16/07/2026). Primeira instalação: `docs/DE
 | 03/08/2026 | `a9009df` | Plano de Corte via Núcleo — `aplicar-plano-corte-nucleo.sh` |
 | 21/07/2026 | `06f5dbe` | F3 BOM+custo na OC + seleção por SKU |
 
-**Pendente (14/12/2026, 4ª entrega): `aplicar-ficha-de-instalacao-cliente.sh`** (versão 2026.12.14d — o cliente e o endereço da
+**Pendente (15/12/2026): `aplicar-rodadas-so-o-que-falta.sh`** (versão 2026.12.15a — as rodadas só do que falta cortar: a rodada sem
+nada a cortar sai e as outras são numeradas 1, 2, 3… sem buraco, o mesmo número no Corte do tecido, no Corte dos perfis, na Separação,
+na Visão geral, na Montagem e nas etiquetas; o já cortado fica fora das rodadas — some com "só o que falta" e, sem a caixa, vai num
+bloco JÁ CORTADO no fim; nos perfis casados, cada rodada fecha as suas barras — a peça tem todos os perfis na rodada do tecido dela, na
+ordem do corte do tecido; as barras já cortadas à parte com o nº do papel. Sem migration; não muda preço, consumo de tecido nem o tecido
+emitido). **Cumulativo: leva a 2026.12.14d abaixo** — depois do `git pull` o `aplicar-ficha-de-instalacao-cliente.sh` aborta e aponta
+este. **O plano já emitido não muda sozinho:** Lote de produção do pedido → Visão geral → "Conferir com o plano de agora" (diz "A
+NUMERAÇÃO DAS RODADAS mudou…") → "Replanejar só os perfis (o tecido fica como está)" → motivo → "Reemitir como versão N" → reimprimir
+"1 Corte do tecido" e "2 Corte dos perfis" com "imprimir só o que falta" marcada (e as etiquetas do Corte Perfil que faltam).
+
+**Vai junto no deploy acima (14/12/2026, 4ª entrega): `aplicar-ficha-de-instalacao-cliente.sh`** (versão 2026.12.14d — o cliente e o endereço da
 instalação na ficha: no 4 · Entrega e instalação, logo depois do cabeçalho, o quadro "CLIENTE E ENDEREÇO DA INSTALAÇÃO" — nome,
 CPF/CNPJ, telefones, e-mail, contato no local, o endereço da instalação (informado no pedido ou do cadastro do cliente), o
 empreendimento e a unidade, o consultor, a entrega e as observações do pedido —, lido do Comercial na hora, nada gravado. Sem
