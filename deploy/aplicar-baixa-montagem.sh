@@ -874,7 +874,7 @@ grep -q "regra === 'sheer_folga_dobrada'" server/src/producao.js && grep -q "son
 grep -q "a migração única das Estruturas" server/test/producao.test.mjs \
   || { echo "ERRO: npm test nao cobre a regra do sheer"; exit 1; }
 grep -q "export const VERSAO = '2026.12.15c';" server/src/server.js \
-  || { echo "ERRO: server.js nao esta na versao 2026.12.15c no /healthz — rode git pull antes"; exit 1; }
+  || { echo "ERRO: server.js nao esta na versao 2026.12.15c — se o git pull trouxe a 2026.12.16a, rode: bash deploy/aplicar-entrega-so-embaladas.sh (cumulativo)"; exit 1; }
 # ── a baixa à mão só até a Montagem (15/12/2026, 2026.12.15c)
 grep -qF "export function setorDaMontagem(ctx) {" server/src/caminho-producao.js \
   && grep -qF "export const BAIXA_ATE = ['embalagem', 'montagem'];" server/src/baixa-embalagem.js \

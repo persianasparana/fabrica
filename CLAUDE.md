@@ -27,8 +27,18 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
 - Coordenação entre conversas: docs no repo `compras` (`PLANO-INTEGRACAO-ERP.md`,
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
-## Estado atual (15/12/2026)
-- **Pendente de deploy (15/12/2026, 3ª entrega): A BAIXA À MÃO SÓ ATÉ A MONTAGEM, dentro da baixa da embalagem do lote** —
+## Estado atual (16/12/2026)
+- **Pendente de deploy (16/12/2026): ENTREGA E INSTALAÇÃO SÓ COM AS PEÇAS JÁ EMBALADAS** — `deploy/aplicar-entrega-so-embaladas.sh`
+  (versão `2026.12.16a`; cumulativo sobre a 15c abaixo, que vai junto, e a 15b; só a página e o manual; sem migration; não muda preço,
+  plano nem etiquetas). Pedido do cliente (16/12): *"imprimir somente as peças já embaladas para entregar aos técnicos e eles não se
+  confundirem"*. No documento 4 (`producao.js docEntrega`), a caixa **"imprimir só as peças já embaladas"** (`#cx-so-emb`, lembrada
+  no `localStorage` `pcp.entrega.soEmbaladas`): o romaneio leva só a peça `embalada` ou `guardada`; a parte sem nenhuma fica fora e a
+  nota IMPRESSA diz quais; na parte que sai incompleta o material de instalação é o das peças da lista (`instDasPecas`: o kit de cada
+  Estrutura × as peças dela — a peça com Estrutura casa pelo nome dela, a sem Estrutura pelo produto do Núcleo; o que varia com a
+  medida sai em faixa "de … a …"), porque a separação por peça (`separar`) não vai na resposta do lote. Provado no navegador com um
+  lote de teste (9: todas × só as embaladas, a nota, a parte fora, "9 de 18", o material pelas peças, a escolha lembrada, a caixa fora
+  do papel, 0 erros de JS). ⚠ Para quem for mexer: duas Estruturas com o MESMO nome no pedido somariam o kit uma da outra (raro).
+- **Pendente de deploy (15/12/2026, 3ª entrega) — vai no script da 16a: A BAIXA À MÃO SÓ ATÉ A MONTAGEM, dentro da baixa da embalagem do lote** —
   `deploy/aplicar-baixa-montagem.sh` (versão `2026.12.15c`; cumulativo sobre a 15b — o script dela aborta depois do `git pull` e aponta
   este; sem migration; não muda preço, plano, consumo nem etiquetas). Pedido do cliente (15/12): *"dentro da baixa de embalagem no lote
   de produção, eu precisava que tivesse a baixa por montagem também"*. No diálogo (por parte e por etiqueta), "Dar baixa até: a

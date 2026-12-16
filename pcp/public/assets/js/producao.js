@@ -83,7 +83,11 @@
   ];
   const DOC = (k) => DOCS.find((x) => x.k === k) || DOCS[0];
   const ETAPAS = DOCS.filter((x) => x.etapa);
+  // 16/12/2026 (2026.12.16a) — "imprimir só as peças já embaladas" na Entrega e instalação: a escolha fica lembrada no navegador
+  const SO_EMB = 'pcp.entrega.soEmbaladas';
+  const lerSoEmb = () => { try { return window.localStorage.getItem(SO_EMB) === '1'; } catch (e) { return false; } };
   const estado = {
+    soEmbaladas: lerSoEmb(),
     pedido: '', doc: 'partes', parte: '', d: null, porId: new Map(), usuario: '', emissao: '', quadro: new Map(), quadroPeloNome: false,
     rodadas: [],        // as rodadas do corte que têm o que cortar ou liberar (pedido por partes)
     rodadasNumeradas: false, // 15/12/2026 — as rodadas com o nº do papel (`numero`: só o que FALTA cortar — plano desde a 2026.12.15a)
@@ -1856,7 +1860,39 @@
   // ── 4 · ENTREGA E INSTALAÇÃO (por parte) — de quem é cada peça e o material que só sai na instalação ──
   function docEntrega() {
     const d = estado.d;
-    const partes = partesNaOrdem().filter((p) => !estado.parte || p.parte === estado.parte);
+    // 16/12/2026 (2026.12.16a) — SÓ AS PEÇAS JÁ EMBALADAS (pedido do cliente: "imprimir somente as peças já embaladas para
+    // entregar aos técnicos e eles não se confundirem"): com a caixa marcada, o romaneio leva só a peça embalada (ou já na
+    // expedição); a parte sem nenhuma fica fora; o material de instalação é o das peças da lista, pelo kit de cada estrutura
+    const soEmb = !!estado.soEmbaladas;
+    const pronta = (p) => !!(p && (p.embalada || p.guardada));
+    const todas = partesNaOrdem().filter((p) => !estado.parte || p.parte === estado.parte);
+    const ficaramFora = [];
+    const partes = !soEmb ? todas : todas.map((parte) => {
+      const comodos = parte.comodos.map((c) => ({ ...c, pecas: c.pecas.filter((id) => pronta(peca(id))) })).filter((c) => c.pecas.length);
+      const n = comodos.reduce((s, c) => s + c.pecas.length, 0);
+      if (!n) { ficaramFora.push(parte.parte); return null; }
+      return { ...parte, comodos, prontas: n };
+    }).filter(Boolean);
+    // o material de instalação das peças da lista (só quando a lista não é a parte inteira): o kit de cada estrutura × as peças
+    // dela; o material que varia com a medida (as garras pela largura) sai como faixa "de … a …"
+    const instDasPecas = (parte) => {
+      const ids = parte.comodos.flatMap((c) => c.pecas);
+      const soma = new Map();
+      for (const k of parte.kits || []) {
+        const n = ids.filter((id) => { const p = peca(id); return p && (p.estrutura ? k.origem !== 'nucleo' && p.estrutura.nome === k.estrutura : k.origem === 'nucleo' && (p.produto_nome || p.produto || null) === k.produto); }).length;
+        if (!n) continue;
+        for (const it of k.itens || []) {
+          if (it.destino !== 'instalacao') continue;
+          const kk = `${it.nome}|${it.un || ''}`;
+          const g = soma.get(kk) || { nome: it.nome, un: it.un, min: 0, max: 0 };
+          g.min += (it.varia ? Number(it.min) || 0 : Number(it.qtd) || 0) * n;
+          g.max += (it.varia ? Number(it.max) || 0 : Number(it.qtd) || 0) * n;
+          soma.set(kk, g);
+        }
+      }
+      return [...soma.values()].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+        .map((g) => ({ nome: g.nome, un: g.un, qtd: g.max, faixa: Math.abs(g.max - g.min) > 1e-9 ? g.min : null }));
+    };
     // 08/12/2026 — a especificação COMPLETA da peça (tudo o que a venda preencheu: acionamento, motor/controle, lado e
     // altura do comando, local e tipo do local de instalação, cores, bandô, opções da cortina, observação…). Quem monta
     // é o servidor (`especificacao` da peça); servidor anterior: o que a peça já trazia (o básico de antes + detalhes)
@@ -1942,15 +1978,16 @@
         }
         return blocosDoComodo(c.comodo, grupos, unica);
       }).join('');
-      const inst = (parte.separacao && parte.separacao.instalacao) || [];
+      const parcial = soEmb && parte.prontas < parte.pecas;
+      const inst = parcial ? instDasPecas(parte) : ((parte.separacao && parte.separacao.instalacao) || []);
       const material = inst.length ? `<h2>Material de instalação ${temPartes() ? `da ${esc(parte.parte)}` : 'do pedido'} — separar SÓ quando ${temPartes() ? 'a parte' : 'o pedido'} sair para instalar</h2>
         <table><thead><tr><th>Material</th><th class="n" style="width:92px">Quantidade</th><th style="width:44px">Un.</th><th style="width:180px">Observação</th><th class="c" style="width:62px">Separado</th><th style="width:88px">REAL usado</th><th style="width:88px">REAL devolvido</th></tr></thead>
-        <tbody>${inst.map((m) => `<tr><td><b>${esc(m.nome)}</b>${m.sku ? ` <span class="etq" style="font-weight:500">${esc(m.sku)}</span>` : ''}</td><td class="n forte">${qtd(m.qtd)}</td><td>${esc(m.un || '')}</td><td class="sec2">${esc(m.obs || '')}${m.origem === 'nucleo' ? `${m.obs ? ' · ' : ''}pela receita do Núcleo` : ''}</td><td class="c"><span class="cx"></span></td><td></td><td></td></tr>`).join('')}</tbody></table>
-        <div class="nota">Quantidade calculada peça a peça (as garras, pela largura de cada peça). O que voltar da obra é anotado em “REAL devolvido” e lançado no planejado × consumido.</div>`
+        <tbody>${inst.map((m) => `<tr><td><b>${esc(m.nome)}</b>${m.sku ? ` <span class="etq" style="font-weight:500">${esc(m.sku)}</span>` : ''}</td><td class="n forte">${m.faixa != null ? `${qtd(m.faixa)} a ${qtd(m.qtd)}` : qtd(m.qtd)}</td><td>${esc(m.un || '')}</td><td class="sec2">${m.faixa != null ? 'varia com a medida de cada peça — confira' : ''}${esc(m.obs || '')}${m.origem === 'nucleo' ? `${m.obs ? ' · ' : ''}pela receita do Núcleo` : ''}</td><td class="c"><span class="cx"></span></td><td></td><td></td></tr>`).join('')}</tbody></table>
+        <div class="nota">${parcial ? `Só o material das ${parte.prontas} peça(s) desta lista (o kit de cada Estrutura × as peças dela). ` : ''}Quantidade calculada peça a peça (as garras, pela largura de cada peça). O que voltar da obra é anotado em “REAL devolvido” e lançado no planejado × consumido.</div>`
         : `<div class="nota">Nenhum material de instalação cadastrado para as peças ${temPartes() ? 'desta parte' : 'do pedido'} (o destino “instalação” de cada componente é marcado na Estrutura do Produto).</div>`;
       const nComodos = parte.comodos.filter((c) => c.comodo).length;
       const situacao = a.na_expedicao ? 'toda na expedição' : (a.pronta ? 'PRONTA — todas embaladas' : `embaladas ${a.embaladas} de ${parte.pecas}`);
-      return `<div class="sec${i && d.resumo.pecas > 40 ? ' quebra' : ''}"><span class="g">${esc(String(parte.parte).toUpperCase())}</span><span class="d">${temPartes() ? `${parte.rodada}ª a entregar · ` : ''}${parte.pecas} peça(s) = ${parte.pecas} volume(s)${nComodos ? ` · ${nComodos} ${rotComodo().toLowerCase()}(s)` : ''}</span>
+      return `<div class="sec${i && d.resumo.pecas > 40 ? ' quebra' : ''}"><span class="g">${esc(String(parte.parte).toUpperCase())}</span><span class="d">${temPartes() ? `${parte.rodada}ª a entregar · ` : ''}${parcial ? `${parte.prontas} de ${parte.pecas} peça(s) — só as embaladas = ${parte.prontas} volume(s)` : `${parte.pecas} peça(s) = ${parte.pecas} volume(s)`}${nComodos ? ` · ${nComodos} ${rotComodo().toLowerCase()}(s)` : ''}</span>
           <span class="dir">${situacao}</span></div>
         <table><thead>${unica ? `<tr class="item"><th colspan="5"><span class="rot">${temPartes() ? 'Todas as peças desta parte' : 'Todas as peças do pedido'}</span>${unica}</th></tr>` : ''}<tr><th style="width:104px">Etiqueta</th><th class="n" style="width:118px">Medida L × A (cm)</th><th class="c" style="width:92px">Situação</th><th class="c" style="width:58px">Saiu</th><th class="c" style="width:62px">Instalada</th></tr></thead>
         ${comodos}</table>
@@ -1960,6 +1997,12 @@
     return `${bloco(estado.parte ? { sub: `${estado.parte} · romaneio e material de instalação` } : null)}
       ${quadroDoCliente()}
       ${faixaDoPlano()}
+      ${(() => {
+        const caixa = `<label class="no-print" style="display:inline-flex;gap:6px;align-items:center;margin-left:6px;font-weight:600"><input type="checkbox" id="cx-so-emb"${soEmb ? ' checked' : ''}> imprimir só as peças já embaladas</label>`;
+        if (!soEmb) return `<div class="nt instr no-print"><span class="sinal">PEÇAS</span><div>Mostrando <b>todas as peças</b>, embaladas ou não.${caixa}</div></div>`;
+        const n = partes.reduce((s, p) => s + p.prontas, 0); const m = todas.reduce((s, p) => s + p.pecas, 0);
+        return `<div class="nt instr"><span class="sinal">SÓ AS EMBALADAS</span><div>Esta impressão traz <b>só as ${n} peça(s) já embaladas</b>, de ${m}: as outras ainda estão na produção e não saem nesta entrega.${ficaramFora.length ? ` Sem nenhuma embalada (fora desta impressão): <b>${esc(ficaramFora.join(', '))}</b>.` : ''}${caixa}</div></div>`;
+      })()}
       ${avisos(d.avisos)}
       ${comoFazer([
     `<b>${temPartes() ? 'Uma parte por entrega.' : 'O pedido numa entrega.'}</b> Confira pela etiqueta cada volume que sai — a lista diz de que ${rotComodo().toLowerCase()} é cada peça.`,
@@ -1969,7 +2012,7 @@
     temPartes() ? 'A agenda e a baixa da entrega são feitas na <b>Logística</b>, por parte (Expedição → Por partes).' : 'A agenda e a baixa da entrega são feitas na <b>Logística</b> (Expedição).',
   ])}
       ${legendaDasPartes()}
-      ${blocos || atencao('Nenhuma parte com este nome neste pedido.')}
+      ${blocos || atencao(soEmb && todas.length ? 'Nenhuma peça embalada ainda — desmarque "imprimir só as peças já embaladas" para ver o romaneio inteiro.' : 'Nenhuma parte com este nome neste pedido.')}
       ${fim()}`;
   }
 
@@ -2452,6 +2495,7 @@
       await aposMudarOPlano();
     });
     liga('#cx-so-falta', async (el) => { estado.mostrarTudo = !el.checked; render(); });
+    liga('#cx-so-emb', async (el) => { estado.soEmbaladas = el.checked; try { window.localStorage.setItem(SO_EMB, el.checked ? '1' : '0'); } catch (e) { /* sem memória: vale só nesta página */ } render(); });
     liga('#sel-sequencia', async (el) => {
       el.disabled = true;
       await api('pcp/pedido/producao/sequencia', { method: 'PUT', body: { pedido: estado.pedido, sequencia: el.value || null } });
