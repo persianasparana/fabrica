@@ -104,5 +104,14 @@ for m in re.finditer(r'\[ -f ([^\s\]]+) \]', texto):
         print(f'  ✗ FALSO ALARME: {arq} nao existe')
         falhas += 1
 
+# 16/12/2026 — o texto de um grep entre ASPAS DUPLAS com $ ou ` sem barra é EXPANDIDO pelo bash antes do grep: "${out.ate}" aborta
+# o deploy com "bad substitution" (com set -u, "$1" para com "unbound variable") — o texto vai entre aspas simples
+for m in re.finditer(r'grep -[A-Za-z]*q[A-Za-z]* "((?:[^"\\]|\\.)*)"', texto):
+    total += 1
+    if re.search(r'(?<!\\)(\$[{(A-Za-z_0-9]|`)', m.group(1)):
+        linha = texto.count('\n', 0, m.start()) + 1
+        print(f'  ✗ EXPANDE NO BASH (linha {linha}): "{m.group(1)[:60]}" — use aspas simples ou escape o $ e a crase')
+        falhas += 1
+
 print(f'\n{total} guarda(s) · {falhas} falha(s)')
 sys.exit(1 if falhas else 0)

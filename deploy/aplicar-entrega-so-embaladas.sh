@@ -898,7 +898,7 @@ grep -qF "export function setorDaMontagem(ctx) {" server/src/caminho-producao.js
   && grep -qF "if (m && m.fim) { puladas.push({ peca: Number(p.id), etiqueta, motivo: 'ja_montada' }); continue; }" server/src/baixa-embalagem.js \
   && grep -qF "const montagem = alvo.ate === 'montagem' ? setorDaMontagem(ctx) : null;" server/src/baixa-embalagem-db.js \
   && grep -qF "tipo IN ('embalagem', 'montagem')" server/src/baixa-embalagem-db.js \
-  && grep -qF "producao.baixa_${out.ate}." server/src/routes/pcp.js \
+  && grep -qF 'producao.baixa_${out.ate}.' server/src/routes/pcp.js \
   || { echo "ERRO: caminho-producao.js / baixa-embalagem.js / baixa-embalagem-db.js / routes/pcp.js sem a baixa ate a montagem — rode git pull antes"; exit 1; }
 grep -qF "'emb-ate': (el) => {" pcp/public/assets/js/producao-embalagem.js && grep -qF "Baixa só até a Montagem" pcp/public/assets/js/manual.js \
   && grep -qF "baixa até a MONTAGEM: fecha os cortes que faltam e a Montagem" server/test/baixa-embalagem.test.mjs \
