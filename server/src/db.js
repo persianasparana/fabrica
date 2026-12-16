@@ -995,6 +995,10 @@ export async function migrate() {
       desfeita          JSONB
     )`);
   await q(`CREATE INDEX IF NOT EXISTS idx_baixas_manuais_pedido ON pcp_baixas_manuais (pedido, id)`);
+  // 16/12/2026 (2026.12.16b) — A BAIXA DA INSTALAÇÃO (Lote → 4 · Entrega e instalação): a peça instalada no cliente sai das
+  // próximas impressões do documento 4. Só a marca — não mexe nas etapas, na embalagem, no Comercial nem na Logística
+  await q(`ALTER TABLE pcp_pecas ADD COLUMN IF NOT EXISTS instalada_em TIMESTAMPTZ`);
+  await q(`ALTER TABLE pcp_pecas ADD COLUMN IF NOT EXISTS instalada_por VARCHAR(160)`);
   // a sequência nunca fica ATRÁS do maior código gravado (banco montado de um retrato — CSV sem a sequência —
   // daria "R-0001 já existe" no 1º rolo novo). Só avança: código de rolo excluído não volta a ser usado.
   await q(`

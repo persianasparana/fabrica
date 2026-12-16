@@ -74,6 +74,7 @@ import { comprasHabilitado } from '../compras-client.js';
 import { sincronizarConclusaoItem, baixarMateriaisDaPeca, baixarMateriaisDasPecas, avancarCicloDoPedido } from '../bipagem-efeitos.js';
 // 15/12/2026 (2026.12.15b) — a BAIXA MANUAL DA EMBALAGEM pelo Lote (por parte e por etiqueta) e o desfazer
 import { baixaDaEmbalagem, desfazerBaixaDaEmbalagem, baixasDaEmbalagem } from '../baixa-embalagem-db.js';
+import { marcarInstalacao, gravarInstalacao } from '../instalacao.js'; // 16/12/2026 — a baixa da instalação (documento 4)
 import { soltarReservasDoPedido } from '../tecido-estoque-db.js'; // 07/12/2026 — pedido excluído solta a reserva dos rolos
 
 const r = Router();
@@ -624,6 +625,8 @@ r.get(
     // 14/12/2026 — a ESPECIFICAÇÃO COMPLETA de cada peça (tudo o que a venda preencheu), do item como está AGORA: entra
     // depois do plano — fora do retrato emitido e da comparação com o plano de agora (`especificacao-pedido.js`)
     const lote = await comEspecificacao(doc, pedido);
+    // 16/12/2026 (2026.12.16b) — a BAIXA DA INSTALAÇÃO e a MONTAGEM concluída de cada peça (documento 4): ao vivo, fora do retrato
+    await marcarInstalacao(lote, pedido).catch((e) => console.warn(`[lote] instalacao do ${pedido}: ${e.message}`));
     // as ETIQUETAS do pedido: em que sequência cada setor imprimiu e se essa ordem ainda é a deste plano
     const resposta = {
       ...lote, etiquetas: await etiquetasImpressas(pedido, doc).catch(() => null), cortado: await marcasDoCorte(pedido).catch(() => null),
@@ -670,6 +673,20 @@ r.post(
     const out = await desfazerBaixaDaEmbalagem(req.params.id, { userId: req.session.user.id, userNome: req.session.user.full_name });
     await audit(req.session.user.id, 'pcp', `producao.baixa_${out.tipo}.desfeita.${out.tipo === 'montagem' ? out.pecas_voltaram : out.pecas_reabertas}p`, { entityType: 'pcp_pedido', entityId: out.pedido });
     res.json(out);
+  })
+);
+
+// 16/12/2026 (2026.12.16b) — A BAIXA DA INSTALAÇÃO (Lote → 4 · Entrega e instalação; pedido do cliente: "uma espécie de baixa do
+// que já foi instalado para imprimir as próximas somente as novas peças montadas"): marca as peças instaladas no cliente
+// ({ instalada: true }) ou volta ({ instalada: false }). Só a marca. Quem bipa ou quem edita a fila — os mesmos da baixa da embalagem
+r.put(
+  '/pedido/producao/instalacao',
+  requireCsrf,
+  requireUmaDe(['bipagem', 'editar'], ['fila', 'editar']),
+  ah(async (req, res) => {
+    const out = await gravarInstalacao(req.body, { userNome: req.session.user.full_name });
+    if (out.alteradas) await audit(req.session.user.id, 'pcp', `producao.instalacao.${out.instalada ? 'baixa' : 'volta'}.${out.alteradas}p`, { entityType: 'pcp_pedido', entityId: out.pedido });
+    res.json({ ok: true, ...out });
   })
 );
 

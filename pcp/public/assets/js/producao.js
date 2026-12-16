@@ -83,11 +83,15 @@
   ];
   const DOC = (k) => DOCS.find((x) => x.k === k) || DOCS[0];
   const ETAPAS = DOCS.filter((x) => x.etapa);
-  // 16/12/2026 (2026.12.16a) — "imprimir só as peças já embaladas" na Entrega e instalação: a escolha fica lembrada no navegador
-  const SO_EMB = 'pcp.entrega.soEmbaladas';
-  const lerSoEmb = () => { try { return window.localStorage.getItem(SO_EMB) === '1'; } catch (e) { return false; } };
+  // 16/12/2026 — o documento 4 · Entrega e instalação: QUAIS peças entram (todas · só as já montadas · só as já embaladas —
+  // 2026.12.16a) e se as já INSTALADAS ficam de fora (a baixa da instalação, 2026.12.16b); a escolha fica lembrada no navegador
+  // (quem marcou "só as embaladas" na 16a continua com ela)
+  const K_PECAS = 'pcp.entrega.pecas'; const K_SEM_INST = 'pcp.entrega.semInstaladas';
+  const lerLocal = (k) => { try { return window.localStorage.getItem(k); } catch (e) { return null; } };
+  const gravarLocal = (k, v) => { try { window.localStorage.setItem(k, v); } catch (e) { /* sem memória: vale só nesta página */ } };
+  const lerModoEntrega = () => { const v = lerLocal(K_PECAS); return ['todas', 'montadas', 'embaladas'].includes(v) ? v : (lerLocal('pcp.entrega.soEmbaladas') === '1' ? 'embaladas' : 'todas'); };
   const estado = {
-    soEmbaladas: lerSoEmb(),
+    entregaPecas: lerModoEntrega(), semInstaladas: lerLocal(K_SEM_INST) !== '0', ultimaInst: null,
     pedido: '', doc: 'partes', parte: '', d: null, porId: new Map(), usuario: '', emissao: '', quadro: new Map(), quadroPeloNome: false,
     rodadas: [],        // as rodadas do corte que têm o que cortar ou liberar (pedido por partes)
     rodadasNumeradas: false, // 15/12/2026 — as rodadas com o nº do papel (`numero`: só o que FALTA cortar — plano desde a 2026.12.15a)
@@ -1863,15 +1867,22 @@
     // 16/12/2026 (2026.12.16a) — SÓ AS PEÇAS JÁ EMBALADAS (pedido do cliente: "imprimir somente as peças já embaladas para
     // entregar aos técnicos e eles não se confundirem"): com a caixa marcada, o romaneio leva só a peça embalada (ou já na
     // expedição); a parte sem nenhuma fica fora; o material de instalação é o das peças da lista, pelo kit de cada estrutura
-    const soEmb = !!estado.soEmbaladas;
-    const pronta = (p) => !!(p && (p.embalada || p.guardada));
+    // 16/12/2026 (2026.12.16b) — A BAIXA DA INSTALAÇÃO (pedido do cliente: "uma espécie de baixa do que já foi instalado para
+    // imprimir as próximas somente as novas peças montadas"): a peça marcada como instalada (coluna Instalada, na tela, ou o botão
+    // da parte) fica de fora com "deixar de fora as já instaladas"; e as peças podem ser só as já MONTADAS (montagem concluída)
+    const modo = estado.entregaPecas || 'todas';
+    const semInst = estado.semInstaladas !== false;
+    const pronta = (p) => (modo === 'embaladas' ? !!(p.embalada || p.guardada) : (modo === 'montadas' ? !!(p.montada || p.embalada || p.guardada) : true));
+    const entra = (p) => !p || (pronta(p) && !(semInst && p.instalada));
+    const oQue = [modo === 'embaladas' ? 'só as embaladas' : (modo === 'montadas' ? 'só as montadas' : ''), semInst ? 'sem as já instaladas' : ''].filter(Boolean).join(', ') || 'todas';
     const todas = partesNaOrdem().filter((p) => !estado.parte || p.parte === estado.parte);
     const ficaramFora = [];
-    const partes = !soEmb ? todas : todas.map((parte) => {
-      const comodos = parte.comodos.map((c) => ({ ...c, pecas: c.pecas.filter((id) => pronta(peca(id))) })).filter((c) => c.pecas.length);
+    const partes = todas.map((parte) => {
+      const instaladas = parte.comodos.reduce((s, c) => s + c.pecas.filter((id) => { const p = peca(id); return p && p.instalada; }).length, 0);
+      const comodos = parte.comodos.map((c) => ({ ...c, pecas: c.pecas.filter((id) => entra(peca(id))) })).filter((c) => c.pecas.length);
       const n = comodos.reduce((s, c) => s + c.pecas.length, 0);
       if (!n) { ficaramFora.push(parte.parte); return null; }
-      return { ...parte, comodos, prontas: n };
+      return { ...parte, comodos, prontas: n, instaladas };
     }).filter(Boolean);
     // o material de instalação das peças da lista (só quando a lista não é a parte inteira): o kit de cada estrutura × as peças
     // dela; o material que varia com a medida (as garras pela largura) sai como faixa "de … a …"
@@ -1921,8 +1932,8 @@
     const linhaPeca = (p) => `<tr>
           <td>${idDaPeca(p)}${p.etiqueta && p.item_seq != null ? `<span class="doitem">item ${p.item_seq}</span>` : ''}</td>
           <td class="n forte">${cm(p.largura_cm)} × ${cm(p.altura_cm)}</td>
-          <td class="c">${p.guardada ? 'na expedição' : (p.embalada ? 'embalada' : '<span class="sec2">em produção</span>')}</td>
-          <td class="c"><span class="cx"></span></td><td class="c"><span class="cx"></span></td></tr>`;
+          <td class="c">${p.instalada ? '<b>instalada</b>' : (p.guardada ? 'na expedição' : (p.embalada ? 'embalada' : (p.montada ? 'montada' : '<span class="sec2">em produção</span>')))}</td>
+          <td class="c"><span class="cx"></span></td><td class="c" style="white-space:nowrap">${p.instalada ? `<b title="instalada em ${esc(p.instalada_em || '')}${p.instalada_por ? ` · baixa por ${esc(p.instalada_por)}` : ''}">${esc(String(p.instalada_em || '').slice(0, 5))}</b>` : '<span class="cx"></span>'}<input type="checkbox" class="no-print" data-acao="inst-peca" data-id="${Number(p.id)}"${p.instalada ? ' checked' : ''} title="Baixa da instalação desta peça (marcada = instalada)" style="margin:0 0 0 4px;vertical-align:middle"></td></tr>`;
     // 09/12/2026 — no PAPEL a especificação fica na MESMA folha das peças a que ela vale: cada bloco — o cômodo, ou o
     // pedaço dele que cabe numa folha — é um <tbody class="blk"> que não se divide entre duas folhas (`break-inside:
     // avoid`, producao.html). O cômodo maior que uma folha é dividido, e cada pedaço repete o cômodo e a especificação
@@ -1978,7 +1989,7 @@
         }
         return blocosDoComodo(c.comodo, grupos, unica);
       }).join('');
-      const parcial = soEmb && parte.prontas < parte.pecas;
+      const parcial = parte.prontas < parte.pecas;
       const inst = parcial ? instDasPecas(parte) : ((parte.separacao && parte.separacao.instalacao) || []);
       const material = inst.length ? `<h2>Material de instalação ${temPartes() ? `da ${esc(parte.parte)}` : 'do pedido'} — separar SÓ quando ${temPartes() ? 'a parte' : 'o pedido'} sair para instalar</h2>
         <table><thead><tr><th>Material</th><th class="n" style="width:92px">Quantidade</th><th style="width:44px">Un.</th><th style="width:180px">Observação</th><th class="c" style="width:62px">Separado</th><th style="width:88px">REAL usado</th><th style="width:88px">REAL devolvido</th></tr></thead>
@@ -1986,9 +1997,12 @@
         <div class="nota">${parcial ? `Só o material das ${parte.prontas} peça(s) desta lista (o kit de cada Estrutura × as peças dela). ` : ''}Quantidade calculada peça a peça (as garras, pela largura de cada peça). O que voltar da obra é anotado em “REAL devolvido” e lançado no planejado × consumido.</div>`
         : `<div class="nota">Nenhum material de instalação cadastrado para as peças ${temPartes() ? 'desta parte' : 'do pedido'} (o destino “instalação” de cada componente é marcado na Estrutura do Produto).</div>`;
       const nComodos = parte.comodos.filter((c) => c.comodo).length;
-      const situacao = a.na_expedicao ? 'toda na expedição' : (a.pronta ? 'PRONTA — todas embaladas' : `embaladas ${a.embaladas} de ${parte.pecas}`);
-      return `<div class="sec${i && d.resumo.pecas > 40 ? ' quebra' : ''}"><span class="g">${esc(String(parte.parte).toUpperCase())}</span><span class="d">${temPartes() ? `${parte.rodada}ª a entregar · ` : ''}${parcial ? `${parte.prontas} de ${parte.pecas} peça(s) — só as embaladas = ${parte.prontas} volume(s)` : `${parte.pecas} peça(s) = ${parte.pecas} volume(s)`}${nComodos ? ` · ${nComodos} ${rotComodo().toLowerCase()}(s)` : ''}</span>
-          <span class="dir">${situacao}</span></div>
+      const situacao = (a.na_expedicao ? 'toda na expedição' : (a.pronta ? 'PRONTA — todas embaladas' : `embaladas ${a.embaladas} de ${parte.pecas}`)) + (parte.instaladas ? ` · instaladas ${parte.instaladas}` : '');
+      // a baixa da instalação da parte inteira (as peças desta lista que ainda não têm a baixa) — só na tela
+      const naoInst = parte.comodos.flatMap((c) => c.pecas).filter((id) => { const p = peca(id); return p && !p.instalada; });
+      const baixaInst = naoInst.length ? `<div class="no-print" style="margin:2px 0 6px"><button class="mini" data-acao="inst-parte" data-parte="${esc(parte.parte)}" data-ids="${naoInst.join(',')}">Baixa da instalação: as ${naoInst.length} peça(s) ${temPartes() ? 'desta parte ' : ''}nesta lista foram instaladas</button> <span class="sec2">(ou marque peça a peça na coluna Instalada)</span></div>` : '';
+      return `<div class="sec${i && d.resumo.pecas > 40 ? ' quebra' : ''}"><span class="g">${esc(String(parte.parte).toUpperCase())}</span><span class="d">${temPartes() ? `${parte.rodada}ª a entregar · ` : ''}${parcial ? `${parte.prontas} de ${parte.pecas} peça(s) — ${oQue} = ${parte.prontas} volume(s)` : `${parte.pecas} peça(s) = ${parte.pecas} volume(s)`}${nComodos ? ` · ${nComodos} ${rotComodo().toLowerCase()}(s)` : ''}</span>
+          <span class="dir">${situacao}</span></div>${baixaInst}
         <table><thead>${unica ? `<tr class="item"><th colspan="5"><span class="rot">${temPartes() ? 'Todas as peças desta parte' : 'Todas as peças do pedido'}</span>${unica}</th></tr>` : ''}<tr><th style="width:104px">Etiqueta</th><th class="n" style="width:118px">Medida L × A (cm)</th><th class="c" style="width:92px">Situação</th><th class="c" style="width:58px">Saiu</th><th class="c" style="width:62px">Instalada</th></tr></thead>
         ${comodos}</table>
         ${material}
@@ -1998,10 +2012,22 @@
       ${quadroDoCliente()}
       ${faixaDoPlano()}
       ${(() => {
-        const caixa = `<label class="no-print" style="display:inline-flex;gap:6px;align-items:center;margin-left:6px;font-weight:600"><input type="checkbox" id="cx-so-emb"${soEmb ? ' checked' : ''}> imprimir só as peças já embaladas</label>`;
-        if (!soEmb) return `<div class="nt instr no-print"><span class="sinal">PEÇAS</span><div>Mostrando <b>todas as peças</b>, embaladas ou não.${caixa}</div></div>`;
-        const n = partes.reduce((s, p) => s + p.prontas, 0); const m = todas.reduce((s, p) => s + p.pecas, 0);
-        return `<div class="nt instr"><span class="sinal">SÓ AS EMBALADAS</span><div>Esta impressão traz <b>só as ${n} peça(s) já embaladas</b>, de ${m}: as outras ainda estão na produção e não saem nesta entrega.${ficaramFora.length ? ` Sem nenhuma embalada (fora desta impressão): <b>${esc(ficaramFora.join(', '))}</b>.` : ''}${caixa}</div></div>`;
+        // quais peças entram e a baixa da instalação (só na tela); a nota IMPRESSA diz o que ficou de fora
+        const nInst = (d.pecas || []).filter((p) => p.instalada).length;
+        const opc = (v, t) => `<option value="${v}"${modo === v ? ' selected' : ''}>${t}</option>`;
+        const ctrl = `<span class="no-print" style="display:inline-flex;gap:12px;align-items:center;flex-wrap:wrap;margin-left:6px;font-weight:600">
+          <label>Peças: <select id="sel-entrega-pecas">${opc('todas', 'todas')}${opc('montadas', 'só as já montadas')}${opc('embaladas', 'só as já embaladas')}</select></label>
+          <label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="cx-sem-inst"${semInst ? ' checked' : ''}> deixar de fora as já instaladas (${nInst})</label>
+          ${estado.ultimaInst ? `<button class="mini" data-acao="inst-desfazer">desfazer a última baixa da instalação (${estado.ultimaInst.ids.length} peça(s))</button>` : ''}</span>`;
+        let instFora = 0; let naoProntas = 0; let m = 0;
+        for (const parte of todas) for (const c of parte.comodos) for (const id of c.pecas) {
+          const p = peca(id); m += 1;
+          if (p && semInst && p.instalada) instFora += 1; else if (p && !pronta(p)) naoProntas += 1;
+        }
+        const n = partes.reduce((s, p) => s + p.prontas, 0);
+        if (n === m) return `<div class="nt instr no-print"><span class="sinal">PEÇAS</span><div>Mostrando <b>todas as ${m} peça(s)</b>${nInst ? ` — ${nInst} já com a baixa da instalação (coluna Instalada)` : ''}. Depois da instalação, dê a baixa na coluna <b>Instalada</b> (ou no botão da parte): com "deixar de fora as já instaladas", a próxima impressão leva só as peças novas.${ctrl}</div></div>`;
+        const fora = [instFora ? `${instFora} já instalada(s)` : '', naoProntas ? `${naoProntas} ainda na produção (não ${modo === 'montadas' ? 'montada' : 'embalada'}s)` : ''].filter(Boolean);
+        return `<div class="nt instr"><span class="sinal">NESTA IMPRESSÃO</span><div>Esta impressão traz <b>só as ${n} peça(s) ${oQue}</b>, de ${m}${fora.length ? ` — ficaram de fora: ${fora.join('; ')}` : ''}.${ficaramFora.length ? ` Sem nenhuma peça nesta impressão: <b>${esc(ficaramFora.join(', '))}</b>.` : ''}${ctrl}</div></div>`;
       })()}
       ${avisos(d.avisos)}
       ${comoFazer([
@@ -2012,7 +2038,7 @@
     temPartes() ? 'A agenda e a baixa da entrega são feitas na <b>Logística</b>, por parte (Expedição → Por partes).' : 'A agenda e a baixa da entrega são feitas na <b>Logística</b> (Expedição).',
   ])}
       ${legendaDasPartes()}
-      ${blocos || atencao(soEmb && todas.length ? 'Nenhuma peça embalada ainda — desmarque "imprimir só as peças já embaladas" para ver o romaneio inteiro.' : 'Nenhuma parte com este nome neste pedido.')}
+      ${blocos || atencao(todas.length ? `Nenhuma peça ${esc(oQue)} agora — mude a escolha de "Peças" (ou desmarque "deixar de fora as já instaladas") para ver o romaneio inteiro.` : 'Nenhuma parte com este nome neste pedido.')}
       ${fim()}`;
   }
 
@@ -2266,6 +2292,25 @@
     estado.ordem = ordem;
     render();
   };
+  // 16/12/2026 (2026.12.16b) — A BAIXA DA INSTALAÇÃO (documento 4): marca (ou volta) as peças e redesenha — com "deixar de fora as
+  // já instaladas", a peça marcada sai da lista; a última baixa pode ser desfeita no topo do documento
+  async function darBaixaDaInstalacao(ids, instalada, desfazendo) {
+    const out = await api('pcp/pedido/producao/instalacao', { method: 'PUT', body: { pedido: estado.pedido, pecas: ids, instalada } });
+    const hoje = new Date().toLocaleDateString('pt-BR');
+    for (const id of ids) {
+      const p = peca(id);
+      if (!p) continue;
+      if (instalada && !p.instalada) { p.instalada_em = hoje; p.instalada_por = estado.usuario || null; }
+      if (!instalada) { p.instalada_em = null; p.instalada_por = null; }
+      p.instalada = instalada;
+    }
+    estado.ultimaInst = desfazendo || !out.alteradas ? null : { ids, instalada };
+    estado.recadoSinal = 'INSTALAÇÃO';
+    estado.recadoOk = desfazendo ? `Desfeito: ${out.alteradas} peça(s) ${instalada ? 'de novo com' : 'sem'} a baixa da instalação.`
+      : (instalada ? `${out.alteradas} peça(s) com a baixa da instalação${out.ja_estavam ? ` (${out.ja_estavam} já tinham)` : ''}${estado.semInstaladas !== false ? ' — saíram da lista e ficam fora das próximas impressões' : ''}.`
+        : `${out.alteradas} peça(s) voltaram a "não instalada" — entram de novo nas impressões.`);
+    render();
+  }
   async function comErro(fn) {
     try { estado.recado = ''; estado.recadoOk = ''; estado.recadoSinal = ''; await fn(); } catch (e) { estado.recado = e.message; render(); window.scrollTo(0, 0); }
   }
@@ -2357,6 +2402,13 @@
   // emitir / reemitir: um clique = uma emissão (o duplo clique disputava a "versão 1")
   const umaVez = async (fn) => { if (estado.emitindo) return; estado.emitindo = true; try { await comErro(fn); } finally { estado.emitindo = false; } };
   const ACOES = {
+    'inst-peca': (el) => comErro(() => darBaixaDaInstalacao([Number(el.getAttribute('data-id'))], !!el.checked)),
+    'inst-parte': (el) => comErro(async () => {
+      const ids = String(el.getAttribute('data-ids') || '').split(',').map(Number).filter((n) => n > 0);
+      if (!ids.length || !window.confirm(`Dar a baixa da INSTALAÇÃO das ${ids.length} peça(s) de ${el.getAttribute('data-parte')} que estão nesta lista?\n\nElas ficam marcadas como instaladas e saem das próximas impressões deste documento (com "deixar de fora as já instaladas"). A peça que não foi instalada: desmarque depois na coluna Instalada (ou "desfazer a última baixa da instalação").`)) return;
+      await darBaixaDaInstalacao(ids, true);
+    }),
+    'inst-desfazer': () => comErro(async () => { const u = estado.ultimaInst; if (u) await darBaixaDaInstalacao(u.ids, !u.instalada, true); }),
     emitir: () => umaVez(async () => { const r = await api('pcp/pedido/producao/emitir', { method: 'POST', body: { pedido: estado.pedido } }); await carregar(); render(); avisoDaReserva(r); }),
     reemitir: () => umaVez(async () => {
       const motivo = ($('#in-motivo') || {}).value || '';
@@ -2495,7 +2547,8 @@
       await aposMudarOPlano();
     });
     liga('#cx-so-falta', async (el) => { estado.mostrarTudo = !el.checked; render(); });
-    liga('#cx-so-emb', async (el) => { estado.soEmbaladas = el.checked; try { window.localStorage.setItem(SO_EMB, el.checked ? '1' : '0'); } catch (e) { /* sem memória: vale só nesta página */ } render(); });
+    liga('#sel-entrega-pecas', async (el) => { estado.entregaPecas = el.value; gravarLocal(K_PECAS, el.value); render(); });
+    liga('#cx-sem-inst', async (el) => { estado.semInstaladas = el.checked; gravarLocal(K_SEM_INST, el.checked ? '1' : '0'); render(); });
     liga('#sel-sequencia', async (el) => {
       el.disabled = true;
       await api('pcp/pedido/producao/sequencia', { method: 'PUT', body: { pedido: estado.pedido, sequencia: el.value || null } });

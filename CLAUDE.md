@@ -28,7 +28,18 @@ de barras) e **Ficha de Produção**. É o consumidor de produção do **Pedido 
   `MAPA-DO-SERVIDOR.md`, `HANDOFF-CONTINUIDADE.md`, `DIRETRIZES-REVISAO-ERP.md`).
 
 ## Estado atual (16/12/2026)
-- **Pendente de deploy (16/12/2026): ENTREGA E INSTALAÇÃO SÓ COM AS PEÇAS JÁ EMBALADAS** — `deploy/aplicar-entrega-so-embaladas.sh`
+- **Pendente de deploy (16/12/2026, 2ª entrega): A BAIXA DA INSTALAÇÃO — a próxima impressão do documento 4 só com as peças novas** —
+  `deploy/aplicar-baixa-instalacao.sh` (versão `2026.12.16b`; cumulativo sobre a 16a; colunas `pcp_pecas.instalada_em`/`instalada_por`
+  no boot; não muda preço, plano, etapas nem etiquetas). Pedido do cliente (16/12): *"uma espécie de baixa do que já foi instalado para
+  imprimir as próximas somente as novas peças montadas"*. `instalacao.js`: `PUT /api/pcp/pedido/producao/instalacao {pedido, pecas,
+  instalada}` (marca ou volta; repetir não muda; 422 peça de outro pedido) e, no lote (ao vivo, depois do plano — fora do retrato), cada
+  peça com `instalada`, `instalada_em`, `instalada_por` e `montada` (etapa concluída num setor "montag…", ou embalada). Documento 4: em
+  "Peças", **todas | só as já montadas | só as já embaladas** (a caixa da 16a virou essa escolha; `localStorage` `pcp.entrega.pecas`, a
+  marca antiga vale) + **"deixar de fora as já instaladas"** (padrão marcado; `pcp.entrega.semInstaladas`); a coluna Instalada ganha a
+  marcação na tela (no papel: a data da baixa, ou a caixa vazia), o botão da parte dá a baixa das peças da lista e o topo tem "desfazer a
+  última baixa da instalação". ⚠ É só a marca: não avisa o Comercial nem a Logística (a agenda e a baixa da entrega seguem lá).
+- **Em produção desde 16/12/2026 20:34 (commit 17aa328; a 1ª tentativa, às 20:30, parou numa guarda do próprio script — `${…}` entre
+  aspas duplas; o `checar-guardas.py` passou a acusar): ENTREGA E INSTALAÇÃO SÓ COM AS PEÇAS JÁ EMBALADAS** — `deploy/aplicar-entrega-so-embaladas.sh`
   (versão `2026.12.16a`; cumulativo sobre a 15c abaixo, que vai junto, e a 15b; só a página e o manual; sem migration; não muda preço,
   plano nem etiquetas). Pedido do cliente (16/12): *"imprimir somente as peças já embaladas para entregar aos técnicos e eles não se
   confundirem"*. No documento 4 (`producao.js docEntrega`), a caixa **"imprimir só as peças já embaladas"** (`#cx-so-emb`, lembrada
